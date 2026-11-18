@@ -1,0 +1,259 @@
+import { useState } from "react";
+import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { chooseOption } from "../../../test/select";
+import { BlockInspector, findBlock } from "./block-inspector";
+import { insertVariable } from "./variable-field";
+import { KeyValueGridBlockView, RichTextSectionBlockView } from "./canvas/atomic-blocks";
+import {
+  createDefaultTemplateSchema,
+  type DynamicTableBlock,
+  type TemplateBlock,
+  type TemplateLayoutSchema,
+} from "./types/template-schema";
+
+function schemaWith(...blocks: TemplateBlock[]): TemplateLayoutSchema {
+  const base = createDefaultTemplateSchema("quote");
+  return {
+    ...base,
+    rows: blocks.map((block, i) => ({
+      id: `r${i}`,
+      visible: true,
+      columns: [{ id: `c${i}`, widthPct: 100, block }],
+    })),
+  };
+}
+
+function Harness({ initial, selected }: { initial: TemplateLayoutSchema; selected: string | null }) {
+  const [schema, setSchema] = useState(initial);
+  return (
+    <div>
+      <BlockInspector schema={schema} selectedBlockId={selected} onChange={setSchema} />
+      <output data-testid="json">{JSON.stringify(schema)}</output>
+    </div>
+  );
+}
+const current = (): TemplateLayoutSchema =>
+  JSON.parse(screen.getByTestId("json").textContent ?? "{}") as TemplateLayoutSchema;
+
+const table = (id: string, label: string): DynamicTableBlock => ({
+  type: "dynamic_table",
+  id,
+  density: "standard",
+  gridStyle: "bordered",
+  headerStyle: "solid",
+  columns: [{ id: `${id}c`, label, key: "k", widthPct: 100, align: "left", visible: true }],
+});
+
+describe("BlockInspector", () => {
+  it("shows an empty state when nothing (or something deleted) is selected", () => {
+    const { rerender } = render(
+      <BlockInspector schema={schemaWith(table("t1", "A"))} selectedBlockId={null} onChange={() => {}} />,
+    );
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+    rerender(<BlockInspector schema={schemaWith(table("t1", "A"))} selectedBlockId="gone" onChange={() => {}} />);
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+  });
+
+  it("edits a document title", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="t"
+        initial={schemaWith({ type: "document_title", id: "t", title: "QUOTE" })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "TAX INVOICE" } });
+    fireEvent.change(screen.getByLabelText("Reference label"), { target: { value: "No:" } });
+    await user.click(screen.getByLabelText("Underline title"));
+    await chooseOption(user, screen.getByLabelText("Layout style"), "Centered title only");
+    expect(findBlock(current(), "t")).toMatchObject({
+      title: "TAX INVOICE",
+      referenceLabel: "No:",
+      underline: true,
+      layoutStyle: "center_title_only",
+    });
+    await user.click(screen.getByLabelText("Show date"));
+    expect(screen.queryByLabelText("Date label")).toBeNull();
+  });
+
+  it("edits a party card", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness selected="p" initial={schemaWith({ type: "party_card", id: "p", partyType: "client" })} />,
+    );
+    await user.click(screen.getByLabelText("Show email"));
+    fireEvent.change(screen.getByLabelText("Custom party name"), { target: { value: "Acme" } });
+    await chooseOption(user, screen.getByLabelText("Party type"), "Vendor");
+    expect(findBlock(current(), "p")).toMatchObject({
+      showEmail: false,
+      customPartyName: "Acme",
+      partyType: "vendor",
+    });
+  });
+
+  it("adds, edits, reorders and removes key-value pairs", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="k"
+        initial={schemaWith({
+          type: "key_value_grid",
+          id: "k",
+          pairs: [
+            { label: "A", value: "1" },
+            { label: "B", value: "2" },
+          ],
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Label 1"), { target: { value: "First" } });
+    await user.click(screen.getByRole("button", { name: "Move pair 1 down" }));
+    await user.click(screen.getByRole("button", { name: "Add pair" }));
+    let block = findBlock(current(), "k") as Extract<TemplateBlock, { type: "key_value_grid" }>;
+    expect(block.pairs.map((p) => p.label)).toEqual(["B", "First", "Label"]);
+    await user.click(screen.getByRole("button", { name: "Remove pair 3" }));
+    block = findBlock(current(), "k") as typeof block;
+    expect(block.pairs).toHaveLength(2);
+  });
+
+  it("inserts a variable into a value at the cursor", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="k"
+        initial={schemaWith({ type: "key_value_grid", id: "k", pairs: [{ label: "Ref", value: "No. " }] })}
+      />,
+    );
+    await chooseOption(user, screen.getByLabelText("Insert variable into Value 1"), "Reference number");
+    const block = findBlock(current(), "k") as Extract<TemplateBlock, { type: "key_value_grid" }>;
+    expect(block.pairs[0]?.value).toBe("No. {{doc.reference}}");
+  });
+
+  it("edits rich text with a sanitised live preview", () => {
+    render(
+      <Harness
+        selected="r"
+        initial={schemaWith({ type: "rich_text_section", id: "r", title: "Terms", contentHtml: "<p>Hi</p>" })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Content"), {
+      target: { value: '<p>Safe</p><script>alert(1)</script><img src=x onerror="a()">' },
+    });
+    const preview = screen.getByTestId("rich-text-preview");
+    expect(preview.innerHTML).toBe("<p>Safe</p>");
+    fireEvent.change(screen.getByLabelText("Section title"), { target: { value: "Scope" } });
+    expect(findBlock(current(), "r")).toMatchObject({ title: "Scope" });
+  });
+
+  it("edits the selected table, not the first one", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness selected="t2" initial={schemaWith(table("t1", "First table"), table("t2", "Second table"))} />,
+    );
+    expect(screen.getByDisplayValue("Second table")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("First table")).toBeNull();
+    await chooseOption(user, screen.getByLabelText("Row density"), "Compact");
+    await user.click(screen.getByLabelText("Show subtotal"));
+    fireEvent.change(screen.getByDisplayValue("Second table"), { target: { value: "Renamed" } });
+    const schema = current();
+    expect(findBlock(schema, "t1")).toMatchObject({ density: "standard" });
+    expect(findBlock(schema, "t2")).toMatchObject({ density: "compact", showSubtotal: true });
+    expect((findBlock(schema, "t2") as DynamicTableBlock).columns[0]?.label).toBe("Renamed");
+  });
+
+  it("edits totals, signatures, bank details, payment terms and the company header", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="w"
+        initial={schemaWith({
+          type: "waterfall_totals",
+          id: "w",
+          items: [{ id: "i", label: "VAT", kind: "vat", visible: true, percent: 5 }],
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Line 1 percent"), { target: { value: "15" } });
+    await user.click(screen.getByLabelText("Show amount in words"));
+    expect(findBlock(current(), "w")).toMatchObject({ showAmountInWords: true });
+
+    render(
+      <Harness
+        selected="s"
+        initial={schemaWith({
+          type: "signature_matrix",
+          id: "s",
+          columns: [{ label: "Approved", name: "Dana" }],
+        })}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Add column" }));
+    await user.click(screen.getAllByLabelText(/^Stamp box for column 2/)[0]!);
+    const sig = findBlock(JSON.parse(screen.getAllByTestId("json")[1]!.textContent!), "s") as Extract<
+      TemplateBlock,
+      { type: "signature_matrix" }
+    >;
+    expect(sig.columns).toHaveLength(2);
+    expect(sig.columns[1]?.stamp).toBe(true);
+  });
+
+  it("edits bank details, payment terms and company header settings", async () => {
+    const user = userEvent.setup();
+    const bank = render(
+      <Harness
+        selected="b"
+        initial={schemaWith({
+          type: "bank_details",
+          id: "b",
+          accountName: "A",
+          accountNumber: "1",
+          iban: "I",
+          bankName: "B",
+        })}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "AE00" } });
+    expect(findBlock(current(), "b")).toMatchObject({ iban: "AE00" });
+    bank.unmount();
+
+    const terms = render(
+      <Harness selected="pt" initial={schemaWith({ type: "payment_terms", id: "pt", terms: ["Net 30"] })} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Add term" }));
+    expect((findBlock(current(), "pt") as { terms: string[] }).terms).toEqual(["Net 30", ""]);
+    terms.unmount();
+
+    render(<Harness selected="h" initial={schemaWith({ type: "company_header", id: "h" })} />);
+    await user.click(screen.getByLabelText("Show tagline"));
+    expect(findBlock(current(), "h")).toMatchObject({ settings: { showTagline: expect.any(Boolean) } });
+  });
+});
+
+describe("merge fields", () => {
+  it("insertVariable writes over the selection or at the end", () => {
+    expect(insertVariable("Hello ", "client.name", null, null)).toBe("Hello {{client.name}}");
+    expect(insertVariable("Hello NAME!", "client.name", 6, 10)).toBe("Hello {{client.name}}!");
+  });
+
+  it("canvas blocks resolve variables anywhere in their text", () => {
+    const ctx = { brand: {} as never };
+    const kv = render(
+      <KeyValueGridBlockView
+        block={{ type: "key_value_grid", id: "k", pairs: [{ label: "Ref", value: "Quote {{doc.reference}} for {{client.name}} {{nope}}" }] }}
+        context={ctx}
+      />,
+    );
+    expect(kv.container.textContent).toContain("Quote SAMPLE-001 for Sample Client {{nope}}");
+    kv.unmount();
+    const rt = render(
+      <RichTextSectionBlockView
+        block={{ type: "rich_text_section", id: "r", title: "For {{client.name}}", contentHtml: "<p>Total {{totals.total}}</p>" }}
+        context={ctx}
+      />,
+    );
+    expect(rt.container.textContent).toContain("For Sample Client");
+    expect(rt.container.textContent).toContain("Total 7,140.00");
+  });
+});

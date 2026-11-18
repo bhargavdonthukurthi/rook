@@ -60,16 +60,15 @@ for (const kind of ["quote", "invoice"] as const) {
       ),
     ).not.toBeNull();
     expect(screen.queryByText("Fullscreen Studio")).toBeNull();
-    // One design row replaces the three old controls: no standalone layout or preset select, one customise button.
+    // One design row is the only design control: no layout or preset select and no customise button.
     expect(screen.queryByRole("combobox", { name: "PDF layout" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Template preset" })).toBeNull();
-    expect(
-      screen.getAllByRole("button", { name: "Customise this document" }),
-    ).toHaveLength(1);
-    // No design saved yet: the select says so instead of claiming a starter whose look the PDF does not have.
+    expect(screen.queryByRole("button", { name: /customise/i })).toBeNull();
+    // No design saved yet: the select says so instead of claiming a design the PDF does not have.
     expect(design).toHaveValue("Default design");
-    await chooseOption(user, design, "Clean Minimal");
-    expect(design).toHaveValue("Clean Minimal");
+    const chosen = kind === "quote" ? "Proposal" : "Commercial invoice";
+    await chooseOption(user, design, chosen);
+    expect(design).toHaveValue(chosen);
     await user.click(
       screen.getByRole("button", { name: "Save draft" }),
     );
@@ -77,11 +76,12 @@ for (const kind of ["quote", "invoice"] as const) {
     expect(payload?.meta_json).toMatchObject({
       keep: true,
       template_customization: {
-        presetId: "clean_minimal",
-        tableGridStyle: "minimal",
-        // Quote and invoice each keep their own heading; a preset never leaks the other kind's.
-        documentTitle: kind === "quote" ? "QUOTATION" : "TAX INVOICE",
+        presetId: kind === "quote" ? "proposal" : "commercial_invoice",
+        tableGridStyle: kind === "quote" ? "minimal" : "horizontal",
+        // Each design keeps its own heading.
+        documentTitle: kind === "quote" ? "PROPOSAL" : "INVOICE",
       },
+      template_layout_v2: { version: 2, kind: kind === "quote" ? "quote" : "tax_invoice" },
     });
   });
 }

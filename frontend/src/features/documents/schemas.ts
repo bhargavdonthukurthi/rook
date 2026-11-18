@@ -66,6 +66,8 @@ export const documentFormSchema = z.object({
     .nullable(),
   /** Library template this document's design was copied from (display only; see `TEMPLATE_REF_KEY`). */
   templateRef: z.string().nullable().optional(),
+  /** Canvas design the document prints from (`LAYOUT_SNAPSHOT_KEY`); `null` means the fixed-section layout. */
+  templateLayoutV2: z.record(z.string(), z.unknown()).optional().nullable(),
 });
 export type DocumentForm = z.infer<typeof documentFormSchema>;
 export function formDefaults(d: DocumentDraft): DocumentForm {
@@ -127,6 +129,11 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
       typeof d.metaJson[TEMPLATE_REF_KEY] === "string"
         ? d.metaJson[TEMPLATE_REF_KEY]
         : null,
+    templateLayoutV2:
+      d.metaJson.template_layout_v2 &&
+      typeof d.metaJson.template_layout_v2 === "object"
+        ? (d.metaJson.template_layout_v2 as Record<string, unknown>)
+        : null,
   };
 }
 export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
@@ -145,6 +152,9 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
   // A key that was never stored is not written (a document without a template reference stays as it is).
   if (v.templateRef) metaJson[TEMPLATE_REF_KEY] = v.templateRef;
   else delete metaJson[TEMPLATE_REF_KEY];
+  // A design copied into the document is written as is; a form that holds none removes any stored one.
+  if (v.templateLayoutV2) metaJson.template_layout_v2 = v.templateLayoutV2;
+  else delete metaJson.template_layout_v2;
   return documentDraft({
     ...base,
     ...v,

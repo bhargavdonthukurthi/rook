@@ -1,0 +1,80 @@
+import {
+  Building2,
+  Calculator,
+  FileText,
+  Heading,
+  ImageIcon,
+  Landmark,
+  LayoutGrid,
+  ListChecks,
+  Minus,
+  MoveVertical,
+  PenTool,
+  Puzzle,
+  Table,
+  Type,
+  UserCheck,
+  type LucideIcon,
+} from "lucide-react";
+import { BLOCK_CATALOG } from "../layout-ops";
+import type { LayoutGridRow } from "../types/template-schema";
+
+export interface PaletteEntry {
+  type: string;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+}
+
+const ICONS: Record<string, LucideIcon> = {
+  company_header: Building2,
+  document_title: Heading,
+  party_card: UserCheck,
+  key_value_grid: LayoutGrid,
+  text: Type,
+  rich_text_section: FileText,
+  image: ImageIcon,
+  dynamic_table: Table,
+  waterfall_totals: Calculator,
+  payment_terms: ListChecks,
+  bank_details: Landmark,
+  signature_matrix: PenTool,
+  divider: Minus,
+  spacer: MoveVertical,
+};
+
+/** The Add tab's palette: every block type of the layout engine, grouped as the engine's own catalog groups them. */
+export function paletteGroups(): { group: string; entries: PaletteEntry[] }[] {
+  const groups: { group: string; entries: PaletteEntry[] }[] = [];
+  for (const item of BLOCK_CATALOG) {
+    let section = groups.find((candidate) => candidate.group === item.group);
+    if (!section) {
+      section = { group: item.group, entries: [] };
+      groups.push(section);
+    }
+    section.entries.push({
+      type: item.type,
+      label: item.label,
+      description: item.description,
+      icon: ICONS[item.type] ?? Puzzle,
+    });
+  }
+  return groups;
+}
+
+/** Plain name of a block type for lists, tooltips and announcements. */
+export function blockLabel(type: string): string {
+  const known = BLOCK_CATALOG.find((item) => item.type === type);
+  if (known) return known.label;
+  const words = type.replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function blockIcon(type: string): LucideIcon {
+  return ICONS[type] ?? Puzzle;
+}
+
+/** A short name of a row for lists and announcements: its blocks' labels, e.g. "Party card + Key-value grid". */
+export function rowLabel(row: LayoutGridRow): string {
+  return row.columns.map((column) => blockLabel(column.block.type)).join(" + ");
+}

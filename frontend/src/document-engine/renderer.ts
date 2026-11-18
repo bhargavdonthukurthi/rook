@@ -1,6 +1,7 @@
 import {
   PDFDocument,
   StandardFonts,
+  degrees,
   rgb,
   type PDFPage,
   type PDFImage,
@@ -22,7 +23,10 @@ import {
 import {
   DocumentEngineError,
   type PdfDocumentSpec,
+  type PdfBlock,
   type PdfImage,
+  type PdfInk,
+  type PdfMoney,
   type PdfText,
 } from "./types";
 import {
@@ -59,6 +63,20 @@ function brandColor(value?: string) {
     parseInt(value.slice(1, 3), 16) / 255,
     parseInt(value.slice(3, 5), 16) / 255,
     parseInt(value.slice(5, 7), 16) / 255,
+  );
+}
+/** The design size every engine-chosen text size is relative to. */
+function baseFontSizeScale(size: number | undefined): number {
+  return size === 9 || size === 11 ? size / 10 : 1;
+}
+/** True for a WOFF (1) font file. */
+function isWoff(bytes: Uint8Array): boolean {
+  return (
+    bytes.length > 4 &&
+    bytes[0] === 0x77 &&
+    bytes[1] === 0x4f &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46
   );
 }
 /** Currency-safe base14 fallback only; unsupported language characters never silently disappear. */
@@ -123,11 +141,25 @@ export async function renderPdfBytes(
     ? await decodeAsset(
         "unsupported-text",
         "The bold document font could not be read. Supply a valid font.",
-        () => doc.embedFont(spec.fonts!.bold!, { subset: false }),
+        // A WOFF is only usable as a subset: whole-file embedding would put WOFF bytes where a font program belongs.
+        () =>
+          doc.embedFont(spec.fonts!.bold!, {
+            subset: isWoff(spec.fonts!.bold!),
+          }),
       )
     : spec.fonts
       ? font
       : await doc.embedFont(StandardFonts.HelveticaBold);
+  /** Every size the engine chooses itself is scaled by the document's base size (10pt is the design size). */
+  const scale = baseFontSizeScale(spec.baseFontSize);
+  const boldGlyphs = new Set(bold === font ? [] : bold.getCharacterSet());
+  /** The bold face for a string, or the regular face when the bold face lacks one of its glyphs (never an error). */
+  const face = (value: string, isBold: boolean) =>
+    isBold &&
+    (bold === font ||
+      [...value].every((ch) => boldGlyphs.has(ch.codePointAt(0)!)))
+      ? bold
+      : font;
   const text = (raw: string) => {
     if (requiresShaping(raw) && !spec.shaper)
       throw new DocumentEngineError(
@@ -152,7 +184,7 @@ export async function renderPdfBytes(
     const safe = text(value);
     return requiresShaping(safe)
       ? spec.shaper!.measure(safe, size, !!isBold)
-      : (isBold ? bold : font).widthOfTextAtSize(safe, size);
+      : face(safe, !!isBold).widthOfTextAtSize(safe, size);
   };
   const primaryTable = spec.blocks.find((block) => block.type === "table");
   const landscape =
@@ -178,7 +210,14 @@ export async function renderPdfBytes(
       0,
       Math.min(width, height) / 3,
     ),
-    top = finite(spec.page?.top ?? margin, "top margin", 0, height / 2),
+    // Pre-printed stationery keeps its printed header area (35 mm) clear whatever the margin says.
+    preprinted = !!spec.page?.preprinted,
+    top = finite(
+      Math.max(spec.page?.top ?? margin, preprinted ? 99.21 : 0),
+      "top margin",
+      0,
+      height / 2,
+    ),
     bottom = finite(
       spec.page?.bottom ?? margin,
       "bottom margin",
@@ -186,6 +225,30 @@ export async function renderPdfBytes(
       height / 2,
     ),
     available = width - 2 * margin;
+  // The footer note shares the "Page X of Y" baseline; it is centred between the page label and the opposite margin,
+  // and its lines stack upward, so body content stops above the highest line (never below the bottom margin).
+  const footerSize = 8,
+    footerLeading = 10,
+    footerBaseline = Math.max(8, bottom - 16),
+    pageLabelWidth = measure("Page 999 of 999", footerSize),
+    footerNote = spec.footerNote?.trim(),
+    footerLines = footerNote
+      ? wrapText(
+          text(footerNote),
+          Math.max(40, available - 2 * (pageLabelWidth + 12)),
+          footerSize,
+          measure,
+        )
+      : [],
+    floor = footerLines.length
+      ? Math.max(
+          bottom,
+          footerBaseline +
+            (footerLines.length - 1) * footerLeading +
+            footerSize +
+            6,
+        )
+      : bottom;
   const image = async (
     value: PdfImage,
     code: DocumentEngineError["code"] = "invalid-branding",
@@ -199,6 +262,25 @@ export async function renderPdfBytes(
           : doc.embedJpg(value.bytes),
     );
   const logo = spec.branding.logo ? await image(spec.branding.logo) : null;
+  /** Pictures an image block may print inline, embedded once. */
+  const pictures: Partial<
+    Record<"logo" | "letterhead" | "stamp" | "signature", PDFImage>
+  > = {};
+  if (logo) pictures.logo = logo;
+  if (spec.branding.stamp) pictures.stamp = await image(spec.branding.stamp);
+  if (spec.branding.signature)
+    pictures.signature = await image(spec.branding.signature);
+  if (spec.branding.letterhead && spec.branding.letterhead.format !== "pdf")
+    pictures.letterhead = await image(spec.branding.letterhead);
+  const inks: Record<Exclude<PdfInk, "accent">, ReturnType<typeof rgb>> = {
+    default: black,
+    muted: rgb(0.42, 0.45, 0.5),
+    success: rgb(0.09, 0.5, 0.24),
+    warning: rgb(0.7, 0.42, 0.04),
+    danger: rgb(0.75, 0.15, 0.15),
+  };
+  const inkOf = (name: PdfInk | undefined) =>
+    name === "accent" ? color : inks[name ?? "default"];
   let background: PDFImage | PDFEmbeddedPage | null = null;
   if (spec.branding.letterhead) {
     const asset = spec.branding.letterhead;
@@ -270,11 +352,46 @@ export async function renderPdfBytes(
         x,
         y: baseline,
         size,
-        font: fontStyle === "bold" ? bold : font,
+        font: face(safe, fontStyle === "bold"),
         color: ink,
       });
   };
+  /** Drawn before any content so it sits behind it. Centred on the page, rotated 45 degrees, scaled to fit. */
+  const drawWatermark = () => {
+    const mark = spec.page?.watermark?.text.trim();
+    if (!mark || requiresShaping(mark)) return;
+    let safe: string;
+    try {
+      safe = safeBaseText(mark);
+      bold.encodeText(safe);
+    } catch {
+      return;
+    }
+    const angle = Math.PI / 4,
+      diagonal = Math.hypot(width, height);
+    let size = 90;
+    const markFont = face(safe, true);
+    const natural = markFont.widthOfTextAtSize(safe, size);
+    if (natural > diagonal * 0.7) size = (size * diagonal * 0.7) / natural;
+    const w = markFont.widthOfTextAtSize(safe, size);
+    page.drawText(safe, {
+      x: width / 2 - (w / 2) * Math.cos(angle) + (size / 3) * Math.sin(angle),
+      y: height / 2 - (w / 2) * Math.sin(angle) - (size / 3) * Math.cos(angle),
+      size,
+      font: markFont,
+      color: black,
+      opacity: finite(spec.page?.watermark?.opacity ?? 0.08, "watermark", 0, 1),
+      rotate: degrees(45),
+    });
+  };
+  const titleText = `${spec.title} ${spec.reference}`.trim();
+  /** Pages after the first (without a letterhead) carry only the title line and a thin rule. */
+  const compactTitleSize = 10,
+    compactLines = () =>
+      wrapText(titleText, available, compactTitleSize, measure, true);
+  const compactHeight = () => compactLines().length * 14 + 6 + 10;
   const newPage = () => {
+    const continuation = pages.length > 0 && !background;
     page = doc.addPage([width, height]);
     pages.push(page);
     if (background) {
@@ -288,8 +405,37 @@ export async function renderPdfBytes(
           height,
         });
     }
+    drawWatermark();
     y = height - top;
-    if (!background) {
+    if (continuation) {
+      for (const line of compactLines()) {
+        draw(
+          line,
+          margin,
+          y - compactTitleSize,
+          compactTitleSize,
+          "bold",
+          color,
+        );
+        y -= 14;
+      }
+      y -= 6;
+      page.drawLine({
+        start: { x: margin, y },
+        end: { x: width - margin, y },
+        thickness: 0.5,
+        color: border,
+      });
+      y -= 10;
+      bodyTop = y;
+      if (bodyTop - floor < 30)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "Branding leaves insufficient printable space.",
+        );
+      return;
+    }
+    if (!background && !preprinted) {
       if (logo) {
         const dimensions = logo.scaleToFit(80, 40);
         page.drawImage(logo, {
@@ -303,54 +449,62 @@ export async function renderPdfBytes(
       for (const line of wrapText(
         spec.branding.name,
         available,
-        14,
+        14 * scale,
         measure,
         true,
       )) {
-        draw(line, margin, y - 14, 14, "bold", color);
-        y -= 18;
+        draw(line, margin, y - 14 * scale, 14 * scale, "bold", color);
+        y -= 18 * scale;
       }
       for (const detail of spec.branding.details ?? [])
-        for (const line of wrapText(detail, available, 9, measure)) {
-          draw(line, margin, y - 9, 9);
-          y -= 12;
+        for (const line of wrapText(detail, available, 9 * scale, measure)) {
+          draw(line, margin, y - 9 * scale, 9 * scale);
+          y -= 12 * scale;
         }
       y -= 8;
     }
     for (const line of wrapText(
-      `${spec.title} ${spec.reference}`.trim(),
+      titleText,
       available,
-      12,
+      12 * scale,
       measure,
       true,
     )) {
-      draw(line, margin, y - 12, 12, "bold", color);
-      y -= 16;
+      draw(line, margin, y - 12 * scale, 12 * scale, "bold", color);
+      y -= 16 * scale;
     }
     y -= 10;
     bodyTop = y;
-    if (bodyTop - bottom < 30)
+    if (bodyTop - floor < 30)
       throw new DocumentEngineError(
         "invalid-layout",
         "Branding leaves insufficient printable space.",
       );
   };
   newPage();
+  // Later pages have the compact header, so they hold more than the first; a block only errors if it fits on none.
+  const capacity = () =>
+    (background ? bodyTop : Math.max(bodyTop, height - top - compactHeight())) -
+    floor;
   const ensure = (required: number, group = false) => {
-    if (required > bodyTop - bottom)
+    if (required > capacity())
       throw new DocumentEngineError(
         group ? "oversized-group" : "invalid-layout",
         group
           ? "A merged row group is taller than a printable page. Reduce row heights/text, split the merge or choose a larger page."
           : "A document block is taller than a printable page.",
       );
-    if (y - required < bottom) newPage();
+    if (y - required < floor) newPage();
   };
-  const paragraph = (block: PdfText) => {
-    const size = finite(block.size ?? 10, "font size", 6.5, 100),
+  const paragraph = (block: PdfText, followingHeight = 0) => {
+    const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
       lines = wrapText(text(block.text), available, size, measure, block.bold),
       lineHeight = size * 1.3;
     if (block.keepTogether) ensure(lines.length * lineHeight + 8);
+    else if (block.keepWithNext)
+      ensure(
+        Math.min(lines.length * lineHeight + 8 + followingHeight, capacity()),
+      );
     for (const line of lines) {
       if (measure(line, size, block.bold) > available + 0.01)
         throw new DocumentEngineError(
@@ -365,7 +519,14 @@ export async function renderPdfBytes(
             : block.align === "center"
               ? (width - lineWidth) / 2
               : margin;
-      draw(line, x, y - size, size, block.bold ? "bold" : "regular");
+      draw(
+        line,
+        x,
+        y - size,
+        size,
+        block.bold ? "bold" : "regular",
+        inkOf(block.color),
+      );
       y -= lineHeight;
     }
     y -= 8;
@@ -378,7 +539,7 @@ export async function renderPdfBytes(
         bold: true,
         keepTogether: true,
       });
-    const layout = resolveTableLayout(table, available, measure),
+    const layout = resolveTableLayout(table, available, measure, scale),
       { widths, fontSize, hPadding } = layout;
     // Density changes the row padding only; the heading keeps the table's own padding.
     const headerPadding = layout.vPadding,
@@ -502,12 +663,12 @@ export async function renderPdfBytes(
       const groupHeight = heights
         .slice(start, end + 1)
         .reduce((a, b) => a + b, 0);
-      if (groupHeight + headerHeight > bodyTop - bottom)
+      if (groupHeight + headerHeight > capacity())
         throw new DocumentEngineError(
           "oversized-group",
           "A merged row group is taller than a printable page. Reduce row heights/text, split the merge or choose a larger page.",
         );
-      if (y - groupHeight < bottom) {
+      if (y - groupHeight < floor) {
         newPage();
         header();
       }
@@ -565,52 +726,207 @@ export async function renderPdfBytes(
     }
     y -= 12;
   };
-  for (const block of spec.blocks) {
+  /** Least space the block after a heading needs on the same page: its first line, a summary row or a table's start. */
+  const leadHeight = (next?: PdfBlock) =>
+    !next || next.type === "page-break"
+      ? 0
+      : next.type === "text"
+        ? (next.size ?? 10 * scale) * 1.3
+        : next.type === "money"
+          ? 32
+          : 60;
+  /** Space a money summary row takes below its top (the box is 24 high, 8 below it). */
+  const moneyRowHeight = 32;
+  /** Draws one money row at `y` inside the horizontal region [x0, x0 + regionWidth]; the caller has made room. */
+  const drawMoney = (block: PdfMoney, x0: number, regionWidth: number) => {
+    safeMinor(block.minor);
+    const value = formatMoney(block.minor, block.currency, "en-US").replaceAll(
+      " ",
+      " ",
+    );
+    const label = text(block.label),
+      rendered = text(value),
+      rowWidth = block.boxed ? Math.min(280, regionWidth) : regionWidth,
+      padding = block.boxed ? 6 : 0,
+      gap = 8,
+      labelWidth = measure(label, 10 * scale, true),
+      amountWidth = measure(rendered, 10 * scale, true),
+      rowX = x0 + regionWidth - rowWidth;
+    if (labelWidth + gap + amountWidth > rowWidth - 2 * padding)
+      throw new DocumentEngineError(
+        "invalid-layout",
+        "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
+      );
+    if (block.boxed)
+      page.drawRectangle({
+        x: rowX,
+        y: y - 24,
+        width: rowWidth,
+        height: 24,
+        borderWidth: 1,
+        borderColor: color,
+      });
+    draw(label, rowX + padding, y - 16, 10 * scale, "bold");
+    draw(
+      rendered,
+      rowX + rowWidth - padding - amountWidth,
+      y - 16,
+      10 * scale,
+      "bold",
+    );
+  };
+  /** The lines a text block takes inside `cellWidth`, and its height (same spacing as a paragraph). */
+  const cellText = (block: PdfText, cellWidth: number) => {
+    const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
+      lines = wrapText(text(block.text), cellWidth, size, measure, block.bold);
+    for (const line of lines)
+      if (measure(line, size, block.bold) > cellWidth + 0.01)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "A text word cannot fit its column.",
+        );
+    return { size, lines, height: lines.length * size * 1.3 + 8 };
+  };
+  const renderColumns = (block: Extract<PdfBlock, { type: "columns" }>) => {
+    const cells = block.cells.filter((c) => c.blocks.length > 0);
+    if (cells.length === 0) return;
+    const gutter = 12,
+      usable = available - gutter * (cells.length - 1),
+      total = cells.reduce((a, c) => a + Math.max(1, c.widthPct), 0),
+      widths = cells.map((c) => (Math.max(1, c.widthPct) / total) * usable);
+    let measured: { widths: number[]; heights: number[] } | null = null;
+    try {
+      const heights = cells.map((cell, i) =>
+        cell.blocks.reduce(
+          (sum, b) =>
+            sum +
+            (b.type === "money"
+              ? moneyRowHeight
+              : cellText(b, widths[i]!).height),
+          0,
+        ),
+      );
+      measured = { widths, heights };
+    } catch (error) {
+      // A word wider than its column: print the cells one under the other, where the full width is available.
+      if (!(error instanceof DocumentEngineError)) throw error;
+    }
+    const tallest = measured ? Math.max(...measured.heights) : Infinity;
+    if (!measured || tallest > capacity()) {
+      for (const cell of cells)
+        for (const inner of cell.blocks) {
+          if (inner.type === "text") paragraph(inner);
+          else {
+            ensure(30);
+            drawMoney(inner, margin, available);
+            y -= moneyRowHeight;
+          }
+        }
+      return;
+    }
+    ensure(tallest);
+    const top = y;
+    let x = margin;
+    cells.forEach((cell, i) => {
+      const w = measured!.widths[i]!;
+      let cy = top;
+      for (const inner of cell.blocks) {
+        if (inner.type === "money") {
+          y = cy;
+          drawMoney(inner, x, w);
+          cy -= moneyRowHeight;
+          continue;
+        }
+        const { size, lines } = cellText(inner, w);
+        for (const line of lines) {
+          const lineWidth = measure(line, size, inner.bold),
+            lx =
+              inner.align === "right"
+                ? x + w - lineWidth
+                : inner.align === "center"
+                  ? x + (w - lineWidth) / 2
+                  : x;
+          draw(
+            line,
+            lx,
+            cy - size,
+            size,
+            inner.bold ? "bold" : "regular",
+            inkOf(inner.color),
+          );
+          cy -= size * 1.3;
+        }
+        cy -= 8;
+      }
+      x += w + gutter;
+    });
+    y = top - tallest;
+  };
+  const renderImage = (block: Extract<PdfBlock, { type: "image" }>) => {
+    const picture = pictures[block.source];
+    if (!picture) return;
+    const box = {
+      small: { w: 60, h: 30 },
+      medium: { w: 110, h: 55 },
+      large: { w: 180, h: 90 },
+    }[block.size ?? "medium"];
+    const room = Math.max(10, capacity() - 8);
+    const dims = picture.scaleToFit(
+      Math.min(box.w, available),
+      Math.min(box.h, room),
+    );
+    ensure(dims.height + 8);
+    const x =
+      block.align === "right"
+        ? width - margin - dims.width
+        : block.align === "center"
+          ? (width - dims.width) / 2
+          : margin;
+    page.drawImage(picture, {
+      x,
+      y: y - dims.height,
+      width: dims.width,
+      height: dims.height,
+    });
+    y -= dims.height + 8;
+  };
+  for (const [index, block] of spec.blocks.entries()) {
     if (block.type === "page-break") {
       newPage();
       continue;
     }
-    if (block.type === "text") paragraph(block);
+    if (block.type === "text")
+      paragraph(block, leadHeight(spec.blocks[index + 1]));
     else if (block.type === "table") renderTable(block.table, block.currency);
-    else {
-      safeMinor(block.minor);
-      const value = formatMoney(
-        block.minor,
-        block.currency,
-        "en-US",
-      ).replaceAll("\u00a0", " ");
-      const label = text(block.label),
-        rendered = text(value),
-        rowWidth = block.boxed ? Math.min(280, available) : available,
-        padding = block.boxed ? 6 : 0,
-        gap = 8,
-        labelWidth = measure(label, 10, true),
-        amountWidth = measure(rendered, 10, true),
-        rowX = width - margin - rowWidth;
-      if (labelWidth + gap + amountWidth > rowWidth - 2 * padding)
-        throw new DocumentEngineError(
-          "invalid-layout",
-          "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
-        );
+    else if (block.type === "columns") renderColumns(block);
+    else if (block.type === "image") renderImage(block);
+    else if (block.type === "spacer") {
+      const h = finite(block.height, "spacer height", 0, 2000);
+      // Blank space never opens a page of its own: what does not fit is dropped at the page foot.
+      y = Math.max(floor, y - h);
+    } else if (block.type === "rule") {
+      const spacing = finite(block.spacing ?? 6, "rule spacing", 0, 200),
+        thickness = finite(block.thickness ?? 0.5, "rule thickness", 0.1, 12);
+      ensure(Math.min(2 * spacing + thickness, capacity()));
+      y -= spacing;
+      page.drawLine({
+        start: { x: margin, y },
+        end: { x: width - margin, y },
+        thickness,
+        color: block.color ? inkOf(block.color) : border,
+      });
+      y -= spacing + thickness;
+    } else {
+      // A run of summary rows stays on one page whenever it fits on one.
+      if (spec.blocks[index - 1]?.type !== "money") {
+        let run = 0;
+        while (spec.blocks[index + run]?.type === "money") run++;
+        if (run > 1 && run * moneyRowHeight <= capacity())
+          ensure(run * moneyRowHeight);
+      }
       ensure(30);
-      if (block.boxed)
-        page.drawRectangle({
-          x: rowX,
-          y: y - 24,
-          width: rowWidth,
-          height: 24,
-          borderWidth: 1,
-          borderColor: color,
-        });
-      draw(label, rowX + padding, y - 16, 10, "bold");
-      draw(
-        rendered,
-        rowX + rowWidth - padding - amountWidth,
-        y - 16,
-        10,
-        "bold",
-      );
-      y -= 32;
+      drawMoney(block, margin, available);
+      y -= moneyRowHeight;
     }
   }
   const overlays = await Promise.all(
@@ -624,8 +940,16 @@ export async function renderPdfBytes(
     draw(
       `Page ${index + 1} of ${pages.length}`,
       margin,
-      Math.max(8, bottom - 16),
-      8,
+      footerBaseline,
+      footerSize,
+    );
+    footerLines.forEach((line, i) =>
+      draw(
+        line,
+        (width - measure(line, footerSize)) / 2,
+        footerBaseline + (footerLines.length - 1 - i) * footerLeading,
+        footerSize,
+      ),
     );
     for (const overlay of overlays) {
       if (

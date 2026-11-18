@@ -1,0 +1,365 @@
+// @vitest-environment node
+/* eslint-disable local/feature-policy -- a document design carries user-chosen brand colours as data */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
+import { renderPdfBytes } from "../../../document-engine/renderer";
+import { newDocument } from "../model";
+import { documentPdfSpec } from "../pdf";
+import { getTemplateConfig } from "../template-customization";
+import {
+  LAYOUT_SNAPSHOT_KEY,
+  LAYOUT_SNAPSHOT_MAX_BYTES,
+  layoutSnapshot,
+  readLayoutSnapshot,
+} from "./document-design";
+import { schemaToPdfBlocks } from "./schema-to-pdf";
+import { migrateLegacyTemplateToV2 } from "./template-migration";
+import {
+  DOCUMENT_KINDS,
+  createCommercialTaxInvoiceSchema,
+  createDefaultTemplateSchema,
+  type LayoutGridRow,
+  type TemplateLayoutSchema,
+} from "./types/template-schema";
+import { buildVariableContext } from "./variables";
+
+const fonts = {
+  regular: new Uint8Array(readFileSync("public/fonts/documents/Inter.ttf")),
+  bold: new Uint8Array(readFileSync("public/fonts/documents/Inter-Bold-latin.woff")),
+};
+const org = {
+  id: 21,
+  name: "Alpha Contracting",
+  currency: "AED",
+  brand_color: "0F3284",
+  address: "Business Bay, Dubai",
+  email: "billing@alpha.test",
+  phone: "+971 4 000 0000",
+  tagline: "We build",
+  tax_id: "100200300",
+  registration_number: "CR-1",
+  meta_json: {},
+};
+
+function draft(
+  schema: TemplateLayoutSchema | null,
+  kind: "quote" | "invoice" = "invoice",
+) {
+  const d = newDocument(org, kind, "2026-10-10");
+  d.reference = "DOC-1";
+  d.clientName = "Client Co";
+  d.clientAddress = "Client Street";
+  d.clientEmail = "client@x.test";
+  d.project = "Tower";
+  d.notes = "Note one";
+  d.paymentTerms = "Net 30";
+  d.bankDetails = "IBAN AE00";
+  d.taxPercent = 5;
+  d.retentionPercent = 5;
+  d.showSubtotal = true;
+  d.items = [
+    { description: "Cable tray", quantity: 2, unitPrice: 10, type: "standard" },
+    { description: "Cable", quantity: 1, unitPrice: 5, type: "standard" },
+  ];
+  d.metaJson = {
+    ...d.metaJson,
+    ...(schema ? { [LAYOUT_SNAPSHOT_KEY]: schema } : {}),
+  };
+  return d;
+}
+
+/** Everything printed, in order, one string per block (money rows as "label"). */
+function printed(spec: PdfDocumentSpec): string[] {
+  const flat = (b: PdfBlock): string[] =>
+    b.type === "text"
+      ? [b.text]
+      : b.type === "money"
+        ? [b.label]
+        : b.type === "table"
+          ? [`TABLE:${b.table.headers.join("|")}`]
+          : b.type === "columns"
+            ? b.cells.flatMap((cell) => cell.blocks.flatMap(flat))
+            : ["PAGE-BREAK"];
+  return spec.blocks.flatMap(flat);
+}
+const at = (lines: string[], needle: string | RegExp) =>
+  lines.findIndex((l) =>
+    typeof needle === "string" ? l.includes(needle) : needle.test(l),
+  );
+
+describe("canvas design to PDF, one test per document kind", () => {
+  for (const kind of DOCUMENT_KINDS) {
+    it(`${kind}: prints the designed sections in canvas order and renders`, async () => {
+      const schema = createDefaultTemplateSchema(kind);
+      const spec = documentPdfSpec(org, draft(schema));
+      const lines = printed(spec);
+      const party = at(lines, "Client Co");
+      expect(party).toBeGreaterThanOrEqual(0);
+      const title = schema.rows
+        .flatMap((r) => r.columns)
+        .map((c) => c.block)
+        .find((b) => b.type === "document_title");
+      expect(spec.title).toBe(title?.type === "document_title" ? title.title : "");
+      if (title?.type === "document_title" && title.showReferenceBadge !== false)
+        expect(spec.reference).toContain("DOC-1");
+      else expect(spec.reference).toBe("");
+      // the meta grid sits beside the party card on the canvas: it prints right after it
+      // the date prints (beside the party card, or under a title that carries it)
+      expect(at(lines, /date: 2026-10-10/i)).toBeGreaterThanOrEqual(0);
+      const table = at(lines, "TABLE:");
+      const sign = at(lines, "____");
+      if (kind === "offer_letter" || kind === "noc_letter") {
+        expect(table).toBe(-1);
+        // the letter body is the document's own notes
+        expect(at(lines, "Note one")).toBeGreaterThan(party);
+      } else {
+        expect(table).toBeGreaterThan(party);
+        expect(sign).toBeGreaterThan(table);
+      }
+      if (kind === "quote" || kind === "ipc_payment_app") {
+        const total = at(lines, /^(Total|Net certified)/);
+        expect(total).toBeGreaterThan(table);
+        expect(sign).toBeGreaterThan(total);
+      }
+      const bytes = await renderPdfBytes({ ...spec, fonts });
+      expect(bytes.length).toBeGreaterThan(500);
+    });
+  }
+
+  it("the commercial tax invoice preset prints its totals waterfall", () => {
+    const spec = documentPdfSpec(org, draft(createCommercialTaxInvoiceSchema()));
+    const lines = printed(spec);
+    expect(at(lines, "TABLE:")).toBeGreaterThan(-1);
+    const table = at(lines, "TABLE:");
+    expect(at(lines, "Subtotal")).toBeGreaterThan(table);
+    expect(at(lines, "Tax (5%)")).toBeGreaterThan(at(lines, "Subtotal"));
+    expect(at(lines, "Gross total")).toBeGreaterThan(at(lines, "Tax (5%)"));
+    expect(at(lines, "Retention (5%)")).toBeGreaterThan(at(lines, "Gross total"));
+    expect(lines.some((l) => l.includes("Release: Nov"))).toBe(false);
+    expect(at(lines, "Balance due now")).toBeGreaterThan(at(lines, "Retention (5%)"));
+  });
+
+  it("the legacy migration of quote, invoice and letter prints too", () => {
+    for (const kind of ["quote", "invoice", "letter"] as const) {
+      const config = getTemplateConfig(null, null, kind);
+      const schema = migrateLegacyTemplateToV2(config, kind);
+      const spec = documentPdfSpec(org, draft(schema, kind === "quote" ? "quote" : "invoice"));
+      const lines = printed(spec);
+      expect(at(lines, "Client Co"), kind).toBeGreaterThanOrEqual(0);
+      expect(spec.title, kind).toBe(config.documentTitle);
+      if (kind !== "letter") expect(at(lines, "TABLE:"), kind).toBeGreaterThan(-1);
+    }
+  });
+});
+
+describe("schemaToPdfBlocks", () => {
+  const row = (id: string, block: LayoutGridRow["columns"][number]["block"], extra: Partial<LayoutGridRow> = {}): LayoutGridRow => ({
+    id,
+    visible: true,
+    columns: [{ id: `c_${id}`, widthPct: 100, block }],
+    ...extra,
+  });
+  const make = (rows: LayoutGridRow[]) => ({
+    ...createDefaultTemplateSchema("quote"),
+    rows,
+  });
+  // No document notes or payment terms: those print on their own when the design has no block for them.
+  const run = (
+    schema: TemplateLayoutSchema,
+    d = { ...draft(schema), notes: "", paymentTerms: "" },
+  ) =>
+    schemaToPdfBlocks({
+      schema,
+      draft: d,
+      org,
+      tmpl: getTemplateConfig(d.metaJson, null, "invoice"),
+      ctx: buildVariableContext(org, d),
+    });
+
+  it("skips hidden rows, breaks pages before a row (never first), prints text columns side by side", () => {
+    const schema = make([
+      row("a", { type: "rich_text_section", id: "r1", contentHtml: "<p>First</p>" }, { pageBreakBefore: true }),
+      row("b", { type: "rich_text_section", id: "r2", contentHtml: "<p>Hidden</p>" }, { visible: false }),
+      {
+        id: "c",
+        visible: true,
+        pageBreakBefore: true,
+        columns: [
+          { id: "c1", widthPct: 50, block: { type: "rich_text_section", id: "r3", contentHtml: "<p>Left</p>" } },
+          { id: "c2", widthPct: 50, block: { type: "rich_text_section", id: "r4", contentHtml: "<p>Right</p>" } },
+        ],
+      },
+    ]);
+    const out = run(schema).blocks.map((b) => (b.type === "text" ? b.text : b.type));
+    expect(out).toEqual(["First", "page-break", "columns"]);
+    const columns = run(schema).blocks.at(-1);
+    expect(columns).toMatchObject({
+      type: "columns",
+      cells: [
+        { widthPct: 50, blocks: [{ text: "Left" }] },
+        { widthPct: 50, blocks: [{ text: "Right" }] },
+      ],
+    });
+  });
+
+  it("resolves variables, drops empty values, and prints lists and headings from rich text", () => {
+    const schema = make([
+      row("kv", {
+        type: "key_value_grid",
+        id: "kv",
+        pairs: [
+          { label: "Ref", value: "{{doc.reference}} / {{ project.name }}" },
+          { label: "Plot", value: "{{project.plot_number}}" },
+        ],
+      }),
+      row("rt", {
+        type: "rich_text_section",
+        id: "rt",
+        title: "Scope for {{client.name}}",
+        contentHtml: "<h2>Heading</h2><ul><li>one</li><li>two</li></ul><p>Dear {{client.name}}</p>",
+      }),
+    ]);
+    const out = run(schema).blocks;
+    expect(out[0]).toMatchObject({ text: "Ref: DOC-1 / Tower" });
+    expect(out[1]).toMatchObject({ text: "Scope for Client Co", bold: true, keepWithNext: true });
+    expect(out[2]).toMatchObject({ text: "Heading", bold: true });
+    expect(out[3]).toMatchObject({ text: "• one\n• two" });
+    expect(out[4]).toMatchObject({ text: "Dear Client Co" });
+    expect(out).toHaveLength(5);
+  });
+
+  it("shapes the item table to the canvas columns and widths", () => {
+    const schema = make([
+      row("t", {
+        type: "dynamic_table",
+        id: "t",
+        density: "compact",
+        gridStyle: "minimal",
+        headerStyle: "subtle",
+        columns: [
+          { id: "1", label: "S.No", key: "sn", widthPct: 10, align: "center", visible: true },
+          { id: "2", label: "Scope", header: "Scope of Job", key: "description", widthPct: 60, align: "left", visible: true },
+          { id: "3", label: "Hidden", key: "rate", widthPct: 10, align: "right", visible: false },
+          { id: "4", label: "Contract Qty", key: "contract_qty", widthPct: 10, align: "right", visible: true },
+          { id: "5", label: "Total", key: "amount", widthPct: 20, align: "right", visible: true },
+        ],
+      }),
+    ]);
+    const result = run(schema);
+    const table = result.blocks.find((b) => b.type === "table");
+    expect(table?.type === "table" && table.table.headers).toEqual(["S.No", "Scope of Job", "Total"]);
+    expect(table?.type === "table" && table.table.rows[0]).toEqual(["1", "Cable tray", "20.00"]);
+    expect(table?.type === "table" && table.table.columnWidths?.map(Math.round)).toEqual([11, 67, 22]);
+    expect(result.tableStyle).toEqual({ header: "subtle", grid: "minimal", density: "compact" });
+  });
+
+  it("totals follow the waterfall items with the document's own figures", () => {
+    const schema = make([
+      row("w", {
+        type: "waterfall_totals",
+        id: "w",
+        layoutStyle: "clean_ruled",
+        items: [
+          { id: "s", label: "Subtotal", kind: "subtotal", visible: true },
+          { id: "s2", label: "Again", kind: "subtotal", visible: true },
+          { id: "p", label: "Less: Previously Certified", kind: "previously_certified", visible: true },
+          { id: "v", label: "5% UAE VAT", kind: "vat", visible: true },
+          { id: "r", label: "Retention (10%)", kind: "retention", visible: false },
+          { id: "g", label: "Total Amount", kind: "grand_total", visible: true },
+          { id: "b", label: "Balance Due Now", kind: "balance_due", visible: true },
+        ],
+      }),
+    ]);
+    const d = draft(schema);
+    d.taxPercent = 7.5;
+    const money = run(schema, d).blocks.filter((b) => b.type === "money");
+    expect(money.map((m) => m.type === "money" && m.label)).toEqual([
+      "Subtotal",
+      "7.5% UAE VAT",
+      "Total Amount",
+      "Balance Due Now",
+    ]);
+    expect(money.some((m) => m.type === "money" && m.boxed)).toBe(false);
+  });
+
+  it("rates-only documents keep their safety blocks and print no totals", () => {
+    const schema = createDefaultTemplateSchema("quote");
+    const d = draft(schema, "quote");
+    d.metaJson = { ...d.metaJson, quote_pricing_mode: "rates_only" };
+    const lines = printed(documentPdfSpec(org, d));
+    expect(lines[0]).toBe("Rates only");
+    expect(lines.some((l) => /total/i.test(l) && !l.startsWith("TABLE"))).toBe(false);
+  });
+
+  it("signatures, bank details and payment terms print the document's own text", () => {
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    const lines = printed(documentPdfSpec(org, draft(schema)));
+    expect(at(lines, "IBAN AE00")).toBeGreaterThan(-1);
+    expect(at(lines, "Net 30")).toBeGreaterThan(-1);
+    expect(at(lines, "Authorised signatory")).toBeGreaterThan(-1);
+    expect(at(lines, "Date: ____")).toBeGreaterThan(-1);
+  });
+
+  it("header flags, accent colour, page and font size come from the design", () => {
+    const schema = createDefaultTemplateSchema("quote");
+    schema.brandConfig.accentColor = "#112233";
+    schema.pageConfig.baseFontSizePt = 11;
+    schema.pageConfig.size = "LETTER";
+    schema.pageConfig.marginsMm = { top: 10, right: 12, bottom: 10, left: 20 };
+    schema.pageConfig.watermark = { enabled: true, text: "DRAFT", opacityPct: 10 };
+    const header = schema.rows[0]!.columns[0]!.block;
+    if (header.type === "company_header")
+      header.settings = { ...header.settings, showTagline: false, showContactDetails: false };
+    const spec = documentPdfSpec(org, draft(schema, "quote"));
+    expect(spec.branding.color).toBe("#112233");
+    expect(spec.branding.details).toEqual([
+      "Tax no.: 100200300",
+      "Reg. no.: CR-1",
+    ]);
+    expect(spec.baseFontSize).toBe(11);
+    expect(spec.page).toMatchObject({ width: 612, height: 792, watermark: { text: "DRAFT", opacity: 0.1 } });
+    expect(spec.page?.margin).toBeCloseTo(20 * (72 / 25.4));
+  });
+});
+
+describe("the stored design", () => {
+  it("fits the budget for every kind with room left in the document meta_json", () => {
+    for (const kind of DOCUMENT_KINDS) {
+      const snapshot = layoutSnapshot(createDefaultTemplateSchema(kind));
+      expect(snapshot, kind).not.toBeNull();
+      const bytes = new TextEncoder().encode(JSON.stringify(snapshot)).length;
+      expect(bytes, kind).toBeLessThanOrEqual(LAYOUT_SNAPSHOT_MAX_BYTES);
+    }
+  });
+
+  it("drops sample rows, refuses an oversized or invalid design, and reads only valid ones", () => {
+    const big = createDefaultTemplateSchema("tax_invoice");
+    const table = big.rows.flatMap((r) => r.columns).find((c) => c.block.type === "dynamic_table");
+    if (table?.block.type === "dynamic_table")
+      table.block.sampleRows = [{ sn: "1", description: "x" }];
+    const snap = layoutSnapshot(big)!;
+    expect(JSON.stringify(snap)).not.toContain("sampleRows");
+    const huge = createDefaultTemplateSchema("quote");
+    huge.rows.push(
+      ...Array.from({ length: 60 }, (_, i) => ({
+        id: `x${i}`,
+        visible: true,
+        columns: [{ id: `xc${i}`, widthPct: 100, block: { type: "rich_text_section" as const, id: `xr${i}`, contentHtml: "<p>" + "word ".repeat(40) + "</p>" } }],
+      })),
+    );
+    expect(layoutSnapshot(huge)).toBeNull();
+    expect(layoutSnapshot({ ...big, version: 3 } as unknown as TemplateLayoutSchema)).toBeNull();
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: { version: 2 } })).toBeNull();
+    expect(readLayoutSnapshot({})).toBeNull();
+    expect(readLayoutSnapshot({ [LAYOUT_SNAPSHOT_KEY]: snap })).not.toBeNull();
+  });
+
+  it("a document without a valid snapshot prints the fixed sections as before", () => {
+    const legacy = documentPdfSpec(org, draft(null));
+    const invalid = draft(null);
+    invalid.metaJson = { ...invalid.metaJson, [LAYOUT_SNAPSHOT_KEY]: { version: 9 } };
+    expect(documentPdfSpec(org, invalid)).toEqual(legacy);
+    expect(printed(legacy)).toContain("TABLE:#|Description|Quantity|Rate|Amount");
+  });
+});

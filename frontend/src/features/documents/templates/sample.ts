@@ -1,6 +1,9 @@
 import { documentDraft, type DocumentDraft } from "../../../domain/document";
 import { calendarToday, newDocument } from "../model";
 import type { DocumentTemplateConfig } from "../template-customization";
+import { LAYOUT_SNAPSHOT_KEY, minimalLayout } from "./document-design";
+import type { TemplateLayoutSchema } from "./types/template-schema";
+import { sampleVariableContext } from "./variables";
 import {
   orgDefaultLayout,
   type TemplateKind,
@@ -68,14 +71,26 @@ export function sampleDraft(
 export function previewDraft(
   org: SampleOrg,
   kind: TemplateKind,
-  template: { config: DocumentTemplateConfig; pdfLayout: string | null },
+  template: {
+    config: DocumentTemplateConfig;
+    pdfLayout: string | null;
+    /** The editor's live canvas design; the preview prints from it (as a document with that design would). */
+    layoutSchemaV2?: TemplateLayoutSchema;
+  },
   today?: string,
 ): DocumentDraft {
   const base = sampleDraft(org, kind, today);
+  const layout = minimalLayout(template.layoutSchemaV2);
+  const samples = sampleVariableContext(kind);
   const config = structuredClone(template.config);
   return {
     ...base,
-    pdfLayout: template.pdfLayout ?? orgDefaultLayout(org) ?? base.pdfLayout,
+    // A design for a letterhead page asks for it itself; otherwise the organization's default layout applies.
+    pdfLayout:
+      template.pdfLayout ??
+      (layout?.pageConfig.isPreprintedLetterhead ? "letterhead" : null) ??
+      orgDefaultLayout(org) ??
+      base.pdfLayout,
     hideTableHeaders: config.hideTableHeaders,
     // `documentPdfSpec` reads the document's own flag for the subtotal line, so the template's choice is copied into it
     // exactly as the old studio did on apply (a quote otherwise defaults to no subtotal whatever the template says).
@@ -84,6 +99,16 @@ export function previewDraft(
       ...base.metaJson,
       template_customization: config,
       hide_table_headers: config.hideTableHeaders,
+      ...(layout
+        ? {
+            [LAYOUT_SNAPSHOT_KEY]: layout,
+            // Sample values for the canvas fields a plain sample document does not hold.
+            valuation_period: samples["doc.valuation_period"],
+            contract_ref: samples["doc.contract_ref"],
+            plot_number: samples["project.plot_number"],
+            consultant: samples["project.consultant"],
+          }
+        : {}),
     },
   };
 }

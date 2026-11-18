@@ -1,7 +1,10 @@
 import type { PdfFonts } from "../document-engine/types";
 /** Fixed public theme font; never forwards tenant credentials or accepts arbitrary URLs. */
 async function readFixedFont(
-  name: "Inter.ttf" | "NotoNaskhArabic-Regular.ttf",
+  name:
+    | "Inter.ttf"
+    | "Inter-Bold-latin.woff"
+    | "NotoNaskhArabic-Regular.ttf",
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const origin = globalThis.location?.origin ?? "http://localhost";
@@ -44,7 +47,15 @@ async function readFixedFont(
 export async function loadDocumentFonts(
   signal?: AbortSignal,
 ): Promise<PdfFonts> {
-  return { regular: await readFixedFont("Inter.ttf", signal) };
+  const regular = await readFixedFont("Inter.ttf", signal);
+  // The bold face is a nicety: without it the engine draws bold text in the regular face, so a failed load never blocks an export.
+  const bold = await readFixedFont("Inter-Bold-latin.woff", signal).catch(
+    (error: unknown) => {
+      if (signal?.aborted) throw error;
+      return undefined;
+    },
+  );
+  return bold ? { regular, bold } : { regular };
 }
 export function loadArabicDocumentFont(
   signal?: AbortSignal,

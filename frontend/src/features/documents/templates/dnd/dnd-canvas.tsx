@@ -1,407 +1,321 @@
-import { useState, type FC } from "react";
+import type { FC } from "react";
 import type { Organization } from "../../../../api/contracts";
 import {
-  DndContext,
-  closestCenter,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
   SortableContext,
-  verticalListSortingStrategy,
   useSortable,
-  arrayMove,
+  verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  GripVertical,
+  Columns2,
+  Copy,
   Eye,
   EyeOff,
-  Trash2,
+  GripVertical,
   Plus,
-  Columns,
   Scissors,
+  Trash2,
 } from "lucide-react";
+import { Button, IconButton } from "../../../../design-system";
+import {
+  addColumn,
+  deleteRow,
+  duplicateRow,
+  newBlock,
+  setPageBreak,
+  setRowVisible,
+} from "../layout-ops";
 import type {
   LayoutGridRow,
-  TemplateBlock,
   TemplateLayoutSchema,
 } from "../types/template-schema";
-import { AtomicBlockRenderer } from "../canvas/atomic-blocks";
-import { AddBlockDrawer, type AddableBlockType } from "./add-block-drawer";
-import { Button } from "../../../../design-system";
+import type { BlockRenderContext } from "../canvas/atomic-blocks";
+import { CanvasBlock } from "../canvas/canvas-block";
+import { PageSheet } from "../canvas/page-sheet";
+import { rowLabel } from "../studio/block-catalog";
+import { pageOfRow, type StudioSelection } from "../studio/studio-actions";
+import { EndDropZone } from "../studio/studio-dnd";
+import type { EditSchema } from "../studio/row-inspector";
 import "../studio/studio.css";
 import "../canvas/templates-v2-print.css";
 
 export interface DndCanvasContainerProps {
   schema: TemplateLayoutSchema;
-  onChange: (schema: TemplateLayoutSchema) => void;
-  selectedBlockId?: string | null;
-  onSelectBlock: (blockId: string) => void;
-  sampleMode?: boolean;
+  selection: StudioSelection;
+  onSelect: (selection: StudioSelection) => void;
+  /** Applies a layout edit as one undo step. */
+  onEdit: EditSchema;
+  /** Opens the Add tab at row position `index` (a "+" handle on the sheet). */
+  onInsertAt: (index: number) => void;
   scale?: number;
   organization?: Organization;
 }
 
+/** A "+" between two rows: adds a block at that position. Hidden until the pointer or keyboard focus is near it. */
+const InsertHandle: FC<{
+  index: number;
+  label: string;
+  onInsertAt: (index: number) => void;
+}> = ({ index, label, onInsertAt }) => (
+  <div className="studio-insert">
+    <IconButton
+      label={label}
+      variant="secondary"
+      size="icon-sm"
+      className="studio-insert-button"
+      onClick={() => onInsertAt(index)}
+    >
+      <Plus aria-hidden="true" />
+    </IconButton>
+  </div>
+);
+
 const SortableRow: FC<{
   row: LayoutGridRow;
-  selectedBlockId?: string | null;
-  onSelectBlock: (blockId: string) => void;
-  onToggleVisibility: (rowId: string) => void;
-  onDeleteRow: (rowId: string) => void;
-  onSplitRow: (rowId: string) => void;
+  index: number;
   schema: TemplateLayoutSchema;
-  organization?: Organization;
+  selection: StudioSelection;
+  context: BlockRenderContext;
+  onSelect: (selection: StudioSelection) => void;
+  onEdit: EditSchema;
+  onInsertAt: (index: number) => void;
 }> = ({
   row,
-  selectedBlockId,
-  onSelectBlock,
-  onToggleVisibility,
-  onDeleteRow,
-  onSplitRow,
+  index,
   schema,
-  organization,
+  selection,
+  context,
+  onSelect,
+  onEdit,
+  onInsertAt,
 }) => {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: row.id });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
     transition,
-    opacity: isDragging ? 0.4 : row.visible ? 1 : 0.5,
-  };
+    isDragging,
+  } = useSortable({ id: row.id });
+  const number = index + 1;
+  const hidden = row.visible === false;
+  const selected = selection.rowId === row.id;
 
   return (
+    // Clicking empty space in a row selects it; the row tag button in its toolbar is the keyboard way.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       ref={setNodeRef}
-      style={style}
-      className={`dnd-row-item ${row.visible ? "" : "is-hidden"}`}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.4 : undefined,
+      }}
+      className={`dnd-row-item studio-row ${hidden ? "is-hidden" : ""} ${selected ? "is-row-selected" : ""}`}
+      data-row-id={row.id}
+      data-selected={selected || undefined}
+      data-hidden={hidden || undefined}
+      onClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("[data-block-id], .studio-row-toolbar")) return;
+        onSelect({ rowId: row.id, blockId: null });
+      }}
     >
-      {row.pageBreakBefore && (
-        <div className="dnd-row-pagebreak">
-          <Scissors size={12} />
-          <span>--- Page Break Before This Section ---</span>
+      <InsertHandle
+        index={index}
+        label={`Insert block above row ${number}`}
+        onInsertAt={onInsertAt}
+      />
+      {row.pageBreakBefore && !hidden && (
+        <div
+          className="studio-page-break dnd-row-pagebreak"
+          data-testid="page-boundary"
+        >
+          <Scissors aria-hidden="true" />
+          <span>{`Page ${pageOfRow(schema, row.id)} starts here`}</span>
         </div>
       )}
-
-      {/* Row Toolbar */}
-      <div className="dnd-row-toolbar">
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-          <Button
-            type="button"
-            {...attributes}
-            {...listeners}
-            className="row-drag-handle dnd-row-tool-btn"
-            title="Drag to reorder section"
-            aria-label="Drag to reorder section"
-          >
-            <GripVertical size={16} />
-          </Button>
-          <span className="dnd-row-tag">
-            {row.columns.map((c) => c.block.type).join(" + ")}
-          </span>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+      <div
+        className="studio-row-toolbar dnd-row-toolbar"
+        role="toolbar"
+        aria-label={`Row ${number} tools`}
+      >
+        <Button
+          {...attributes}
+          {...listeners}
+          type="button"
+          variant="secondary"
+          size="xs"
+          className="row-drag-handle studio-row-handle"
+          title="Drag to reorder (Space to lift, arrow keys to move)"
+          aria-label="Drag to reorder"
+        >
+          <GripVertical aria-hidden="true" />
+        </Button>
+        <Button
+          variant="secondary"
+          size="xs"
+          className="studio-row-tag dnd-row-tag"
+          aria-pressed={selected && selection.blockId === null}
+          onClick={() => onSelect({ rowId: row.id, blockId: null })}
+        >
+          {`Row ${number}: ${rowLabel(row)}${hidden ? " (hidden)" : ""}`}
+        </Button>
+        <span className="studio-row-tools">
           {row.columns.length === 1 && (
-            <Button
-              type="button"
-              onClick={() => onSplitRow(row.id)}
-              className="dnd-row-tool-btn"
-              title="Split into 2 columns (55% / 45%)"
-              aria-label="Split row"
+            <IconButton
+              label="Split row into 2 columns"
+              variant="secondary"
+              size="xs"
+              onClick={() =>
+                onEdit(
+                  (current) =>
+                    addColumn(current, row.id, newBlock("rich_text_section")),
+                  { announce: `Row ${number} split into two columns.` },
+                )
+              }
             >
-              <Columns size={14} />
-            </Button>
+              <Columns2 aria-hidden="true" />
+            </IconButton>
           )}
-
-          <Button
-            type="button"
-            aria-label="toggle-visibility"
-            onClick={() => onToggleVisibility(row.id)}
-            className={`dnd-row-tool-btn ${row.visible ? "is-active" : ""}`}
-            title={row.visible ? "Hide section" : "Show section"}
+          <IconButton
+            label={row.pageBreakBefore ? "Remove page break" : "Add page break"}
+            variant="secondary"
+            size="xs"
+            aria-pressed={!!row.pageBreakBefore}
+            onClick={() =>
+              onEdit(
+                (current) =>
+                  setPageBreak(current, row.id, !row.pageBreakBefore),
+                {
+                  announce: row.pageBreakBefore
+                    ? `Page break removed from row ${number}.`
+                    : `Page break added before row ${number}.`,
+                },
+              )
+            }
           >
-            {row.visible ? <Eye size={15} /> : <EyeOff size={15} />}
-          </Button>
-
-          <Button
-            type="button"
-            aria-label="delete-row"
-            onClick={() => onDeleteRow(row.id)}
-            className="dnd-row-tool-btn is-danger"
-            title="Delete section"
+            <Scissors aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={hidden ? "Show row" : "Hide row"}
+            variant="secondary"
+            size="xs"
+            onClick={() =>
+              onEdit((current) => setRowVisible(current, row.id, hidden), {
+                announce: `Row ${number} ${hidden ? "shown" : "hidden"}.`,
+              })
+            }
           >
-            <Trash2 size={15} />
-          </Button>
-        </div>
+            {hidden ? (
+              <EyeOff aria-hidden="true" />
+            ) : (
+              <Eye aria-hidden="true" />
+            )}
+          </IconButton>
+          <IconButton
+            label="Duplicate row"
+            variant="secondary"
+            size="xs"
+            onClick={() =>
+              onEdit((current) => duplicateRow(current, row.id), {
+                announce: `Row ${number} duplicated.`,
+              })
+            }
+          >
+            <Copy aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label="Delete row"
+            variant="secondary"
+            size="xs"
+            onClick={() =>
+              onEdit((current) => deleteRow(current, row.id), {
+                announce: `Row ${number} deleted.`,
+              })
+            }
+          >
+            <Trash2 aria-hidden="true" />
+          </IconButton>
+        </span>
       </div>
-
-      {/* Row Columns */}
-      <div style={{ display: "flex", padding: "10px", gap: "10px" }}>
-        {row.columns.map((col) => {
-          const isSelected = selectedBlockId === col.block.id;
-          return (
-            <div
-              key={col.id}
-              role="button"
-              tabIndex={0}
-              style={{ width: `${col.widthPct}%`, position: "relative" }}
-              onClick={() => onSelectBlock(col.block.id)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelectBlock(col.block.id);
-                }
-              }}
-              className={`doc-block-wrapper ${isSelected ? "is-selected" : ""}`}
-            >
-              <AtomicBlockRenderer
-                block={col.block}
-                context={{ brand: schema.brandConfig, sampleMode: true, organization }}
-              />
-            </div>
-          );
-        })}
+      <div className={`doc-row ${row.pageBreakBefore ? "has-page-break" : ""}`}>
+        {row.columns.map((col) => (
+          <div
+            key={col.id}
+            className="doc-col"
+            data-col-id={col.id}
+            style={{ width: `${col.widthPct}%` }}
+          >
+            <CanvasBlock
+              block={col.block}
+              context={context}
+              selected={selection.blockId === col.block.id}
+              rowNumber={number}
+              onSelect={(blockId) => onSelect({ rowId: row.id, blockId })}
+            />
+          </div>
+        ))}
       </div>
     </div>
   );
 };
 
+/**
+ * The editing sheet: the page at its real size with margin guides, every row (hidden ones dimmed), "+" handles between
+ * rows, a toolbar on the hovered or selected row, and drag handles to reorder. It must sit inside a `StudioDndProvider`.
+ */
 export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   schema,
-  onChange,
-  selectedBlockId,
-  onSelectBlock,
+  selection,
+  onSelect,
+  onEdit,
+  onInsertAt,
   scale = 1,
   organization,
 }) => {
-  const [addDrawerOpen, setAddDrawerOpen] = useState(false);
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 5,
-      },
-    }),
-  );
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const oldIndex = schema.rows.findIndex((r) => r.id === active.id);
-      const newIndex = schema.rows.findIndex((r) => r.id === over.id);
-      if (oldIndex !== -1 && newIndex !== -1) {
-        const nextRows = arrayMove(schema.rows, oldIndex, newIndex);
-        onChange({ ...schema, rows: nextRows });
-      }
-    }
+  const context: BlockRenderContext = {
+    brand: schema.brandConfig,
+    sampleMode: true,
+    organization,
+    kind: schema.kind,
   };
-
-  const handleToggleVisibility = (rowId: string) => {
-    const updated = schema.rows.map((r) =>
-      r.id === rowId ? { ...r, visible: !r.visible } : r,
-    );
-    onChange({ ...schema, rows: updated });
-  };
-
-  const handleDeleteRow = (rowId: string) => {
-    const updated = schema.rows.filter((r) => r.id !== rowId);
-    onChange({ ...schema, rows: updated });
-  };
-
-  const handleSplitRow = (rowId: string) => {
-    const updated = schema.rows.map((r) => {
-      if (r.id === rowId && r.columns.length === 1 && r.columns[0]) {
-        const firstCol = r.columns[0];
-        return {
-          ...r,
-          columns: [
-            { id: firstCol.id, widthPct: 55, block: firstCol.block },
-            {
-              id: `col_split_${Date.now()}`,
-              widthPct: 45,
-              block: {
-                type: "key_value_grid" as const,
-                id: `kv_split_${Date.now()}`,
-                pairs: [
-                  { label: "Ref", value: "{{doc.reference}}" },
-                  { label: "Date", value: "{{doc.issue_date}}" },
-                ],
-              },
-            },
-          ],
-        };
-      }
-      return r;
-    });
-    onChange({ ...schema, rows: updated });
-  };
-
-  const handleAddBlock = (blockType: AddableBlockType) => {
-    if (blockType === "page_break") {
-      // If page break, add to last row or create an empty spacer row with pageBreakBefore
-      if (schema.rows.length > 0) {
-        const lastIndex = schema.rows.length - 1;
-        const updated = schema.rows.map((row, idx) =>
-          idx === lastIndex ? { ...row, pageBreakBefore: true } : row,
-        );
-        onChange({ ...schema, rows: updated });
-      }
-      return;
-    }
-
-    // Create atomic block
-    let newBlock: TemplateBlock;
-    const blockId = `${blockType}_${Date.now()}`;
-
-    switch (blockType) {
-      case "company_header":
-        newBlock = { type: "company_header", id: blockId };
-        break;
-      case "document_title":
-        newBlock = { type: "document_title", id: blockId, title: "DOCUMENT TITLE" };
-        break;
-      case "party_card":
-        newBlock = { type: "party_card", id: blockId, title: "Client Details", partyType: "client" };
-        break;
-      case "key_value_grid":
-        newBlock = {
-          type: "key_value_grid",
-          id: blockId,
-          pairs: [{ label: "Date", value: "{{doc.issue_date}}" }],
-        };
-        break;
-      case "rich_text_section":
-        newBlock = {
-          type: "rich_text_section",
-          id: blockId,
-          title: "Terms & Conditions",
-          contentHtml: "<p>Standard business terms apply.</p>",
-        };
-        break;
-      case "dynamic_table":
-        newBlock = {
-          type: "dynamic_table",
-          id: blockId,
-          columns: [
-            { id: "c1", label: "#", key: "item_number", widthPct: 10, align: "center", visible: true },
-            { id: "c2", label: "Description", key: "description", widthPct: 60, align: "left", visible: true },
-            { id: "c3", label: "Rate", key: "rate", widthPct: 30, align: "right", visible: true },
-          ],
-          density: "standard",
-          gridStyle: "bordered",
-          headerStyle: "solid",
-        };
-        break;
-      case "waterfall_totals":
-        newBlock = {
-          type: "waterfall_totals",
-          id: blockId,
-          currency: "AED",
-          items: [
-            { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: true },
-            { id: "vat", label: "5% VAT", kind: "vat", visible: true, percent: 5 },
-            { id: "grand_total", label: "Grand Total", kind: "grand_total", visible: true },
-          ],
-        };
-        break;
-      case "signature_matrix":
-        newBlock = {
-          type: "signature_matrix",
-          id: blockId,
-          columns: [
-            { label: "Prepared By", name: "Project Engineer", date: true },
-            { label: "Authorized Signatory", name: "Managing Director", stamp: true },
-          ],
-        };
-        break;
-    }
-
-    const newRow: LayoutGridRow = {
-      id: `row_${Date.now()}`,
-      visible: true,
-      columns: [{ id: `col_${Date.now()}`, widthPct: 100, block: newBlock }],
-    };
-
-    onChange({ ...schema, rows: [...schema.rows, newRow] });
-  };
-
-  const watermarkUrl =
-    schema.pageConfig.watermark?.url || schema.pageConfig.backgroundWatermarkUrl;
-  const watermarkText = schema.pageConfig.watermark?.text;
-  const isWatermarkActive =
-    (schema.pageConfig.watermark?.enabled ?? (!!watermarkUrl || !!watermarkText)) &&
-    (!!watermarkUrl || !!watermarkText);
-  const watermarkOpacity = (schema.pageConfig.watermark?.opacityPct ?? 6) / 100;
-
   return (
-    <div
-      style={{
-        maxWidth: "800px",
-        margin: "0 auto",
-        padding: "16px",
-        position: "relative",
-        transform: scale !== 1 ? `scale(${scale})` : undefined,
-        transformOrigin: "top center",
-      }}
-    >
-      {isWatermarkActive && (
-        <div
-          className="doc-watermark-overlay"
-          style={{ opacity: watermarkOpacity }}
-          aria-hidden="true"
-        >
-          {watermarkUrl ? (
-            <img src={watermarkUrl} alt="" />
-          ) : (
-            <div className="doc-watermark-text">{watermarkText}</div>
-          )}
-        </div>
-      )}
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={handleDragEnd}
+    <PageSheet schema={schema} scale={scale} mode="edit">
+      <SortableContext
+        items={schema.rows.map((row) => row.id)}
+        strategy={verticalListSortingStrategy}
       >
-        <SortableContext
-          items={schema.rows.map((r) => r.id)}
-          strategy={verticalListSortingStrategy}
-        >
-          {schema.rows.map((row) => (
-            <SortableRow
-              key={row.id}
-              row={row}
-              selectedBlockId={selectedBlockId}
-              onSelectBlock={onSelectBlock}
-              onToggleVisibility={handleToggleVisibility}
-              onDeleteRow={handleDeleteRow}
-              onSplitRow={handleSplitRow}
-              schema={schema}
-              organization={organization}
-            />
-          ))}
-        </SortableContext>
-      </DndContext>
-
-      <div style={{ marginTop: "16px", textAlign: "center" }}>
+        {schema.rows.map((row, index) => (
+          <SortableRow
+            key={row.id}
+            row={row}
+            index={index}
+            schema={schema}
+            selection={selection}
+            context={context}
+            onSelect={onSelect}
+            onEdit={onEdit}
+            onInsertAt={onInsertAt}
+          />
+        ))}
+      </SortableContext>
+      <EndDropZone>
+        {schema.rows.length === 0 && (
+          <p className="studio-empty-sheet">
+            This page is empty. Drag a block here or choose one from the Add
+            tab.
+          </p>
+        )}
         <Button
-          type="button"
-          onClick={() => setAddDrawerOpen(true)}
-          className="dnd-add-section-btn"
+          variant="secondary"
+          className="studio-add-end"
+          onClick={() => onInsertAt(schema.rows.length)}
         >
-          <Plus size={16} />
-          <span>+ Add Section / Block</span>
+          <Plus aria-hidden="true" />
+          Add block at the end
         </Button>
-      </div>
-
-      <AddBlockDrawer
-        open={addDrawerOpen}
-        onClose={() => setAddDrawerOpen(false)}
-        onAddBlock={handleAddBlock}
-      />
-    </div>
+      </EndDropZone>
+    </PageSheet>
   );
 };

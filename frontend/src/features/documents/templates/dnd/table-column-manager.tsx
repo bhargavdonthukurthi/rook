@@ -60,7 +60,7 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
             <div className="table-col-arrows">
               <Button
                 type="button"
-                aria-label="move-col-up"
+                aria-label="Move column up"
                 disabled={idx === 0}
                 onClick={() => moveColumn(idx, idx - 1)}
                 className="table-col-arrow-btn"
@@ -70,7 +70,7 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
               </Button>
               <Button
                 type="button"
-                aria-label="move-col-down"
+                aria-label="Move column down"
                 disabled={idx === columns.length - 1}
                 onClick={() => moveColumn(idx, idx + 1)}
                 className="table-col-arrow-btn"
@@ -105,7 +105,7 @@ export const TableColumnManager: FC<TableColumnManagerProps> = ({
 
             <Button
               type="button"
-              aria-label="toggle-col-vis"
+              aria-label={col.visible ? "Hide column" : "Show column"}
               onClick={() => toggleVisibility(col.id)}
               className={`table-col-vis-btn ${col.visible ? "" : "is-hidden"}`}
               title={col.visible ? "Hide column" : "Show column"}

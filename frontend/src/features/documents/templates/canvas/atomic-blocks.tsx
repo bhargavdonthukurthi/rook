@@ -7,16 +7,25 @@ import type {
   BrandConfig,
   CompanyHeaderBlock,
   DocumentTitleBlock,
+  BlockColor,
+  DividerBlock,
   DynamicTableBlock,
+  ImageBlock,
   KeyValueGridBlock,
   PartyCardBlock,
   PaymentTermsBlock,
   RichTextSectionBlock,
+  SignatureColumn,
   SignatureMatrixBlock,
+  SpacerBlock,
   TemplateBlock,
+  TextBlock,
+  TemplateFieldType,
   WaterfallItem,
   WaterfallTotalsBlock,
 } from "../types/template-schema";
+import { sanitizeRichText } from "./sanitize-html";
+import { resolveVariables, sampleVariableContext } from "../variables";
 import {
   calculateWaterfallTotals,
   evaluateTableFormula,
@@ -27,8 +36,19 @@ export interface BlockRenderContext {
   brand: BrandConfig;
   sampleMode?: boolean;
   organization?: Organization;
+  /** Document kind, which picks the sample values for {{variables}}. */
+  kind?: string;
   onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
 }
+
+/** Replaces {{keys}} anywhere in a block text with sample values (real company details where the organization has them). */
+function useResolver(context: BlockRenderContext): (text: string | undefined) => string {
+  const ctx = sampleVariableContext(context.kind ?? "quote", context.organization);
+  return (text) => resolveVariables(text ?? "", ctx);
+}
+
+const escapeHtml = (text: string): string =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 export const AtomicBlockRenderer: FC<{
   block: TemplateBlock;
@@ -55,6 +75,14 @@ export const AtomicBlockRenderer: FC<{
       return <PaymentTermsBlockView block={block} context={context} />;
     case "bank_details":
       return <BankDetailsBlockView block={block} context={context} />;
+    case "text":
+      return <TextBlockView block={block} context={context} />;
+    case "image":
+      return <ImageBlockView block={block} context={context} />;
+    case "divider":
+      return <DividerBlockView block={block} />;
+    case "spacer":
+      return <SpacerBlockView block={block} />;
     default:
       return null;
   }
@@ -132,7 +160,26 @@ export const CompanyHeaderBlockView: FC<{
         />
       );
     }
-    return <div className="doc-header-logo-placeholder">LOGO</div>;
+    return (
+      <div
+        className="doc-header-logo-placeholder"
+        title="Upload a logo in Settings > Branding"
+      >
+        <svg
+          width="20"
+          height="16"
+          viewBox="0 0 20 16"
+          fill="none"
+          aria-hidden="true"
+          style={{ display: "block", marginBottom: "3px", opacity: 0.5 }}
+        >
+          <rect x="1" y="1" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="6.5" cy="5.5" r="1.5" fill="currentColor" />
+          <path d="M1 11l5-4 3 3 3-2 7 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+        <span style={{ fontSize: "9px", letterSpacing: "0.06em" }}>LOGO</span>
+      </div>
+    );
   };
 
   if (layout === "bilingual_3col") {
@@ -216,7 +263,9 @@ export const CompanyHeaderBlockView: FC<{
 export const DocumentTitleBlockView: FC<{
   block: DocumentTitleBlock;
   context: BlockRenderContext;
-}> = ({ block, context }) => {
+}> = ({ block: raw, context }) => {
+  const r = useResolver(context);
+  const block = { ...raw, title: r(raw.title), subtitle: raw.subtitle ? r(raw.subtitle) : raw.subtitle };
   const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
   const isCenter = block.layoutStyle === "center_title_only";
   const isLeftOnly = block.layoutStyle === "left_title_only";
@@ -287,12 +336,13 @@ export const DocumentTitleBlockView: FC<{
 export const PartyCardBlockView: FC<{
   block: PartyCardBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
+  const r = useResolver(context);
   return (
     <div className="party-card-container">
-      <div className="party-card-title">{block.title || "Billed To / Recipient"}</div>
+      <div className="party-card-title">{r(block.title) || "Billed To / Recipient"}</div>
       <div className="party-card-name">
-        {block.customPartyName || "Sample Client"}
+        {r(block.customPartyName) || "Sample Client"}
       </div>
       {block.showAddress !== false && (
         <div style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
@@ -317,26 +367,16 @@ export const PartyCardBlockView: FC<{
 export const KeyValueGridBlockView: FC<{
   block: KeyValueGridBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const sampleMap: Record<string, string> = {
-    "{{doc.issue_date}}": todayStr,
-    "{{doc.due_date}}": "2026-11-29",
-    "{{project.name}}": "Sample project",
-    "{{project.plot_number}}": "Plot 421-B, Downtown",
-    "{{doc.valuation_period}}": "01 Nov 2026 - 30 Nov 2026",
-    "{{doc.contract_ref}}": "CONTRACT-001",
-    "{{project.consultant}}": "Consultant Engineer LLC",
-    "{{doc.reference}}": "SAMPLE-001",
-  };
+}> = ({ block, context }) => {
+  const r = useResolver(context);
 
   return (
     <div className="kv-grid-container">
       {block.pairs.map((pair, idx) => {
-        const val = sampleMap[pair.value] || pair.value;
+        const val = r(pair.value);
         return (
           <div key={idx} className="kv-grid-row">
-            <div className="kv-grid-label">{pair.label}</div>
+            <div className="kv-grid-label">{r(pair.label)}</div>
             <div className="kv-grid-value">{val}</div>
           </div>
         );
@@ -346,29 +386,26 @@ export const KeyValueGridBlockView: FC<{
 };
 
 export function sanitizeHtml(html: string): string {
-  if (!html) return "<p>No content specified.</p>";
-  // Strip <script> tags and contents
-  let safe = html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
-  // Strip iframe/object/embed
-  safe = safe.replace(/<(iframe|object|embed)\b[^<]*(?:(?!<\/\1>)<[^<]*)*<\/\1>/gi, "");
-  // Strip inline event handlers like onerror=, onload=, onclick=
-  safe = safe.replace(/\s+on[a-zA-Z]+\s*=\s*(['"][^'"]*['"]|[^\s>]+)/gi, "");
-  // Strip javascript: urls in href/src
-  safe = safe.replace(/(href|src)\s*=\s*(['"])\s*javascript:[^'"]*\2/gi, '$1="#"');
-  return safe;
+  return sanitizeRichText(html) || "<p>No content specified.</p>";
 }
 
 /* 5. RichTextSectionBlockView */
 export const RichTextSectionBlockView: FC<{
   block: RichTextSectionBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
+  const r = useResolver(context);
+  // Sanitise first, then fill the variables with escaped values, so a value can never add markup.
+  const html = sanitizeHtml(block.contentHtml).replace(/\{\{\s*[\w.]+\s*\}\}/g, (whole) => {
+    const filled = r(whole);
+    return filled === whole ? whole : escapeHtml(filled);
+  });
   return (
     <div className="rich-text-container">
-      {block.title && <div className="rich-text-title">{block.title}</div>}
+      {block.title && <div className="rich-text-title">{r(block.title)}</div>}
       <div
         dangerouslySetInnerHTML={{
-          __html: sanitizeHtml(block.contentHtml),
+          __html: html,
         }}
       />
     </div>
@@ -691,6 +728,54 @@ export const WaterfallTotalsBlockView: FC<{
   );
 };
 
+/** One typed field (from the Signers and fields drawer): only what its type needs is drawn. */
+const TypedFieldColumn: FC<{
+  col: SignatureColumn;
+  fieldType: TemplateFieldType;
+  context: BlockRenderContext;
+}> = ({ col, fieldType, context }) => {
+  const signer = col.name || "Signer 1";
+  const needsBox = fieldType === "signature" || fieldType === "initials";
+  let value: string | null = null;
+  if (fieldType === "full_name") value = signer;
+  else if (fieldType === "email_address") value = "signer@example.com";
+  else if (fieldType === "title") value = "Title";
+  else if (fieldType === "company")
+    value = context.organization?.name || "Company name";
+  return (
+    <div className="sig-col" data-field-type={fieldType}>
+      <div className="sig-col-label">{col.label}</div>
+      {needsBox && (
+        <div
+          className="sig-bounding-box"
+          role="img"
+          aria-label={`${col.label} box for ${signer}`}
+        >
+          <span className="sig-box-tag">
+            {fieldType === "initials" ? "Initials" : "Signature"}
+          </span>
+        </div>
+      )}
+      {fieldType === "checkbox" && (
+        <div className="sig-checkbox" aria-hidden="true" />
+      )}
+      {value !== null && <div className="sig-field-value">{value}</div>}
+      {fieldType === "date_signed" && (
+        <div
+          className="sig-date-slot"
+          style={{ fontSize: "9.5px", color: "var(--doc-muted-color)" }}
+        >
+          Date: 04 Nov 2026
+        </div>
+      )}
+      {(needsBox || fieldType === "textbox") && <div className="sig-col-line" />}
+      <div style={{ color: "var(--doc-muted-color)", fontSize: "10px" }}>
+        {signer}
+      </div>
+    </div>
+  );
+};
+
 /* 8. SignatureMatrixBlockView */
 export const SignatureMatrixBlockView: FC<{
   block: SignatureMatrixBlock;
@@ -706,6 +791,16 @@ export const SignatureMatrixBlockView: FC<{
     <div className="signature-matrix-container" style={gridStyle}>
       {cols.map((col, idx) => {
         const isActive = activeSlotIdx === idx;
+        if (col.fieldType) {
+          return (
+            <TypedFieldColumn
+              key={idx}
+              col={col}
+              fieldType={col.fieldType}
+              context={context}
+            />
+          );
+        }
         return (
           <div key={idx} className="sig-col">
             <div className="sig-col-label">{col.label}</div>
@@ -786,15 +881,16 @@ export const SignatureMatrixBlockView: FC<{
 export const PaymentTermsBlockView: FC<{
   block: PaymentTermsBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
-  const title = block.title ?? "Payment Terms:";
+}> = ({ block, context }) => {
+  const r = useResolver(context);
+  const title = r(block.title ?? "Payment Terms:");
   return (
     <div className="payment-terms-container">
       {title && <div className="payment-terms-title">{title}</div>}
       <ul className="payment-terms-list">
         {(block.terms || []).map((term, idx) => (
           <li key={idx} className="payment-terms-item">
-            {term}
+            {r(term)}
           </li>
         ))}
       </ul>
@@ -842,3 +938,139 @@ export const BankDetailsBlockView: FC<{
     </div>
   );
 };
+
+/* 11-14. Free-form blocks: text, image, divider, spacer */
+
+/** The document canvas colour for a named palette colour. Mirrors the PDF engine, which has the same names. */
+const BLOCK_COLOR_VAR: Record<BlockColor, string> = {
+  default: "var(--doc-text-color)",
+  muted: "var(--doc-muted-color)",
+  accent: "var(--doc-accent-color)",
+  success: "#188044",
+  warning: "#b36b0a",
+  danger: "#bf2626",
+};
+
+const TEXT_LEVEL_STYLE = {
+  h1: { fontSize: "22px", fontWeight: 700, lineHeight: 1.25 },
+  h2: { fontSize: "17px", fontWeight: 700, lineHeight: 1.3 },
+  h3: { fontSize: "14px", fontWeight: 700, lineHeight: 1.3 },
+  paragraph: { fontSize: "12px", fontWeight: 400, lineHeight: 1.5 },
+} as const;
+
+export const TextBlockView: FC<{
+  block: TextBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const r = useResolver(context);
+  const level = block.level ?? "paragraph";
+  const base = TEXT_LEVEL_STYLE[level];
+  const value = r(block.text);
+  return (
+    <div
+      className="doc-text-block"
+      data-level={level}
+      style={{
+        ...base,
+        fontWeight: level === "paragraph" ? (block.bold ? 700 : 400) : block.bold === false ? 400 : 700,
+        fontStyle: block.italic ? "italic" : "normal",
+        textAlign: block.align ?? "left",
+        color: BLOCK_COLOR_VAR[block.color ?? "default"],
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {value || <span style={{ color: "var(--doc-muted-color)" }}>Empty text</span>}
+    </div>
+  );
+};
+
+const IMAGE_BOX: Record<NonNullable<ImageBlock["size"]>, { w: number; h: number }> = {
+  small: { w: 80, h: 40 },
+  medium: { w: 150, h: 75 },
+  large: { w: 240, h: 120 },
+};
+const IMAGE_SOURCE_LABEL: Record<ImageBlock["source"], string> = {
+  logo: "Company logo",
+  letterhead: "Letterhead",
+  stamp: "Company stamp",
+  signature: "Signature",
+};
+
+/** The organization asset an image block names, or null when it has none. */
+export function imageBlockUrl(
+  block: ImageBlock,
+  organization: Organization | undefined,
+): string | null {
+  const record = organization as Record<string, unknown> | undefined;
+  const url = record?.[`${block.source}_url`];
+  return typeof url === "string" && url ? url : null;
+}
+
+export const ImageBlockView: FC<{
+  block: ImageBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const box = IMAGE_BOX[block.size ?? "medium"];
+  const url = imageBlockUrl(block, context.organization);
+  const justify =
+    block.align === "right" ? "flex-end" : block.align === "center" ? "center" : "flex-start";
+  const label = IMAGE_SOURCE_LABEL[block.source] ?? "Image";
+  return (
+    <div className="doc-image-block" style={{ display: "flex", justifyContent: justify }}>
+      {url ? (
+        <img
+          src={url}
+          alt={block.alt?.trim() || label}
+          style={{ maxWidth: box.w, maxHeight: box.h, objectFit: "contain" }}
+        />
+      ) : (
+        <div
+          className="doc-image-placeholder"
+          role="img"
+          aria-label={`${label} (not set)`}
+          style={{
+            width: box.w,
+            height: box.h,
+            border: "1px dashed var(--doc-border-color)",
+            color: "var(--doc-muted-color)",
+            fontSize: "10px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            textAlign: "center",
+          }}
+        >
+          {label}
+          <br />
+          not set
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const DividerBlockView: FC<{ block: DividerBlock }> = ({ block }) => (
+  <div
+    className="doc-divider-block"
+    role="separator"
+    style={{
+      borderTop: `${block.thickness ?? 0.5}pt solid ${
+        block.color && block.color !== "default"
+          ? BLOCK_COLOR_VAR[block.color]
+          : "var(--doc-border-color)"
+      }`,
+      marginTop: `${block.spacingMm ?? 3}mm`,
+      marginBottom: `${block.spacingMm ?? 3}mm`,
+    }}
+  />
+);
+
+export const SpacerBlockView: FC<{ block: SpacerBlock }> = ({ block }) => (
+  <div
+    className="doc-spacer-block"
+    aria-hidden="true"
+    data-height-mm={block.heightMm}
+    style={{ height: `${block.heightMm}mm` }}
+  />
+);

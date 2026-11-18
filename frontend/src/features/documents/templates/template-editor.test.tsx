@@ -1,6 +1,20 @@
 /* eslint-disable local/feature-policy -- the tests type and compare user-chosen document colours (user data, not theme colours) */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+  vi,
+} from "vitest";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { UserEvent } from "@testing-library/user-event";
 import { server } from "../../../test/identity-fixtures";
 import {
@@ -13,15 +27,17 @@ import {
 } from "../../../test/template-fixtures";
 import { chooseOption } from "../../../test/select";
 import { renderDocumentPdf } from "../../../api/render-document-pdf";
-import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
+import type { PdfDocumentSpec } from "../../../document-engine/types";
 import {
-  readLibrary,
+  DESIGNS,
   TEMPLATE_TEXT_LIMITS,
   TOO_LARGE_MESSAGE,
   type TemplateItem,
 } from "./template-model";
 
-vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
+vi.mock("../../../api/render-document-pdf", () => ({
+  renderDocumentPdf: vi.fn(),
+}));
 vi.mock("../../../api/branding-assets", () => ({
   readBrandingAsset: vi.fn(async () => {
     throw new Error("no asset");
@@ -46,156 +62,178 @@ afterEach(() => {
 afterAll(() => server.close());
 
 const EDITOR = "/org/21/documents/templates";
-const standard = templateItem("q1", "Standard quote", "quote", "classic_corporate");
-const site = templateItem("q2", "Site quote", "quote", "construction_subcontractor");
-const bill = templateItem("i1", "Standard invoice", "invoice", "classic_corporate");
+const PREVIEW_TITLE = "Template preview (sample data)";
+const standard = templateItem(
+  "q1",
+  "Standard quote",
+  "quote",
+  "classic_corporate",
+);
+const site = templateItem(
+  "q2",
+  "Site quote",
+  "quote",
+  "construction_subcontractor",
+);
+const bill = templateItem(
+  "i1",
+  "Standard invoice",
+  "invoice",
+  "classic_corporate",
+);
 const items = [standard, site, bill];
 
-const worldWith = (list: TemplateItem[] = items) => templateWorld(libraryWith(list));
-const saved = (world: ReturnType<typeof templateWorld>) => readLibrary(world.meta);
+const worldWith = (list: TemplateItem[] = items) =>
+  templateWorld(libraryWith(list));
+const saved = (world: ReturnType<typeof templateWorld>) => world.library();
 const lastSpec = (): PdfDocumentSpec => drawn.mock.calls.at(-1)![0];
-const texts = (spec: PdfDocumentSpec) =>
-  spec.blocks.flatMap((block: PdfBlock) =>
-    block.type === "text" ? [block.text] : block.type === "money" ? [block.label] : [],
-  );
 
+/** The page is up. The PDF is drawn only on demand (PDF Preview), so nothing has been drawn yet. */
 async function ready() {
   await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
+}
+/** Opens a tab of the left pane: Add, Outline or Document. */
+async function openTab(user: UserEvent, name: "Add" | "Outline" | "Document") {
+  await user.click(screen.getByRole("tab", { name }));
+}
+async function setAccent(user: UserEvent, hexCode: string) {
+  await openTab(user, "Document");
+  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
+  await user.clear(hex);
+  await user.type(hex, hexCode);
+}
+/** The tags of the rows on the sheet, top to bottom ("Row 1: Company header", ...). */
+const rowTags = () =>
+  screen
+    .getAllByRole("button", { name: /^Row \d+:/ })
+    .map((tag) => tag.textContent ?? "");
+/** Opens the PDF Preview dialog, which draws the sample, and waits for a spec that satisfies `check`. */
+async function pdfPreview(
+  user: UserEvent,
+  check?: (spec: PdfDocumentSpec) => void,
+) {
+  await user.click(screen.getByRole("button", { name: "PDF Preview" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Template preview",
+  });
   await waitFor(() => expect(drawn).toHaveBeenCalled());
+  if (check) await waitFor(() => check(lastSpec()));
+  return dialog;
 }
-async function open(user: UserEvent, title: string) {
-  const toggle = screen.getByRole("button", { name: title });
-  if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
-}
-/** Waits for the (debounced) preview to draw a spec that satisfies `check`. */
-const preview = (check: (spec: PdfDocumentSpec) => void) =>
-  waitFor(() => check(lastSpec()));
-
-test("the editor shows the template, its kind, the live preview and the sample-data caption", async () => {
-  await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
-  await ready();
-  expect(screen.getByRole("heading", { name: "Edit template", level: 1 })).toBeVisible();
-  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-  expect(within(crumbs).getByRole("link", { name: "Document templates" })).toHaveAttribute(
-    "href",
-    "/org/21/documents/templates",
+async function closePdfPreview(user: UserEvent) {
+  const dialog = screen.getByRole("dialog", { name: "Template preview" });
+  await user.click(
+    within(dialog).getByRole("button", { name: "Close dialog" }),
   );
-  expect(within(crumbs).getByText("Standard quote")).toHaveAttribute("aria-current", "page");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "Template preview" }),
+    ).toBeNull(),
+  );
+}
+
+test("the studio shows the template, its kind, three panes and no legacy settings", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  expect(
+    screen.getByRole("heading", { name: "Edit template", level: 1 }),
+  ).toBeVisible();
+  const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+  expect(
+    within(crumbs).getByRole("link", { name: "Document templates" }),
+  ).toHaveAttribute("href", "/org/21/documents/templates");
+  expect(within(crumbs).getByText("Standard quote")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   expect(screen.getByLabelText("Template name")).toHaveValue("Standard quote");
   // The kind is fixed: a badge, never a switch.
   expect(screen.getByText("Quote template")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /^(Quote|Invoice)$/ })).toBeNull();
-  const frame = await screen.findByTitle("Template preview (sample data)");
-  expect(frame).toHaveAttribute("src", expect.stringMatching(/^blob:preview-/));
-  expect(screen.getByText("Preview uses sample data. Your company details are real.")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /^(Quote|Invoice)$/ }),
+  ).toBeNull();
   expect(screen.getByText("All changes saved")).toBeVisible();
-  // The sample, drawn as a quote, labelled as sample data, with the organization's own name.
-  const spec = lastSpec();
-  expect(spec.branding.name).toBe("Alpha Trading");
-  expect(spec.title).toBe("QUOTATION");
-  expect(texts(spec)).toContain("To, Sample Client");
-});
 
-test("every group of settings changes what the preview draws", async () => {
-  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
-  await ready();
-
-  // Brand
-  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
-  await user.clear(hex);
-  await user.type(hex, "#112233");
-  await preview((spec) => expect(spec.branding.color).toBe("#112233"));
-
-  // Table
-  await chooseOption(user, screen.getByRole("combobox", { name: "Header style" }), "Charcoal");
-  await chooseOption(user, screen.getByRole("combobox", { name: "Grid" }), "Minimal");
-  await chooseOption(user, screen.getByRole("combobox", { name: "Row spacing" }), "Relaxed");
-  await preview((spec) =>
-    expect(spec.tableStyle).toEqual({ header: "charcoal", grid: "minimal", density: "relaxed" }),
+  // Left: Add, Outline, Document. Centre: the sheet. Right: the inspector.
+  const tabs = screen.getByRole("tablist", { name: "Studio tools" });
+  expect(
+    within(tabs)
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent),
+  ).toEqual(["Add", "Outline", "Document"]);
+  expect(
+    screen.getByRole("tab", { name: "Add", selected: true }),
+  ).toBeVisible();
+  expect(screen.getByTestId("page-sheet")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Inspector" })).toBeVisible();
+  expect(screen.getByTestId("inspector-empty")).toHaveTextContent(
+    "Select a row or a block on the page to edit it here.",
   );
-  await user.click(screen.getByRole("checkbox", { name: "Show column headings" }));
-  await preview((spec) => {
-    const table = spec.blocks.find((block) => block.type === "table");
-    expect(table?.type === "table" && table.table.hideHeaders).toBe(true);
-  });
 
-  // Header
-  await open(user, "Header");
-  const title = screen.getByRole("textbox", { name: "Document title" });
-  await user.clear(title);
-  await user.type(title, "PROPOSAL");
-  await user.clear(screen.getByRole("textbox", { name: "Reference label" }));
-  await user.type(screen.getByRole("textbox", { name: "Reference label" }), "No.");
-  await user.clear(screen.getByRole("textbox", { name: "Bill to label" }));
-  await user.type(screen.getByRole("textbox", { name: "Bill to label" }), "For:");
-  await preview((spec) => {
-    expect(spec.title).toBe("PROPOSAL");
-    expect(spec.reference).toBe("No. SAMPLE-001");
-    expect(texts(spec)).toContain("For: Sample Client");
-  });
+  // None of the old controls exist any more.
+  for (const legacy of ["Brand", "Page", "Content", "Table", "Layout", "Block"])
+    expect(screen.queryByRole("button", { name: legacy })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Apply .* Preset/ })).toBeNull();
+  expect(
+    screen.queryByText(/Row order and visibility print in the PDF/),
+  ).toBeNull();
+  await openTab(user, "Outline");
+  expect(screen.queryByText(/Move Totals up/)).toBeNull();
 
-  // Client details
-  await open(user, "Client details");
-  await user.click(screen.getByRole("checkbox", { name: "Show client email" }));
-  await preview((spec) => expect(texts(spec)).not.toContain("sample.client@example.com"));
-
-  // Totals: a quote shows no subtotal until the template asks for it (it does, by default); turning each line off removes it.
-  await open(user, "Totals");
-  expect(texts(lastSpec())).toEqual(expect.arrayContaining(["Subtotal"]));
-  await user.click(screen.getByRole("checkbox", { name: "Subtotal line" }));
-  await user.click(screen.getByRole("checkbox", { name: "Tax line" }));
-  await user.click(screen.getByRole("checkbox", { name: "Retention line" }));
-  await preview((spec) => {
-    const lines = texts(spec).join("|");
-    expect(lines).not.toMatch(/Subtotal|Tax \(|Retention/);
-    expect(lines).toContain("Total");
-  });
-
-  // Footer
-  await open(user, "Footer");
-  await user.clear(screen.getByRole("textbox", { name: "Notes heading" }));
-  await user.type(screen.getByRole("textbox", { name: "Notes heading" }), "Remarks");
-  await user.click(screen.getByRole("checkbox", { name: "Stamp box" }));
-  await user.clear(screen.getByRole("textbox", { name: "Stamp box label" }));
-  await user.type(screen.getByRole("textbox", { name: "Stamp box label" }), "Seal here");
-  await preview((spec) => {
-    const lines = texts(spec);
-    expect(lines).toContain("Remarks");
-    expect(lines.some((line) => line.includes("[ Seal here ]"))).toBe(true);
-  });
-
-  // Page: layout and order
-  await open(user, "Page");
-  const standardPage = lastSpec().page;
-  await chooseOption(user, screen.getByRole("combobox", { name: "Paper and margins" }), "Compact");
-  const compactMargin = await waitFor(() => {
-    const page = lastSpec().page;
-    expect(page).not.toEqual(standardPage);
-    return page;
-  });
-  await user.click(screen.getByRole("button", { name: "Move Totals up" }));
-  await user.click(screen.getByRole("button", { name: "Hide Notes" }));
-  await preview((spec) => {
-    const lines = texts(spec);
-    expect(lines).not.toContain("Remarks");
-    expect(spec.page).toEqual(compactMargin);
-  });
+  // Nothing is drawn until the exact preview is asked for.
+  expect(drawn).not.toHaveBeenCalled();
+  const dialog = await pdfPreview(user);
+  const frame = await within(dialog).findByTitle(PREVIEW_TITLE);
+  expect(frame).toHaveAttribute("src", expect.stringMatching(/^blob:preview-/));
+  expect(
+    within(dialog).getByText(
+      "Preview uses sample data. Your company details are real.",
+    ),
+  ).toBeVisible();
+  expect(lastSpec().branding.name).toBe("Alpha Trading");
 });
 
-test("a section moved with the keyboard changes the order of the printed page", async () => {
+test("a document setting changes the sheet and what the preview draws", async () => {
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
-  await open(user, "Page");
-  await preview((spec) => expect(texts(spec)).toContain("Total"));
-  const up = screen.getByRole("button", { name: "Move Reference and dates down" });
-  up.focus();
-  await user.keyboard("{Enter}");
-  await preview((spec) => {
-    const lines = texts(spec);
-    expect(lines.findIndex((l) => l.startsWith("To,"))).toBeLessThan(
-      lines.findIndex((l) => l.startsWith("Date:")),
-    );
-  });
+  await setAccent(user, "#112233");
+  expect(
+    screen
+      .getByTestId("page-sheet")
+      .style.getPropertyValue("--doc-accent-color"),
+  ).toBe("#112233");
+  await pdfPreview(user, (spec) =>
+    expect(spec.branding.color?.toLowerCase()).toBe("#112233"),
+  );
+});
+
+test("page size and orientation resize the drawn sheet", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  const sheet = screen.getByTestId("page-sheet");
+  expect(sheet).toHaveAttribute("data-page-size", "A4");
+  expect(sheet.style.width).toBe("210mm");
+  await openTab(user, "Document");
+  await chooseOption(
+    user,
+    screen.getByRole("combobox", { name: "Page size" }),
+    /Letter/,
+  );
+  await chooseOption(
+    user,
+    screen.getByRole("combobox", { name: "Orientation" }),
+    "Landscape",
+  );
+  const resized = screen.getByTestId("page-sheet");
+  expect(resized).toHaveAttribute("data-page-size", "LETTER");
+  expect(resized).toHaveAttribute("data-orientation", "landscape");
+  expect(resized.style.width).toBe("279.4mm");
+  expect(resized.style.minHeight).toBe("215.9mm");
+  const top = screen.getByRole("textbox", { name: "Top margin (mm)" });
+  await user.clear(top);
+  await user.type(top, "30");
+  expect(screen.getByTestId("page-sheet").style.paddingTop).toBe("30mm");
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
 });
 
 test("a change makes the page dirty; Discard asks first and restores the saved design", async () => {
@@ -203,9 +241,7 @@ test("a change makes the page dirty; Discard asks first and restores the saved d
   await ready();
   expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
-  await user.clear(hex);
-  await user.type(hex, "#112233");
+  await setAccent(user, "#112233");
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "Discard" }));
@@ -215,27 +251,33 @@ test("a change makes the page dirty; Discard asks first and restores the saved d
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Discard" }));
   await user.click(
-    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard changes" }),
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Discard changes",
+    }),
   );
   expect(await screen.findByText("All changes saved")).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "Accent colour hex code" })).toHaveValue("#1E3A8A");
-  await preview((spec) => expect(spec.branding.color).toBe("#1e3a8a"));
+  expect(
+    screen.getByRole("textbox", { name: "Accent colour hex code" }),
+  ).not.toHaveValue("#112233");
 });
 
-test("Save writes the design as differences from its starter and reports it", async () => {
-  const { user, world } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+test("Save writes the canvas design and reports it", async () => {
+  const { user, world } = await setupTemplates(`${EDITOR}/q1`, {
+    world: worldWith(),
+  });
   await ready();
-  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
-  await user.clear(hex);
-  await user.type(hex, "#112233");
-  await chooseOption(user, screen.getByRole("combobox", { name: "Header style" }), "Light");
+  await setAccent(user, "#112233");
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Template saved.")).toBeVisible();
   expect(world.puts).toHaveLength(1);
   const item = saved(world).items.find((candidate) => candidate.id === "q1")!;
-  expect(item.overrides).toEqual({ accentColor: "#112233", tableHeaderStyle: "subtle" });
+  expect(item.layoutSchemaV2.brandConfig.accentColor.toLowerCase()).toBe(
+    "#112233",
+  );
   expect(world.meta.unknown).toEqual({ keep: 1 });
-  await waitFor(() => expect(screen.getByText("All changes saved")).toBeVisible());
+  await waitFor(() =>
+    expect(screen.getByText("All changes saved")).toBeVisible(),
+  );
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
@@ -244,47 +286,51 @@ test("a save the server refuses for size shows the plain message and keeps the w
   world.putStatus = 422;
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world });
   await ready();
-  await user.clear(screen.getByRole("textbox", { name: "Accent colour hex code" }));
-  await user.type(screen.getByRole("textbox", { name: "Accent colour hex code" }), "#112233");
+  await setAccent(user, "#112233");
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText(TOO_LARGE_MESSAGE)).toBeVisible();
   expect(screen.getByText("Unsaved changes")).toBeVisible();
 });
 
-test("a template too large for the budget is refused before it is sent", async () => {
-  const bulky = templateItem("q1", "Standard quote", "quote", "classic_corporate", {
-    note: "x".repeat(14300),
-  } as TemplateItem["overrides"]);
-  const { user, world } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith([bulky]) });
-  await ready();
-  await open(user, "Header");
-  await user.type(screen.getByRole("textbox", { name: "Document title" }), "A longer heading");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByText(TOO_LARGE_MESSAGE)).toBeVisible();
-  expect(world.puts).toHaveLength(0);
-});
-
 test("Save as new copies what is on screen under '<name> copy', opens it, and leaves the original as saved", async () => {
-  const { user, world } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  const { user, world } = await setupTemplates(`${EDITOR}/q1`, {
+    world: worldWith(),
+  });
   await ready();
-  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
-  await user.clear(hex);
-  await user.type(hex, "#445566");
+  const original = saved(world).items.find((item) => item.id === "q1")!
+    .layoutSchemaV2.brandConfig.accentColor;
+  await setAccent(user, "#445566");
   await user.click(screen.getByRole("button", { name: "Save as new" }));
   // The unsaved-changes guard does not stand in the way of opening the new template.
-  await waitFor(() => expect(screen.getByLabelText("Template name")).toHaveValue("Standard quote copy"));
+  await waitFor(() =>
+    expect(screen.getByLabelText("Template name")).toHaveValue(
+      "Standard quote copy",
+    ),
+  );
   expect(screen.queryByRole("alertdialog")).toBeNull();
   const library = saved(world);
-  expect(library.items.find((item) => item.id === "q1")?.overrides).toEqual({});
-  const copy = library.items.find((item) => item.name === "Standard quote copy")!;
-  expect(copy.overrides).toEqual({ accentColor: "#445566" });
+  expect(
+    library.items.find((item) => item.id === "q1")?.layoutSchemaV2.brandConfig
+      .accentColor,
+  ).toBe(original);
+  const copy = library.items.find(
+    (item) => item.name === "Standard quote copy",
+  )!;
+  expect(copy.layoutSchemaV2.brandConfig.accentColor.toLowerCase()).toBe(
+    "#445566",
+  );
   expect(copy.kind).toBe("quote");
-  expect(screen.getByRole("textbox", { name: "Accent colour hex code" })).toHaveValue("#445566");
+  await openTab(user, "Document");
+  expect(
+    screen.getByRole("textbox", { name: "Accent colour hex code" }),
+  ).toHaveValue("#445566");
   expect(screen.getByText("All changes saved")).toBeVisible();
 });
 
 test("renaming checks the name: blank, taken (any case) and too long are refused", async () => {
-  const { user, world } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  const { user, world } = await setupTemplates(`${EDITOR}/q1`, {
+    world: worldWith(),
+  });
   await ready();
   const name = screen.getByLabelText("Template name");
   expect(name).toHaveAttribute("maxlength", String(TEMPLATE_TEXT_LIMITS.name));
@@ -292,134 +338,197 @@ test("renaming checks the name: blank, taken (any case) and too long are refused
   expect(await screen.findByText("Give the template a name.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await user.type(name, "SITE QUOTE");
-  expect(await screen.findByText("A template with this name already exists.")).toBeVisible();
+  expect(
+    await screen.findByText("A template with this name already exists."),
+  ).toBeVisible();
   expect(name).toBeInvalid();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-  fireEvent.change(name, { target: { value: "x".repeat(TEMPLATE_TEXT_LIMITS.name + 1) } });
-  expect(await screen.findByText(`Use ${TEMPLATE_TEXT_LIMITS.name} characters or fewer.`)).toBeVisible();
+  fireEvent.change(name, {
+    target: { value: "x".repeat(TEMPLATE_TEXT_LIMITS.name + 1) },
+  });
+  expect(
+    await screen.findByText(
+      `Use ${TEMPLATE_TEXT_LIMITS.name} characters or fewer.`,
+    ),
+  ).toBeVisible();
   // The same name is free for the other kind.
   await user.clear(name);
   await user.type(name, "Standard invoice");
-  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+  );
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Template saved.")).toBeVisible();
-  expect(saved(world).items.find((item) => item.id === "q1")?.name).toBe("Standard invoice");
-  await waitFor(() => expect(screen.getByText("All changes saved")).toBeVisible());
+  expect(saved(world).items.find((item) => item.id === "q1")?.name).toBe(
+    "Standard invoice",
+  );
+  await waitFor(() =>
+    expect(screen.getByText("All changes saved")).toBeVisible(),
+  );
 });
 
 test("the default switch saves immediately and can be turned off", async () => {
-  const { user, world } = await setupTemplates(`${EDITOR}/q2`, { world: worldWith() });
+  const { user, world } = await setupTemplates(`${EDITOR}/q2`, {
+    world: worldWith(),
+  });
   await ready();
-  const box = screen.getByRole("checkbox", { name: "Use as default for quotes" });
+  const box = screen.getByRole("checkbox", {
+    name: "Use as default for quotes",
+  });
   expect(box).not.toBeChecked();
   await user.click(box);
   await waitFor(() => expect(saved(world).defaultByKind.quote).toBe("q2"));
-  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Use as default for quotes" })).toBeChecked());
-  await user.click(screen.getByRole("checkbox", { name: "Use as default for quotes" }));
+  await waitFor(() =>
+    expect(
+      screen.getByRole("checkbox", { name: "Use as default for quotes" }),
+    ).toBeChecked(),
+  );
+  await user.click(
+    screen.getByRole("checkbox", { name: "Use as default for quotes" }),
+  );
   await waitFor(() => expect(saved(world).defaultByKind.quote).toBeUndefined());
 });
 
-test("an invoice template says invoices and shows the bank details switch; a quote template does not", async () => {
+test("an invoice template says invoices and previews as a tax invoice", async () => {
   const { user } = await setupTemplates(`${EDITOR}/i1`, { world: worldWith() });
   await ready();
   expect(screen.getByText("Invoice template")).toBeVisible();
-  expect(screen.getByRole("checkbox", { name: "Use as default for invoices" })).toBeVisible();
-  await open(user, "Footer");
-  expect(screen.getByRole("checkbox", { name: "Show bank details" })).toBeChecked();
-  expect(lastSpec().title).toBe("TAX INVOICE");
-  cleanup();
-  server.resetHandlers();
-  await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
-  await ready();
-  expect(screen.queryByRole("checkbox", { name: "Show bank details" })).toBeNull();
+  expect(
+    screen.getByRole("checkbox", { name: "Use as default for invoices" }),
+  ).toBeVisible();
+  await pdfPreview(user, (spec) => expect(spec.title).toBe("TAX INVOICE"));
 });
 
 test("the logo switch is disabled with a hint until the organization has a logo", async () => {
-  await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
+  await openTab(user, "Document");
   const box = screen.getByRole("checkbox", { name: "Show logo" });
   expect(box).toBeDisabled();
-  expect(box).toHaveAccessibleDescription("Upload a logo in Settings > Branding");
+  expect(box).toHaveAccessibleDescription(
+    "Upload a logo in Settings > Branding",
+  );
   cleanup();
   server.resetHandlers();
   const world = worldWith();
   world.extra = { logo_url: "logos/alpha.png" };
-  await setupTemplates(`${EDITOR}/q1`, { world });
+  const again = await setupTemplates(`${EDITOR}/q1`, { world });
   await ready();
+  await openTab(again.user, "Document");
   expect(screen.getByRole("checkbox", { name: "Show logo" })).toBeEnabled();
 });
 
 test("a starter opens read-only; Customise this starter makes a template of your own", async () => {
-  const { user, world } = await setupTemplates(`${EDITOR}/modern_agency?kind=invoice`, {
-    world: worldWith(),
-  });
+  const design = DESIGNS.find((candidate) => candidate.kind === "invoice")!;
+  const { user, world } = await setupTemplates(
+    `${EDITOR}/${design.id}?kind=invoice`,
+    {
+      world: worldWith(),
+    },
+  );
   await screen.findByRole("heading", { name: "View template" });
   expect(screen.getByText("Starter")).toBeVisible();
   expect(screen.getByText("Invoice template")).toBeVisible();
   expect(screen.getByLabelText("Template name")).toBeDisabled();
-  expect(screen.getByLabelText("Template name")).toHaveValue("Modern Agency");
-  expect(screen.getByRole("textbox", { name: "Accent colour hex code" })).toBeDisabled();
+  expect(screen.getByLabelText("Template name")).toHaveValue(design.name);
+  // Read-only: the sheet is the view-only sheet, and nothing can be changed.
+  expect(screen.getByTestId("page-sheet")).toHaveAttribute("data-mode", "view");
+  expect(screen.queryByRole("button", { name: "Drag to reorder" })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Document" }));
+  expect(
+    screen.getByRole("textbox", { name: "Accent colour hex code" }),
+  ).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.queryByRole("checkbox", { name: /Use as default/ })).toBeNull();
-  await waitFor(() => expect(drawn).toHaveBeenCalled());
-  expect(lastSpec().title).toBe("TAX INVOICE");
-  expect(lastSpec().tableStyle).toMatchObject({ header: "subtle", grid: "horizontal", density: "relaxed" });
-  await user.click(screen.getByRole("button", { name: "Customise this starter" }));
-  await waitFor(() => expect(screen.getByLabelText("Template name")).toHaveValue("Modern Agency (custom)"));
+  await pdfPreview(user, (spec) => expect(spec.title).toBe("TAX INVOICE"));
+  await closePdfPreview(user);
+  await user.click(
+    screen.getByRole("button", { name: "Customise this starter" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByLabelText("Template name")).toHaveValue(
+      `${design.name} (custom)`,
+    ),
+  );
   expect(screen.getByRole("heading", { name: "Edit template" })).toBeVisible();
   expect(screen.getByText("Invoice template")).toBeVisible();
-  expect(saved(world).items.find((item) => item.name === "Modern Agency (custom)")).toMatchObject({
+  expect(
+    saved(world).items.find((item) => item.name === `${design.name} (custom)`),
+  ).toMatchObject({
     kind: "invoice",
-    basePreset: "modern_agency",
   });
 });
 
 test("a viewer sees the template with every control disabled and no way to save", async () => {
-  await setupTemplates(`${EDITOR}/q1`, { world: worldWith(), role: "viewer" });
+  const { user } = await setupTemplates(`${EDITOR}/q1`, {
+    world: worldWith(),
+    role: "viewer",
+  });
   await screen.findByRole("heading", { name: "View template" });
   expect(
-    screen.getByText("You can look at this template. Only owners and admins can change it."),
+    screen.getByText(
+      "You can look at this template. Only owners and admins can change it.",
+    ),
   ).toBeVisible();
   expect(screen.getByLabelText("Template name")).toBeDisabled();
-  expect(screen.getByRole("textbox", { name: "Accent colour hex code" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Document" }));
+  expect(
+    screen.getByRole("textbox", { name: "Accent colour hex code" }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole("tab", { name: "Outline" }));
+  expect(screen.getByRole("button", { name: "Delete row 1" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Save as new" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Customise this starter" })).toBeNull();
-  await waitFor(() => expect(drawn).toHaveBeenCalled());
+  expect(
+    screen.queryByRole("button", { name: "Customise this starter" }),
+  ).toBeNull();
+  // A viewer can still look at the exact preview.
+  await pdfPreview(user);
 });
 
 test("an unknown or deleted template reads as not found", async () => {
   await setupTemplates(`${EDITOR}/gone`, { world: worldWith() });
   expect(await screen.findByText("Template not found")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Back to document templates" })).toHaveAttribute(
-    "href",
-    "/org/21/documents/templates",
-  );
+  expect(
+    screen.getByRole("link", { name: "Back to document templates" }),
+  ).toHaveAttribute("href", "/org/21/documents/templates");
   expect(drawn).not.toHaveBeenCalled();
 });
 
-test("a preview that cannot be drawn shows the reason and a retry; the form stays usable", async () => {
+test("a preview that cannot be drawn shows the reason and a retry; the studio stays usable", async () => {
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
-  const { DocumentEngineError } = await import("../../../document-engine/types");
-  drawn.mockRejectedValueOnce(new DocumentEngineError("invalid-layout", "A table word cannot fit"));
-  const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
-  await user.clear(hex);
-  await user.type(hex, "#778899");
-  const alert = await screen.findByText("A table word cannot fit");
+  // A first good draw, so there is a frame to keep.
+  await pdfPreview(user);
+  await closePdfPreview(user);
+  const { DocumentEngineError } =
+    await import("../../../document-engine/types");
+  await setAccent(user, "#778899");
+  drawn.mockRejectedValueOnce(
+    new DocumentEngineError("invalid-layout", "A table word cannot fit"),
+  );
+  const dialog = await pdfPreview(user);
+  const alert = await within(dialog).findByText("A table word cannot fit");
   expect(alert).toBeVisible();
-  expect(screen.getByTitle("Template preview (sample data)")).toBeVisible();
-  expect(hex).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(screen.queryByText("A table word cannot fit")).toBeNull());
-  expect(lastSpec().branding.color).toBe("#778899");
+  expect(within(dialog).getByTitle(PREVIEW_TITLE)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(within(dialog).queryByText("A table word cannot fit")).toBeNull(),
+  );
+  expect(lastSpec().branding.color?.toLowerCase()).toBe("#778899");
+  await closePdfPreview(user);
+  expect(
+    screen.getByRole("textbox", { name: "Accent colour hex code" }),
+  ).toBeEnabled();
 });
 
 test("leaving with unsaved changes asks first; staying keeps the work", async () => {
-  const { user, router } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  const { user, router } = await setupTemplates(`${EDITOR}/q1`, {
+    world: worldWith(),
+  });
   await ready();
-  await user.clear(screen.getByRole("textbox", { name: "Accent colour hex code" }));
-  await user.type(screen.getByRole("textbox", { name: "Accent colour hex code" }), "#112233");
+  await setAccent(user, "#112233");
   await user.click(screen.getByRole("link", { name: "Document templates" }));
   const guard = await screen.findByRole("alertdialog");
   expect(within(guard).getByText("Leave without saving?")).toBeVisible();
@@ -428,50 +537,287 @@ test("leaving with unsaved changes asks first; staying keeps the work", async ()
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   await user.click(screen.getByRole("link", { name: "Document templates" }));
   await user.click(
-    within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Leave page" }),
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Leave page",
+    }),
   );
-  await waitFor(() => expect(router.state.location.pathname).toBe("/org/21/documents/templates"));
-  expect(await screen.findByRole("heading", { name: "Document templates", level: 1 })).toBeVisible();
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/documents/templates"),
+  );
+  expect(
+    await screen.findByRole("heading", {
+      name: "Document templates",
+      level: 1,
+    }),
+  ).toBeVisible();
 });
 
-test("on a small screen the editor switches between Settings and Preview", async () => {
+/* ------------------------------------------------------------- the three panes */
+
+test("a block picked in the Add tab goes after the selected row and becomes the selection", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  const before = rowTags();
+  // Select the second row, then add a table.
+  await user.click(screen.getByRole("button", { name: /^Row 2:/ }));
+  await user.click(screen.getByRole("button", { name: /^Item table/ }));
+  const after = rowTags();
+  expect(after).toHaveLength(before.length + 1);
+  expect(after[2]).toBe("Row 3: Item table");
+  expect(after[1]).toBe(before[1]);
+  expect(after[3]).toBe(before[2]!.replace("Row 3", "Row 4"));
+  // The new block is selected: the inspector is showing it, and the change is unsaved and announced.
+  expect(screen.getByRole("group", { name: "Inspector view" })).toBeVisible();
+  expect(screen.queryByTestId("inspector-empty")).toBeNull();
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  expect(
+    document.querySelector('[aria-live="polite"][aria-atomic]'),
+  ).toHaveTextContent("Item table added as row 3.");
+});
+
+test("with nothing selected a block is added at the end", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  const count = rowTags().length;
+  await user.click(screen.getByRole("button", { name: /^Divider/ }));
+  expect(rowTags()).toHaveLength(count + 1);
+  expect(rowTags().at(-1)).toBe(`Row ${count + 1}: Divider`);
+});
+
+test("the 2-column row item adds a row with two columns", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await user.click(screen.getByRole("button", { name: /^2-column row/ }));
+  expect(rowTags().at(-1)).toMatch(/: Rich text section \+ Rich text section$/);
+});
+
+test("a + handle between rows opens the Add tab for that position", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await openTab(user, "Document");
+  await user.click(
+    screen.getByRole("button", { name: "Insert block above row 1" }),
+  );
+  expect(
+    screen.getByRole("tab", { name: "Add", selected: true }),
+  ).toBeVisible();
+  expect(screen.getByText(/Adding before row 1/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^Signatures/ }));
+  expect(rowTags()[0]).toBe("Row 1: Signatures");
+  // The handle's position is used once.
+  expect(screen.queryByText(/Adding before row/)).toBeNull();
+});
+
+test("the Outline lists the rows and reorders, hides, duplicates, deletes and page-breaks them", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  const before = rowTags();
+  await openTab(user, "Outline");
+  const list = screen.getByRole("list", { name: "Page outline" });
+  expect(within(list).getAllByText(/^\d+$/)).toHaveLength(before.length);
+
+  // Reorder by button (the keyboard way).
+  await user.click(screen.getByRole("button", { name: "Move row 1 down" }));
+  expect(rowTags()[0]).toBe(before[1]!.replace("Row 2", "Row 1"));
+  expect(rowTags()[1]).toBe(before[0]!.replace("Row 1", "Row 2"));
+  expect(
+    document.querySelector('[aria-live="polite"][aria-atomic]'),
+  ).toHaveTextContent(/moved from position 1 to 2/);
+
+  // Hide: the sheet keeps the row, dimmed, with a Show button.
+  await user.click(screen.getByRole("button", { name: "Hide row 3" }));
+  expect(screen.getByRole("button", { name: "Show row" })).toBeVisible();
+  expect(screen.getByText("Hidden")).toBeVisible();
+
+  // Duplicate and delete.
+  await user.click(screen.getByRole("button", { name: "Duplicate row 1" }));
+  expect(rowTags()).toHaveLength(before.length + 1);
+  await user.click(screen.getByRole("button", { name: "Delete row 2" }));
+  expect(rowTags()).toHaveLength(before.length);
+
+  // Page break: the sheet draws the boundary and the page count follows.
+  expect(screen.getByText("Page 1 of 1")).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Add page break before row 4" }),
+  );
+  expect(screen.getByTestId("page-boundary")).toHaveTextContent(
+    "Page 2 starts here",
+  );
+  expect(screen.getByText(/Page \d of 2/)).toBeVisible();
+});
+
+test("selecting in the Outline selects on the sheet and opens the inspector", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await openTab(user, "Outline");
+  await user.click(
+    screen.getByRole("button", { name: "Select Document title in row 2" }),
+  );
+  expect(
+    document.querySelector(".doc-block-wrapper.is-selected"),
+  ).toHaveAttribute("data-block-type", "document_title");
+  expect(
+    screen.getByRole("button", {
+      name: "Edit Document title, row 2",
+      pressed: true,
+    }),
+  ).toBeVisible();
+  expect(screen.queryByTestId("inspector-empty")).toBeNull();
+});
+
+test("Add page appends a page and says so", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await openTab(user, "Outline");
+  await user.click(screen.getByRole("button", { name: "Add page" }));
+  expect(screen.getByTestId("page-boundary")).toBeVisible();
+  expect(
+    document.querySelector('[aria-live="polite"][aria-atomic]'),
+  ).toHaveTextContent("Page 2 added.");
+});
+
+test("a row's own inspector resizes its columns and adds one", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  // The party / dates row has two columns.
+  const parties = screen
+    .getAllByRole("button", { name: /^Row \d+:/ })
+    .find((tag) => /Party card \+ Key-value grid/.test(tag.textContent ?? ""))!;
+  await user.click(parties);
+  expect(screen.queryByRole("group", { name: "Inspector view" })).toBeNull();
+  const widthOne = screen.getByRole("textbox", { name: "Column 1 width (%)" });
+  await user.clear(widthOne);
+  await user.type(widthOne, "70");
+  expect(
+    screen.getByRole("textbox", { name: "Column 2 width (%)" }),
+  ).toHaveValue("30");
+  const cell = document.querySelector<HTMLElement>(
+    '[data-col-id="col_party"]',
+  )!;
+  expect(cell.style.width).toBe("70%");
+  // A third column, and a text on the columns' printing.
+  await user.click(screen.getByRole("button", { name: "Add column" }));
+  expect(
+    screen.getByRole("textbox", { name: "Column 3 width (%)" }),
+  ).toBeVisible();
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+});
+
+test("a block's inspector and its row's inspector are one switch apart", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await user.click(document.querySelector<HTMLElement>(".doc-block-wrapper")!);
+  const switcher = screen.getByRole("group", { name: "Inspector view" });
+  expect(
+    within(switcher).getByRole("button", { name: "Block", pressed: true }),
+  ).toBeVisible();
+  await user.click(within(switcher).getByRole("button", { name: "Row" }));
+  expect(screen.getByTestId("row-inspector")).toBeVisible();
+});
+
+test("zoom steps from the fitted size, and Fit to width goes back to following the pane", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  const fit = screen.getByRole("button", { name: "Fit to width" });
+  expect(fit).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("100%")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(screen.getByText("110%")).toBeVisible();
+  expect(fit).toHaveAttribute("aria-pressed", "false");
+  const frame = screen.getByTestId("page-sheet-frame");
+  expect(parseFloat(frame.style.width)).toBeCloseTo((210 * 96 * 1.1) / 25.4, 0);
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  await user.click(screen.getByRole("button", { name: "Zoom out" }));
+  expect(screen.getByText("90%")).toBeVisible();
+  await user.click(fit);
+  expect(fit).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("100%")).toBeVisible();
+});
+
+test("Signers & Fields takes the inspector's place and closes again", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await ready();
+  await user.click(screen.getByRole("button", { name: "Signers & Fields" }));
+  expect(
+    screen.getByRole("complementary", { name: "Signers and fields panel" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Inspector" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /close/i }));
+  expect(
+    screen.queryByRole("complementary", { name: "Signers and fields panel" }),
+  ).toBeNull();
+  expect(screen.getByRole("region", { name: "Inspector" })).toBeVisible();
+});
+
+/* --------------------------------------------------------- narrow and wide */
+
+test("on a small screen the studio shows one pane at a time", async () => {
   setViewport(500);
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await screen.findByRole("heading", { name: "Edit template" });
   const group = screen.getByRole("group", { name: "Editor view" });
-  const settings = within(group).getByRole("button", { name: "Settings" });
-  const previewButton = within(group).getByRole("button", { name: "Preview" });
-  expect(settings).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("heading", { name: "Brand" })).toBeVisible();
-  // Nothing is drawn while the preview is out of sight.
-  expect(screen.queryByTitle("Template preview (sample data)")).toBeNull();
+  const tools = within(group).getByRole("button", { name: "Tools" });
+  const canvas = within(group).getByRole("button", { name: "Canvas" });
+  const inspector = within(group).getByRole("button", { name: "Inspector" });
+  const studio = document.querySelector(".studio-shell")!;
+  expect(canvas).toHaveAttribute("aria-pressed", "true");
+  expect(studio).toHaveAttribute("data-pane", "canvas");
+  // The exact PDF is not drawn until it is asked for.
   expect(drawn).not.toHaveBeenCalled();
-  await user.click(previewButton);
-  expect(previewButton).toHaveAttribute("aria-pressed", "true");
-  expect(await screen.findByTitle("Template preview (sample data)")).toBeVisible();
-  expect(screen.queryByRole("heading", { name: "Brand" })).toBeNull();
-  await user.click(settings);
-  expect(screen.getByRole("heading", { name: "Brand" })).toBeVisible();
+  await user.click(tools);
+  expect(studio).toHaveAttribute("data-pane", "tools");
+  expect(
+    screen.getByRole("tablist", { name: "Studio tools" }),
+  ).toBeInTheDocument();
+  await user.click(inspector);
+  expect(studio).toHaveAttribute("data-pane", "inspector");
+  await user.click(canvas);
+  // Selecting on the sheet brings the inspector forward.
+  await user.click(screen.getAllByRole("button", { name: /^Row \d+:/ })[1]!);
+  expect(studio).toHaveAttribute("data-pane", "inspector");
   // The unsaved bar stays reachable on every pane.
   expect(screen.getByText("All changes saved")).toBeVisible();
 });
 
-test("on a tablet the preview opens in a dialog from the Preview button", async () => {
+test("a block added on a small screen returns to the sheet", async () => {
+  setViewport(500);
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  await screen.findByRole("heading", { name: "Edit template" });
+  await user.click(screen.getByRole("button", { name: "Tools" }));
+  await user.click(screen.getByRole("button", { name: /^Divider/ }));
+  expect(document.querySelector(".studio-shell")).toHaveAttribute(
+    "data-pane",
+    "canvas",
+  );
+});
+
+test("on a tablet the studio is single-pane and PDF Preview opens the exact preview in a dialog", async () => {
   setViewport(900);
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await screen.findByRole("heading", { name: "Edit template" });
-  expect(screen.queryByRole("group", { name: "Editor view" })).toBeNull();
-  expect(screen.queryByTitle("Template preview (sample data)")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Preview" }));
-  const dialog = await screen.findByRole("dialog", { name: "Template preview" });
-  expect(await within(dialog).findByTitle("Template preview (sample data)")).toBeVisible();
-  expect(within(dialog).getByText("Preview uses sample data. Your company details are real.")).toBeVisible();
+  expect(screen.getByRole("group", { name: "Editor view" })).toBeVisible();
+  expect(drawn).not.toHaveBeenCalled();
+  const dialog = await pdfPreview(user);
+  expect(await within(dialog).findByTitle(PREVIEW_TITLE)).toBeVisible();
+  expect(
+    within(dialog).getByText(
+      "Preview uses sample data. Your company details are real.",
+    ),
+  ).toBeVisible();
 });
 
-test("on a wide screen the preview sits beside the settings and no Preview button is offered", async () => {
-  await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+test("on a wide screen the three panes sit side by side with no pane switch", async () => {
+  const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
-  expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Editor view" })).toBeNull();
-  expect(document.querySelector(".tpl-editor-grid[data-wide]")).not.toBeNull();
+  const studio = document.querySelector(".studio-shell");
+  expect(studio).not.toBeNull();
+  expect(studio).not.toHaveAttribute("data-pane");
+  expect(studio).toHaveAttribute("data-wide", "true");
+  expect(screen.getByRole("tablist", { name: "Studio tools" })).toBeVisible();
+  expect(screen.getByTestId("page-sheet")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Inspector" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "PDF Preview" })).toBeVisible();
+  expect(drawn).not.toHaveBeenCalled();
+  await pdfPreview(user);
 });

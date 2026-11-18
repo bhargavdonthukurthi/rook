@@ -1,11 +1,12 @@
 import { useCallback, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Copy, Eye, Pencil, Plus, Star, StarOff, Trash2 } from "lucide-react";
+import { Copy, Eye, FilePlus, Pencil, Plus, Star, StarOff, Trash2 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
   EmptyState,
   InlineAlert,
+  LoadingState,
   RowActions,
   TabLink,
   TabLinks,
@@ -25,25 +26,30 @@ import {
   type StartFrom,
 } from "./template-dialogs";
 import { TemplateCard } from "./template-card";
-import { KIND_LABEL, traitLines } from "./template-labels";
-import { customName, useOpenWhenListed } from "./template-names";
+import {
+  KIND_LABEL,
+  KIND_TYPE_LABEL,
+  designSummary,
+} from "./template-labels";
+import { freeName, useOpenWhenListed } from "./template-names";
 import {
   MAX_TEMPLATES,
-  STARTERS,
   TEMPLATE_KINDS,
   addTemplate,
+  blankDesignForKind,
   createTemplate,
   deleteTemplate,
+  designById,
+  designSchema,
+  designsForKind,
   duplicateTemplate,
-  isPresetId,
   renameTemplate,
   setDefault,
-  starterById,
+  type Design,
   type LibraryResult,
   type TemplateItem,
   type TemplateKind,
 } from "./template-model";
-import { valueOfStarter, valueOfTemplate } from "./template-value";
 import "./templates.css";
 
 const MODULE_OF: Record<TemplateKind, string> = {
@@ -63,12 +69,12 @@ type DialogState =
   | null;
 
 /**
- * `/org/:id/documents/templates`: the organization's own templates, then the five read-only starters, for one kind
+ * `/org/:id/documents/templates`: the organization's own templates, then the built-in designs, for one kind
  * (`?kind=`, quotes by default). Everyone who can open documents sees it; only owners and admins can change anything.
  */
 export default function TemplateGalleryPage() {
   const { context, modules, role } = useWorkspace();
-  const { library, orgMeta, usage, canEdit } = useDocumentTemplates();
+  const { library, loading, loadError, canEdit } = useDocumentTemplates();
   const [params] = useSearchParams();
   const base = `/org/${context.orgId}/documents/templates`;
 
@@ -117,6 +123,13 @@ export default function TemplateGalleryPage() {
     setProblem((await commit(result, message)) ?? "");
   }
 
+  if (loading)
+    return (
+      <ListPage title="Document templates">
+        <LoadingState label="Loading templates" />
+      </ListPage>
+    );
+
   const own = library.items.filter((item) => item.kind === kind);
   const defaultId = library.defaultByKind[kind] ?? null;
 
@@ -127,30 +140,33 @@ export default function TemplateGalleryPage() {
       );
       if (!source) return Promise.reject(new Error("That template no longer exists."));
       return add(
-        createTemplate(name, kind, source.basePreset, {
-          overrides: source.overrides,
+        createTemplate(name, kind, "", {
+          layoutSchemaV2: source.layoutSchemaV2,
           pdfLayout: source.pdfLayout ?? null,
         }),
       );
     }
-    if (!isPresetId(from.id))
-      return Promise.reject(new Error("That starter does not exist."));
+    if (!designById(from.id))
+      return Promise.reject(new Error("That design does not exist."));
     return add(createTemplate(name, kind, from.id));
   }
   async function add(item: TemplateItem) {
     const error = await commit(
-      addTemplate(library, item, orgMeta),
+      addTemplate(library, item),
       "Template created.",
     );
     if (error) throw new Error(error);
     openEditor(item.id);
   }
-  async function customise(starterId: string) {
-    const starter = starterById(starterId);
-    if (!starter || !isPresetId(starter.id)) return;
-    const item = createTemplate(customName(starter.name, kind, library), kind, starter.id);
+  /** "Use this design" and "Start from blank": a template of its own from the design, opened for editing. */
+  async function createFromDesign(design: Design) {
+    const item = createTemplate(
+      freeName(design.blank ? "Blank template" : design.name, kind, library),
+      kind,
+      design.id,
+    );
     const error = await commit(
-      addTemplate(library, item, orgMeta),
+      addTemplate(library, item),
       "Template created.",
     );
     if (error) setProblem(error);
@@ -161,16 +177,26 @@ export default function TemplateGalleryPage() {
   }
 
   const newButton = canEdit ? (
-    <Button onClick={() => setDialog({ type: "new" })} disabled={busy}>
-      <Plus aria-hidden="true" />
-      New template
-    </Button>
+    <>
+      <Button
+        variant="secondary"
+        onClick={() => void createFromDesign(blankDesignForKind(kind))}
+        disabled={busy}
+      >
+        <FilePlus aria-hidden="true" />
+        Start from blank
+      </Button>
+      <Button onClick={() => setDialog({ type: "new" })} disabled={busy}>
+        <Plus aria-hidden="true" />
+        New template
+      </Button>
+    </>
   ) : undefined;
 
   return (
     <ListPage
       title="Document templates"
-      description="Choose how your quotes and invoices look. Using a template copies its design into the document, so changing a template later never changes documents you already made."
+      description="Choose how your quotes, invoices and letters look. Using a template or design copies it into the document, so changing a template later never changes documents you already made."
       actions={newButton}
       metrics={
         <TabLinks label="Document types">
@@ -193,14 +219,12 @@ export default function TemplateGalleryPage() {
         </InlineAlert>
       )}
       {shownProblem && <InlineAlert tone="error">{shownProblem}</InlineAlert>}
+      {!!loadError && (
+        <InlineAlert tone="error">{safeMessage(loadError)}</InlineAlert>
+      )}
       <p className="text-secondary">
         {`${library.items.length} of ${MAX_TEMPLATES} templates`}
       </p>
-      {usage.nearLimit && (
-        <InlineAlert tone="warning" title="Your templates are close to the size limit">
-          {`${Math.round((usage.used / usage.limit) * 100)}% of the space for template settings is used. Delete a template or shorten some text before adding more.`}
-        </InlineAlert>
-      )}
 
       <section aria-labelledby="tpl-own-heading" className="tpl-section">
         <h2 id="tpl-own-heading">Your templates</h2>
@@ -209,21 +233,16 @@ export default function TemplateGalleryPage() {
             title={`No ${KIND_LABEL[kind].one} templates of your own yet`}
             description={
               canEdit
-                ? `Customise a starter to make a template for your ${many}. You can change every detail and keep the starter as it is.`
+                ? `Use a design below or start from blank to make a template for your ${many}. You can change every detail and the built-in design stays as it is.`
                 : `Owners and admins can make templates for your ${many}.`
             }
             action={
               canEdit ? (
                 <Button
-                  onClick={() =>
-                    setDialog({
-                      type: "new",
-                      start: { type: "starter", id: STARTERS[0]!.id },
-                    })
-                  }
+                  onClick={() => void createFromDesign(blankDesignForKind(kind))}
                   disabled={busy}
                 >
-                  Customise a starter
+                  Start from blank
                 </Button>
               ) : undefined
             }
@@ -231,16 +250,16 @@ export default function TemplateGalleryPage() {
         ) : (
           <div className="tpl-grid">
             {own.map((item) => {
-              const value = valueOfTemplate(item);
+              const schema = item.layoutSchemaV2;
               const isDefault = item.id === defaultId;
               const href = `${base}/${item.id}`;
               return (
                 <TemplateCard
                   key={item.id}
                   name={item.name}
-                  description={`Based on ${starterById(item.basePreset)?.name ?? "a starter"}.`}
-                  traits={traitLines(value.config, value.pdfLayout, kind)}
-                  accent={value.config.accentColor}
+                  description={`${KIND_TYPE_LABEL[item.kind]} template.`}
+                  traits={[`Contains: ${designSummary(schema).join(", ")}`]}
+                  accent={schema.brandConfig.accentColor}
                   isDefault={isDefault}
                   actions={
                     canEdit ? (
@@ -272,7 +291,6 @@ export default function TemplateGalleryPage() {
                               addTemplate(
                                 library,
                                 duplicateTemplate(item, library),
-                                orgMeta,
                               ),
                               "Template duplicated.",
                             )
@@ -307,7 +325,7 @@ export default function TemplateGalleryPage() {
                                     onSelect: () =>
                                       void run(
                                         setDefault(library, kind, null),
-                                        `New ${many} start from the plain design again.`,
+                                        `New ${many} start from the built-in design again.`,
                                       ),
                                   },
                                 ]
@@ -340,44 +358,47 @@ export default function TemplateGalleryPage() {
         )}
       </section>
 
-      <section aria-labelledby="tpl-starters-heading" className="tpl-section">
-        <h2 id="tpl-starters-heading">Starters</h2>
+      <section aria-labelledby="tpl-designs-heading" className="tpl-section">
+        <h2 id="tpl-designs-heading">Designs</h2>
         <p className="text-secondary">
-          Starters are built in and cannot be changed. Customise one to make a
+          Designs are built in and cannot be changed. Use one to make a
           template of your own.
         </p>
         <div className="tpl-grid">
-          {STARTERS.map((starter) => {
-            const value = valueOfStarter(starter, kind);
+          {designsForKind(kind).map((design) => {
+            const schema = designSchema(design);
             return (
               <TemplateCard
-                key={starter.id}
-                name={starter.name}
-                description={starter.description}
-                traits={traitLines(value.config, value.pdfLayout, kind)}
-                accent={value.config.accentColor}
-                starter
+                key={design.id}
+                name={design.name}
+                description={design.description}
+                traits={[
+                  `Document type: ${KIND_TYPE_LABEL[design.kind]}`,
+                  `Contains: ${designSummary(schema).join(", ")}`,
+                ]}
+                accent={schema.brandConfig.accentColor}
+                builtIn
                 actions={
                   <>
                     {canEdit && (
                       <Button
                         variant="secondary"
                         size="sm"
-                        aria-label={`Customise ${starter.name}`}
+                        aria-label={`Use the ${design.name} design`}
                         disabled={busy}
-                        onClick={() => void customise(starter.id)}
+                        onClick={() => void createFromDesign(design)}
                       >
                         <Pencil aria-hidden="true" />
-                        Customise
+                        Use this design
                       </Button>
                     )}
                     <Link
-                      to={`${base}/${starter.id}?kind=${kind}`}
+                      to={`${base}/${design.id}?kind=${kind}`}
                       className={buttonVariants({
                         variant: "secondary",
                         size: "sm",
                       })}
-                      aria-label={`View ${starter.name}`}
+                      aria-label={`View ${design.name}`}
                     >
                       <Eye aria-hidden="true" />
                       View
@@ -421,7 +442,7 @@ export default function TemplateGalleryPage() {
           title="Delete template"
           description={`Delete ${deleting.name}? Documents already using it keep their design.${
             deleting.id === library.defaultByKind[deleting.kind]
-              ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the plain design again.`
+              ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in design again.`
               : ""
           }`}
           confirmLabel="Delete template"

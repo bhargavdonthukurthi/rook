@@ -1,27 +1,34 @@
 import { z } from "zod";
-import type { Organization } from "../../../api/contracts";
+import { normalizeHex } from "../../../domain/color";
 import {
-  DEFAULT_BLOCK_ORDER,
   DEFAULT_TEMPLATE_CONFIG,
-  TEMPLATE_PRESETS,
-  getTemplateConfig,
   presetConfig,
-  presetPdfLayout,
   type DocumentTemplateConfig,
 } from "../template-customization";
+import { withoutSampleRows } from "./design-compact";
+import { deriveLegacyConfig } from "./derive-legacy-config";
 import { isPdfLayoutId } from "./pdf-layouts";
+import {
+  DEFAULT_DESIGN_FOR_KIND,
+  DESIGN_DEFS,
+  blankDesignIdForKind,
+  designDefById,
+} from "./template-designs";
+import { migrateLegacyTemplateToV2 } from "./template-migration";
 import {
   templateLayoutSchemaValidator,
   type TemplateLayoutSchema,
 } from "./types/template-schema";
 
 /**
- * The organization's document template library, stored at `organization.meta_json.document_templates`.
+ * The organization's document template library. The backend keeps one row per template (`/document-templates`, see
+ * `api/document-templates.ts`); this module is the pure model over them: a `TemplateLibrary` is read from those rows
+ * (`libraryFromRows`) and every operation returns a new library, which the API layer saves as a diff.
  *
- * A template stores ONLY what differs from the starter it was created from (`overrides`), so the library stays small
- * and the 16 KB `meta_json` cap of the backend is not reached by a handful of templates. A document never points at a
- * template for its design: using a template COPIES the resolved design into the document (`applyTemplateToDocument`),
- * so editing or deleting a template later changes no existing document.
+ * Every template is a canvas design (`TemplateLayoutSchema`): that is the only design a user sees or edits. A template
+ * stored before canvas designs (a starter id plus flat overrides) is read as a canvas design, so nothing is lost
+ * (`readItem`). A document never points at a template for its design: using a template COPIES its canvas into the
+ * document (`applyTemplateToDocument`), so editing or deleting a template later changes no existing document.
  */
 
 export type TemplateKind = "quote" | "invoice" | "letter";
@@ -37,34 +44,11 @@ export function isTemplateKind(value: unknown): value is TemplateKind {
   );
 }
 
-export const PRESET_IDS = [
-  "classic_corporate",
-  "construction_subcontractor",
-  "modern_agency",
-  "clean_minimal",
-  "letterhead",
-] as const;
-export type PresetId = (typeof PRESET_IDS)[number];
-export function isPresetId(value: unknown): value is PresetId {
-  return (
-    typeof value === "string" && (PRESET_IDS as readonly string[]).includes(value)
-  );
-}
-
-/** Library key inside the organization `meta_json`. */
-export const LIBRARY_KEY = "document_templates";
 /** Key inside the document `meta_json` that remembers which template a document was started from (display only). */
 export const TEMPLATE_REF_KEY = "template_ref";
 
-export const MAX_TEMPLATES = 8;
-/** What the backend accepts for the whole organization `meta_json`, serialized (backend/app/schemas.py). */
-export const META_CAP_BYTES = 16 * 1024;
-/** A save is refused beyond this size, leaving headroom below the backend cap. */
-export const META_BUDGET_BYTES = 14 * 1024;
-/** The editor shows a warning from this size on. */
-export const META_WARN_BYTES = 12 * 1024;
-/** More templates than this on read are ignored: only a hand-edited or broken value can reach it. */
-const MAX_READ_ITEMS = 32;
+/** Templates one organization may keep (the backend enforces the same number: `MAX_TEMPLATES_PER_ORG`). */
+export const MAX_TEMPLATES = 100;
 
 /** Longest accepted text per field; the editor sets `maxLength` from these. */
 export const TEMPLATE_TEXT_LIMITS = {
@@ -77,20 +61,18 @@ export const TEMPLATE_TEXT_LIMITS = {
   footerNote: 200,
 } as const;
 
-export type TemplateOverrides = Partial<DocumentTemplateConfig>;
+/** Flat settings of a template stored before canvas designs. Read only, to migrate (`readItem`). */
+type LegacyOverrides = Partial<DocumentTemplateConfig>;
 
 export interface TemplateItem {
   id: string;
   name: string;
   kind: TemplateKind;
-  /** The starter this template was created from; `overrides` are differences against it. */
-  basePreset: PresetId;
-  overrides: TemplateOverrides;
-  /** The `pdf_layout` this template implies, when it sets one; absent leaves the document's own layout alone. */
+  /** The template's design: the only design there is. */
+  layoutSchemaV2: TemplateLayoutSchema;
+  /** Internal: the `pdf_layout` a template stored before canvas designs implies; absent leaves the document's own. */
   pdfLayout?: string;
   updatedAt: string;
-  /** 2D Modular Block AST layout schema */
-  layoutSchemaV2?: TemplateLayoutSchema;
 }
 
 export interface TemplateLibrary {
@@ -105,7 +87,6 @@ export interface TemplateLibrary {
 
 export type TemplateError =
   | "limit"
-  | "size"
   | "name"
   | "duplicate-name"
   | "not-found"
@@ -116,71 +97,66 @@ export type LibraryResult =
   | { ok: false; error: TemplateError; message: string };
 
 export const TOO_LARGE_MESSAGE =
-  "Your templates are too large to save: delete a template or shorten text.";
+  "This template is too large to save: remove some blocks or shorten text.";
 
-/* ---------------------------------------------------------------- starters */
+/* ----------------------------------------------------------------- designs */
 
-export interface Starter {
-  id: PresetId;
+/** A built-in design: read-only, a template is made from it. The canvas comes from `designSchema`. */
+export interface Design {
+  id: string;
   name: string;
   description: string;
   icon: string;
+  kind: TemplateKind;
   readOnly: true;
-  /** The `pdf_layout` this starter selects; `null` leaves the document's layout as it is. */
+  /** The blank starting point of its kind rather than a purpose-built design. */
+  blank: boolean;
+  /** Always `null`: a design never selects a page layout (letterhead is `pageConfig.isPreprintedLetterhead`). */
   pdfLayout: string | null;
 }
 
-const STARTER_TEXT: Record<PresetId, { name: string; description: string }> = {
-  classic_corporate: {
-    name: "Classic Corporate",
-    description:
-      "Formal layout with navy accents, boxed totals and a signature line.",
-  },
-  construction_subcontractor: {
-    name: "Subcontracting & BOQ",
-    description: "Dense table with signature and stamp, for contractors.",
-  },
-  modern_agency: {
-    name: "Modern Agency",
-    description: "Airy layout with teal accents, a light table and plain totals.",
-  },
-  clean_minimal: {
-    name: "Clean Minimal",
-    description: "Grey accents, a borderless table and plain totals.",
-  },
-  letterhead: {
-    name: "Official Letterhead",
-    description:
-      "Hides the logo and contact details so your uploaded letterhead carries them.",
-  },
-};
-
-/** The five built-in starting points, read-only: a starter is never edited, a template is made from it. */
-export const STARTERS: readonly Starter[] = PRESET_IDS.map((id) => ({
-  id,
-  name: STARTER_TEXT[id].name,
-  description: STARTER_TEXT[id].description,
-  icon: TEMPLATE_PRESETS.find((p) => p.id === id)?.icon ?? "FileText",
+export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
+  id: def.id,
+  name: def.name,
+  description: def.description,
+  icon: def.icon,
+  kind: def.kind,
   readOnly: true as const,
-  pdfLayout: presetPdfLayout(id) ?? null,
+  blank: def.blank === true,
+  pdfLayout: null,
 }));
 
-export function starterById(id: string): Starter | undefined {
-  return STARTERS.find((s) => s.id === id);
+export function designById(id: string): Design | undefined {
+  return DESIGNS.find((d) => d.id === id);
 }
 
-/** Complete design of a starter for a kind (never null for a known id). */
-function baseConfig(id: PresetId, kind: TemplateKind): DocumentTemplateConfig {
-  return (
-    presetConfig(id, kind) ?? {
-      ...DEFAULT_TEMPLATE_CONFIG,
-      blockOrder: [...DEFAULT_BLOCK_ORDER],
-      hiddenBlocks: [],
-    }
-  );
+export function designsForKind(kind: TemplateKind): Design[] {
+  return DESIGNS.filter((d) => d.kind === kind);
 }
 
-/* ------------------------------------------------------------ field schemas */
+/** The design a new document of this kind starts from when the organization has no default template. */
+export function defaultDesignForKind(kind: TemplateKind): Design {
+  return designById(DEFAULT_DESIGN_FOR_KIND[kind])!;
+}
+
+export function blankDesignForKind(kind: TemplateKind): Design {
+  return designById(blankDesignIdForKind(kind))!;
+}
+
+/** A fresh copy of a design's canvas. */
+export function designSchema(design: Design | string): TemplateLayoutSchema {
+  const id = typeof design === "string" ? design : design.id;
+  return designDefById(id)!.build();
+}
+
+/** @deprecated Old name for `Design`; the user-facing word is "design". */
+export type Starter = Design;
+/** @deprecated Old name for `DESIGNS`. */
+export const STARTERS = DESIGNS;
+/** @deprecated Old name for `designById`. */
+export const starterById = designById;
+
+/* ------------------------------------------------------------ legacy fields */
 
 const BLOCK_IDS = [
   "header",
@@ -197,7 +173,7 @@ const blockList = z.array(z.enum(BLOCK_IDS)).max(BLOCK_IDS.length);
 const hex = z.string().regex(/^#?[0-9a-fA-F]{6}$/);
 const L = TEMPLATE_TEXT_LIMITS;
 
-/** One validator per config key, so one bad stored value drops only that value, never the template. */
+/** One validator per legacy config key, so one bad stored value drops only that value, never the template. */
 const FIELD_SCHEMAS: {
   [K in keyof DocumentTemplateConfig]-?: z.ZodType<DocumentTemplateConfig[K]>;
 } = {
@@ -236,6 +212,16 @@ const FIELD_SCHEMAS: {
   footerNote: z.string().max(L.footerNote),
   blockOrder: blockList.optional(),
   hiddenBlocks: blockList.optional(),
+  pageMarginsMm: z
+    .object({
+      top: z.number().min(0).max(50),
+      right: z.number().min(0).max(50),
+      bottom: z.number().min(0).max(50),
+      left: z.number().min(0).max(50),
+    })
+    .optional(),
+  pageOrientation: z.enum(["portrait", "landscape"]).optional(),
+  watermarkText: z.string().max(30).optional(),
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -245,23 +231,32 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-/** Keeps every valid known key and every unknown key (a newer client may have written it); drops invalid known keys. */
-function sanitizeOverrides(raw: unknown): TemplateOverrides {
+/** Keeps every valid known legacy key; drops invalid and unknown ones. */
+function sanitizeLegacyOverrides(raw: unknown): LegacyOverrides {
   if (!isRecord(raw)) return {};
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (value === undefined || value === null) continue;
-    if (key === "__proto__" || key === "constructor" || key === "prototype")
-      continue;
-    const schema = (FIELD_SCHEMAS as Record<string, z.ZodType | undefined>)[key];
-    if (!schema) {
-      out[key] = clone(value);
-      continue;
-    }
+    if (!Object.prototype.hasOwnProperty.call(FIELD_SCHEMAS, key)) continue;
+    const schema = (FIELD_SCHEMAS as Record<string, z.ZodType>)[key]!;
     const parsed = schema.safeParse(value);
     if (parsed.success) out[key] = parsed.data;
   }
-  return out as TemplateOverrides;
+  return out as LegacyOverrides;
+}
+
+/** The canvas of a template stored before canvas designs: its starter's flat design with its overrides, as a canvas. */
+export function migrateStoredTemplate(
+  kind: TemplateKind,
+  basePreset: unknown,
+  overrides: unknown,
+): TemplateLayoutSchema {
+  const base =
+    typeof basePreset === "string" ? presetConfig(basePreset, kind) : null;
+  return migrateLegacyTemplateToV2(
+    { ...(base ?? DEFAULT_TEMPLATE_CONFIG), ...sanitizeLegacyOverrides(overrides) },
+    kind,
+  );
 }
 
 /* --------------------------------------------------------------- read/write */
@@ -270,27 +265,41 @@ export function emptyLibrary(): TemplateLibrary {
   return { v: 1, defaultByKind: {}, items: [] };
 }
 
-function readItem(raw: unknown): TemplateItem | null {
+/**
+ * One template from its stored shape: `{ id, name, kind, layoutSchemaV2?, basePreset?, overrides?, pdfLayout?, updatedAt }`.
+ * A template saved before canvas designs has no canvas and opens as one; an unusable one reads as `null`.
+ */
+export function readTemplate(raw: unknown): TemplateItem | null {
   if (!isRecord(raw)) return null;
-  const { id, name, kind, basePreset } = raw;
+  const { id, name, kind } = raw;
   if (typeof id !== "string" || !id.trim() || id.length > 64) return null;
   if (typeof name !== "string" || !name.trim()) return null;
   if (!isTemplateKind(kind)) return null;
-  if (!isPresetId(basePreset)) return null;
+  const stored = isRecord(raw.layoutSchemaV2)
+    ? templateLayoutSchemaValidator.safeParse(raw.layoutSchemaV2)
+    : null;
+  // A template with no canvas of its own was made before canvas designs: it opens as a canvas, nothing is lost.
+  // One that names no starter and holds no settings cannot be rebuilt and is skipped.
+  let schema: TemplateLayoutSchema;
+  if (stored?.success) schema = stored.data;
+  else if (typeof raw.basePreset === "string" || isRecord(raw.overrides))
+    schema = migrateStoredTemplate(kind, raw.basePreset, raw.overrides);
+  else return null;
   const item: TemplateItem = {
     id,
     name: name.trim().slice(0, TEMPLATE_TEXT_LIMITS.name),
     kind,
-    basePreset,
-    overrides: sanitizeOverrides(raw.overrides),
+    layoutSchemaV2: schema,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
   };
-  if (isPdfLayoutId(raw.pdfLayout)) item.pdfLayout = raw.pdfLayout;
-  if (isRecord(raw.layoutSchemaV2)) {
-    const parsed = templateLayoutSchemaValidator.safeParse(raw.layoutSchemaV2);
-    if (parsed.success) {
-      item.layoutSchemaV2 = parsed.data;
-    }
+  if (isPdfLayoutId(raw.pdfLayout)) {
+    item.pdfLayout = raw.pdfLayout;
+    // The letterhead page layout is a document-level canvas setting now.
+    if (raw.pdfLayout === "letterhead" && !schema.pageConfig.isPreprintedLetterhead)
+      item.layoutSchemaV2 = {
+        ...schema,
+        pageConfig: { ...schema.pageConfig, isPreprintedLetterhead: true },
+      };
   }
   return item;
 }
@@ -310,81 +319,60 @@ function normalizeDefaults(
   return out;
 }
 
+/** A template as the backend returns it (`GET /document-templates`). */
+export interface TemplateRow {
+  id: string;
+  kind: string;
+  name: string;
+  /** The canvas; `{}` for a template saved before canvas designs (`legacy` then holds its starter and overrides). */
+  schema: unknown;
+  legacy: { basePreset?: unknown; overrides?: unknown } | null;
+  pdf_layout: string | null;
+  is_default: boolean;
+  version: number;
+  updated_at: string | null;
+}
+
 /**
- * Reads the library out of the organization `meta_json`. Never throws: a missing key, a wrong version or garbage reads
- * as an empty library, and one broken template is skipped without losing the others.
+ * The library out of the backend rows. Never throws: one broken template is skipped without losing the others, and a
+ * default that points at nothing (or at another kind) is dropped.
  */
-export function readLibrary(orgMeta: unknown): TemplateLibrary {
-  const raw = isRecord(orgMeta) ? orgMeta[LIBRARY_KEY] : undefined;
-  if (!isRecord(raw) || raw.v !== 1 || !Array.isArray(raw.items))
-    return emptyLibrary();
+export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
   const items: TemplateItem[] = [];
   const seen = new Set<string>();
-  for (const entry of raw.items) {
-    if (items.length >= MAX_READ_ITEMS) break;
-    const item = readItem(entry);
+  const wanted: Record<string, string> = {};
+  for (const row of rows) {
+    const item = readTemplate({
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      layoutSchemaV2: isRecord(row.schema) && Object.keys(row.schema).length ? row.schema : undefined,
+      basePreset: row.legacy?.basePreset,
+      overrides: row.legacy?.overrides,
+      pdfLayout: row.pdf_layout ?? undefined,
+      updatedAt: row.updated_at ?? "",
+    });
     if (!item || seen.has(item.id)) continue;
     seen.add(item.id);
     items.push(item);
+    if (row.is_default) wanted[row.kind] = row.id;
   }
-  return { v: 1, defaultByKind: normalizeDefaults(items, raw.defaultByKind), items };
+  return { v: 1, defaultByKind: normalizeDefaults(items, wanted), items };
 }
 
-/**
- * The new organization `meta_json` with the library written in. Every other key of `orgMeta` is kept as it is, so the
- * result is safe to send as the whole `meta_json` of the organization update.
- */
-export function writeLibrary(
-  orgMeta: unknown,
-  library: TemplateLibrary,
-): Record<string, unknown> {
+/** What the backend stores for a template's design: its canvas without the sample rows of its tables (they only fill the editor canvas). */
+export function templateBody(item: TemplateItem): {
+  schema: TemplateLayoutSchema;
+  pdf_layout: string | null;
+} {
   return {
-    ...(isRecord(orgMeta) ? orgMeta : {}),
-    [LIBRARY_KEY]: {
-      v: 1,
-      defaultByKind: { ...library.defaultByKind },
-      items: library.items.map((item) => ({
-        ...item,
-        overrides: clone(item.overrides),
-        layoutSchemaV2: item.layoutSchemaV2 ? clone(item.layoutSchemaV2) : undefined,
-      })),
-    },
+    schema: clone(withoutSampleRows(item.layoutSchemaV2)),
+    pdf_layout: item.pdfLayout ?? null,
   };
-}
-
-/* ------------------------------------------------------------ size budget */
-
-export function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
-}
-
-/** Serialized size of the library alone. */
-export function libraryBytes(library: TemplateLibrary): number {
-  return jsonBytes(writeLibrary({}, library)[LIBRARY_KEY]);
-}
-
-export interface UsageHint {
-  /** Serialized size of the whole organization `meta_json` as it would be saved. */
-  used: number;
-  /** The backend cap for that whole value. */
-  limit: number;
-  nearLimit: boolean;
-}
-
-export function usageHint(
-  library: TemplateLibrary,
-  orgMeta: unknown,
-): UsageHint {
-  const used = jsonBytes(writeLibrary(orgMeta, library));
-  return { used, limit: META_CAP_BYTES, nearLimit: used >= META_WARN_BYTES };
 }
 
 function fail(error: TemplateError, message: string): LibraryResult {
   return { ok: false, error, message };
-}
-
-function fits(library: TemplateLibrary, orgMeta: unknown): boolean {
-  return jsonBytes(writeLibrary(orgMeta, library)) <= META_BUDGET_BYTES;
 }
 
 /* -------------------------------------------------------------- operations */
@@ -410,32 +398,36 @@ function newId(): string {
 }
 
 export interface CreateOptions {
-  overrides?: TemplateOverrides;
+  /** The canvas to store (a copy of another template's, say). Defaults to the design's own. */
+  layoutSchemaV2?: TemplateLayoutSchema;
   pdfLayout?: string | null;
   id?: string;
   now?: string;
 }
 
-/** A new template from a starter. Not yet in a library: pass it to `addTemplate`. */
+/**
+ * A new template from a design (an id of `DESIGNS`; an unknown one, or one of another document type, falls back to the
+ * kind's default design). Not yet in a library: pass it to `addTemplate`.
+ */
 export function createTemplate(
   name: string,
   kind: TemplateKind,
-  basePreset: PresetId,
+  designId: string,
   options: CreateOptions = {},
 ): TemplateItem {
-  const layout =
-    options.pdfLayout === undefined
-      ? presetPdfLayout(basePreset)
-      : options.pdfLayout;
+  const design = designById(designId);
+  const source =
+    design && design.kind === kind ? design : defaultDesignForKind(kind);
   const item: TemplateItem = {
     id: options.id ?? newId(),
     name: cleanName(name),
     kind,
-    basePreset,
-    overrides: sanitizeOverrides(options.overrides),
+    layoutSchemaV2: options.layoutSchemaV2
+      ? clone(options.layoutSchemaV2)
+      : designSchema(source),
     updatedAt: options.now ?? new Date().toISOString(),
   };
-  if (isPdfLayoutId(layout)) item.pdfLayout = layout;
+  if (isPdfLayoutId(options.pdfLayout)) item.pdfLayout = options.pdfLayout;
   return item;
 }
 
@@ -463,11 +455,10 @@ export function duplicateTemplate(
   };
 }
 
-/** Adds a template. Refused (never thrown) past `MAX_TEMPLATES`, for an empty or taken name, or when the whole `meta_json` would pass ~14 KB. */
+/** Adds a template. Refused (never thrown) past `MAX_TEMPLATES` or for an empty or taken name. */
 export function addTemplate(
   library: TemplateLibrary,
   item: TemplateItem,
-  orgMeta: unknown,
 ): LibraryResult {
   if (library.items.length >= MAX_TEMPLATES)
     return fail(
@@ -482,24 +473,23 @@ export function addTemplate(
     ...library,
     items: [...library.items, { ...clone(item), name }],
   };
-  if (!fits(next, orgMeta)) return fail("size", TOO_LARGE_MESSAGE);
   return { ok: true, library: next };
 }
 
 export interface TemplatePatch {
   name?: string;
-  /** The full design to store; only its differences against the starter are kept. */
+  /** The design to store. */
+  layoutSchemaV2?: TemplateLayoutSchema;
+  /** @deprecated Ignored: the flat settings are derived from the canvas (`deriveLegacyConfig`), never stored. */
   config?: DocumentTemplateConfig;
   pdfLayout?: string | null;
-  layoutSchemaV2?: TemplateLayoutSchema;
 }
 
-/** Changes one template (name, design, layout). Existing documents are not touched: they hold their own copy. */
+/** Changes one template (name, design). Existing documents are not touched: they hold their own copy. */
 export function updateTemplate(
   library: TemplateLibrary,
   id: string,
   patch: TemplatePatch,
-  orgMeta: unknown,
   now: string = new Date().toISOString(),
 ): LibraryResult {
   const current = library.items.find((i) => i.id === id);
@@ -512,10 +502,6 @@ export function updateTemplate(
       return fail("duplicate-name", "A template with this name already exists.");
     next.name = name;
   }
-  if (patch.config)
-    next.overrides = sanitizeOverrides(
-      diffAgainstPreset(patch.config, current.basePreset, current.kind),
-    );
   if (patch.layoutSchemaV2 !== undefined) {
     next.layoutSchemaV2 = clone(patch.layoutSchemaV2);
   }
@@ -527,8 +513,6 @@ export function updateTemplate(
     ...library,
     items: library.items.map((i) => (i.id === id ? next : i)),
   };
-  if (!fits(lib, orgMeta) && jsonBytes(lib) > jsonBytes(library))
-    return fail("size", TOO_LARGE_MESSAGE);
   return { ok: true, library: lib };
 }
 
@@ -538,8 +522,7 @@ export function renameTemplate(
   name: string,
   now: string = new Date().toISOString(),
 ): LibraryResult {
-  // A rename changes the size by at most 60 bytes: no budget check needed, so a full library can still be renamed.
-  return updateTemplate(library, id, { name }, {}, now);
+  return updateTemplate(library, id, { name }, now);
 }
 
 /** Removes a template and any default that pointed at it. */
@@ -574,67 +557,52 @@ export function setDefault(
   return { ok: true, library: { ...library, defaultByKind } };
 }
 
-/* ------------------------------------------------------- resolve and diff */
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** The full design of a template: its starter with the stored differences applied. */
-export function resolveTemplateConfig(item: TemplateItem): DocumentTemplateConfig {
-  return {
-    ...baseConfig(item.basePreset, item.kind),
-    ...clone(item.overrides),
-  };
-}
-
-/**
- * The keys of `config` that differ from the starter. Keys with no value are skipped; unknown keys are kept.
- * Round trip: `{ ...baseConfig, ...diffAgainstPreset(c) }` equals `c` for every complete config.
- */
-export function diffAgainstPreset(
-  config: DocumentTemplateConfig,
-  basePreset: PresetId,
-  kind: TemplateKind,
-): TemplateOverrides {
-  const base = baseConfig(basePreset, kind) as unknown as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(config)) {
-    if (value === undefined || value === null) continue;
-    if (!same(value, base[key])) out[key] = clone(value);
-  }
-  return out as TemplateOverrides;
-}
-
 /* ------------------------------------------------------------ applying */
 
-/** What a new or restyled document takes from a template. `config` is a full copy; nothing links back to the template. */
+/** The flat settings of a template, derived from its canvas. Internal: they are never shown or edited. */
+export function resolveTemplateConfig(item: TemplateItem): DocumentTemplateConfig {
+  return deriveLegacyConfig(item.layoutSchemaV2, item.kind);
+}
+
+/** What a new or restyled document takes from a template. Everything is a copy; nothing links back to the template. */
 export interface AppliedTemplate {
+  /** Flat settings derived from the canvas, kept on the document for the compatibility layer. */
   config: DocumentTemplateConfig;
   /** `null` leaves the document's `pdf_layout` as it is. */
   pdfLayout: string | null;
-  /** Library template id, shown on the document ("started from ..."); `null` for a starter. Display only. */
+  /** Library template id, shown on the document ("started from ..."); `null` for a built-in design. Display only. */
   templateRef: string | null;
+  /** The canvas, copied into the document so it prints as designed even if the template changes later. */
+  layoutSchemaV2: TemplateLayoutSchema;
 }
 
+const layoutOf = (schema: TemplateLayoutSchema): string | null =>
+  schema.pageConfig.isPreprintedLetterhead ? "letterhead" : null;
+
 export function applyTemplateToDocument(
-  source: TemplateItem | Starter,
+  source: TemplateItem | Design,
   kind: TemplateKind,
 ): AppliedTemplate {
-  if ("overrides" in source)
+  if ("layoutSchemaV2" in source) {
+    const schema = clone(source.layoutSchemaV2);
     return {
-      config: resolveTemplateConfig(source),
-      pdfLayout: source.pdfLayout ?? null,
+      config: deriveLegacyConfig(schema, source.kind),
+      pdfLayout: source.pdfLayout ?? layoutOf(schema),
       templateRef: source.id,
+      layoutSchemaV2: schema,
     };
+  }
+  const schema = designSchema(source);
   return {
-    config: baseConfig(source.id, kind),
-    pdfLayout: source.pdfLayout,
+    config: deriveLegacyConfig(schema, kind, { presetId: source.id }),
+    pdfLayout: layoutOf(schema),
     templateRef: null,
+    layoutSchemaV2: schema,
   };
 }
 
 /** The organization fields the starting template depends on (an `Organization` fits). */
 export interface TemplateOrg {
-  meta_json?: unknown;
   brand_color?: unknown;
   default_pdf_template?: unknown;
 }
@@ -648,21 +616,20 @@ export function orgDefaultLayout(org: TemplateOrg): string | null {
 }
 
 export interface InitialTemplate extends AppliedTemplate {
-  /** Where the design came from: the organization's default template, or today's plain defaults. */
-  source: "library" | "plain";
+  /** Where the design came from: the organization's default template, or the built-in default design of the kind. */
+  source: "library" | "design";
 }
 
 /**
- * The template a NEW document starts from.
+ * The design a NEW document starts from, always a canvas.
  * - The organization's default template for the kind, when it set one.
- * - Otherwise exactly today's behaviour: the plain default design (organization brand colour) and the organization's
- *   `default_pdf_template` as the page layout. `source: "plain"` tells the editor it may keep storing no design at all.
+ * - Otherwise the kind's default built-in design, in the organization's brand colour when it has one.
  */
 export function resolveInitialTemplate(
   org: TemplateOrg,
   kind: TemplateKind,
+  library: TemplateLibrary = emptyLibrary(),
 ): InitialTemplate {
-  const library = readLibrary(org.meta_json);
   const id = library.defaultByKind[kind];
   const item = id ? library.items.find((i) => i.id === id && i.kind === kind) : undefined;
   if (item) {
@@ -673,10 +640,21 @@ export function resolveInitialTemplate(
       source: "library",
     };
   }
+  const design = defaultDesignForKind(kind);
+  const applied = applyTemplateToDocument(design, kind);
+  const brand =
+    typeof org.brand_color === "string" ? normalizeHex(org.brand_color) : null;
+  const schema: TemplateLayoutSchema = brand
+    ? {
+        ...applied.layoutSchemaV2,
+        brandConfig: { ...applied.layoutSchemaV2.brandConfig, accentColor: brand },
+      }
+    : applied.layoutSchemaV2;
   return {
-    config: getTemplateConfig(null, org as unknown as Organization, kind),
-    pdfLayout: orgDefaultLayout(org),
+    config: deriveLegacyConfig(schema, kind, { presetId: design.id }),
+    pdfLayout: applied.pdfLayout ?? orgDefaultLayout(org),
     templateRef: null,
-    source: "plain",
+    layoutSchemaV2: schema,
+    source: "design",
   };
 }

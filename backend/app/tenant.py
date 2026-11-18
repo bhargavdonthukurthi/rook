@@ -27,7 +27,7 @@ ORG_TABLES = (
     "employee_compensation", "employee_assignments", "employee_documents", "departments",
     "employees", "clients", "contracts",
     "items", "stock_movements", "account_entries", "goods_ledger_entries",
-    "price_list_items", "price_lists", "day_closes",
+    "price_list_items", "price_lists", "day_closes", "document_templates",
     "idempotency_keys", "api_keys", "events", "org_modules", "org_members", "tax_rates",
 )
 PROJECT_CHILDREN = ("project_expenses", "project_milestones")
@@ -68,7 +68,7 @@ async def export_org(db: TursoPipelineClient, org_id: int, *, include_files: boo
 
     tables_simple = ("org_modules", "clients", "projects", "documents", "invoice_payments", "letters", "tax_rates",
                      "items", "stock_movements", "account_entries", "goods_ledger_entries",
-                     "notification_drafts", "attachments", "api_keys", "events", "price_lists", "price_list_items", "day_closes")
+                     "notification_drafts", "attachments", "api_keys", "events", "price_lists", "price_list_items", "day_closes", "document_templates")
 
     statements = [(f"SELECT * FROM {table} WHERE org_id = ? ORDER BY id", [org_id]) for table in tables_simple]
     statements.append((

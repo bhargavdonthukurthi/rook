@@ -1,5 +1,9 @@
 import type { ChangeEvent, FC, ReactNode } from "react";
-import { Button, Select } from "../../../../design-system";
+import { Button, FormField, Input, Select } from "../../../../design-system";
+import type {
+  TemplateFieldType,
+  TemplateSigner,
+} from "../types/template-schema";
 import {
   PenTool,
   Type,
@@ -15,23 +19,8 @@ import {
 } from "lucide-react";
 import "./studio.css";
 
-export interface SignerDef {
-  id: string;
-  name: string;
-  role: string;
-  email?: string;
-}
-
-export type StudioFieldType =
-  | "signature"
-  | "initials"
-  | "date_signed"
-  | "full_name"
-  | "email_address"
-  | "title"
-  | "company"
-  | "textbox"
-  | "checkbox";
+export type SignerDef = TemplateSigner;
+export type StudioFieldType = TemplateFieldType;
 
 export interface SignersFieldDrawerProps {
   signers: SignerDef[];
@@ -39,6 +28,12 @@ export interface SignersFieldDrawerProps {
   onSelectSigner: (signerId: string) => void;
   onAddField: (fieldType: StudioFieldType, signerId: string) => void;
   onAddSigner?: () => void;
+  /** Renames or re-roles a signer; the page keeps the change with the template. */
+  onUpdateSigner?: (
+    signerId: string,
+    patch: Partial<Omit<SignerDef, "id">>,
+  ) => void;
+  onRemoveSigner?: (signerId: string) => void;
   onClose?: () => void;
 }
 
@@ -108,8 +103,11 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
   onSelectSigner,
   onAddField,
   onAddSigner,
+  onUpdateSigner,
+  onRemoveSigner,
   onClose,
 }) => {
+  const selected = signers.find((s) => s.id === selectedSignerId);
   return (
     <aside
       className="signers-field-drawer"
@@ -133,7 +131,10 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
         {/* Signer Selection */}
         <div className="signers-section">
           <div className="signers-section-top">
-            <label htmlFor="studio-signer-select" className="signers-section-label">
+            <label
+              htmlFor="studio-signer-select"
+              className="signers-section-label"
+            >
               Signer
             </label>
             <Button
@@ -167,6 +168,40 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
               </option>
             )}
           </Select>
+          {selected && onUpdateSigner && (
+            <div className="signers-edit">
+              <FormField label="Signer name">
+                <Input
+                  type="text"
+                  value={selected.name}
+                  maxLength={80}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                    onUpdateSigner(selected.id, { name: e.target.value })
+                  }
+                />
+              </FormField>
+              <FormField label="Signer role">
+                <Input
+                  type="text"
+                  value={selected.role}
+                  maxLength={80}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                    onUpdateSigner(selected.id, { role: e.target.value })
+                  }
+                />
+              </FormField>
+              {onRemoveSigner && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={signers.length <= 1}
+                  onClick={() => onRemoveSigner(selected.id)}
+                >
+                  Remove signer
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Field Groups */}

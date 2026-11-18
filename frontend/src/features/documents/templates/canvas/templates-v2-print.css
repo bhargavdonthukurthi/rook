@@ -502,6 +502,19 @@
   width: 80%;
 }
 
+.sig-checkbox {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--doc-border-color);
+  margin: 4px auto;
+}
+
+.sig-field-value {
+  font-weight: 700;
+  font-size: 11px;
+  margin: 4px 0;
+}
+
 .sig-stamp-box {
   width: 80px;
   height: 60px;

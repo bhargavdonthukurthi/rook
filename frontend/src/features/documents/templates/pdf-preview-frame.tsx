@@ -70,7 +70,8 @@ export function useTemplatePreview({
   });
   // The organization is identified by id only: saving a template refreshes the organization object, which must not redraw.
   const key = useMemo(
-    () => JSON.stringify([org.id, kind, value.config, value.pdfLayout]),
+    // The canvas is the design; `value.config` is derived from it, so it adds nothing to the key.
+    () => JSON.stringify([org.id, kind, value.pdfLayout, value.layoutSchemaV2]),
     [org.id, kind, value],
   );
   const token = `${key}#${attempt}`;

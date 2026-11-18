@@ -1,0 +1,151 @@
+import type { DocumentDraft, MoneyBreakdown } from "../../domain/document";
+import { documentBreakdown } from "../../domain/document";
+import { customTable, type CustomTable } from "../../domain/custom-table";
+import { ratesOnlyTable } from "../../domain/quote-pricing";
+import {
+  decimalMoney,
+  lineTotalMinor,
+  exponentForCurrency,
+} from "../../domain/money";
+import type { PdfBlock } from "../../document-engine/types";
+import { savedMinor, type DocumentRow } from "./model";
+import { getColumnWidth } from "./table-editor";
+
+/**
+ * The parts of a printed document that do not depend on how the page is laid out: the money (saved server amounts win),
+ * the tables and the rule for when the totals print. The fixed-section path (`documentPdfSpec`) and the canvas path
+ * (`schemaToPdfBlocks`) both build from these, so a document's numbers never differ between the two.
+ */
+
+/** The document's breakdown with the amounts the server saved laid over it (previews never replace saved money). */
+export function breakdownWithSaved(
+  d: DocumentDraft,
+  saved?: Partial<DocumentRow>,
+): MoneyBreakdown {
+  const b = documentBreakdown(d);
+  if (saved) {
+    for (const [key, minor, major] of [
+      ["subtotal", "subtotal_minor", null],
+      ["discount", "discount_amount_minor", null],
+      ["tax", "tax_amount_minor", null],
+      ["total", "total_minor", "total"],
+      ["retention", "retention_amount_minor", "retention_amount"],
+      ["balance", "balance_due_minor", "balance_due"],
+    ] as const) {
+      if (saved[minor] != null) b[key] = saved[minor]!;
+      else if (major && saved[major] != null)
+        b[key] = savedMinor(null, saved[major]!, d.currencyCode);
+    }
+  }
+  return b;
+}
+
+/** The tables the document prints: its custom tables, or its line items as the standard five-column table. */
+export function documentTables(
+  d: DocumentDraft,
+  ratesOnly: boolean,
+): CustomTable[] {
+  const currency = d.currencyCode;
+  // The document's own flag is the authoritative copy of the template's setting (the studio and every preset write
+  // both), so un-ticking "Hide table headers" on the document is not overridden by a stale template value.
+  const docHideHeaders = Boolean(
+    d.hideTableHeaders || d.metaJson.hide_table_headers,
+  );
+  const resolveCustomTable = (t: CustomTable) => ({
+    ...t,
+    columnWidths:
+      t.columnWidths?.length === t.headers.length &&
+      t.columnWidths.every((w) => Number.isFinite(w) && w > 0)
+        ? t.columnWidths
+        : t.headers.map((_, i) => getColumnWidth(t, i)),
+    hideHeaders: Boolean(t.hideHeaders || docHideHeaders),
+  });
+  const sourceTables =
+    d.isCustomTable && d.customTable
+      ? [d.customTable, ...(d.additionalTables ?? [])].map(resolveCustomTable)
+      : [
+          customTable({
+            label:
+              typeof d.metaJson.table_label === "string"
+                ? d.metaJson.table_label
+                : null,
+            headers: ["#", "Description", "Quantity", "Rate", "Amount"],
+            amountColumnIndex: ratesOnly ? 4 : null,
+            rows: d.items
+              .filter((i) => i.description.trim() || i.unitPrice > 0)
+              .map((i, n) => [
+                String(n + 1),
+                i.description,
+                i.type === "descriptionOnly"
+                  ? ""
+                  : i.type === "flatFee"
+                    ? "—"
+                    : String(i.quantity),
+                i.type === "descriptionOnly"
+                  ? ""
+                  : decimalMoney(
+                      lineTotalMinor(
+                        "flatFee",
+                        1,
+                        i.unitPrice,
+                        exponentForCurrency(currency),
+                      ),
+                      exponentForCurrency(currency),
+                    ),
+                i.type === "descriptionOnly"
+                  ? ""
+                  : decimalMoney(
+                      lineTotalMinor(
+                        i.type,
+                        i.quantity,
+                        i.unitPrice,
+                        exponentForCurrency(currency),
+                      ),
+                      exponentForCurrency(currency),
+                    ),
+              ]),
+            showSubtotal: false,
+            showTotal: false,
+            hideHeaders: docHideHeaders,
+          }),
+        ];
+  return ratesOnly
+    ? sourceTables
+        .map(ratesOnlyTable)
+        .filter((table) => table.headers.length > 0)
+    : sourceTables;
+}
+
+/** The table blocks of the "items" section: the totals are separate money blocks, so the tables carry none. */
+export function tableBlocks(
+  d: DocumentDraft,
+  tables: CustomTable[],
+): PdfBlock[] {
+  return tables.map((t, i) => ({
+    type: "table" as const,
+    currency: d.currencyCode,
+    table: {
+      ...t,
+      showTotal: false,
+      showSubtotal:
+        d.showSubtotal &&
+        t.showSubtotal &&
+        !(i === tables.length - 1 && t.showTotal),
+    },
+  }));
+}
+
+/** Whether the totals print at all, and whether the Subtotal line is part of them. */
+export function totalsGate(
+  d: DocumentDraft,
+  tables: CustomTable[],
+  ratesOnly: boolean,
+): { showTotal: boolean; showSubtotal: boolean } {
+  const showTotal =
+    !ratesOnly && (!d.isCustomTable || Boolean(tables.at(-1)?.showTotal));
+  const showSubtotal =
+    !ratesOnly &&
+    d.showSubtotal &&
+    (!d.isCustomTable || Boolean(tables.at(-1)?.showSubtotal && showTotal));
+  return { showTotal, showSubtotal };
+}

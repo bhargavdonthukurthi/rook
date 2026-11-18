@@ -28,6 +28,10 @@ export const identity = {
   ],
 };
 export const server = setupServer(
+  // A organization with no saved document templates (the document form reads the list before it starts a new document).
+  http.get(`${base}/organizations/:id/document-templates`, () =>
+    HttpResponse.json({ data: [], total: 0, limit: 100, offset: 0 }),
+  ),
   http.get(`${base}/organizations/:id/contracts`, () => HttpResponse.json([])),
   http.get(
     `${base}/organizations/:id/projects/:projectId/profitability`,

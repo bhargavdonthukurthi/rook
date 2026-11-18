@@ -1,5 +1,14 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { server } from "../../../test/identity-fixtures";
 import {
   libraryWith,
@@ -13,19 +22,21 @@ import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import { createDefaultTemplateSchema } from "./types/template-schema";
 import { valuesEqual, type TemplateValue } from "./template-value";
 import { numberToWords } from "./formula-engine";
-import { RichTextSectionBlockView, type BlockRenderContext } from "./canvas/atomic-blocks";
+import {
+  RichTextSectionBlockView,
+  type BlockRenderContext,
+} from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
 import type { DynamicTableBlock } from "./types/template-schema";
 import {
-  writeLibrary,
   emptyLibrary,
   addTemplate,
   createTemplate,
-  META_BUDGET_BYTES,
-  jsonBytes,
 } from "./template-model";
 
-vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
+vi.mock("../../../api/render-document-pdf", () => ({
+  renderDocumentPdf: vi.fn(),
+}));
 vi.mock("../../../api/branding-assets", () => ({
   readBrandingAsset: vi.fn(async () => {
     throw new Error("no asset");
@@ -50,16 +61,30 @@ afterEach(() => {
 afterAll(() => server.close());
 
 const EDITOR = "/org/21/documents/templates";
-const standard = templateItem("q1", "Standard quote", "quote", "classic_corporate");
-const site = templateItem("q2", "Site quote", "quote", "construction_subcontractor");
-const bill = templateItem("i1", "Standard invoice", "invoice", "classic_corporate");
+const standard = templateItem(
+  "q1",
+  "Standard quote",
+  "quote",
+  "classic_corporate",
+);
+const site = templateItem(
+  "q2",
+  "Site quote",
+  "quote",
+  "construction_subcontractor",
+);
+const bill = templateItem(
+  "i1",
+  "Standard invoice",
+  "invoice",
+  "classic_corporate",
+);
 const items = [standard, site, bill];
 
 const worldWith = (list = items) => templateWorld(libraryWith(list));
 
 async function ready() {
   await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
-  await waitFor(() => expect(drawn).toHaveBeenCalled());
 }
 
 describe("Review Findings Fixes Verification", () => {
@@ -82,19 +107,14 @@ describe("Review Findings Fixes Verification", () => {
     expect(valuesEqual(val1, val2)).toBe(false);
   });
 
-  it("Finding 3: 8 customized templates stay comfortably inside META_BUDGET_BYTES (14 KB)", () => {
+  it("Finding 3: many full designs fit in one library (no size budget, only the template count limit)", () => {
     let lib = emptyLibrary();
-    const orgMeta = {};
-
-    for (let i = 0; i < 8; i++) {
-      const item = createTemplate(`Custom Template ${i + 1}`, "quote", "classic_corporate");
-      const res = addTemplate(lib, item, orgMeta);
+    for (let i = 0; i < 20; i++) {
+      const res = addTemplate(lib, createTemplate(`Custom Template ${i + 1}`, "quote", "quotation"));
       expect(res.ok).toBe(true);
       if (res.ok) lib = res.library;
     }
-
-    const totalBytes = jsonBytes(writeLibrary(orgMeta, lib));
-    expect(totalBytes).toBeLessThan(META_BUDGET_BYTES);
+    expect(lib.items).toHaveLength(20);
   });
 
   it("Finding 4: RichTextSectionBlockView sanitizes malicious scripts and event handlers", () => {
@@ -147,16 +167,39 @@ describe("Review Findings Fixes Verification", () => {
       gridStyle: "bordered",
       headerStyle: "solid",
       columns: [
-        { id: "col_1", label: "#", key: "item_number", widthPct: 10, align: "center", visible: true },
-        { id: "col_2", label: "Description", key: "description", widthPct: 60, align: "left", visible: true },
-        { id: "col_3", label: "Rate", key: "rate", widthPct: 30, align: "right", visible: true },
+        {
+          id: "col_1",
+          label: "#",
+          key: "item_number",
+          widthPct: 10,
+          align: "center",
+          visible: true,
+        },
+        {
+          id: "col_2",
+          label: "Description",
+          key: "description",
+          widthPct: 60,
+          align: "left",
+          visible: true,
+        },
+        {
+          id: "col_3",
+          label: "Rate",
+          key: "rate",
+          widthPct: 30,
+          align: "right",
+          visible: true,
+        },
       ],
     };
 
     const onChange = vi.fn();
     render(<TableColumnManager block={tableBlock} onChange={onChange} />);
 
-    const moveDownBtns = screen.getAllByRole("button", { name: /move-col-down/i });
+    const moveDownBtns = screen.getAllByRole("button", {
+      name: /move column down/i,
+    });
     expect(moveDownBtns.length).toBeGreaterThan(0);
     fireEvent.click(moveDownBtns[0]!);
 
@@ -169,22 +212,25 @@ describe("Review Findings Fixes Verification", () => {
     );
   });
 
-  it("renders 3-pane Document Studio with page rail, canvas, and field drawer", async () => {
-    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
+  it("renders the three-pane studio: tools, sheet and inspector, with zoom and the signers drawer", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, {
+      world: worldWith(),
+    });
     await ready();
 
-    // Switch to canvas mode
-    await user.click(screen.getByRole("button", { name: "Interactive Canvas" }));
-
-    // Check left thumbnail rail
-    expect(screen.getByRole("region", { name: "Document pages" })).toBeInTheDocument();
-    // Check center zoom controls
-    expect(screen.getByRole("button", { name: "Zoom in" })).toBeInTheDocument();
-    // Check right signers & fields drawer trigger
+    // The sheet is always shown beside the tools; the exact PDF is drawn only on demand.
+    expect(drawn).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("tablist", { name: "Studio tools" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("page-sheet")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Inspector" }),
+    ).toBeInTheDocument();
     const signersBtn = screen.getByRole("button", { name: "Signers & Fields" });
     expect(signersBtn).toBeInTheDocument();
 
-    // Test zoom controls
+    // Zoom controls
     expect(screen.getByText("100%")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(screen.getByText("110%")).toBeInTheDocument();
@@ -193,11 +239,15 @@ describe("Review Findings Fixes Verification", () => {
 
     // Open signers and fields drawer
     await user.click(signersBtn);
-    expect(screen.getByRole("complementary", { name: "Signers and fields panel" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("complementary", { name: "Signers and fields panel" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("Signers and fields")).toBeInTheDocument();
 
     // Close signers drawer
     await user.click(screen.getByRole("button", { name: /close/i }));
-    expect(screen.queryByRole("complementary", { name: "Signers and fields panel" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("complementary", { name: "Signers and fields panel" }),
+    ).not.toBeInTheDocument();
   });
 });

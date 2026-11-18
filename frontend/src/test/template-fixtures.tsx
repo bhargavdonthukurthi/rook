@@ -3,38 +3,62 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "./identity-fixtures";
 import { coreOrg, coreSetup } from "./core-fixtures";
 import type { Role } from "../api/contracts";
+import { presetConfig, type DocumentTemplateConfig } from "../features/documents/template-customization";
+import { migrateLegacyTemplateToV2 } from "../features/documents/templates/template-migration";
 import {
+  createTemplate,
   emptyLibrary,
-  writeLibrary,
-  type PresetId,
+  libraryFromRows,
+  type TemplateRow,
   type TemplateItem,
   type TemplateKind,
   type TemplateLibrary,
 } from "../features/documents/templates/template-model";
 
 /**
- * A stateful mock of the organization record for the document template screens: the library lives in `meta_json`,
- * a PUT replaces it and the next GET returns it, so a save really changes what the screen reads back.
+ * A stateful mock of the backend's document template endpoints: `rows` are the stored templates, a write changes them and
+ * the next list returns the change, so a save really changes what the screen reads back.
  */
 export type TemplateWorld = {
+  rows: TemplateRow[];
+  /** Organization `meta_json` (no longer holds templates; a save must leave it alone). */
   meta: Record<string, unknown>;
-  /** Bodies of every organization update the screen sent. */
-  puts: Record<string, unknown>[];
-  /** Status the next PUTs answer with; anything but 200 refuses the save. */
+  /** Every write request the screen sent, as `{ method, path, body }`. */
+  puts: { method: string; path: string; body: Record<string, unknown> }[];
+  /** Status the next writes answer with; anything but 200 refuses the save. */
   putStatus: number;
   extra: Record<string, unknown>;
+  /** The stored templates as a library. */
+  library: () => TemplateLibrary;
 };
+
+export function rowsFromLibrary(library: TemplateLibrary): TemplateRow[] {
+  return library.items.map((item) => ({
+    id: item.id,
+    kind: item.kind,
+    name: item.name,
+    schema: item.layoutSchemaV2,
+    legacy: null,
+    pdf_layout: item.pdfLayout ?? null,
+    is_default: library.defaultByKind[item.kind] === item.id,
+    version: 1,
+    updated_at: item.updatedAt || null,
+  }));
+}
 
 export function templateWorld(
   library: TemplateLibrary = emptyLibrary(),
   extra: Record<string, unknown> = {},
 ): TemplateWorld {
-  return {
-    meta: writeLibrary({ unknown: { keep: 1 } }, library),
+  const world: TemplateWorld = {
+    rows: rowsFromLibrary(library),
+    meta: { unknown: { keep: 1 } },
     puts: [],
     putStatus: 200,
     extra,
+    library: () => libraryFromRows(world.rows),
   };
+  return world;
 }
 
 /** The organization a template screen is opened for: Alpha (id 21) without a logo unless `extra` brings one. */
@@ -47,9 +71,7 @@ function orgOf(world: TemplateWorld) {
     currency: "AED",
     name: "Alpha Trading",
     ...world.extra,
-    get meta_json() {
-      return world.meta;
-    },
+    meta_json: world.meta,
   };
 }
 
@@ -63,17 +85,68 @@ export async function setupTemplates(
     modules = ALL_DOCUMENT_MODULES,
   }: { world?: TemplateWorld; role?: Role; modules?: string[] } = {},
 ) {
+  const root = `${base}/organizations/:id/document-templates`;
+  const refuse = () =>
+    HttpResponse.json({ detail: "schema must be at most 65536 bytes" }, { status: world.putStatus });
+  const record = async (request: Request) => {
+    const body = request.method === "DELETE" ? {} : ((await request.json()) as Record<string, unknown>);
+    world.puts.push({ method: request.method, path: new URL(request.url).pathname, body });
+    return body;
+  };
   server.use(
-    http.put(`${base}/organizations/:id`, async ({ request }) => {
-      const body = (await request.json()) as Record<string, unknown>;
-      world.puts.push(body);
-      if (world.putStatus !== 200)
-        return HttpResponse.json(
-          { detail: "meta_json must be at most 16384 bytes" },
-          { status: world.putStatus },
-        );
-      world.meta = body.meta_json as Record<string, unknown>;
-      return HttpResponse.json(orgOf(world));
+    http.get(root, () =>
+      HttpResponse.json({ data: world.rows, total: world.rows.length, limit: 100, offset: 0 }),
+    ),
+    http.post(root, async ({ request }) => {
+      const body = await record(request);
+      if (world.putStatus !== 200) return refuse();
+      const row: TemplateRow = {
+        id: String(body.id),
+        kind: String(body.kind),
+        name: String(body.name),
+        schema: body.schema,
+        legacy: null,
+        pdf_layout: (body.pdf_layout as string | null) ?? null,
+        is_default: false,
+        version: 1,
+        updated_at: new Date().toISOString(),
+      };
+      world.rows = [...world.rows, row];
+      return HttpResponse.json(row);
+    }),
+    http.put(`${root}/defaults/:kind`, async ({ request, params }) => {
+      const body = await record(request);
+      if (world.putStatus !== 200) return refuse();
+      world.rows = world.rows.map((row) =>
+        row.kind === params.kind ? { ...row, is_default: row.id === body.template_id } : row,
+      );
+      return HttpResponse.json({ data: world.rows });
+    }),
+    http.put(`${root}/:tid`, async ({ request, params }) => {
+      const body = await record(request);
+      if (world.putStatus !== 200) return refuse();
+      let updated: TemplateRow | undefined;
+      world.rows = world.rows.map((row) => {
+        if (row.id !== params.tid) return row;
+        updated = {
+          ...row,
+          name: (body.name as string | undefined) ?? row.name,
+          schema: body.schema ?? row.schema,
+          legacy: body.schema ? null : row.legacy,
+          pdf_layout: "pdf_layout" in body ? (body.pdf_layout as string | null) : row.pdf_layout,
+          version: row.version + 1,
+        };
+        return updated;
+      });
+      return updated
+        ? HttpResponse.json(updated)
+        : HttpResponse.json({ detail: "Resource not found" }, { status: 404 });
+    }),
+    http.delete(`${root}/:tid`, async ({ request, params }) => {
+      await record(request);
+      if (world.putStatus !== 200) return refuse();
+      world.rows = world.rows.filter((row) => row.id !== params.tid);
+      return new HttpResponse(null, { status: 204 });
     }),
   );
   const view = await coreSetup(path, role, modules, orgOf(world));
@@ -107,22 +180,30 @@ export function stubObjectUrls() {
   return { create, revoke };
 }
 
+/**
+ * A library template. `designId` is a built-in design (an unknown id falls back to the kind's default design). Passing
+ * `overrides` instead builds the canvas the old flat settings migrate to (`basePreset` is then a legacy preset id).
+ */
 export function templateItem(
   id: string,
   name: string,
   kind: TemplateKind = "quote",
-  basePreset: PresetId = "classic_corporate",
-  overrides: TemplateItem["overrides"] = {},
+  designId = "",
+  overrides: Partial<DocumentTemplateConfig> | undefined = undefined,
   pdfLayout?: string,
 ): TemplateItem {
-  return {
+  const base = createTemplate(name, kind, designId, {
     id,
-    name,
-    kind,
-    basePreset,
-    overrides,
+    now: "2026-10-01T00:00:00.000Z",
     ...(pdfLayout ? { pdfLayout } : {}),
-    updatedAt: "2026-10-01T00:00:00.000Z",
+  });
+  if (!overrides) return base;
+  return {
+    ...base,
+    layoutSchemaV2: migrateLegacyTemplateToV2(
+      { ...(presetConfig(designId, kind) ?? {}), ...overrides },
+      kind,
+    ),
   };
 }
 

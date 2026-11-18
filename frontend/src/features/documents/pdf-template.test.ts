@@ -3,6 +3,9 @@ import { describe, expect, test, vi } from "vitest";
 import type { Organization } from "../../api/contracts";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { newDocument } from "./model";
+import { LAYOUT_SNAPSHOT_KEY } from "./templates/document-design";
+import { designSchema } from "./templates/template-model";
+import type { TemplateLayoutSchema } from "./templates/types/template-schema";
 import { createDocumentPdf, documentPdfSpec } from "./pdf";
 import {
   DEFAULT_TEMPLATE_CONFIG,
@@ -71,6 +74,73 @@ const order = (spec: PdfDocumentSpec, ...needles: string[]) => {
   );
   return needles.map((n) => all.findIndex((v) => v.includes(n)));
 };
+
+describe("page controls reach the PDF spec", () => {
+  const MM = 72 / 25.4;
+  test("margins, orientation and watermark follow the template", () => {
+    const spec = documentPdfSpec(
+      org,
+      draft("quote", {
+        ...presetConfig("modern", "quote"),
+        pageMarginsMm: { top: 20, right: 10, bottom: 25, left: 12 },
+        pageOrientation: "landscape",
+        watermarkText: " DRAFT ",
+      }),
+    );
+    expect(spec.page?.top).toBeCloseTo(20 * MM);
+    expect(spec.page?.bottom).toBeCloseTo(25 * MM);
+    // One side margin in the engine: the wider of left and right.
+    expect(spec.page?.margin).toBeCloseTo(12 * MM);
+    expect(spec.page?.orientation).toBe("landscape");
+    expect(spec.page?.watermark).toEqual({ text: "DRAFT" });
+  });
+
+  test("without page controls the layout margins, portrait and no watermark stay", () => {
+    const spec = documentPdfSpec(
+      org,
+      draft("quote", presetConfig("modern", "quote")),
+    );
+    expect(spec.page?.orientation).toBe("portrait");
+    expect(spec.page?.watermark).toBeUndefined();
+    expect(spec.page?.margin).toBeGreaterThan(0);
+  });
+});
+
+describe("footer and heading flow reach the PDF spec", () => {
+  test("a trimmed footer note is passed on; a blank one is omitted", () => {
+    const withNote = documentPdfSpec(
+      org,
+      draft("invoice", {
+        ...presetConfig("modern", "invoice"),
+        footerNote: "  Thank you  ",
+      }),
+    );
+    expect(withNote.footerNote).toBe("Thank you");
+    const blank = documentPdfSpec(
+      org,
+      draft("invoice", {
+        ...presetConfig("modern", "invoice"),
+        footerNote: "   ",
+      }),
+    );
+    expect(blank.footerNote).toBeUndefined();
+    expect("footerNote" in blank).toBe(false);
+  });
+
+  test("notes, terms and bank-details headings stay with their content", () => {
+    const spec = documentPdfSpec(
+      org,
+      draft("invoice", presetConfig("modern", "invoice")),
+    );
+    const headings = spec.blocks.filter(
+      (b) => b.type === "text" && b.keepWithNext,
+    );
+    expect(headings.map((b) => (b.type === "text" ? b.text : ""))).toEqual(
+      expect.arrayContaining(["Bank Details"]),
+    );
+    expect(headings.length).toBeGreaterThanOrEqual(3);
+  });
+});
 
 describe("each preset reaches the PDF spec", () => {
   test.each(TEMPLATE_PRESETS.map((p) => [p.id, p] as const))(
@@ -236,5 +306,68 @@ describe("the company logo follows the template's switch", () => {
     const spec = await build({ ...DEFAULT_TEMPLATE_CONFIG, showLogo: false });
     expect(spec.branding.logo).toBeUndefined();
     expect(assetReads).toEqual([]);
+  });
+});
+
+describe("pictures of a canvas design reach the export", () => {
+  const context = { sessionKey: "s", generation: 1, userId: 7, orgId: 21 };
+  const orgWithPictures = {
+    ...org,
+    slug: "alpha",
+    business_type: "agency",
+    plan_id: "trial",
+    logo_url: "https://files.example.test/logo.png",
+    stamp_url: "https://files.example.test/stamp.png",
+    signature_url: "https://files.example.test/signature.png",
+  } as unknown as Organization;
+  async function build(
+    sources: ("logo" | "stamp" | "signature")[],
+    page: Partial<TemplateLayoutSchema["pageConfig"]> = {},
+    showLogo = false,
+  ) {
+    const schema = designSchema("quotation");
+    schema.brandConfig.showLogo = showLogo;
+    schema.pageConfig = { ...schema.pageConfig, ...page };
+    schema.rows.push(
+      ...sources.map((source) => ({
+        id: `row_${source}`,
+        visible: true,
+        columns: [
+          { id: `col_${source}`, widthPct: 100, block: { type: "image" as const, id: `img_${source}`, source } },
+        ],
+      })),
+    );
+    rendered.length = 0;
+    assetReads.length = 0;
+    const d = draft("quote");
+    d.metaJson[LAYOUT_SNAPSHOT_KEY] = schema;
+    await createDocumentPdf(orgWithPictures, d, context, () => true);
+    return rendered[0]!;
+  }
+  test("a stamp and a signature picture block load the organization's pictures", async () => {
+    const spec = await build(["stamp", "signature"]);
+    expect(spec.branding.stamp).toBeDefined();
+    expect(spec.branding.signature).toBeDefined();
+    expect(assetReads.some((u) => u.endsWith("stamp.png"))).toBe(true);
+    expect(assetReads.some((u) => u.endsWith("signature.png"))).toBe(true);
+  });
+  test("without such a block neither picture is fetched", async () => {
+    const spec = await build([]);
+    expect(spec.branding.stamp).toBeUndefined();
+    expect(spec.branding.signature).toBeUndefined();
+    expect(assetReads).toEqual([]);
+  });
+  test("a logo picture block loads the logo although the header logo is off", async () => {
+    const spec = await build(["logo"]);
+    expect(spec.branding.logo).toBeDefined();
+  });
+  test("a preprinted letterhead page is passed on to the engine", async () => {
+    const spec = await build([], { isPreprintedLetterhead: true }, true);
+    expect(spec.page?.preprinted).toBe(true);
+    expect(documentPdfSpec(org, (() => {
+      const d = draft("quote");
+      d.metaJson[LAYOUT_SNAPSHOT_KEY] = designSchema("quotation");
+      return d;
+    })()).page?.preprinted).toBe(false);
   });
 });

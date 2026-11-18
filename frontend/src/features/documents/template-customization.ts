@@ -152,6 +152,11 @@ export interface DocumentTemplateConfig {
   // Drag and Drop Block Structure
   blockOrder?: TemplateBlockId[];
   hiddenBlocks?: TemplateBlockId[];
+
+  // Page controls the PDF honours. Absent means the page layout's own margins, portrait and no watermark.
+  pageMarginsMm?: { top: number; right: number; bottom: number; left: number };
+  pageOrientation?: "portrait" | "landscape";
+  watermarkText?: string;
 }
 
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */

@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Eye } from "lucide-react";
+import { Eye, Redo2, Undo2 } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   ErrorState,
   FormField,
+  LoadingState,
   Input,
   InlineAlert,
   buttonVariants,
@@ -26,11 +27,7 @@ import {
   useTemplatePreview,
 } from "./pdf-preview-frame";
 import { KIND_LABEL } from "./template-labels";
-import {
-  customName,
-  nameProblem,
-  useOpenWhenListed,
-} from "./template-names";
+import { customName, nameProblem, useOpenWhenListed } from "./template-names";
 import {
   TEMPLATE_KINDS,
   TEMPLATE_TEXT_LIMITS,
@@ -45,26 +42,64 @@ import {
   type TemplateItem,
   type TemplateKind,
 } from "./template-model";
-import { TemplateSettingsPanel } from "./template-settings-panel";
 import { DocumentCanvas } from "./canvas/document-canvas";
+import { fitScale, sheetSizeMm } from "./canvas/sheet-metrics";
+import { useElementSize } from "./canvas/use-element-size";
 import { DndCanvasContainer } from "./dnd/dnd-canvas";
-import { PageThumbnailRail } from "./studio/page-thumbnail-rail";
-import { StudioToolbar, type StudioTool } from "./studio/studio-toolbar";
+import {
+  deleteRow,
+  duplicateRow,
+  moveRow,
+  setPageBreak,
+  setRowVisible,
+} from "./layout-ops";
+import { InspectorPane } from "./studio/inspector-pane";
+import { StudioLeftRail, type LeftTab } from "./studio/left-rail";
+import { blockLabel, rowLabel } from "./studio/block-catalog";
+import type { EditSchema } from "./studio/row-inspector";
+import {
+  NO_SELECTION,
+  addBlockAt,
+  addPageAt,
+  addTwoColumnRowAt,
+  insertionIndex,
+  liveSelection,
+  pageCountOf,
+  pageOfRow,
+  type StudioSelection,
+} from "./studio/studio-actions";
+import { StudioDndProvider, type PaletteItem } from "./studio/studio-dnd";
+import { StudioToolbar } from "./studio/studio-toolbar";
 import {
   SignersFieldDrawer,
-  type SignerDef,
   type StudioFieldType,
 } from "./studio/signers-field-drawer";
-import type { LayoutGridRow } from "./types/template-schema";
 import {
+  addField,
+  addSigner,
+  getSigners,
+  removeSigner,
+  updateSigner,
+} from "./studio/signers";
+import type {
+  BrandConfig,
+  PageConfig,
+  TemplateBlock,
+  TemplateLayoutSchema,
+  TemplateSigner,
+} from "./types/template-schema";
+import {
+  valueOfSchema,
   valueOfStarter,
   valueOfTemplate,
   valuesEqual,
   type TemplateValue,
 } from "./template-value";
-import { MEDIUM_QUERY, WIDE_QUERY, useMediaQuery } from "./use-media-query";
+import { useEditHistory, useUndoRedoShortcuts } from "./use-edit-history";
+import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import "./templates.css";
 import "./studio/studio.css";
+import "./studio/studio-shell.css";
 
 /**
  * `/org/:id/documents/templates/:templateId`: the template editor. `:templateId` is one of the organization's own
@@ -72,11 +107,26 @@ import "./studio/studio.css";
  */
 export default function TemplateEditorPage() {
   const { templateId = "" } = useParams();
-  const { library } = useDocumentTemplates();
+  const { library, loading, loadError } = useDocumentTemplates();
   const [params] = useSearchParams();
   const { context } = useWorkspace();
   const item = library.items.find((candidate) => candidate.id === templateId);
   const starter = item ? undefined : starterById(templateId);
+  if (!item && !starter && loading)
+    return (
+      <ListPage title="Document templates">
+        <LoadingState label="Loading template" />
+      </ListPage>
+    );
+  if (!item && !starter && loadError)
+    return (
+      <ListPage title="Document templates">
+        <ErrorState
+          title="Templates could not be loaded"
+          description={safeMessage(loadError)}
+        />
+      </ListPage>
+    );
   if (!item && !starter)
     return (
       <ListPage title="Document templates">
@@ -110,8 +160,12 @@ export default function TemplateEditorPage() {
   );
 }
 
-type Pane = "settings" | "preview";
+/** Narrow screens show one pane at a time. */
+type Pane = "tools" | "canvas" | "inspector";
 type Edits = { value?: TemplateValue; name?: string };
+type Zoom = number | "fit";
+/** Gap kept around a fitted sheet (pixels), so its shadow is not cut off. */
+const FIT_GUTTER_PX = 8;
 
 function TemplateEditor({
   item,
@@ -123,7 +177,7 @@ function TemplateEditor({
   kind: TemplateKind;
 }) {
   const { context, organization } = useWorkspace();
-  const { library, orgMeta, canEdit } = useDocumentTemplates();
+  const { library, canEdit } = useDocumentTemplates();
   const base = `/org/${context.orgId}/documents/templates`;
   const galleryHref = kind === "quote" ? base : `${base}?kind=${kind}`;
   const many = KIND_LABEL[kind].many;
@@ -131,21 +185,18 @@ function TemplateEditor({
 
   const [problem, setProblem] = useState("");
   const [discarding, setDiscarding] = useState(false);
-  const [pane, setPane] = useState<Pane>("settings");
-  const [settingsCollapsed, setSettingsCollapsed] = useState(false);
+  const [pane, setPane] = useState<Pane>("canvas");
+  const [leftTab, setLeftTab] = useState<LeftTab>("add");
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewMode, setPreviewMode] = useState<"canvas" | "pdf">("pdf");
-  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
-  const [scale, setScale] = useState<number>(1.0);
-  const [activePage, setActivePage] = useState<number>(1);
+  const [selection, setSelection] = useState<StudioSelection>(NO_SELECTION);
+  const [insertAt, setInsertAt] = useState<number | null>(null);
+  const [zoom, setZoom] = useState<Zoom>("fit");
   const [showSignersDrawer, setShowSignersDrawer] = useState<boolean>(false);
   const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
-  const [activeTool, setActiveTool] = useState<StudioTool>("select");
-  const [signers, setSigners] = useState<SignerDef[]>([
-    { id: "s1", name: "Al Rook (Subcontractor)", role: "subcontractor" },
-    { id: "s2", name: "Arabtec (Main Contractor)", role: "main_contractor" },
-  ]);
+  const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const failure = useRef("");
+  const stage = useRef<HTMLDivElement>(null);
+  const scrollToSelection = useRef(false);
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
   }, []);
@@ -161,27 +212,34 @@ function TemplateEditor({
     () => (item ? valueOfTemplate(item) : valueOfStarter(starter!, kind)),
     [item, starter, kind],
   );
-  const [edits, setEdits] = useState<Edits>({});
+  // Undo/redo covers every design edit; saving keeps the steps, Discard clears them.
+  const history = useEditHistory<Edits>({});
+  const edits = history.state;
+  const setEdits = history.set;
+  useUndoRedoShortcuts(history, !readOnly);
   const value =
     edits.value && !valuesEqual(edits.value, baseline) ? edits.value : baseline;
   const savedName = item?.name ?? starter?.name ?? "";
   const name =
-    edits.name !== undefined && edits.name !== savedName ? edits.name : savedName;
+    edits.name !== undefined && edits.name !== savedName
+      ? edits.name
+      : savedName;
   const dirty = value !== baseline || name !== savedName;
   const nameError =
     item && name !== savedName
       ? nameProblem(library, kind, name, item.id)
       : null;
 
+  const schema = value.layoutSchemaV2;
+  // A row or block that was deleted (or undone away) is no longer selected.
+  const live = liveSelection(schema, selection);
+
   const wide = useMediaQuery(WIDE_QUERY);
-  const medium = useMediaQuery(MEDIUM_QUERY);
-  const showInlinePreview = wide || (!medium && pane === "preview");
-  const showSettings = medium || pane === "settings";
   const preview = useTemplatePreview({
     org: organization,
     kind,
     value,
-    active: showInlinePreview || (previewOpen && !wide),
+    active: previewOpen || !schema,
   });
   const hasLogo =
     typeof organization.logo_url === "string" && organization.logo_url !== "";
@@ -212,7 +270,6 @@ function TemplateEditor({
           pdfLayout: value.pdfLayout,
           layoutSchemaV2: value.layoutSchemaV2,
         },
-        orgMeta,
       ),
       "Template saved.",
     );
@@ -230,7 +287,6 @@ function TemplateEditor({
         pdfLayout: value.pdfLayout,
         layoutSchemaV2: value.layoutSchemaV2,
       },
-      orgMeta,
     );
     if (!drafted.ok) {
       setProblem(drafted.message);
@@ -245,7 +301,7 @@ function TemplateEditor({
       library,
     );
     const error = await commit(
-      addTemplate(library, copy, orgMeta),
+      addTemplate(library, copy),
       "Template saved as a new template.",
     );
     setProblem(error ?? "");
@@ -260,7 +316,7 @@ function TemplateEditor({
       starter.id,
     );
     const error = await commit(
-      addTemplate(library, created, orgMeta),
+      addTemplate(library, created),
       "Template created.",
     );
     setProblem(error ?? "");
@@ -278,111 +334,189 @@ function TemplateEditor({
     setProblem(error ?? "");
   }
 
-  const pageCount = useMemo(() => {
-    if (!value.layoutSchemaV2?.rows) return 1;
-    const breakCount = value.layoutSchemaV2.rows.filter(
-      (r) => r.visible !== false && r.pageBreakBefore,
-    ).length;
-    return Math.max(1, breakCount + 1);
-  }, [value.layoutSchemaV2]);
+  /* ----------------------------------------------------------- the design */
 
-  const effectiveActivePage = Math.min(activePage, pageCount);
+  const announce = useCallback((text: string) => {
+    setAnnouncement((previous) => ({ text, count: previous.count + 1 }));
+  }, []);
 
-  const handleAddPage = () => {
+  /** Applies a change to the canvas design as one edit (or merges it into the last one with the same `source`). */
+  const editSchema: EditSchema = (change, options) => {
     if (readOnly) return;
-    const current = edits.value ?? baseline;
-    if (!current?.layoutSchemaV2) return;
-    const ts = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const newRow: LayoutGridRow = {
-      id: `row_page_${ts}`,
-      visible: true,
-      pageBreakBefore: true,
-      columns: [
-        {
-          id: `col_page_${ts}`,
-          widthPct: 100,
-          block: {
-            type: "rich_text_section",
-            id: `sec_${ts}`,
-            title: "New Page Section",
-            contentHtml: "<p>Add content here...</p>",
-          },
-        },
-      ],
-    };
-    setActivePage(pageCount + 1);
     setEdits((prev) => {
       const cur = prev.value ?? baseline;
-      if (!cur?.layoutSchemaV2) return prev;
-      return {
-        ...prev,
-        value: {
-          ...cur,
-          layoutSchemaV2: {
-            ...cur.layoutSchemaV2,
-            rows: [...cur.layoutSchemaV2.rows, newRow],
-          },
-        },
-      };
+      if (!cur.layoutSchemaV2) return prev;
+      const next = change(cur.layoutSchemaV2);
+      if (next === cur.layoutSchemaV2) return prev;
+      return { ...prev, value: valueOfSchema(next, kind, cur.pdfLayout) };
+    }, options?.source);
+    if (options?.announce) announce(options.announce);
+  };
+
+  const select = (next: StudioSelection, scroll = false) => {
+    scrollToSelection.current = scroll;
+    setSelection(next);
+  };
+
+  // Selecting from the outline brings the row or block into view on the sheet.
+  useEffect(() => {
+    if (!scrollToSelection.current) return;
+    scrollToSelection.current = false;
+    const selector = live.blockId
+      ? `[data-block-id="${live.blockId}"]`
+      : live.rowId
+        ? `[data-row-id="${live.rowId}"]`
+        : null;
+    const target = selector ? stage.current?.querySelector(selector) : null;
+    target?.scrollIntoView?.({ block: "nearest" });
+  }, [live.rowId, live.blockId]);
+
+  const addItem = (item: PaletteItem, at?: number) => {
+    if (readOnly || !schema) return;
+    const index = at ?? insertionIndex(schema, live, insertAt);
+    const added =
+      item.kind === "block"
+        ? addBlockAt(schema, index, item.type as TemplateBlock["type"])
+        : addTwoColumnRowAt(schema, index);
+    const label =
+      item.kind === "block" ? blockLabel(item.type) : "2-column row";
+    const position = added.schema.rows.findIndex(
+      (row) => row.id === added.rowId,
+    );
+    editSchema(() => added.schema, {
+      announce: `${label} added as row ${position + 1}.`,
+    });
+    select({ rowId: added.rowId, blockId: added.blockId }, true);
+    setInsertAt(null);
+    if (!wide) setPane("canvas");
+  };
+
+  const togglePageBreakOf = (rowId: string) => {
+    const row = schema?.rows.find((candidate) => candidate.id === rowId);
+    if (!row) return;
+    const number = (schema?.rows.indexOf(row) ?? 0) + 1;
+    editSchema(
+      (current) => setPageBreak(current, rowId, !row.pageBreakBefore),
+      {
+        announce: row.pageBreakBefore
+          ? `Page break removed from row ${number}.`
+          : `Page break added before row ${number}.`,
+      },
+    );
+  };
+
+  const moveRowTo = (from: number, to: number) => {
+    if (!schema) return;
+    const row = schema.rows[from];
+    editSchema((current) => moveRow(current, from, to), {
+      announce: row
+        ? `${rowLabel(row)} moved from position ${from + 1} to ${to + 1}.`
+        : undefined,
     });
   };
 
-  const handleAddField = (fieldType: StudioFieldType, signerId: string) => {
-    if (readOnly) return;
-    const current = edits.value ?? baseline;
-    if (!current?.layoutSchemaV2) return;
-    const signer = signers.find((s) => s.id === signerId);
-    const ts = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const newRow: LayoutGridRow = {
-      id: `row_${ts}`,
-      visible: true,
-      columns: [
-        {
-          id: `col_${ts}`,
-          widthPct: 100,
-          block: {
-            type: "signature_matrix",
-            id: `sig_${ts}`,
-            columns: [
-              {
-                label: fieldType === "signature" ? "Signature" : fieldType,
-                name: signer?.name || "Signer",
-                date: fieldType === "date_signed",
-                stamp: true,
-              },
-            ],
-          },
-        },
-      ],
-    };
-    setEdits((prev) => {
-      const cur = prev.value ?? baseline;
-      if (!cur?.layoutSchemaV2) return prev;
-      return {
-        ...prev,
-        value: {
-          ...cur,
-          layoutSchemaV2: {
-            ...cur.layoutSchemaV2,
-            rows: [...cur.layoutSchemaV2.rows, newRow],
-          },
-        },
-      };
-    });
+  const openInsertAt = (index: number) => {
+    setInsertAt(index);
+    setLeftTab("add");
+    if (!wide) setPane("tools");
   };
+
+  const outlineActions = {
+    onSelect: (next: StudioSelection) => {
+      select(next, true);
+      if (!wide) setPane("inspector");
+    },
+    onMoveRow: moveRowTo,
+    onToggleVisible: (rowId: string) => {
+      const row = schema?.rows.find((candidate) => candidate.id === rowId);
+      if (!row || !schema) return;
+      const visible = row.visible === false;
+      editSchema((current) => setRowVisible(current, rowId, visible), {
+        announce: `Row ${schema.rows.indexOf(row) + 1} ${visible ? "shown" : "hidden"}.`,
+      });
+    },
+    onDuplicate: (rowId: string) => {
+      if (!schema) return;
+      const at = schema.rows.findIndex((row) => row.id === rowId);
+      if (at < 0) return;
+      const next = duplicateRow(schema, rowId);
+      editSchema(() => next, { announce: `Row ${at + 1} duplicated.` });
+      const copy = next.rows[at + 1];
+      if (copy) select({ rowId: copy.id, blockId: null }, true);
+    },
+    onDelete: (rowId: string) => {
+      if (!schema) return;
+      const at = schema.rows.findIndex((row) => row.id === rowId);
+      editSchema((current) => deleteRow(current, rowId), {
+        announce: at >= 0 ? `Row ${at + 1} deleted.` : undefined,
+      });
+    },
+    onTogglePageBreak: togglePageBreakOf,
+    onAddPage: () => {
+      if (!schema) return;
+      const added = addPageAt(schema);
+      editSchema(() => added.schema, {
+        announce: `Page ${pageCountOf(added.schema)} added.`,
+      });
+      select({ rowId: added.rowId, blockId: added.blockId }, true);
+    },
+    onInsertAt: openInsertAt,
+  };
+
+  const editPageConfig = (patch: Partial<PageConfig>, source?: string) =>
+    editSchema(
+      (current) => ({
+        ...current,
+        pageConfig: { ...current.pageConfig, ...patch },
+      }),
+      { source: source ? `page:${source}` : undefined },
+    );
+  const editBrandConfig = (patch: Partial<BrandConfig>, source?: string) =>
+    editSchema(
+      (current) => ({
+        ...current,
+        brandConfig: { ...current.brandConfig, ...patch },
+      }),
+      { source: source ? `brand:${source}` : undefined },
+    );
+
+  /* ------------------------------------------------------- signers, fields */
+
+  // Signers and fields live in the layout, so they save, undo and compare like every other edit.
+  const signers: TemplateSigner[] = getSigners(schema);
+  const activeSignerId = signers.some((s) => s.id === selectedSignerId)
+    ? selectedSignerId
+    : (signers[0]?.id ?? "");
+
+  const handleAddField = (fieldType: StudioFieldType, signerId: string) =>
+    editSchema((current) => addField(current, fieldType, signerId));
 
   const handleAddSigner = () => {
-    if (readOnly) return;
-    const nextNum = signers.length + 1;
-    const nextId = `s${nextNum}`;
-    const newSigner: SignerDef = {
-      id: nextId,
-      name: `Signer ${nextNum}`,
-      role: "witness",
-    };
-    setSigners((prev) => [...prev, newSigner]);
-    setSelectedSignerId(nextId);
+    if (readOnly || !schema) return;
+    const added = addSigner(schema);
+    editSchema(() => added.schema);
+    setSelectedSignerId(added.signerId);
   };
+
+  const handleUpdateSigner = (
+    signerId: string,
+    patch: Partial<Omit<TemplateSigner, "id">>,
+  ) =>
+    editSchema((current) => updateSigner(current, signerId, patch), {
+      source: "signers",
+    });
+
+  const handleRemoveSigner = (signerId: string) =>
+    editSchema((current) => removeSigner(current, signerId));
+
+  /* ------------------------------------------------------------ zoom, page */
+
+  const { width: stageWidth } = useElementSize(stage);
+  const sheetWidthMm = schema ? sheetSizeMm(schema.pageConfig).width : 210;
+  const scale =
+    zoom === "fit" ? fitScale(sheetWidthMm, stageWidth - FIT_GUTTER_PX) : zoom;
+  const pageCount = schema ? pageCountOf(schema) : 1;
+  const currentPage = schema ? pageOfRow(schema, live.rowId) : 1;
 
   const isDefault = !!item && library.defaultByKind[kind] === item.id;
   const status = dirty ? "Unsaved changes" : "All changes saved";
@@ -418,7 +552,11 @@ function TemplateEditor({
       >
         Discard
       </Button>
-      <Button variant="secondary" disabled={busy} onClick={() => void saveAsNew()}>
+      <Button
+        variant="secondary"
+        disabled={busy}
+        onClick={() => void saveAsNew()}
+      >
         Save as new
       </Button>
       <Button
@@ -477,190 +615,220 @@ function TemplateEditor({
       )}
       {shownProblem && <InlineAlert tone="error">{shownProblem}</InlineAlert>}
 
-      <div className="tpl-name-row">
-        <FormField
-          label="Template name"
-          error={nameError ?? undefined}
-          hint={starter ? "Starters cannot be renamed." : undefined}
-        >
-          <Input
-            type="text"
-            value={name}
-            maxLength={TEMPLATE_TEXT_LIMITS.name}
-            disabled={readOnly}
-            autoComplete="off"
-            onChange={(event) =>
-              setEdits((previous) => ({ ...previous, name: event.target.value }))
-            }
-          />
-        </FormField>
-        {!medium && (
+      <div className="studio-topbar">
+        <div className="tpl-name-row">
+          <FormField
+            label="Template name"
+            error={nameError ?? undefined}
+            hint={starter ? "Starters cannot be renamed." : undefined}
+          >
+            <Input
+              type="text"
+              value={name}
+              maxLength={TEMPLATE_TEXT_LIMITS.name}
+              disabled={readOnly}
+              autoComplete="off"
+              onChange={(event) =>
+                setEdits(
+                  (previous) => ({ ...previous, name: event.target.value }),
+                  "name",
+                )
+              }
+            />
+          </FormField>
+        </div>
+        <div className="studio-topbar-actions">
+          {!readOnly && (
+            <>
+              <Button
+                variant="secondary"
+                disabled={!history.canUndo}
+                onClick={history.undo}
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo2 aria-hidden="true" />
+                Undo
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!history.canRedo}
+                onClick={history.redo}
+                title="Redo (Ctrl+Shift+Z)"
+              >
+                <Redo2 aria-hidden="true" />
+                Redo
+              </Button>
+            </>
+          )}
+          <Button variant="secondary" onClick={() => setPreviewOpen(true)}>
+            <Eye aria-hidden="true" />
+            PDF Preview
+          </Button>
+          {schema && (
+            <Button
+              variant={showSignersDrawer ? "primary" : "secondary"}
+              aria-pressed={showSignersDrawer}
+              onClick={() => setShowSignersDrawer((prev) => !prev)}
+            >
+              Signers & Fields
+            </Button>
+          )}
+        </div>
+        {!wide && schema && (
           <ButtonGroup label="Editor view" className="tpl-pane-switch">
             <Button
               variant="secondary"
-              aria-pressed={pane === "settings"}
-              onClick={() => setPane("settings")}
+              aria-pressed={pane === "tools"}
+              onClick={() => setPane("tools")}
             >
-              Settings
+              Tools
             </Button>
             <Button
               variant="secondary"
-              aria-pressed={pane === "preview"}
-              onClick={() => setPane("preview")}
+              aria-pressed={pane === "canvas"}
+              onClick={() => setPane("canvas")}
             >
-              Preview
+              Canvas
+            </Button>
+            <Button
+              variant="secondary"
+              aria-pressed={pane === "inspector"}
+              onClick={() => setPane("inspector")}
+            >
+              Inspector
             </Button>
           </ButtonGroup>
         )}
-        {medium && !wide && (
-          <Button variant="secondary" onClick={() => setPreviewOpen(true)}>
-            <Eye aria-hidden="true" />
-            Preview
-          </Button>
-        )}
       </div>
 
-      <div
-        className="tpl-editor-grid"
-        data-wide={wide || undefined}
-        data-settings-collapsed={settingsCollapsed || undefined}
-      >
-        {showSettings && !settingsCollapsed && (
-          <div className="tpl-editor-settings">
-            <TemplateSettingsPanel
-              kind={kind}
-              value={value}
-              readOnly={readOnly}
-              org={organization}
-              hasLogo={hasLogo}
-              onChange={(next) =>
-                setEdits((previous) => ({ ...previous, value: next }))
-              }
-            />
-          </div>
-        )}
-        {showInlinePreview && (
-          <div className="tpl-editor-preview">
-            <div className="tpl-preview-mode-bar">
-              <div className="tpl-mode-left">
-                {wide && (
-                  <Button
-                    variant="secondary"
-                    onClick={() => setSettingsCollapsed((c) => !c)}
-                    title={
-                      settingsCollapsed
-                        ? "Show template settings"
-                        : "Hide settings (Focus mode)"
-                    }
-                  >
-                    {settingsCollapsed ? "Show Settings" : "Focus / Expand Canvas"}
-                  </Button>
-                )}
-                <ButtonGroup label="Preview Mode">
-                  <Button
-                    variant={previewMode === "canvas" ? "primary" : "secondary"}
-                    onClick={() => setPreviewMode("canvas")}
-                  >
-                    Interactive Canvas
-                  </Button>
-                  <Button
-                    variant={previewMode === "pdf" ? "primary" : "secondary"}
-                    onClick={() => setPreviewMode("pdf")}
-                  >
-                    PDF Print Preview
-                  </Button>
-                </ButtonGroup>
-              </div>
-              {previewMode === "canvas" && (
-                <Button
-                  variant={showSignersDrawer ? "primary" : "secondary"}
-                  onClick={() => setShowSignersDrawer((prev) => !prev)}
-                >
-                  Signers & Fields
-                </Button>
-              )}
+      {schema ? (
+        <StudioDndProvider
+          schema={schema}
+          scale={scale}
+          readOnly={readOnly}
+          onMoveRow={moveRowTo}
+          onPaletteDrop={(dropped, index) => addItem(dropped, index)}
+        >
+          <div
+            className="studio-shell"
+            data-wide={wide || undefined}
+            data-pane={wide ? undefined : pane}
+          >
+            <div className="studio-pane studio-pane-tools">
+              <StudioLeftRail
+                tab={leftTab}
+                onTabChange={setLeftTab}
+                schema={schema}
+                selection={live}
+                readOnly={readOnly}
+                insertAt={insertAt}
+                organization={organization}
+                hasLogo={hasLogo}
+                outline={outlineActions}
+                onAdd={(picked) => addItem(picked)}
+                onPageBreak={() => live.rowId && togglePageBreakOf(live.rowId)}
+                onCancelInsert={() => setInsertAt(null)}
+                onPageConfig={editPageConfig}
+                onBrandConfig={editBrandConfig}
+              />
             </div>
-
-            {previewMode === "canvas" && value.layoutSchemaV2 ? (
-              <div className="studio-container">
-                <StudioToolbar
-                  scale={scale}
-                  onZoomChange={setScale}
-                  activeTool={activeTool}
-                  onToolSelect={setActiveTool}
-                  currentPage={effectiveActivePage}
-                  totalPages={pageCount}
-                />
-                <div className="studio-canvas-layout">
-                  <PageThumbnailRail
-                    pageCount={pageCount}
-                    activePage={effectiveActivePage}
-                    onSelectPage={setActivePage}
-                    onAddPage={readOnly ? undefined : handleAddPage}
-                  />
-                  <div className="studio-canvas-center">
-                    {readOnly ? (
-                      <DocumentCanvas
-                        schema={value.layoutSchemaV2}
-                        sampleMode={true}
-                        selectedBlockId={selectedBlockId}
-                        onSelectBlock={setSelectedBlockId}
-                        scale={scale}
-                        organization={organization}
-                      />
-                    ) : (
-                      <DndCanvasContainer
-                        schema={value.layoutSchemaV2}
-                        selectedBlockId={selectedBlockId}
-                        onSelectBlock={setSelectedBlockId}
-                        scale={scale}
-                        organization={organization}
-                        onChange={(nextSchema) => {
-                          setEdits((prev) => ({
-                            ...prev,
-                            value: {
-                              ...value,
-                              layoutSchemaV2: nextSchema,
-                            },
-                          }));
-                        }}
-                      />
-                    )}
-                  </div>
-                  {showSignersDrawer && (
-                    <SignersFieldDrawer
-                      signers={signers}
-                      selectedSignerId={selectedSignerId}
-                      onSelectSigner={setSelectedSignerId}
-                      onAddField={handleAddField}
-                      onAddSigner={handleAddSigner}
-                      onClose={() => setShowSignersDrawer(false)}
+            <div className="studio-pane studio-pane-canvas">
+              <StudioToolbar
+                scale={scale}
+                fitting={zoom === "fit"}
+                onZoomChange={setZoom}
+                onFit={() => setZoom("fit")}
+                currentPage={currentPage}
+                totalPages={pageCount}
+              />
+              <div className="studio-canvas-scroll">
+                <div ref={stage} className="studio-canvas-stage">
+                  {readOnly ? (
+                    <DocumentCanvas
+                      schema={schema}
+                      sampleMode={true}
+                      selectedBlockId={live.blockId}
+                      onSelectBlock={(blockId) => {
+                        const row = schema.rows.find((candidate) =>
+                          candidate.columns.some(
+                            (column) => column.block.id === blockId,
+                          ),
+                        );
+                        select({ rowId: row?.id ?? null, blockId });
+                      }}
+                      scale={scale}
+                      organization={organization}
+                    />
+                  ) : (
+                    <DndCanvasContainer
+                      schema={schema}
+                      selection={live}
+                      onSelect={(next) => {
+                        select(next);
+                        if (!wide) setPane("inspector");
+                      }}
+                      onEdit={editSchema}
+                      onInsertAt={openInsertAt}
+                      scale={scale}
+                      organization={organization}
                     />
                   )}
                 </div>
               </div>
-            ) : (
-              <PdfPreviewFrame preview={preview} />
-            )}
+            </div>
+            <div className="studio-pane studio-pane-inspector">
+              {showSignersDrawer ? (
+                <SignersFieldDrawer
+                  signers={signers}
+                  selectedSignerId={activeSignerId}
+                  onSelectSigner={setSelectedSignerId}
+                  onAddField={handleAddField}
+                  onAddSigner={handleAddSigner}
+                  onUpdateSigner={handleUpdateSigner}
+                  onRemoveSigner={handleRemoveSigner}
+                  onClose={() => setShowSignersDrawer(false)}
+                />
+              ) : (
+                <section className="studio-inspector" aria-label="Inspector">
+                  <InspectorPane
+                    schema={schema}
+                    selection={live}
+                    readOnly={readOnly}
+                    onEdit={editSchema}
+                    onBlockChange={(next: TemplateLayoutSchema) =>
+                      editSchema(() => next, {
+                        source: `block:${live.blockId ?? ""}`,
+                      })
+                    }
+                    onSelect={(next) => select(next, true)}
+                  />
+                </section>
+              )}
+            </div>
           </div>
-        )}
-      </div>
-
-      {medium && !wide && (
-        <PreviewDialog
-          open={previewOpen}
-          onOpenChange={setPreviewOpen}
-          preview={preview}
-        />
+        </StudioDndProvider>
+      ) : (
+        <PdfPreviewFrame preview={preview} />
       )}
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement.text}
+        {announcement.count % 2 === 0 ? "" : "​"}
+      </p>
+
+      <PreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        preview={preview}
+      />
       <ConfirmDialog
         open={discarding}
         title="Discard changes?"
         description="Your unsaved changes to this template will be lost. The saved template stays as it is."
         confirmLabel="Discard changes"
         onConfirm={() => {
-          setEdits({});
+          history.reset({});
           setProblem("");
+          setSelection(NO_SELECTION);
         }}
         onOpenChange={setDiscarding}
       />

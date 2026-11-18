@@ -1,0 +1,47 @@
+import { useId, type ReactNode } from "react";
+import { Input } from "../../../design-system";
+import "./templates.css";
+
+/** A labelled checkbox row with an optional hint under it. */
+export function Toggle({
+  label,
+  checked,
+  onChange,
+  hint,
+  disabled,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  hint?: ReactNode;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const hintId = `${id}-hint`;
+  return (
+    <div className="tpl-check">
+      <label htmlFor={id} className="tpl-check-label">
+        <Input
+          id={id}
+          type="checkbox"
+          className="tpl-checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-describedby={hint ? hintId : undefined}
+          onChange={(event) => onChange(event.target.checked)}
+        />
+        <span>{label}</span>
+      </label>
+      {hint && (
+        <p id={hintId} className="field-hint tpl-check-hint">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Fields that exist only while their switch is on. */
+export function Revealed({ children }: { children: ReactNode }) {
+  return <div className="tpl-revealed">{children}</div>;
+}

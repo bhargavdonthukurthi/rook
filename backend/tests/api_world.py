@@ -75,6 +75,7 @@ class OrgData:
     stock_movement_id: int  # that opening movement (1000 milli)
     account_entry_id: int   # customer_accounts SALE (1000 minor) for `client_id`
     price_list_id: int      # active price list ("<tag> Wholesale") with one price (2000) for `retail_item_id`; no customer uses it
+    template_id: str        # saved document template (invoice kind)
     app_id: int             # payment_applications (1 line, 50% current)
     draft_invoice_id: int
     draft_payload: dict
@@ -364,6 +365,9 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
     price_list = await price_lists.create_price_list(db, org_id, price_lists.PriceListPayload.model_validate({"name": f"{tag} Wholesale"}))
     await db.execute("INSERT INTO price_list_items (org_id, price_list_id, item_id, price_minor) VALUES (?, ?, ?, 2000)",
                      [org_id, price_list["id"], retail_item["id"]])
+    from app import document_templates
+    template = await document_templates.create_template(db, org_id, document_templates.DocumentTemplateCreatePayload.model_validate(
+        {"kind": "invoice", "name": f"{tag} Template", "schema": {"pageConfig": {}}}))
     payment_app = await domain.save_payment_application(
         db, org_id,
         PaymentApplicationPayload.model_validate({
@@ -424,6 +428,7 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
         stock_item_id=int(stock_item.last_insert_id), stock_movement_id=int(stock_movement.last_insert_id),
         account_entry_id=int(account_sale["sale"]["id"]),
         price_list_id=int(price_list["id"]),
+        template_id=template["id"],
         app_id=int(payment_app["id"]),
         draft_invoice_id=draft_invoice["id"], draft_payload=draft_payload,
         api_key_id=agent_key["id"], api_key=agent_key["key"], draft_id=draft_id, slug=org["slug"])

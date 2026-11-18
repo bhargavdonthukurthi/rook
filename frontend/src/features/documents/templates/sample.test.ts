@@ -189,7 +189,8 @@ describe("pdfLayoutLabels", () => {
 
   test("the margin claims are true to the PDF code: wide, standard and narrow ordering", () => {
     const org = blank("AED");
-    const config = applyTemplateToDocument(STARTERS[2]!, "quote").config;
+    // A canvas design carries its own margins; the layout margins only apply to a design that sets none.
+    const config = { ...applyTemplateToDocument(STARTERS[2]!, "quote").config, pageMarginsMm: undefined };
     const margin = (id: string) =>
       documentPdfSpec(org, previewDraft(org, "quote", { config, pdfLayout: id }, TODAY)).page!.margin!;
     expect(margin("classic_corporate")).toBeGreaterThan(margin("modern"));

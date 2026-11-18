@@ -1,44 +1,34 @@
 /* eslint-disable local/feature-policy -- document brand swatch hex values used as test data (design-standard §7) */
 import { describe, expect, test } from "vitest";
 import {
-  DEFAULT_TEMPLATE_CONFIG,
-  TEMPLATE_PRESETS,
-  getTemplateConfig,
-  presetConfig,
-  type DocumentTemplateConfig,
-} from "../template-customization";
-import { newDocument } from "../model";
-import { documentPdfSpec } from "../pdf";
-import {
-  LIBRARY_KEY,
   MAX_TEMPLATES,
-  META_BUDGET_BYTES,
-  META_CAP_BYTES,
-  PRESET_IDS,
-  STARTERS,
+  DESIGNS,
   addTemplate,
   applyTemplateToDocument,
+  blankDesignForKind,
   createTemplate,
+  defaultDesignForKind,
   deleteTemplate,
-  diffAgainstPreset,
+  designById,
+  designSchema,
+  designsForKind,
   duplicateTemplate,
   emptyLibrary,
-  libraryBytes,
-  readLibrary,
+  libraryFromRows,
   renameTemplate,
   resolveInitialTemplate,
   resolveTemplateConfig,
   setDefault,
   updateTemplate,
-  usageHint,
-  writeLibrary,
-  type PresetId,
+  templateBody,
   type TemplateKind,
   type TemplateLibrary,
 } from "./template-model";
+import { layoutSnapshot } from "./document-design";
+import { rowsFromLibrary } from "../../../test/template-fixtures";
+import { templateLayoutSchemaValidator } from "./types/template-schema";
 
-const KINDS: TemplateKind[] = ["quote", "invoice"];
-const TODAY = "2026-10-22";
+const KINDS: TemplateKind[] = ["quote", "invoice", "letter"];
 
 function must(result: ReturnType<typeof addTemplate>): TemplateLibrary {
   if (!result.ok) throw new Error(`expected ok, got ${result.error}`);
@@ -50,248 +40,137 @@ function build(...names: string[]): TemplateLibrary {
     lib = must(
       addTemplate(
         lib,
-        createTemplate(name, "quote", "classic_corporate", {
+        createTemplate(name, "quote", "quotation", {
           id: `id-${i}`,
           now: "2026-01-01T00:00:00.000Z",
         }),
-        {},
       ),
     );
   });
   return lib;
 }
 
-/** A small deterministic generator, so the "random overrides" test is repeatable. */
-function rng(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296;
-    return s / 4294967296;
-  };
-}
-const pick = <T>(r: () => number, list: readonly T[]) =>
-  list[Math.floor(r() * list.length)]!;
+describe("libraryFromRows", () => {
+  test("no rows read as an empty library", () => {
+    expect(libraryFromRows([])).toEqual(emptyLibrary());
+  });
 
-function randomConfig(
-  r: () => number,
-  preset: PresetId,
-  kind: TemplateKind,
-): DocumentTemplateConfig {
-  const config: Record<string, unknown> = {
-    ...presetConfig(preset, kind)!,
-  };
-  const bools = Object.keys(DEFAULT_TEMPLATE_CONFIG).filter(
-    (k) => typeof (DEFAULT_TEMPLATE_CONFIG as unknown as Record<string, unknown>)[k] === "boolean",
-  );
-  for (const key of bools) if (r() < 0.3) config[key] = r() < 0.5;
-  if (r() < 0.5) config.accentColor = pick(r, ["#0f766e", "#be123c", "#123456"]);
-  if (r() < 0.5) config.tableHeaderStyle = pick(r, ["solid", "charcoal", "subtle", "clean"]);
-  if (r() < 0.5) config.tableGridStyle = pick(r, ["bordered", "horizontal", "minimal"]);
-  if (r() < 0.5) config.tableDensity = pick(r, ["compact", "standard", "relaxed"]);
-  if (r() < 0.5) config.totalsStyle = pick(r, ["boxed", "inline"]);
-  if (r() < 0.5) config.documentTitle = pick(r, ["", "PROFORMA", "Quote"]);
-  if (r() < 0.5) config.notesTitle = pick(r, ["", "Remarks"]);
-  if (r() < 0.5)
-    config.blockOrder = pick(r, [
-      ["header", "items", "totals"],
-      ["header", "meta", "recipient", "items", "terms", "notes", "totals"],
+  test("skips broken rows and keeps good ones", () => {
+    const [good] = rowsFromLibrary(build("Good"));
+    const lib = libraryFromRows([
+      good!,
+      { ...good!, id: "", name: "n" },
+      { ...good!, id: "a", name: " " },
+      { ...good!, id: "b", kind: "memo" },
+      { ...good!, id: "c", name: "no design at all", schema: {}, legacy: null },
+      good!,
     ]);
-  if (r() < 0.3) config.hiddenBlocks = ["notes", "scope"];
-  return config as unknown as DocumentTemplateConfig;
-}
-
-describe("readLibrary", () => {
-  test.each([
-    ["undefined", undefined],
-    ["null", null],
-    ["a string", "x"],
-    ["an array", []],
-    ["no key", {}],
-    ["null library", { [LIBRARY_KEY]: null }],
-    ["a string library", { [LIBRARY_KEY]: "garbage" }],
-    ["wrong version", { [LIBRARY_KEY]: { v: 2, items: [], defaultByKind: {} } }],
-    ["no version", { [LIBRARY_KEY]: { items: [] } }],
-    ["items not an array", { [LIBRARY_KEY]: { v: 1, items: {} } }],
-  ])("%s reads as an empty library and never throws", (_name, meta) => {
-    expect(readLibrary(meta)).toEqual(emptyLibrary());
+    expect(lib.items.map((i) => i.name)).toEqual(["Good"]);
   });
 
-  test("skips broken items and keeps good ones", () => {
-    const good = createTemplate("Good", "invoice", "modern_agency", { id: "g" });
-    const lib = readLibrary({
-      [LIBRARY_KEY]: {
-        v: 1,
-        defaultByKind: { invoice: "g", quote: "missing" },
-        items: [
-          null,
-          "x",
-          { id: "", name: "n", kind: "quote", basePreset: "letterhead" },
-          { id: "a", name: "  ", kind: "quote", basePreset: "letterhead" },
-          { id: "b", name: "n", kind: "other", basePreset: "letterhead" },
-          { id: "c", name: "n", kind: "quote", basePreset: "nope" },
-          good,
-          { ...good, name: "duplicate id" },
-        ],
-      },
-    });
-    expect(lib.items.map((i) => i.id)).toEqual(["g"]);
-    expect(lib.defaultByKind).toEqual({ invoice: "g" });
+  test("a template saved before canvas designs opens as a canvas", () => {
+    const [good] = rowsFromLibrary(build("Old"));
+    const lib = libraryFromRows([
+      { ...good!, schema: {}, legacy: { basePreset: "classic_corporate", overrides: { documentTitle: "Offer" } } },
+    ]);
+    expect(lib.items).toHaveLength(1);
+    expect(templateLayoutSchemaValidator.safeParse(lib.items[0]!.layoutSchemaV2).success).toBe(true);
   });
 
-  test("a default of the other kind or pointing at nothing is dropped", () => {
-    const item = createTemplate("Q", "quote", "letterhead", { id: "q" });
-    const lib = readLibrary({
-      [LIBRARY_KEY]: { v: 1, defaultByKind: { invoice: "q" }, items: [item] },
-    });
-    expect(lib.defaultByKind).toEqual({});
+  test("a default row of the right kind becomes the default; a second one for a kind keeps the last", () => {
+    const rows = rowsFromLibrary(build("A", "B")).map((row) => ({ ...row, is_default: row.id === "id-1" }));
+    expect(libraryFromRows(rows).defaultByKind).toEqual({ quote: "id-1" });
   });
 
-  test("invalid known override keys are dropped, valid and unknown keys survive", () => {
-    const lib = readLibrary({
-      [LIBRARY_KEY]: {
-        v: 1,
-        defaultByKind: {},
-        items: [
-          {
-            id: "a",
-            name: "A",
-            kind: "quote",
-            basePreset: "classic_corporate",
-            updatedAt: "t",
-            pdfLayout: "not-a-layout",
-            overrides: {
-              showLogo: "yes",
-              tableDensity: "huge",
-              accentColor: "red",
-              showStampBox: true,
-              futureKey: { nested: [1, 2] },
-              documentTitle: null,
-              __proto__: { polluted: true },
-            },
-          },
-        ],
-      },
-    });
-    const [item] = lib.items;
-    expect(item!.overrides).toEqual({
-      showStampBox: true,
-      futureKey: { nested: [1, 2] },
-    });
-    expect(item!.pdfLayout).toBeUndefined();
-    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  test("a stored library round-trips through rows and back, designs included", () => {
+    let lib = build("A");
+    lib = must(addTemplate(lib, createTemplate("Inv", "invoice", "tax_invoice", { id: "inv" })));
+    const after = setDefault(lib, "invoice", "inv");
+    if (!after.ok) throw new Error("setDefault");
+    const again = libraryFromRows(rowsFromLibrary(after.library));
+    expect(again.defaultByKind).toEqual({ invoice: "inv" });
+    expect(again.items.map((i) => [i.id, i.name, i.kind])).toEqual([
+      ["id-0", "A", "quote"],
+      ["inv", "Inv", "invoice"],
+    ]);
+    expect(again.items[1]!.layoutSchemaV2).toEqual(
+      templateLayoutSchemaValidator.parse(designSchema("tax_invoice")),
+    );
+  });
+});
+
+describe("templateBody", () => {
+  test("stores the canvas and page layout only", () => {
+    const body = templateBody(build("A").items[0]!);
+    expect(Object.keys(body).sort()).toEqual(["pdf_layout", "schema"]);
+    expect(body.pdf_layout).toBeNull();
   });
 
-  test("a stored library round-trips through write and read", () => {
-    let lib = build("One", "Two");
-    lib = must(
-      updateTemplate(
-        lib,
-        "id-0",
-        { config: { ...resolveTemplateConfig(lib.items[0]!), showStampBox: true } },
-        {},
+  test("leaves out the sample rows of tables, which only fill the editor canvas", () => {
+    const item = createTemplate("S", "quote", "quotation", { id: "s" });
+    const rows = item.layoutSchemaV2.rows.map((row) => ({
+      ...row,
+      columns: row.columns.map((c) =>
+        c.block.type === "dynamic_table"
+          ? { ...c, block: { ...c.block, sampleRows: [{ sn: "1", description: "x" }] } }
+          : c,
       ),
-    );
-    const set = setDefault(lib, "quote", "id-1");
-    if (!set.ok) throw new Error("setDefault");
-    expect(readLibrary(writeLibrary({}, set.library))).toEqual(set.library);
+    }));
+    const full = { ...item, layoutSchemaV2: { ...item.layoutSchemaV2, rows } };
+    expect(JSON.stringify(full)).toContain("sampleRows");
+    expect(JSON.stringify(templateBody(full))).not.toContain("sampleRows");
   });
 });
 
-describe("writeLibrary", () => {
-  test("keeps every other meta_json key and does not mutate its input", () => {
-    const meta = { default_retention_percent: 5, address_components: { a: 1 } };
-    const frozen = structuredClone(meta);
-    const next = writeLibrary(meta, build("A"));
-    expect(next.default_retention_percent).toBe(5);
-    expect(next.address_components).toEqual({ a: 1 });
-    expect(next[LIBRARY_KEY]).toBeDefined();
-    expect(meta).toEqual(frozen);
-  });
-
-  test("tolerates a non-object meta", () => {
-    expect(Object.keys(writeLibrary(null, emptyLibrary()))).toEqual([LIBRARY_KEY]);
-  });
-});
-
-describe("diffAgainstPreset / resolveTemplateConfig", () => {
-  test("a starter's own design has no differences", () => {
-    for (const id of PRESET_IDS)
-      for (const kind of KINDS)
-        expect(diffAgainstPreset(presetConfig(id, kind)!, id, kind)).toEqual({});
-  });
-
-  test("round trip: resolve(diff(config)) equals config for every starter and random overrides", () => {
-    const r = rng(7);
-    for (const id of PRESET_IDS)
-      for (const kind of KINDS)
-        for (let n = 0; n < 40; n++) {
-          const config = randomConfig(r, id, kind);
-          const item = createTemplate("T", kind, id, {
-            overrides: diffAgainstPreset(config, id, kind),
-          });
-          expect(resolveTemplateConfig(item)).toEqual(config);
-        }
-  });
-
-  test("stores only the differing keys", () => {
-    const config = { ...presetConfig("classic_corporate", "quote")!, showStampBox: true };
-    expect(diffAgainstPreset(config, "classic_corporate", "quote")).toEqual({
-      showStampBox: true,
-    });
-  });
-
-  test("the quote heading default differs from the invoice one and neither is stored", () => {
-    expect(resolveTemplateConfig(createTemplate("Q", "quote", "modern_agency")).documentTitle).toBe(
-      "QUOTATION",
-    );
-    expect(resolveTemplateConfig(createTemplate("I", "invoice", "modern_agency")).documentTitle).toBe(
-      "TAX INVOICE",
-    );
-  });
-
-  test("resolve returns copies, so editing the result never edits the stored overrides", () => {
-    const item = createTemplate("T", "quote", "modern_agency", {
-      overrides: { hiddenBlocks: ["notes"] },
-    });
-    resolveTemplateConfig(item).hiddenBlocks!.push("scope");
-    expect(item.overrides.hiddenBlocks).toEqual(["notes"]);
-  });
-});
-
-describe("starters", () => {
-  test("are the five existing presets, read-only, in plain words", () => {
-    expect(STARTERS.map((s) => s.id).sort()).toEqual(
-      TEMPLATE_PRESETS.map((p) => p.id).sort(),
-    );
-    expect([...PRESET_IDS].sort()).toEqual(TEMPLATE_PRESETS.map((p) => p.id).sort());
-    for (const s of STARTERS) {
-      expect(s.readOnly).toBe(true);
-      expect(s.description).not.toMatch(/\b(TRN|CR|BOQ)\b/);
-      expect(s.description.length).toBeGreaterThan(10);
+describe("designs", () => {
+  test("every document type has a blank design and a default design", () => {
+    for (const kind of KINDS) {
+      expect(blankDesignForKind(kind).blank).toBe(true);
+      expect(defaultDesignForKind(kind).kind).toBe(kind);
+      expect(designsForKind(kind).every((d) => d.kind === kind)).toBe(true);
     }
-    expect(STARTERS.find((s) => s.id === "construction_subcontractor")).toMatchObject({
-      name: "Subcontracting & BOQ",
-      description: "Dense table with signature and stamp, for contractors.",
-    });
+    expect(DESIGNS.every((d) => d.readOnly && d.pdfLayout === null)).toBe(true);
   });
 
-  test("a starter's layout is the one the editor selects today", () => {
-    expect(STARTERS.find((s) => s.id === "classic_corporate")!.pdfLayout).toBe("classic_corporate");
-    expect(STARTERS.find((s) => s.id === "modern_agency")!.pdfLayout).toBeNull();
+  test("a design gives a fresh canvas every time", () => {
+    const a = designSchema("quotation");
+    a.brandConfig.accentColor = "#000000";
+    expect(designSchema("quotation").brandConfig.accentColor).not.toBe("#000000");
+  });
+
+  test("createTemplate of an unknown design, or one of another type, uses the default of its kind", () => {
+    const unknown = createTemplate("A", "invoice", "gone", { id: "a" });
+    expect(unknown.layoutSchemaV2).toEqual(designSchema(defaultDesignForKind("invoice")));
+    const other = createTemplate("B", "invoice", "quotation", { id: "b" });
+    expect(other.layoutSchemaV2.kind).toBe("tax_invoice");
+    const own = createTemplate("C", "quote", "quotation", {
+      id: "c",
+      layoutSchemaV2: designSchema("proposal"),
+    });
+    expect(own.layoutSchemaV2).toEqual(designSchema("proposal"));
+  });
+});
+
+describe("resolveTemplateConfig", () => {
+  test("derives the flat settings from the canvas and never stores them", () => {
+    const item = createTemplate("A", "quote", "boq_quote", { id: "a" });
+    const config = resolveTemplateConfig(item);
+    expect(config.accentColor.toLowerCase()).toBe(item.layoutSchemaV2.brandConfig.accentColor.toLowerCase());
+    expect(config.tableDensity).toBe("compact");
+    expect(config.showStampBox).toBe(true);
+    expect(config.showRetention).toBe(true);
+    expect(JSON.stringify(templateBody(item))).not.toContain("tableDensity");
   });
 });
 
 describe("library operations", () => {
   test("deleting a template clears the default that pointed at it", () => {
-    let lib = build("A", "B");
-    const set = setDefault(lib, "quote", "id-0");
-    if (!set.ok) throw new Error("setDefault");
-    lib = set.library;
-    expect(lib.defaultByKind.quote).toBe("id-0");
-    expect(deleteTemplate(lib, "id-1").defaultByKind.quote).toBe("id-0");
-    const after = deleteTemplate(lib, "id-0");
-    expect(after.items.map((i) => i.id)).toEqual(["id-1"]);
-    expect(after.defaultByKind.quote ?? null).toBeNull();
+    const lib = build("A", "B");
+    const withDefault = setDefault(lib, "quote", "id-1");
+    if (!withDefault.ok) throw new Error("setDefault");
+    const next = deleteTemplate(withDefault.library, "id-1");
+    expect(next.items.map((i) => i.id)).toEqual(["id-0"]);
+    expect(next.defaultByKind.quote).toBeUndefined();
   });
 
   test("setDefault checks existence and kind, and null clears", () => {
@@ -299,260 +178,176 @@ describe("library operations", () => {
     expect(setDefault(lib, "quote", "nope")).toMatchObject({ ok: false, error: "not-found" });
     expect(setDefault(lib, "invoice", "id-0")).toMatchObject({ ok: false, error: "kind-mismatch" });
     const set = setDefault(lib, "quote", "id-0");
-    if (!set.ok) throw new Error("setDefault");
+    if (!set.ok) throw new Error("set");
     const cleared = setDefault(set.library, "quote", null);
-    expect(cleared.ok && cleared.library.defaultByKind.quote).toBeFalsy();
+    expect(cleared.ok && cleared.library.defaultByKind.quote).toBeUndefined();
   });
 
   test("refuses more than MAX_TEMPLATES without throwing", () => {
-    const lib = build(...Array.from({ length: MAX_TEMPLATES }, (_, i) => `T${i}`));
-    const result = addTemplate(lib, createTemplate("Extra", "quote", "letterhead"), {});
-    expect(result).toMatchObject({ ok: false, error: "limit" });
-    expect(lib.items).toHaveLength(MAX_TEMPLATES);
+    const names = Array.from({ length: MAX_TEMPLATES }, (_, i) => `T${i}`);
+    let lib = emptyLibrary();
+    names.forEach((name, i) => {
+      lib = must(addTemplate(lib, createTemplate(name, "quote", "blank_quote", { id: `i${i}` })));
+    });
+    expect(addTemplate(lib, createTemplate("Extra", "quote", "blank_quote"))).toMatchObject({
+      ok: false,
+      error: "limit",
+    });
   });
 
   test("refuses an empty or a taken name (per kind, ignoring case)", () => {
-    const lib = build("Alpha");
-    expect(addTemplate(lib, createTemplate("   ", "quote", "letterhead"), {})).toMatchObject({
-      ok: false,
-      error: "name",
-    });
-    expect(addTemplate(lib, createTemplate("alpha", "quote", "letterhead"), {})).toMatchObject({
-      ok: false,
+    const lib = build("Standard");
+    expect(addTemplate(lib, createTemplate("  ", "quote", "quotation"))).toMatchObject({ error: "name" });
+    expect(addTemplate(lib, createTemplate("STANDARD", "quote", "quotation"))).toMatchObject({
       error: "duplicate-name",
     });
-    expect(addTemplate(lib, createTemplate("alpha", "invoice", "letterhead"), {}).ok).toBe(true);
+    expect(addTemplate(lib, createTemplate("standard", "invoice", "tax_invoice")).ok).toBe(true);
   });
 
   test("names are trimmed and capped at 60 characters", () => {
-    const item = createTemplate(`  ${"x".repeat(80)}  `, "quote", "letterhead");
-    expect(item.name).toHaveLength(60);
-  });
-
-  test("refuses a save that would push the whole meta_json past the budget", () => {
-    const lib = build("A");
-    const bigMeta = { notes: "x".repeat(META_BUDGET_BYTES - 200) };
-    const result = addTemplate(lib, createTemplate("B", "quote", "letterhead"), bigMeta);
-    expect(result).toMatchObject({ ok: false, error: "size" });
-    expect((result as { message: string }).message).toMatch(/too large/);
-    expect(addTemplate(lib, createTemplate("B", "quote", "letterhead"), {}).ok).toBe(true);
-  });
-
-  test("a heavily customised template is refused when other metadata already fills the budget", () => {
-    const lib = emptyLibrary();
-    const item = createTemplate("Big", "quote", "letterhead", {
-      overrides: { notesTitle: "n".repeat(60), termsTitle: "t".repeat(60) },
-    });
-    expect(addTemplate(lib, item, { filler: "x".repeat(META_BUDGET_BYTES) }).ok).toBe(false);
+    const item = createTemplate(`  ${"x".repeat(80)}  `, "quote", "quotation");
+    expect(item.name).toBe("x".repeat(60));
   });
 
   test("rename works and keeps names unique; duplicate gets a free name", () => {
-    const lib = build("One", "Two");
-    const renamed = renameTemplate(lib, "id-0", "Renamed");
-    expect(renamed.ok && renamed.library.items[0]!.name).toBe("Renamed");
-    expect(renameTemplate(lib, "id-0", "two")).toMatchObject({ ok: false, error: "duplicate-name" });
-    expect(renameTemplate(lib, "missing", "x")).toMatchObject({ ok: false, error: "not-found" });
-    const copy = duplicateTemplate(lib.items[0]!, lib);
-    expect(copy.name).toBe("One copy");
-    expect(copy.id).not.toBe("id-0");
-    const lib2 = must(addTemplate(lib, copy, {}));
-    expect(duplicateTemplate(lib.items[0]!, lib2).name).toBe("One copy 2");
+    const lib = build("A", "B");
+    expect(renameTemplate(lib, "id-0", "B")).toMatchObject({ ok: false, error: "duplicate-name" });
+    const renamed = renameTemplate(lib, "id-0", "  C  ");
+    expect(renamed.ok && renamed.library.items[0]!.name).toBe("C");
+    const copy = duplicateTemplate(lib.items[0]!, lib, { id: "copy" });
+    expect(copy.name).toBe("A copy");
+    const lib2 = must(addTemplate(lib, copy));
+    expect(duplicateTemplate(lib2.items[0]!, lib2, { id: "c2" }).name).toBe("A copy 2");
   });
 
   test("a rename is allowed even when the library is full", () => {
-    const lib = build(...Array.from({ length: MAX_TEMPLATES }, (_, i) => `T${i}`));
-    expect(renameTemplate(lib, "id-0", "Fresh").ok).toBe(true);
+    let lib = emptyLibrary();
+    for (let i = 0; i < MAX_TEMPLATES; i += 1)
+      lib = must(addTemplate(lib, createTemplate(`T${i}`, "quote", "blank_quote", { id: `i${i}` })));
+    expect(renameTemplate(lib, "i0", "Renamed").ok).toBe(true);
   });
 
-  test("updateTemplate stores a diff, can change the layout, and does not touch the other templates", () => {
+  test("updateTemplate stores the canvas, ignores the retired flat settings and leaves other templates alone", () => {
     const lib = build("A", "B");
-    const config = { ...resolveTemplateConfig(lib.items[0]!), tableDensity: "relaxed" as const };
-    const result = updateTemplate(lib, "id-0", { config, pdfLayout: "compact_clean" }, {});
-    if (!result.ok) throw new Error("update");
-    expect(result.library.items[0]!.overrides).toEqual({ tableDensity: "relaxed" });
-    expect(result.library.items[0]!.pdfLayout).toBe("compact_clean");
-    expect(result.library.items[1]).toEqual(lib.items[1]);
-    const cleared = updateTemplate(result.library, "id-0", { pdfLayout: null }, {});
+    const schema = designSchema("proposal");
+    const next = updateTemplate(
+      lib,
+      "id-0",
+      {
+        layoutSchemaV2: schema,
+        pdfLayout: "letterhead",
+        config: { accentColor: "#123456" } as never,
+      },
+      "2026-02-02T00:00:00.000Z",
+    );
+    if (!next.ok) throw new Error("update");
+    expect(next.library.items[0]!.layoutSchemaV2).toEqual(schema);
+    expect(next.library.items[0]!.pdfLayout).toBe("letterhead");
+    expect(next.library.items[0]!.updatedAt).toBe("2026-02-02T00:00:00.000Z");
+    expect(next.library.items[1]).toEqual(lib.items[1]);
+    expect(updateTemplate(lib, "zzz", {})).toMatchObject({ error: "not-found" });
+    const cleared = updateTemplate(next.library, "id-0", { pdfLayout: null });
     expect(cleared.ok && cleared.library.items[0]!.pdfLayout).toBeUndefined();
   });
 
-  test("the library for a full set of customised templates stays well inside the cap", () => {
+  test("every purpose-built design fits in one organization far beyond the old 14 KB budget", () => {
     let lib = emptyLibrary();
-    for (let i = 0; i < MAX_TEMPLATES; i++) {
-      const config = {
-        ...presetConfig("construction_subcontractor", "invoice")!,
-        accentColor: "#123456",
-        showStampBox: false,
-        signatoryName: "A signatory name",
-        notesTitle: "Remarks",
-        blockOrder: ["header", "items", "totals"] as DocumentTemplateConfig["blockOrder"],
-      };
-      lib = must(
-        addTemplate(
-          lib,
-          createTemplate(`Template ${i}`, "invoice", "construction_subcontractor", {
-            overrides: diffAgainstPreset(config, "construction_subcontractor", "invoice"),
-          }),
-          {},
-        ),
-      );
+    let count = 0;
+    for (const design of DESIGNS) {
+      const added = addTemplate(lib, createTemplate(`${design.kind} ${design.name}`, design.kind, design.id, { id: design.id }));
+      if (!added.ok) break;
+      lib = added.library;
+      count += 1;
     }
-    expect(libraryBytes(lib)).toBeLessThan(META_BUDGET_BYTES / 2);
-  });
-});
-
-describe("usageHint", () => {
-  test("measures the whole meta_json against the 16 KB backend cap", () => {
-    const lib = build("A");
-    const small = usageHint(lib, {});
-    expect(small.limit).toBe(META_CAP_BYTES);
-    expect(small.nearLimit).toBe(false);
-    expect(small.used).toBeGreaterThan(libraryBytes(lib) - 1);
-    const big = usageHint(lib, { other: "x".repeat(13 * 1024) });
-    expect(big.nearLimit).toBe(true);
-    expect(big.used).toBeGreaterThan(small.used + 13 * 1024 - 100);
-  });
-
-  test("counts bytes, not characters", () => {
-    const ascii = usageHint(emptyLibrary(), { a: "x".repeat(100) });
-    const multibyte = usageHint(emptyLibrary(), { a: "€".repeat(100) });
-    expect(multibyte.used - ascii.used).toBe(200);
+    expect(count).toBe(DESIGNS.length);
+    expect(JSON.stringify(lib.items.map(templateBody)).length).toBeGreaterThan(14 * 1024);
   });
 });
 
 describe("applyTemplateToDocument", () => {
-  test("a library template gives a full copy, its layout and its id", () => {
-    const item = createTemplate("Mine", "invoice", "construction_subcontractor", {
-      id: "tpl-1",
-      overrides: { showStampBox: false },
-    });
+  test("a library template gives a full copy of its canvas, flat settings derived from it, and its id", () => {
+    const item = createTemplate("A", "invoice", "commercial_invoice", { id: "tpl" });
     const applied = applyTemplateToDocument(item, "invoice");
-    expect(applied.templateRef).toBe("tpl-1");
-    expect(applied.pdfLayout).toBe("construction_subcontractor");
-    expect(applied.config.showStampBox).toBe(false);
-    expect(applied.config).toEqual(resolveTemplateConfig(item));
+    expect(applied.templateRef).toBe("tpl");
+    expect(applied.layoutSchemaV2).toEqual(item.layoutSchemaV2);
+    expect(applied.layoutSchemaV2).not.toBe(item.layoutSchemaV2);
+    expect(applied.config.showRetention).toBe(true);
+    expect(applied.pdfLayout).toBeNull();
   });
 
-  test("a starter has no template id and keeps the editor's layout rule", () => {
-    const starter = STARTERS.find((s) => s.id === "modern_agency")!;
-    const applied = applyTemplateToDocument(starter, "quote");
-    expect(applied).toEqual({
-      config: presetConfig("modern_agency", "quote"),
-      pdfLayout: null,
-      templateRef: null,
-    });
-    expect(applyTemplateToDocument(STARTERS.find((s) => s.id === "letterhead")!, "invoice").pdfLayout).toBe(
-      "letterhead",
-    );
+  test("a built-in design has no template id and remembers itself in the settings", () => {
+    const applied = applyTemplateToDocument(designById("purchase_order")!, "quote");
+    expect(applied.templateRef).toBeNull();
+    expect(applied.config.presetId).toBe("purchase_order");
+    expect(applied.layoutSchemaV2.kind).toBe("purchase_order");
+    expect(layoutSnapshot(applied.layoutSchemaV2)).not.toBeNull();
+  });
+
+  test("a design for a letterhead page asks for the letterhead layout", () => {
+    const schema = designSchema("quotation");
+    schema.pageConfig.isPreprintedLetterhead = true;
+    const item = createTemplate("L", "quote", "quotation", { id: "l", layoutSchemaV2: schema });
+    expect(applyTemplateToDocument(item, "quote").pdfLayout).toBe("letterhead");
   });
 
   test("is a snapshot: later edits to the template do not change a document that already took it", () => {
-    let lib = must(
-      addTemplate(
-        emptyLibrary(),
-        createTemplate("Mine", "quote", "classic_corporate", { id: "t" }),
-        {},
-      ),
-    );
+    const lib = build("A");
     const applied = applyTemplateToDocument(lib.items[0]!, "quote");
-    const before = structuredClone(applied.config);
-    const config = { ...resolveTemplateConfig(lib.items[0]!), accentColor: "#be123c", showStampBox: true };
-    lib = must(updateTemplate(lib, "t", { config }, {}));
-    expect(deleteTemplate(lib, "t").items).toEqual([]);
-    expect(applied.config).toEqual(before);
-    // and the other way: editing the document's copy leaves the template alone
-    applied.config.accentColor = "#000000";
-    applied.config.blockOrder!.length = 0;
-    expect(resolveTemplateConfig(createTemplate("x", "quote", "classic_corporate")).blockOrder).toHaveLength(9);
+    const before = structuredClone(applied.layoutSchemaV2);
+    const edited = updateTemplate(lib, "id-0", { layoutSchemaV2: designSchema("proposal") });
+    expect(edited.ok).toBe(true);
+    expect(applied.layoutSchemaV2).toEqual(before);
   });
 });
 
 describe("resolveInitialTemplate", () => {
-  type TestOrg = {
-    id: number;
-    name: string;
-    currency: string;
-    brand_color?: string;
-    default_pdf_template?: string;
-    meta_json: Record<string, unknown>;
-  };
-  const orgs: Record<string, TestOrg> = {
-    bare: { id: 1, name: "", currency: "AED", meta_json: {} },
-    brand: { id: 1, name: "Acme", currency: "AED", brand_color: "BE123C", meta_json: {} },
-    layoutClassic: {
-      id: 1,
-      name: "Acme",
-      currency: "AED",
-      default_pdf_template: "classic_corporate",
-      meta_json: {},
-    },
-    layoutModern: {
-      id: 1,
-      name: "Acme",
-      currency: "USD",
-      brand_color: "0F3284",
-      default_pdf_template: "modern",
-      meta_json: {},
-    },
-    layoutBlank: { id: 1, name: "Acme", currency: "AED", default_pdf_template: "", meta_json: {} },
-  };
-
-  /** What the editor does today for a NEW document: document-form-page sets pdfLayout from `default_pdf_template`, and a draft with no saved design reads `getTemplateConfig(null, org, kind)`. */
-  function today(org: TestOrg, kind: TemplateKind) {
-    const draft = newDocument(org, kind === "invoice" ? "invoice" : "quote", TODAY);
-    if (typeof org.default_pdf_template === "string")
-      draft.pdfLayout = org.default_pdf_template;
-    return draft;
-  }
-
-  describe.each(Object.entries(orgs))("org %s without a library", (_name, org) => {
-    test.each(KINDS)("%s: same design and layout as today", (kind) => {
-      const initial = resolveInitialTemplate(org, kind);
-      const draft = today(org, kind);
-      expect(initial.source).toBe("plain");
-      expect(initial.templateRef).toBeNull();
-      expect(initial.config).toEqual(getTemplateConfig(null, org as never, kind));
-      // An empty stored value reads as "letterhead" everywhere (`pdfLayout || "letterhead"`), so null is equivalent.
-      expect(initial.pdfLayout ?? "letterhead").toBe(draft.pdfLayout || "letterhead");
-    });
-
-    test.each(KINDS)("%s: storing the snapshot renders the same PDF as storing nothing", (kind) => {
-      const initial = resolveInitialTemplate(org, kind);
-      const draft = today(org, kind);
-      draft.clientName = "Client";
-      draft.items = [{ description: "Work", quantity: 2, unitPrice: 10, type: "standard" }];
-      const snapshot = structuredClone(draft);
-      snapshot.metaJson = { ...snapshot.metaJson, template_customization: initial.config };
-      expect(documentPdfSpec(org, snapshot)).toEqual(documentPdfSpec(org, draft));
-    });
+  test("without a default template a new document starts from the default design of its kind, in the brand colour", () => {
+    const quote = resolveInitialTemplate({ brand_color: "0F3284" }, "quote");
+    expect(quote.source).toBe("design");
+    expect(quote.layoutSchemaV2.kind).toBe("quote");
+    expect(quote.layoutSchemaV2.brandConfig.accentColor).toBe("#0F3284");
+    expect(quote.config.accentColor).toBe("#0F3284");
+    expect(quote.config.presetId).toBe(defaultDesignForKind("quote").id);
+    expect(quote.templateRef).toBeNull();
+    expect(quote.pdfLayout).toBeNull();
+    const invoice = resolveInitialTemplate({}, "invoice");
+    expect(invoice.layoutSchemaV2.kind).toBe("tax_invoice");
+    expect(invoice.layoutSchemaV2.brandConfig.accentColor).toBe(
+      designSchema("tax_invoice").brandConfig.accentColor,
+    );
   });
 
-  test("a default template wins and falls back to the org layout when it sets none", () => {
-    const item = createTemplate("Agency", "quote", "modern_agency", { id: "ag" });
-    const lib = must(addTemplate(emptyLibrary(), item, {}));
-    const set = setDefault(lib, "quote", "ag");
-    if (!set.ok) throw new Error("setDefault");
-    const org = {
-      ...orgs.layoutClassic,
-      meta_json: writeLibrary({ keep: 1 }, set.library),
-    };
-    const quote = resolveInitialTemplate(org, "quote");
-    expect(quote).toMatchObject({ source: "library", templateRef: "ag", pdfLayout: "classic_corporate" });
-    expect(quote.config).toEqual(resolveTemplateConfig(item));
-    // the invoice has no default template: today's behaviour
-    expect(resolveInitialTemplate(org, "invoice").source).toBe("plain");
+  test("the organization's default page layout still applies when the design implies none", () => {
+    expect(resolveInitialTemplate({ default_pdf_template: "modern" }, "quote").pdfLayout).toBe("modern");
   });
 
-  test("a default template's own layout beats the org default layout", () => {
-    const item = createTemplate("Corp", "invoice", "classic_corporate", { id: "c" });
-    const set = setDefault(must(addTemplate(emptyLibrary(), item, {})), "invoice", "c");
-    if (!set.ok) throw new Error("setDefault");
-    const org = { ...orgs.layoutModern, meta_json: writeLibrary({}, set.library) };
-    expect(resolveInitialTemplate(org, "invoice").pdfLayout).toBe("classic_corporate");
+  test("a default template wins, is copied, and falls back to the org layout when it sets none", () => {
+    let lib = build("Mine");
+    const set = setDefault(lib, "quote", "id-0");
+    if (!set.ok) throw new Error("set");
+    lib = set.library;
+    const org = { brand_color: "FF0000", default_pdf_template: "modern" };
+    const start = resolveInitialTemplate(org, "quote", lib);
+    expect(start.source).toBe("library");
+    expect(start.templateRef).toBe("id-0");
+    expect(start.pdfLayout).toBe("modern");
+    // the template's own colour, not the organization's
+    expect(start.layoutSchemaV2.brandConfig.accentColor).toBe(designSchema("quotation").brandConfig.accentColor);
   });
 
-  test("a broken library behaves like no library", () => {
-    const org = { ...orgs.brand, meta_json: { [LIBRARY_KEY]: "garbage" } };
-    expect(resolveInitialTemplate(org, "quote").source).toBe("plain");
+  test("a default template's own letterhead page beats the org default layout", () => {
+    const schema = designSchema("quotation");
+    schema.pageConfig.isPreprintedLetterhead = true;
+    let lib = emptyLibrary();
+    lib = must(addTemplate(lib, createTemplate("L", "quote", "quotation", { id: "l", layoutSchemaV2: schema })));
+    const set = setDefault(lib, "quote", "l");
+    if (!set.ok) throw new Error("set");
+    const org = { default_pdf_template: "modern" };
+    expect(resolveInitialTemplate(org, "quote", set.library).pdfLayout).toBe("letterhead");
+  });
+
+  test("an empty library behaves like no library", () => {
+    const start = resolveInitialTemplate({}, "quote", emptyLibrary());
+    expect(start.source).toBe("design");
   });
 });

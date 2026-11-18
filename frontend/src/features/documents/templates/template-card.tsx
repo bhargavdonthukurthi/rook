@@ -4,9 +4,9 @@ import { swatchColour } from "./template-labels";
 import "./templates.css";
 
 /**
- * One template in the gallery: its name, badges, a one-line description and plain lines taken from its real settings.
- * It deliberately draws no picture of the page: a look-alike would drift from the PDF, which the editor's live preview
- * draws with the real engine.
+ * One design or template in the gallery: its name, badges, a one-line description and plain lines taken from its canvas
+ * (document type, the blocks it holds, accent colour). It deliberately draws no picture of the page: a look-alike would
+ * drift from the PDF, which the editor's live preview draws with the real engine.
  */
 export function TemplateCard({
   name,
@@ -14,16 +14,16 @@ export function TemplateCard({
   traits,
   accent,
   isDefault = false,
-  starter = false,
+  builtIn = false,
   actions,
 }: {
   name: string;
   description: string;
   traits: readonly string[];
-  /** The template's accent colour as stored; drawn only when it is a valid hex colour. */
+  /** The accent colour of the canvas; drawn only when it is a valid hex colour. */
   accent: string;
   isDefault?: boolean;
-  starter?: boolean;
+  builtIn?: boolean;
   actions: ReactNode;
 }) {
   const headingId = useId();
@@ -36,7 +36,7 @@ export function TemplateCard({
         </h3>
         <span className="tpl-card-badges">
           {isDefault && <Badge tone="brand">Default</Badge>}
-          {starter && <Badge tone="neutral">Starter</Badge>}
+          {builtIn && <Badge tone="neutral">Design</Badge>}
         </span>
       </div>
       <p className="text-secondary">{description}</p>
