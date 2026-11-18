@@ -16,6 +16,29 @@ on:
           - flutter
 
 jobs:
+  verify-version:
+    name: Verify version bump on code change
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+
+      - name: Run version check unit tests
+        run: node --test scripts/check-version-bump.test.mjs
+
+      - name: Verify version bump
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: node scripts/check-version-bump.mjs
+
   # ==========================================
   # 1. Backend Verification & VM Deploy
   # ==========================================
@@ -44,7 +67,7 @@ jobs:
 
   deploy-vm:
     name: Deploy Backend & Services to Oracle VM
-    needs: verify-backend
+    needs: [verify-backend, verify-version]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -109,6 +132,7 @@ jobs:
   # ==========================================
   build-web:
     name: Build Web Frontend
+    needs: verify-version
     runs-on: ubuntu-24.04
     env:
       FRONTEND_TARGET: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'react' }}
