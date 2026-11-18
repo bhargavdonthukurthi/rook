@@ -6,6 +6,7 @@ import {
   ConfirmDialog,
   EmptyState,
   InlineAlert,
+  LoadingState,
   RowActions,
   TabLink,
   TabLinks,
@@ -73,7 +74,7 @@ type DialogState =
  */
 export default function TemplateGalleryPage() {
   const { context, modules, role } = useWorkspace();
-  const { library, orgMeta, usage, canEdit } = useDocumentTemplates();
+  const { library, loading, loadError, canEdit } = useDocumentTemplates();
   const [params] = useSearchParams();
   const base = `/org/${context.orgId}/documents/templates`;
 
@@ -122,6 +123,13 @@ export default function TemplateGalleryPage() {
     setProblem((await commit(result, message)) ?? "");
   }
 
+  if (loading)
+    return (
+      <ListPage title="Document templates">
+        <LoadingState label="Loading templates" />
+      </ListPage>
+    );
+
   const own = library.items.filter((item) => item.kind === kind);
   const defaultId = library.defaultByKind[kind] ?? null;
 
@@ -144,7 +152,7 @@ export default function TemplateGalleryPage() {
   }
   async function add(item: TemplateItem) {
     const error = await commit(
-      addTemplate(library, item, orgMeta),
+      addTemplate(library, item),
       "Template created.",
     );
     if (error) throw new Error(error);
@@ -158,7 +166,7 @@ export default function TemplateGalleryPage() {
       design.id,
     );
     const error = await commit(
-      addTemplate(library, item, orgMeta),
+      addTemplate(library, item),
       "Template created.",
     );
     if (error) setProblem(error);
@@ -211,14 +219,12 @@ export default function TemplateGalleryPage() {
         </InlineAlert>
       )}
       {shownProblem && <InlineAlert tone="error">{shownProblem}</InlineAlert>}
+      {!!loadError && (
+        <InlineAlert tone="error">{safeMessage(loadError)}</InlineAlert>
+      )}
       <p className="text-secondary">
         {`${library.items.length} of ${MAX_TEMPLATES} templates`}
       </p>
-      {usage.nearLimit && (
-        <InlineAlert tone="warning" title="Your templates are close to the size limit">
-          {`${Math.round((usage.used / usage.limit) * 100)}% of the space for template settings is used. Delete a template or shorten some text before adding more.`}
-        </InlineAlert>
-      )}
 
       <section aria-labelledby="tpl-own-heading" className="tpl-section">
         <h2 id="tpl-own-heading">Your templates</h2>
@@ -285,7 +291,6 @@ export default function TemplateGalleryPage() {
                               addTemplate(
                                 library,
                                 duplicateTemplate(item, library),
-                                orgMeta,
                               ),
                               "Template duplicated.",
                             )

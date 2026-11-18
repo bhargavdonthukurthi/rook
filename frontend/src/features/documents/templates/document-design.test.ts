@@ -29,7 +29,6 @@ function library(): TemplateLibrary {
   const r = addTemplate(
     emptyLibrary(),
     createTemplate("Mine", "quote", "quotation", { id: "tpl" }),
-    {},
   );
   if (!r.ok) throw new Error("add");
   return r.library;
@@ -158,7 +157,7 @@ describe("designState", () => {
   test("a template edited since the document took it reads as custom, with that template to name", () => {
     const lib = library();
     const applied = applyTemplateToDocument(lib.items[0]!, "quote");
-    const edited = updateTemplate(lib, "tpl", { layoutSchemaV2: designSchema("proposal") }, {});
+    const edited = updateTemplate(lib, "tpl", { layoutSchemaV2: designSchema("proposal") });
     if (!edited.ok) throw new Error("update");
     const state = designState(
       input({

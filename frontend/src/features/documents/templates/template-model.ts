@@ -21,7 +21,9 @@ import {
 } from "./types/template-schema";
 
 /**
- * The organization's document template library, stored at `organization.meta_json.document_templates`.
+ * The organization's document template library. The backend keeps one row per template (`/document-templates`, see
+ * `api/document-templates.ts`); this module is the pure model over them: a `TemplateLibrary` is read from those rows
+ * (`libraryFromRows`) and every operation returns a new library, which the API layer saves as a diff.
  *
  * Every template is a canvas design (`TemplateLayoutSchema`): that is the only design a user sees or edits. A template
  * stored before canvas designs (a starter id plus flat overrides) is read as a canvas design, so nothing is lost
@@ -42,20 +44,11 @@ export function isTemplateKind(value: unknown): value is TemplateKind {
   );
 }
 
-/** Library key inside the organization `meta_json`. */
-export const LIBRARY_KEY = "document_templates";
 /** Key inside the document `meta_json` that remembers which template a document was started from (display only). */
 export const TEMPLATE_REF_KEY = "template_ref";
 
-export const MAX_TEMPLATES = 8;
-/** What the backend accepts for the whole organization `meta_json`, serialized (backend/app/schemas.py). */
-export const META_CAP_BYTES = 16 * 1024;
-/** A save is refused beyond this size, leaving headroom below the backend cap. */
-export const META_BUDGET_BYTES = 14 * 1024;
-/** The editor shows a warning from this size on. */
-export const META_WARN_BYTES = 12 * 1024;
-/** More templates than this on read are ignored: only a hand-edited or broken value can reach it. */
-const MAX_READ_ITEMS = 32;
+/** Templates one organization may keep (the backend enforces the same number: `MAX_TEMPLATES_PER_ORG`). */
+export const MAX_TEMPLATES = 100;
 
 /** Longest accepted text per field; the editor sets `maxLength` from these. */
 export const TEMPLATE_TEXT_LIMITS = {
@@ -94,7 +87,6 @@ export interface TemplateLibrary {
 
 export type TemplateError =
   | "limit"
-  | "size"
   | "name"
   | "duplicate-name"
   | "not-found"
@@ -105,7 +97,7 @@ export type LibraryResult =
   | { ok: false; error: TemplateError; message: string };
 
 export const TOO_LARGE_MESSAGE =
-  "Your templates are too large to save: delete a template or shorten text.";
+  "This template is too large to save: remove some blocks or shorten text.";
 
 /* ----------------------------------------------------------------- designs */
 
@@ -273,7 +265,11 @@ export function emptyLibrary(): TemplateLibrary {
   return { v: 1, defaultByKind: {}, items: [] };
 }
 
-function readItem(raw: unknown): TemplateItem | null {
+/**
+ * One template from its stored shape: `{ id, name, kind, layoutSchemaV2?, basePreset?, overrides?, pdfLayout?, updatedAt }`.
+ * A template saved before canvas designs has no canvas and opens as one; an unusable one reads as `null`.
+ */
+export function readTemplate(raw: unknown): TemplateItem | null {
   if (!isRecord(raw)) return null;
   const { id, name, kind } = raw;
   if (typeof id !== "string" || !id.trim() || id.length > 64) return null;
@@ -323,85 +319,60 @@ function normalizeDefaults(
   return out;
 }
 
+/** A template as the backend returns it (`GET /document-templates`). */
+export interface TemplateRow {
+  id: string;
+  kind: string;
+  name: string;
+  /** The canvas; `{}` for a template saved before canvas designs (`legacy` then holds its starter and overrides). */
+  schema: unknown;
+  legacy: { basePreset?: unknown; overrides?: unknown } | null;
+  pdf_layout: string | null;
+  is_default: boolean;
+  version: number;
+  updated_at: string | null;
+}
+
 /**
- * Reads the library out of the organization `meta_json`. Never throws: a missing key, a wrong version or garbage reads
- * as an empty library, and one broken template is skipped without losing the others.
+ * The library out of the backend rows. Never throws: one broken template is skipped without losing the others, and a
+ * default that points at nothing (or at another kind) is dropped.
  */
-export function readLibrary(orgMeta: unknown): TemplateLibrary {
-  const raw = isRecord(orgMeta) ? orgMeta[LIBRARY_KEY] : undefined;
-  if (!isRecord(raw) || raw.v !== 1 || !Array.isArray(raw.items))
-    return emptyLibrary();
+export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
   const items: TemplateItem[] = [];
   const seen = new Set<string>();
-  for (const entry of raw.items) {
-    if (items.length >= MAX_READ_ITEMS) break;
-    const item = readItem(entry);
+  const wanted: Record<string, string> = {};
+  for (const row of rows) {
+    const item = readTemplate({
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      layoutSchemaV2: isRecord(row.schema) && Object.keys(row.schema).length ? row.schema : undefined,
+      basePreset: row.legacy?.basePreset,
+      overrides: row.legacy?.overrides,
+      pdfLayout: row.pdf_layout ?? undefined,
+      updatedAt: row.updated_at ?? "",
+    });
     if (!item || seen.has(item.id)) continue;
     seen.add(item.id);
     items.push(item);
+    if (row.is_default) wanted[row.kind] = row.id;
   }
-  return { v: 1, defaultByKind: normalizeDefaults(items, raw.defaultByKind), items };
+  return { v: 1, defaultByKind: normalizeDefaults(items, wanted), items };
 }
 
-/**
- * The new organization `meta_json` with the library written in. Every other key of `orgMeta` is kept as it is, so the
- * result is safe to send as the whole `meta_json` of the organization update. A template is stored as its canvas
- * without the sample rows of its tables (they only fill the editor canvas), which keeps it small.
- */
-export function writeLibrary(
-  orgMeta: unknown,
-  library: TemplateLibrary,
-): Record<string, unknown> {
+/** What the backend stores for a template's design: its canvas without the sample rows of its tables (they only fill the editor canvas). */
+export function templateBody(item: TemplateItem): {
+  schema: TemplateLayoutSchema;
+  pdf_layout: string | null;
+} {
   return {
-    ...(isRecord(orgMeta) ? orgMeta : {}),
-    [LIBRARY_KEY]: {
-      v: 1,
-      defaultByKind: { ...library.defaultByKind },
-      items: library.items.map((item) => ({
-        id: item.id,
-        name: item.name,
-        kind: item.kind,
-        layoutSchemaV2: clone(withoutSampleRows(item.layoutSchemaV2)),
-        ...(item.pdfLayout ? { pdfLayout: item.pdfLayout } : {}),
-        updatedAt: item.updatedAt,
-      })),
-    },
+    schema: clone(withoutSampleRows(item.layoutSchemaV2)),
+    pdf_layout: item.pdfLayout ?? null,
   };
-}
-
-/* ------------------------------------------------------------ size budget */
-
-export function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
-}
-
-/** Serialized size of the library alone. */
-export function libraryBytes(library: TemplateLibrary): number {
-  return jsonBytes(writeLibrary({}, library)[LIBRARY_KEY]);
-}
-
-export interface UsageHint {
-  /** Serialized size of the whole organization `meta_json` as it would be saved. */
-  used: number;
-  /** The backend cap for that whole value. */
-  limit: number;
-  nearLimit: boolean;
-}
-
-export function usageHint(
-  library: TemplateLibrary,
-  orgMeta: unknown,
-): UsageHint {
-  const used = jsonBytes(writeLibrary(orgMeta, library));
-  return { used, limit: META_CAP_BYTES, nearLimit: used >= META_WARN_BYTES };
 }
 
 function fail(error: TemplateError, message: string): LibraryResult {
   return { ok: false, error, message };
-}
-
-function fits(library: TemplateLibrary, orgMeta: unknown): boolean {
-  return jsonBytes(writeLibrary(orgMeta, library)) <= META_BUDGET_BYTES;
 }
 
 /* -------------------------------------------------------------- operations */
@@ -484,11 +455,10 @@ export function duplicateTemplate(
   };
 }
 
-/** Adds a template. Refused (never thrown) past `MAX_TEMPLATES`, for an empty or taken name, or when the whole `meta_json` would pass ~14 KB. */
+/** Adds a template. Refused (never thrown) past `MAX_TEMPLATES` or for an empty or taken name. */
 export function addTemplate(
   library: TemplateLibrary,
   item: TemplateItem,
-  orgMeta: unknown,
 ): LibraryResult {
   if (library.items.length >= MAX_TEMPLATES)
     return fail(
@@ -503,7 +473,6 @@ export function addTemplate(
     ...library,
     items: [...library.items, { ...clone(item), name }],
   };
-  if (!fits(next, orgMeta)) return fail("size", TOO_LARGE_MESSAGE);
   return { ok: true, library: next };
 }
 
@@ -521,7 +490,6 @@ export function updateTemplate(
   library: TemplateLibrary,
   id: string,
   patch: TemplatePatch,
-  orgMeta: unknown,
   now: string = new Date().toISOString(),
 ): LibraryResult {
   const current = library.items.find((i) => i.id === id);
@@ -545,8 +513,6 @@ export function updateTemplate(
     ...library,
     items: library.items.map((i) => (i.id === id ? next : i)),
   };
-  if (!fits(lib, orgMeta) && jsonBytes(lib) > jsonBytes(library))
-    return fail("size", TOO_LARGE_MESSAGE);
   return { ok: true, library: lib };
 }
 
@@ -556,8 +522,7 @@ export function renameTemplate(
   name: string,
   now: string = new Date().toISOString(),
 ): LibraryResult {
-  // A rename changes the size by at most 60 bytes: no budget check needed, so a full library can still be renamed.
-  return updateTemplate(library, id, { name }, {}, now);
+  return updateTemplate(library, id, { name }, now);
 }
 
 /** Removes a template and any default that pointed at it. */
@@ -638,7 +603,6 @@ export function applyTemplateToDocument(
 
 /** The organization fields the starting template depends on (an `Organization` fits). */
 export interface TemplateOrg {
-  meta_json?: unknown;
   brand_color?: unknown;
   default_pdf_template?: unknown;
 }
@@ -664,8 +628,8 @@ export interface InitialTemplate extends AppliedTemplate {
 export function resolveInitialTemplate(
   org: TemplateOrg,
   kind: TemplateKind,
+  library: TemplateLibrary = emptyLibrary(),
 ): InitialTemplate {
-  const library = readLibrary(org.meta_json);
   const id = library.defaultByKind[kind];
   const item = id ? library.items.find((i) => i.id === id && i.kind === kind) : undefined;
   if (item) {

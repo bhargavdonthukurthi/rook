@@ -302,6 +302,21 @@ export type DocumentPayload = {
   expected_updated_at?: string | null;
   currency?: string | null;
 };
+export type DocumentTemplateCreatePayload = {
+  id?: string | null;
+  kind: "quote" | "invoice" | "letter";
+  name: string;
+  schema: Record<string, unknown>;
+  pdf_layout?: string | null;
+  is_default?: boolean;
+};
+export type DocumentTemplateDefaultPayload = { template_id: string | null };
+export type DocumentTemplateUpdatePayload = {
+  version: number;
+  name?: string | null;
+  schema?: Record<string, unknown> | null;
+  pdf_layout?: string | null;
+};
 export type EmployeeDocumentPayload = {
   meta_json?: Record<string, unknown>;
   document_type: string;
@@ -576,6 +591,42 @@ export type PayRateRulePayload = {
   effective_to?: string | null;
   notes?: string;
 };
+export type PaymentApplicationLineItemPayload = {
+  contract_item_id?: number | null;
+  item_number?: string;
+  description: string;
+  quantity?: number | string;
+  unit_of_measure?: string;
+  unit_price_minor: number;
+  total_amount_minor: number;
+  previous_progress_percent?: number;
+  current_progress_percent?: number;
+  overall_progress_percent?: number;
+  previous_amount_minor?: number;
+  current_amount_minor?: number;
+  cumulative_amount_minor?: number;
+};
+export type PaymentApplicationPayload = {
+  meta_json?: Record<string, unknown>;
+  project_id: number;
+  contract_id?: number | null;
+  application_number: number;
+  reference: string;
+  issue_date: string;
+  subject?: string;
+  attention?: string;
+  client_name: string;
+  client_address?: string;
+  project_name: string;
+  retention_percent?: number;
+  tax_percent?: number;
+  currency?: string;
+  status?: "draft" | "submitted" | "certified" | "invoiced" | "void";
+  lines?: PaymentApplicationLineItemPayload[];
+  payment_terms?: string;
+  bank_details?: string;
+};
+export type PaymentApplicationStatusPayload = { status: string };
 export type PaymentPayload = {
   meta_json?: Record<string, unknown>;
   amount: number;

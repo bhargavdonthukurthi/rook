@@ -13,13 +13,7 @@ import {
 import { deriveLegacyConfig } from "./derive-legacy-config";
 import { LAYOUT_SNAPSHOT_KEY, minimalLayout } from "./document-design";
 import { mapHeaderLayout, migrateLegacyTemplateToV2 } from "./template-migration";
-import {
-  LIBRARY_KEY,
-  emptyLibrary,
-  readLibrary,
-  writeLibrary,
-  type TemplateKind,
-} from "./template-model";
+import { readTemplate, templateBody, type TemplateKind } from "./template-model";
 import {
   templateLayoutSchemaValidator,
   type TemplateBlock,
@@ -191,20 +185,14 @@ describe("a flat template design read as a canvas", () => {
 });
 
 describe("stored templates open as canvas designs", () => {
-  const stored = (item: Record<string, unknown>) => ({
-    [LIBRARY_KEY]: { v: 1, defaultByKind: {}, items: [item] },
-  });
   const base = { id: "t1", name: "Mine", kind: "invoice", updatedAt: "2026-10-01T00:00:00.000Z" };
 
   it("a starter plus overrides becomes the same design as a canvas", () => {
-    const library = readLibrary(
-      stored({
+    const item = readTemplate({
         ...base,
         basePreset: "construction_subcontractor",
         overrides: { accentColor: "#112233", tableDensity: "relaxed", notesTitle: "Remarks", bogus: 1, showLogo: "yes" },
-      }),
-    );
-    const item = library.items[0]!;
+      })!;
     expect(item.name).toBe("Mine");
     expect(item.layoutSchemaV2.brandConfig.accentColor.toLowerCase()).toBe("#112233");
     const config = deriveLegacyConfig(item.layoutSchemaV2, "invoice");
@@ -223,40 +211,31 @@ describe("stored templates open as canvas designs", () => {
 
   it("the canvas of a template that has one wins over its old settings", () => {
     const own = migrateLegacyTemplateToV2({ ...DEFAULT_TEMPLATE_CONFIG, accentColor: "#00ff00" }, "invoice");
-    const item = readLibrary(
-      stored({ ...base, basePreset: "classic_corporate", overrides: { accentColor: "#ff0000" }, layoutSchemaV2: own }),
-    ).items[0]!;
+    const item = readTemplate({ ...base, basePreset: "classic_corporate", overrides: { accentColor: "#ff0000" }, layoutSchemaV2: own })!;
     expect(item.layoutSchemaV2.brandConfig.accentColor).toBe("#00ff00");
   });
 
   it("a stored page layout of letterhead turns the canvas setting on", () => {
-    const item = readLibrary(
-      stored({ ...base, basePreset: "letterhead", overrides: {}, pdfLayout: "letterhead" }),
-    ).items[0]!;
+    const item = readTemplate({ ...base, basePreset: "letterhead", overrides: {}, pdfLayout: "letterhead" })!;
     expect(item.pdfLayout).toBe("letterhead");
     expect(item.layoutSchemaV2.pageConfig.isPreprintedLetterhead).toBe(true);
   });
 
   it("an invalid canvas falls back to the old settings; with nothing to go on the template is skipped", () => {
-    const fallback = readLibrary(
-      stored({ ...base, basePreset: "clean_minimal", overrides: {}, layoutSchemaV2: { version: 3 } }),
-    );
-    expect(fallback.items).toHaveLength(1);
-    expect(fallback.items[0]!.layoutSchemaV2.version).toBe(2);
-    expect(readLibrary(stored({ ...base, layoutSchemaV2: { version: 3 } })).items).toHaveLength(0);
+    const fallback = readTemplate({ ...base, basePreset: "clean_minimal", overrides: {}, layoutSchemaV2: { version: 3 } });
+    expect(fallback).not.toBeNull();
+    expect(fallback!.layoutSchemaV2.version).toBe(2);
+    expect(readTemplate({ ...base, layoutSchemaV2: { version: 3 } })).toBeNull();
     // an unknown starter still opens, from the plain defaults
-    expect(readLibrary(stored({ ...base, basePreset: "gone", overrides: {} })).items).toHaveLength(1);
+    expect(readTemplate({ ...base, basePreset: "gone", overrides: {} })).not.toBeNull();
   });
 
-  it("is written back as a canvas only, and reads the same", () => {
-    const library = readLibrary(
-      stored({ ...base, basePreset: "modern_agency", overrides: { showLogo: false } }),
-    );
-    const written = writeLibrary({}, library)[LIBRARY_KEY] as { items: Record<string, unknown>[] };
-    expect(Object.keys(written.items[0]!).sort()).toEqual(["id", "kind", "layoutSchemaV2", "name", "updatedAt"]);
-    const again = readLibrary({ [LIBRARY_KEY]: written });
-    expect(again.items[0]!.layoutSchemaV2).toEqual(library.items[0]!.layoutSchemaV2);
-    expect(readLibrary({})).toEqual(emptyLibrary());
+  it("is sent back as a canvas only, and reads the same", () => {
+    const item = readTemplate({ ...base, basePreset: "modern_agency", overrides: { showLogo: false } })!;
+    const body = templateBody(item);
+    expect(Object.keys(body).sort()).toEqual(["pdf_layout", "schema"]);
+    const again = readTemplate({ ...base, layoutSchemaV2: body.schema })!;
+    expect(again.layoutSchemaV2).toEqual(item.layoutSchemaV2);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   ConfirmDialog,
   ErrorState,
   FormField,
+  LoadingState,
   Input,
   InlineAlert,
   buttonVariants,
@@ -106,11 +107,26 @@ import "./studio/studio-shell.css";
  */
 export default function TemplateEditorPage() {
   const { templateId = "" } = useParams();
-  const { library } = useDocumentTemplates();
+  const { library, loading, loadError } = useDocumentTemplates();
   const [params] = useSearchParams();
   const { context } = useWorkspace();
   const item = library.items.find((candidate) => candidate.id === templateId);
   const starter = item ? undefined : starterById(templateId);
+  if (!item && !starter && loading)
+    return (
+      <ListPage title="Document templates">
+        <LoadingState label="Loading template" />
+      </ListPage>
+    );
+  if (!item && !starter && loadError)
+    return (
+      <ListPage title="Document templates">
+        <ErrorState
+          title="Templates could not be loaded"
+          description={safeMessage(loadError)}
+        />
+      </ListPage>
+    );
   if (!item && !starter)
     return (
       <ListPage title="Document templates">
@@ -161,7 +177,7 @@ function TemplateEditor({
   kind: TemplateKind;
 }) {
   const { context, organization } = useWorkspace();
-  const { library, orgMeta, canEdit } = useDocumentTemplates();
+  const { library, canEdit } = useDocumentTemplates();
   const base = `/org/${context.orgId}/documents/templates`;
   const galleryHref = kind === "quote" ? base : `${base}?kind=${kind}`;
   const many = KIND_LABEL[kind].many;
@@ -254,7 +270,6 @@ function TemplateEditor({
           pdfLayout: value.pdfLayout,
           layoutSchemaV2: value.layoutSchemaV2,
         },
-        orgMeta,
       ),
       "Template saved.",
     );
@@ -272,7 +287,6 @@ function TemplateEditor({
         pdfLayout: value.pdfLayout,
         layoutSchemaV2: value.layoutSchemaV2,
       },
-      orgMeta,
     );
     if (!drafted.ok) {
       setProblem(drafted.message);
@@ -287,7 +301,7 @@ function TemplateEditor({
       library,
     );
     const error = await commit(
-      addTemplate(library, copy, orgMeta),
+      addTemplate(library, copy),
       "Template saved as a new template.",
     );
     setProblem(error ?? "");
@@ -302,7 +316,7 @@ function TemplateEditor({
       starter.id,
     );
     const error = await commit(
-      addTemplate(library, created, orgMeta),
+      addTemplate(library, created),
       "Template created.",
     );
     setProblem(error ?? "");

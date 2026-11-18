@@ -13,7 +13,7 @@ import {
   createTemplate,
   designSchema,
   designsForKind,
-  readLibrary,
+  MAX_TEMPLATES,
   TOO_LARGE_MESSAGE,
   type TemplateItem,
 } from "./template-model";
@@ -34,13 +34,14 @@ const designNames = (kind: "quote" | "invoice" | "letter") => designsForKind(kin
 function worldWith(items: TemplateItem[] = [standard, site, invoice]) {
   return templateWorld(libraryWith(items, { quote: "q1" }));
 }
-const savedLibrary = (world: ReturnType<typeof templateWorld>) => readLibrary(world.meta);
+const savedLibrary = (world: ReturnType<typeof templateWorld>) => world.library();
 const titles = () =>
   screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 
 test("lists the organization's templates first, then the built-in designs, with the default marked", async () => {
   await setupTemplates(GALLERY, { world: worldWith() });
   await screen.findByRole("heading", { name: "Document templates", level: 1 });
+  await screen.findByText("Standard quote"); // the list arrives after the page
   expect(titles()).toEqual(["Standard quote", "Site quote", ...designNames("quote")]);
   const card = screen.getByRole("article", { name: "Standard quote" });
   expect(within(card).getByText("Default")).toBeVisible();
@@ -57,7 +58,7 @@ test("lists the organization's templates first, then the built-in designs, with 
   expect(document.querySelector(".tpl-card img, .tpl-card canvas, .tpl-card iframe")).toBeNull();
   expect(screen.queryByText(/starter|preset|page layout|boxed|totals:|page:/i)).toBeNull();
   expect(screen.getByRole("heading", { name: "Designs", level: 2 })).toBeVisible();
-  expect(screen.getByText("3 of 8 templates")).toBeVisible();
+  expect(screen.getByText(`3 of ${MAX_TEMPLATES} templates`)).toBeVisible();
 });
 
 test("the Quotes and Invoices tabs follow the kind in the URL", async () => {
@@ -113,10 +114,10 @@ test("Duplicate saves a copy with a free name", async () => {
     "Standard invoice",
     "Standard quote copy",
   ]);
-  // Each design is a few KB of the 14 KB the organization keeps for templates: the next copy does not fit, and says so.
+  // There is no size budget any more: the next copy is stored too, under the next free name.
   await user.click(screen.getByRole("button", { name: "Duplicate Standard quote" }));
-  expect(await screen.findByText(TOO_LARGE_MESSAGE)).toBeVisible();
-  expect(savedLibrary(world).items).toHaveLength(4);
+  expect(await screen.findByRole("heading", { name: "Standard quote copy 2" })).toBeVisible();
+  expect(savedLibrary(world).items).toHaveLength(5);
 });
 
 test("Rename validates the name and saves it", async () => {
@@ -187,15 +188,15 @@ test("New template creates from a design or one of your own and saves its canvas
   expect(world.meta.unknown).toEqual({ keep: 1 });
 });
 
-test("the name must be given and free; the template limit and size limit are shown in plain words", async () => {
-  const eight = Array.from({ length: 8 }, (_, i) =>
+test("the name must be given and free; the template limit is shown in plain words", async () => {
+  const eight = Array.from({ length: MAX_TEMPLATES }, (_, i) =>
     templateItem(`t${i}`, `Template ${i}`, i % 2 ? "invoice" : "quote"),
   );
   const { user, world } = await setupTemplates(GALLERY, { world: templateWorld(libraryWith(eight)) });
-  await screen.findByText("8 of 8 templates");
+  await screen.findByText(`${MAX_TEMPLATES} of ${MAX_TEMPLATES} templates`);
   await user.click(screen.getByRole("button", { name: "Duplicate Template 0" }));
   expect(
-    await screen.findByText("You can keep up to 8 templates. Delete one to add another."),
+    await screen.findByText(`You can keep up to ${MAX_TEMPLATES} templates. Delete one to add another.`),
   ).toBeVisible();
   await user.click(screen.getByRole("button", { name: "New template" }));
   const dialog = await screen.findByRole("dialog", { name: "New template" });
@@ -207,7 +208,7 @@ test("the name must be given and free; the template limit and size limit are sho
   await user.type(name, "One too many");
   await user.click(within(dialog).getByRole("button", { name: "Create template" }));
   expect(
-    await within(dialog).findByText("You can keep up to 8 templates. Delete one to add another."),
+    await within(dialog).findByText(`You can keep up to ${MAX_TEMPLATES} templates. Delete one to add another.`),
   ).toBeVisible();
   expect(world.puts).toHaveLength(0);
 });
@@ -224,7 +225,7 @@ test("a server refusal for size reads as a plain size message", async () => {
   ).toBeNull();
 });
 
-test("a library close to the size limit shows a warning", async () => {
+test("a large design shows no size warning: templates have their own storage", async () => {
   const schema = designSchema("quotation");
   schema.rows.push({
     id: "row_bulk",
@@ -239,14 +240,14 @@ test("a library close to the size limit shows a warning", async () => {
   });
   const bulky = createTemplate("Bulky", "quote", "quotation", { id: "big", layoutSchemaV2: schema });
   await setupTemplates(GALLERY, { world: templateWorld(libraryWith([bulky])) });
-  expect(await screen.findByText("Your templates are close to the size limit")).toBeVisible();
-  expect(screen.getByText(/of the space for template settings is used/)).toBeVisible();
+  expect(await screen.findByText("Bulky")).toBeVisible();
+  expect(screen.queryByText(/close to the size limit/)).toBeNull();
 });
 
 test("with no templates of its own the page explains, and a design becomes a template in one step", async () => {
   const { user, world } = await setupTemplates(GALLERY);
   expect(await screen.findByText("No quote templates of your own yet")).toBeVisible();
-  expect(screen.getByText("0 of 8 templates")).toBeVisible();
+  expect(screen.getByText(`0 of ${MAX_TEMPLATES} templates`)).toBeVisible();
   // One step from a design: named like the design, saved as its canvas.
   await user.click(screen.getByRole("button", { name: "Use the Proposal design" }));
   await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));

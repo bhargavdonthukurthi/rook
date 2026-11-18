@@ -30,7 +30,6 @@ import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import type { PdfDocumentSpec } from "../../../document-engine/types";
 import {
   DESIGNS,
-  readLibrary,
   TEMPLATE_TEXT_LIMITS,
   TOO_LARGE_MESSAGE,
   type TemplateItem,
@@ -86,8 +85,7 @@ const items = [standard, site, bill];
 
 const worldWith = (list: TemplateItem[] = items) =>
   templateWorld(libraryWith(list));
-const saved = (world: ReturnType<typeof templateWorld>) =>
-  readLibrary(world.meta);
+const saved = (world: ReturnType<typeof templateWorld>) => world.library();
 const lastSpec = (): PdfDocumentSpec => drawn.mock.calls.at(-1)![0];
 
 /** The page is up. The PDF is drawn only on demand (PDF Preview), so nothing has been drawn yet. */

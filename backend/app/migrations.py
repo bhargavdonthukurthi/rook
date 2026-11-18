@@ -1264,3 +1264,72 @@ async def migrate(db: TursoPipelineClient) -> None:
             "CREATE INDEX IF NOT EXISTS idx_account_entries_type_date ON account_entries(org_id, entry_type, status, entry_date)"
         )
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (38)")
+
+    if 39 not in versions:
+        # Document templates get their own table (they used to live in orgs.meta_json.document_templates, capped at 16 KB for the whole
+        # organization). One row per template: the canvas design is `schema_json` (layoutSchemaV2); a template saved before canvas designs
+        # keeps its starter id + overrides in `legacy_json` until the app next saves it. `version` is the optimistic-concurrency counter.
+        # A name is unique per (org, kind), case-insensitively, and each kind has at most one default.
+        await db.execute('''CREATE TABLE IF NOT EXISTS document_templates (
+            org_id INTEGER NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter')),
+            name TEXT NOT NULL, schema_json TEXT NOT NULL DEFAULT '{}', legacy_json TEXT, pdf_layout TEXT,
+            is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)), version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (org_id, id)
+        )''')
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_org_kind_name ON document_templates(org_id, kind, name COLLATE NOCASE)")
+        await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default ON document_templates(org_id, kind) WHERE is_default = 1")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_document_templates_org_kind ON document_templates(org_id, kind, name)")
+        await _move_meta_json_templates(db)
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (39)")
+
+
+
+_TEMPLATE_KINDS = ("quote", "invoice", "letter")
+
+
+async def _move_meta_json_templates(db: TursoPipelineClient) -> None:
+    """Copy every org's `meta_json.document_templates` items into `document_templates`. Idempotent (an existing (org, id) row or a taken
+    name is left alone) and non-destructive: the old key stays in `orgs.meta_json` so an older client keeps reading it."""
+    import json
+
+    for org in await db.query("SELECT id, meta_json FROM orgs WHERE meta_json LIKE '%document_templates%'"):
+        try:
+            library = (json.loads(org["meta_json"] or "{}") or {}).get("document_templates")
+        except Exception:
+            continue
+        if not isinstance(library, dict) or library.get("v") != 1 or not isinstance(library.get("items"), list):
+            continue
+        defaults = library.get("defaultByKind") if isinstance(library.get("defaultByKind"), dict) else {}
+        taken = {(r["kind"], str(r["name"]).lower()) for r in await db.query(
+            "SELECT kind, name FROM document_templates WHERE org_id = ?", [org["id"]])}
+        defaulted = {r["kind"] for r in await db.query(
+            "SELECT kind FROM document_templates WHERE org_id = ? AND is_default = 1", [org["id"]])}
+        for raw in library["items"][:100]:
+            if not isinstance(raw, dict):
+                continue
+            tid, name, kind = raw.get("id"), raw.get("name"), raw.get("kind")
+            if not (isinstance(tid, str) and tid.strip() and len(tid) <= 64 and isinstance(name, str) and name.strip() and kind in _TEMPLATE_KINDS):
+                continue
+            schema = raw.get("layoutSchemaV2")
+            legacy = None
+            if not isinstance(schema, dict):
+                if not (isinstance(raw.get("basePreset"), str) or isinstance(raw.get("overrides"), dict)):
+                    continue
+                schema = {}
+                legacy = json.dumps({"basePreset": raw.get("basePreset"), "overrides": raw.get("overrides")}, separators=(",", ":"))
+            name = name.strip()[:60]
+            unique, n = name, 2
+            while (kind, unique.lower()) in taken:
+                tail = f" ({n})"
+                unique, n = name[: 60 - len(tail)] + tail, n + 1
+            taken.add((kind, unique.lower()))
+            is_default = 1 if defaults.get(kind) == tid and kind not in defaulted else 0
+            if is_default:
+                defaulted.add(kind)
+            pdf_layout = raw.get("pdfLayout") if isinstance(raw.get("pdfLayout"), str) else None
+            stamp = raw.get("updatedAt") if isinstance(raw.get("updatedAt"), str) and raw.get("updatedAt") else None
+            await db.execute(
+                "INSERT OR IGNORE INTO document_templates (org_id, id, kind, name, schema_json, legacy_json, pdf_layout, is_default, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))",
+                [org["id"], tid, kind, unique, json.dumps(schema, separators=(",", ":")), legacy, pdf_layout, is_default, stamp])

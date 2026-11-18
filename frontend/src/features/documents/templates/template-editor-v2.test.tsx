@@ -29,12 +29,9 @@ import {
 import { TableColumnManager } from "./dnd/table-column-manager";
 import type { DynamicTableBlock } from "./types/template-schema";
 import {
-  writeLibrary,
   emptyLibrary,
   addTemplate,
   createTemplate,
-  META_BUDGET_BYTES,
-  jsonBytes,
 } from "./template-model";
 
 vi.mock("../../../api/render-document-pdf", () => ({
@@ -110,27 +107,14 @@ describe("Review Findings Fixes Verification", () => {
     expect(valuesEqual(val1, val2)).toBe(false);
   });
 
-  it("Finding 3: templates are added until META_BUDGET_BYTES (14 KB) is reached, then refused cleanly", () => {
+  it("Finding 3: many full designs fit in one library (no size budget, only the template count limit)", () => {
     let lib = emptyLibrary();
-    const orgMeta = {};
-    let added = 0;
-    let refused = false;
-
-    for (let i = 0; i < 8; i++) {
-      const item = createTemplate(`Custom Template ${i + 1}`, "quote", "quotation");
-      const res = addTemplate(lib, item, orgMeta);
-      if (!res.ok) {
-        refused = true;
-        break;
-      }
-      lib = res.library;
-      added++;
+    for (let i = 0; i < 20; i++) {
+      const res = addTemplate(lib, createTemplate(`Custom Template ${i + 1}`, "quote", "quotation"));
+      expect(res.ok).toBe(true);
+      if (res.ok) lib = res.library;
     }
-
-    // A full canvas is a few KB, so only a handful fit in the organization's meta_json; the rest are refused.
-    expect(added).toBeGreaterThanOrEqual(3);
-    expect(refused).toBe(true);
-    expect(jsonBytes(writeLibrary(orgMeta, lib))).toBeLessThan(META_BUDGET_BYTES);
+    expect(lib.items).toHaveLength(20);
   });
 
   it("Finding 4: RichTextSectionBlockView sanitizes malicious scripts and event handlers", () => {

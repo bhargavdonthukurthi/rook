@@ -68,6 +68,8 @@ EVENT_TYPES = frozenset({
     "account.sale_recorded", "account.payment_recorded", "account.return_recorded", "account.refund_recorded",
     "account.opening_balance_set", "account.adjusted", "account.entry_voided", "account.credit_terms_set",
     "goods.received", "goods.released", "goods.updated", "goods.deleted",
+    # saved document templates (canvas designs; frontend template studio)
+    "document_template.created", "document_template.updated", "document_template.deleted", "document_template.default_changed",
     # retail: price lists (named lists that override item prices; a customer's default list)
     "price_list.created", "price_list.updated", "price_list.archived", "price_list.restored", "price_list.deleted",
     "price_list.items_updated", "price_list.customer_assigned",

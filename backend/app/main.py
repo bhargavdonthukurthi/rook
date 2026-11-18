@@ -1798,6 +1798,10 @@ from . import routes_price_lists  # noqa: E402
 
 app.include_router(routes_price_lists.router)
 
+from . import routes_document_templates  # noqa: E402
+
+app.include_router(routes_document_templates.router)
+
 from . import routes_sales  # noqa: E402
 
 app.include_router(routes_sales.router)
