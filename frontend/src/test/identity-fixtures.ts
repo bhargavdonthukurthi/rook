@@ -125,7 +125,7 @@ const originalServerClose = server.close.bind(server);
 server.listen = ((options?: Parameters<typeof originalServerListen>[0]) => {
   activeServerListeners++;
   if (activeServerListeners === 1) {
-    return originalServerListen({ onUnhandledRequest: "error", ...options });
+    return originalServerListen({ onUnhandledFrame: "error", ...options });
   }
 }) as typeof server.listen;
 

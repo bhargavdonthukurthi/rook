@@ -13,7 +13,7 @@ import {
   server,
   tokens,
 } from "../test/identity-fixtures";
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 const schema = z.object({ value: z.string() });
