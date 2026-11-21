@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from . import document_templates, domain
 from .context import OrgContext, current_user, db_for, org_context
 from .document_templates import (
-    DocumentTemplateCreatePayload, DocumentTemplateDefaultPayload, DocumentTemplateUpdatePayload, TemplateKind)
+    DocumentTemplateCreatePayload, DocumentTemplateDefaultPayload, DocumentTemplateRestorePayload, DocumentTemplateUpdatePayload,
+    TemplateKind)
 from .idempotency import IdempotentRoute
 
 router = APIRouter(route_class=IdempotentRoute, generate_unique_id_function=lambda route: route.name)
@@ -59,7 +60,32 @@ async def update_document_template(
 
 @router.delete(BASE + "/{template_id}", tags=["document_templates"])
 async def delete_document_template(
-    org_id: int, template_id: str, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(MANAGE),
+    org_id: int, template_id: str, request: Request, version: int | None = Query(default=None, ge=1),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(MANAGE),
 ) -> Response:
-    await document_templates.delete_template(db_for(request), org_id, template_id)
+    # Permanent: the template and its version history go. `?version=N` makes the delete refuse (409) if the template has moved on.
+    await document_templates.delete_template(db_for(request), org_id, template_id, version)
     return Response(status_code=204)
+
+
+@router.get(BASE + "/{template_id}/versions", tags=["document_templates"])
+async def list_document_template_versions(
+    org_id: int, template_id: str, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(READ),
+) -> dict[str, Any]:
+    return await document_templates.list_versions(db_for(request), org_id, template_id)
+
+
+@router.get(BASE + "/{template_id}/versions/{version}", tags=["document_templates"])
+async def get_document_template_version(
+    org_id: int, template_id: str, request: Request, version: int = Path(ge=1),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(READ),
+) -> dict[str, Any]:
+    return await document_templates.get_version(db_for(request), org_id, template_id, version)
+
+
+@router.post(BASE + "/{template_id}/versions/{version}/restore", tags=["document_templates"])
+async def restore_document_template_version(
+    org_id: int, template_id: str, payload: DocumentTemplateRestorePayload, request: Request, version: int = Path(ge=1),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(MANAGE),
+) -> dict[str, Any]:
+    return await document_templates.restore_version(db_for(request), org_id, template_id, version, payload.version)

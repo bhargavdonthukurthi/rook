@@ -1283,6 +1283,25 @@ async def migrate(db: TursoPipelineClient) -> None:
         await _move_meta_json_templates(db)
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (39)")
 
+    if 40 not in versions:
+        # Template version history: every create, update and restore of a document template also writes one row here (the template's new
+        # `version`, its name, canvas, legacy starter, page layout and size), at most 50 per template (the oldest are pruned in the same
+        # unit of work). Rows are never rewritten; a restore adds a new row. Deleting a template deletes its history with it. Templates
+        # that already exist get a baseline row for their current version so the first save has something to go back to; INSERT OR IGNORE
+        # keeps this idempotent.
+        await db.execute('''CREATE TABLE IF NOT EXISTS document_template_versions (
+            org_id INTEGER NOT NULL, template_id TEXT NOT NULL, version_number INTEGER NOT NULL, name TEXT NOT NULL,
+            schema_json TEXT NOT NULL, legacy_json TEXT, pdf_layout TEXT, size_bytes INTEGER NOT NULL,
+            created_by_user_id INTEGER, created_at TEXT NOT NULL,
+            PRIMARY KEY (org_id, template_id, version_number)
+        )''')
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_template_versions_lookup ON document_template_versions(org_id, template_id, version_number DESC)")
+        await db.execute(
+            "INSERT OR IGNORE INTO document_template_versions (org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at) "
+            "SELECT org_id, id, version, name, schema_json, legacy_json, pdf_layout, length(CAST(schema_json AS BLOB)), NULL, updated_at FROM document_templates")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (40)")
+
 
 
 _TEMPLATE_KINDS = ("quote", "invoice", "letter")
