@@ -1,11 +1,29 @@
 import type { CustomTable } from "../domain/custom-table";
 export type PdfImage = { bytes: Uint8Array; format: "png" | "jpeg" };
+/**
+ * Look of the company header drawn at the top of the first page. Absent (or every field at its default) draws the
+ * original header: left aligned, 14 pt name in the brand colour, 9 pt details, logo above at most 80 x 40 pt.
+ * Sizes are design sizes in points; the engine scales them by the document base font size like every other text size.
+ */
+export type PdfHeaderStyle = {
+  align: "left" | "center" | "right";
+  nameSizePt: number;
+  detailSizePt: number;
+  /** Colour of the company name ("accent" is the brand colour); "muted" also greys the detail lines. */
+  color: "accent" | "dark" | "muted";
+  logoPosition: "above" | "left" | "right";
+  logoMaxWidthPt: number;
+  logoMaxHeightPt: number;
+  /** Moves the header down from the top margin; the content flows below it. */
+  offsetTopPt: number;
+};
 /** All bytes must come from current-tenant authenticated downloads. No shared tenant fallback assets. */
 export type PdfBranding = {
   orgId: number;
   name: string;
   details?: string[];
   color?: string;
+  header?: PdfHeaderStyle;
   logo?: PdfImage;
   /** Organization pictures an image block can print inline. A missing one prints nothing. */
   stamp?: PdfImage;
@@ -127,6 +145,8 @@ export type PdfDocumentSpec = {
     orientation?: "portrait" | "landscape";
     /** Pre-printed stationery: no company name, details or logo are drawn on the first page and 35 mm stays clear. */
     preprinted?: boolean;
+    /** Draws the company header (first page) on top of a letterhead background instead of leaving it out. */
+    headerOverBackground?: boolean;
     /** Faint diagonal text behind every page. Text the document font cannot draw is skipped, never an error. */
     watermark?: { text: string; opacity?: number };
   };

@@ -4,6 +4,7 @@ export type {
   PdfBranding,
   PdfBlock,
   PdfFonts,
+  PdfHeaderStyle,
   PdfImage,
   PdfOverlay,
   PdfTextShaper,

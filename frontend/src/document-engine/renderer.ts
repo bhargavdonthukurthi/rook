@@ -390,6 +390,14 @@ export async function renderPdfBytes(
     compactLines = () =>
       wrapText(titleText, available, compactTitleSize, measure, true);
   const compactHeight = () => compactLines().length * 14 + 6 + 10;
+  /** The company header may print over a letterhead background (first page only; later pages keep the title line). */
+  const headerOverBackground = !!spec.page?.headerOverBackground;
+  /** Height of the title line(s) under the header, for sizing a page that has no company header. */
+  const titleBlockHeight = () =>
+    wrapText(titleText, available, 12 * scale, measure, true).length *
+      16 *
+      scale +
+    10;
   const newPage = () => {
     const continuation = pages.length > 0 && !background;
     page = doc.addPage([width, height]);
@@ -435,32 +443,110 @@ export async function renderPdfBytes(
         );
       return;
     }
-    if (!background && !preprinted) {
-      if (logo) {
-        const dimensions = logo.scaleToFit(80, 40);
+    if (
+      (!background || (headerOverBackground && pages.length === 1)) &&
+      !preprinted
+    ) {
+      // Sizes are design sizes (the defaults are the original header); line heights keep the original 18/14 and 12/9.
+      const style = spec.branding.header;
+      const nameDesign = finite(
+          style?.nameSizePt ?? 14,
+          "header name size",
+          6.5,
+          72,
+        ),
+        detailDesign = finite(
+          style?.detailSizePt ?? 9,
+          "header detail size",
+          6.5,
+          72,
+        ),
+        nameSize = nameDesign * scale,
+        detailSize = detailDesign * scale,
+        nameLeading = ((nameDesign * 18) / 14) * scale,
+        detailLeading = ((detailDesign * 12) / 9) * scale,
+        align = style?.align ?? "left",
+        offset = finite(style?.offsetTopPt ?? 0, "header offset", 0, 300),
+        nameInk =
+          style?.color === "dark"
+            ? black
+            : style?.color === "muted"
+              ? inks.muted
+              : color,
+        detailInk = style?.color === "muted" ? inks.muted : black;
+      y -= offset;
+      const dimensions = logo
+        ? logo.scaleToFit(
+            finite(style?.logoMaxWidthPt ?? 80, "header logo width", 8, 600),
+            finite(style?.logoMaxHeightPt ?? 40, "header logo height", 8, 600),
+          )
+        : null;
+      const logoGap = 10;
+      // A logo beside the text needs room for it: on a very narrow page it goes above instead.
+      const beside =
+        !!dimensions &&
+        (style?.logoPosition ?? "above") !== "above" &&
+        available - dimensions.width - logoGap >= 60;
+      const textLeft =
+        margin + (beside && style?.logoPosition === "left" ? dimensions!.width + logoGap : 0);
+      const textWidth = available - (beside ? dimensions!.width + logoGap : 0);
+      const textX = (lineWidth: number) =>
+        align === "right"
+          ? textLeft + textWidth - lineWidth
+          : align === "center"
+            ? textLeft + (textWidth - lineWidth) / 2
+            : textLeft;
+      const headerTop = y;
+      if (logo && dimensions) {
+        const x = beside
+          ? style?.logoPosition === "left"
+            ? margin
+            : margin + available - dimensions.width
+          : align === "right"
+            ? margin + available - dimensions.width
+            : align === "center"
+              ? margin + (available - dimensions.width) / 2
+              : margin;
         page.drawImage(logo, {
-          x: margin,
+          x,
           y: y - dimensions.height,
           width: dimensions.width,
           height: dimensions.height,
         });
-        y -= dimensions.height + 8;
+        if (!beside) y -= dimensions.height + 8;
       }
       for (const line of wrapText(
         spec.branding.name,
-        available,
-        14 * scale,
+        textWidth,
+        nameSize,
         measure,
         true,
       )) {
-        draw(line, margin, y - 14 * scale, 14 * scale, "bold", color);
-        y -= 18 * scale;
+        draw(
+          line,
+          align === "left" ? textLeft : textX(measure(line, nameSize, true)),
+          y - nameSize,
+          nameSize,
+          "bold",
+          nameInk,
+        );
+        y -= nameLeading;
       }
       for (const detail of spec.branding.details ?? [])
-        for (const line of wrapText(detail, available, 9 * scale, measure)) {
-          draw(line, margin, y - 9 * scale, 9 * scale);
-          y -= 12 * scale;
+        for (const line of wrapText(detail, textWidth, detailSize, measure)) {
+          draw(
+            line,
+            align === "left" ? textLeft : textX(measure(line, detailSize)),
+            y - detailSize,
+            detailSize,
+            "regular",
+            detailInk,
+          );
+          y -= detailLeading;
         }
+      // Beside the text, the header is as tall as the taller of the logo and the text.
+      if (beside && dimensions)
+        y = Math.min(y, headerTop - dimensions.height);
       y -= 8;
     }
     for (const line of wrapText(
@@ -484,8 +570,11 @@ export async function renderPdfBytes(
   newPage();
   // Later pages have the compact header, so they hold more than the first; a block only errors if it fits on none.
   const capacity = () =>
-    (background ? bodyTop : Math.max(bodyTop, height - top - compactHeight())) -
-    floor;
+    (background
+      ? headerOverBackground
+        ? Math.max(bodyTop, height - top - titleBlockHeight())
+        : bodyTop
+      : Math.max(bodyTop, height - top - compactHeight())) - floor;
   const ensure = (required: number, group = false) => {
     if (required > capacity())
       throw new DocumentEngineError(

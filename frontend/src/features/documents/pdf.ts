@@ -14,6 +14,7 @@ import {
   totalsGate,
 } from "./pdf-parts";
 import { readLayoutSnapshot } from "./templates/document-design";
+import { wantsLetterhead } from "./templates/letterhead-rules";
 import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
 import { buildVariableContext } from "./templates/variables";
 import {
@@ -298,6 +299,7 @@ function schemaPdfSpec(
       name: org.name,
       color: printed.brandColor,
       details: printed.brandDetails,
+      ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
     },
     blocks: printed.blocks,
     ...(tmpl.footerNote?.trim() ? { footerNote: tmpl.footerNote.trim() } : {}),
@@ -315,6 +317,7 @@ function schemaPdfSpec(
       orientation: d.customTable?.orientation ?? printed.orientation,
       ...(printed.watermark ? { watermark: printed.watermark } : {}),
       preprinted: printed.preprinted,
+      ...(printed.headerOverBackground ? { headerOverBackground: true } : {}),
     },
   };
 }
@@ -389,18 +392,22 @@ export async function createDocumentPdf(
   };
   // A canvas design can ask for the letterhead page itself (`pageConfig.isPreprintedLetterhead`); a document with no
   // canvas, or one saved with the letterhead page layout, keeps asking through its layout.
-  const wantsLetterhead =
-    d.pdfLayout === "letterhead" ||
-    readLayoutSnapshot(d.metaJson)?.pageConfig.isPreprintedLetterhead === true;
-  const letterhead = wantsLetterhead
+  const letterheadWanted = wantsLetterhead({
+    pageConfig: readLayoutSnapshot(d.metaJson)?.pageConfig,
+    pdfLayout: d.pdfLayout,
+  });
+  const letterhead = letterheadWanted
     ? await asset(orgSnapshot.letterhead_url)
     : null;
   // The template's "Show Company Logo" switch applies to the logo only; a letterhead replaces the whole header.
   const { showLogo, imageSources } = documentPictures(orgSnapshot, d);
   // A logo picture block prints the logo wherever it sits, so it is loaded whenever a block asks for it.
   const wantsLogoPicture = imageSources.includes("logo");
+  // A design that prints its company header on the letterhead needs the logo too.
+  const headerOnLetterhead = !!spec.page?.headerOverBackground;
   const logo =
-    (letterhead && !wantsLogoPicture) || !(showLogo || wantsLogoPicture)
+    (letterhead && !wantsLogoPicture && !headerOnLetterhead) ||
+    !(showLogo || wantsLogoPicture)
       ? null
       : await asset(orgSnapshot.logo_url);
   for (const source of ["stamp", "signature"] as const) {

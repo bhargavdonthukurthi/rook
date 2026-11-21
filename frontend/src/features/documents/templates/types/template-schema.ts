@@ -42,7 +42,15 @@ export interface PageConfig {
   fontFamilyEn: "Inter" | "Plus Jakarta Sans" | "Roboto" | "Times New Roman";
   fontFamilyAr: "Cairo" | "Tajawal" | "Noto Naskh Arabic";
   baseFontSizePt: 9 | 10 | 11;
+  /**
+   * Whether the company header (logo, name, details) prints on top of a letterhead or pre-printed page. Absent keeps
+   * the original behaviour: the header is left out whenever a letterhead page is in effect.
+   */
+  headerOnLetterhead?: HeaderOnLetterhead;
 }
+
+export const HEADER_ON_LETTERHEAD = ["hide", "print"] as const;
+export type HeaderOnLetterhead = (typeof HEADER_ON_LETTERHEAD)[number];
 
 export const pageConfigSchema = z.object({
   size: z.enum(["A4", "LETTER"]).default("A4"),
@@ -64,6 +72,7 @@ export const pageConfigSchema = z.object({
     .enum(["Cairo", "Tajawal", "Noto Naskh Arabic"])
     .default("Cairo"),
   baseFontSizePt: z.union([z.literal(9), z.literal(10), z.literal(11)]).default(10),
+  headerOnLetterhead: z.enum(HEADER_ON_LETTERHEAD).optional(),
 });
 
 /* ------------------------------------------------------------ Brand Config */
@@ -101,6 +110,17 @@ export const brandConfigSchema = z.object({
 /* --------------------------------------------------- 8 Universal Atomic Blocks */
 
 // 1. CompanyHeaderBlock
+export const HEADER_ALIGNS = ["left", "center", "right"] as const;
+export type HeaderAlign = (typeof HEADER_ALIGNS)[number];
+export const HEADER_SIZE_NAMES = ["small", "medium", "large"] as const;
+export type HeaderSize = (typeof HEADER_SIZE_NAMES)[number];
+export const HEADER_COLORS = ["accent", "dark", "muted"] as const;
+export type HeaderColor = (typeof HEADER_COLORS)[number];
+export const HEADER_LOGO_POSITIONS = ["above", "left", "right"] as const;
+export type HeaderLogoPosition = (typeof HEADER_LOGO_POSITIONS)[number];
+/** The header can move down by up to this many millimetres. */
+export const HEADER_OFFSET_MAX_MM = 60;
+
 export interface CompanyHeaderBlock {
   type: "company_header";
   id: string;
@@ -111,6 +131,14 @@ export interface CompanyHeaderBlock {
     showContactDetails?: boolean;
     showTrn?: boolean;
     showCrn?: boolean;
+    /** Look of the header. Every field is optional: absent means the original look (see `header-model.ts`). */
+    align?: HeaderAlign;
+    nameSize?: HeaderSize;
+    detailSize?: HeaderSize;
+    color?: HeaderColor;
+    logoPosition?: HeaderLogoPosition;
+    logoSize?: HeaderSize;
+    offsetTopMm?: number;
   };
 }
 
@@ -125,6 +153,13 @@ const companyHeaderBlockSchema = z.object({
       showContactDetails: z.boolean().optional(),
       showTrn: z.boolean().optional(),
       showCrn: z.boolean().optional(),
+      align: z.enum(HEADER_ALIGNS).optional(),
+      nameSize: z.enum(HEADER_SIZE_NAMES).optional(),
+      detailSize: z.enum(HEADER_SIZE_NAMES).optional(),
+      color: z.enum(HEADER_COLORS).optional(),
+      logoPosition: z.enum(HEADER_LOGO_POSITIONS).optional(),
+      logoSize: z.enum(HEADER_SIZE_NAMES).optional(),
+      offsetTopMm: z.number().min(0).max(HEADER_OFFSET_MAX_MM).optional(),
     })
     .optional(),
 });

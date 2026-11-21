@@ -4,6 +4,7 @@ import { exponentForCurrency, toMinor } from "../../../domain/money";
 import { isRatesOnly } from "../../../domain/quote-pricing";
 import type {
   PdfBlock,
+  PdfBranding,
   PdfCellBlock,
   PdfTableStyle,
 } from "../../../document-engine/types";
@@ -16,7 +17,13 @@ import {
   totalsGate,
 } from "../pdf-parts";
 import type { DocumentTemplateConfig } from "../template-customization";
+import {
+  hasHeaderStyle,
+  headerDetailLines,
+  resolveHeader,
+} from "./header-model";
 import { htmlToLines } from "./html-text";
+import { headerPrintsOnLetterhead } from "./letterhead-rules";
 import { sectionOfBlock } from "./section-order";
 import type {
   CompanyHeaderBlock,
@@ -86,8 +93,15 @@ export interface SchemaPdf {
   /** Page size in points when it is not the engine's A4 default. */
   pageSize?: { width: number; height: number };
   watermark?: { text: string; opacity: number };
-  /** Pre-printed stationery: pass `page.preprinted` to the engine (the company header and logo are not printed). */
+  /**
+   * Pre-printed stationery that keeps its printed header: pass `page.preprinted` to the engine (the company header and
+   * logo are not printed and 35 mm stays clear). False when the design prints its header on the stationery.
+   */
   preprinted: boolean;
+  /** The header look the block asks for; absent when it asks for none (the engine then draws its original header). */
+  headerStyle?: PdfBranding["header"];
+  /** Pass `page.headerOverBackground` to the engine: the company header prints on top of a letterhead page. */
+  headerOverBackground?: boolean;
   /** Organization pictures the design prints inline; the caller must load them into `branding`. */
   imageSources: ImageBlockSource[];
   /** Ids of multi-column rows that could not print side by side and read one column under the other. */
@@ -205,7 +219,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   let title: DocumentTitleBlock | null = null;
   let tableStyle: PdfTableStyle | null = null;
   let tablesPrinted = false;
-  const preprinted = schema.pageConfig.isPreprintedLetterhead;
+  // The page is pre-printed stationery; `headerOnPage` says whether the company header still prints on it.
+  const preprintedPage = schema.pageConfig.isPreprintedLetterhead;
+  const headerOnPage = headerPrintsOnLetterhead(schema.pageConfig, preprintedPage);
+  const preprinted = preprintedPage && !headerOnPage;
   const imageSources: ImageBlockSource[] = [];
   const flattenedRowIds: string[] = [];
   const leading: PdfBlock[] = [];
@@ -409,7 +426,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       case "text":
         return textBlocks(block);
       case "image":
-        if (preprinted && (block.source === "logo" || block.source === "letterhead"))
+        if (preprintedPage && (block.source === "logo" || block.source === "letterhead"))
           return [];
         if (!imageSources.includes(block.source)) imageSources.push(block.source);
         return [
@@ -554,29 +571,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     );
   if (own.length) blocks.splice(signaturesAt ?? blocks.length, 0, ...own);
   const headerBlock = header as CompanyHeaderBlock | null;
-  const flags = headerBlock?.settings ?? {};
-  const showArabic = flags.showArabicName ?? brand.showArabicName;
-  const showContact = flags.showContactDetails ?? brand.showContactDetails;
-  const showTagline = flags.showTagline ?? brand.showTagline;
-  const showTrn = flags.showTrn ?? brand.showTrn;
-  const showCrn = flags.showCrn ?? brand.showCrn;
-  const tax = str(org.tax_id);
-  const registration = str(org.registration_number);
-  const brandDetails = (
-    headerBlock && !preprinted
-      ? [
-          showArabic ? str(org.name_arabic) : "",
-          showContact ? str(org.address) : "",
-          showContact ? str(org.email) : "",
-          showContact ? str(org.phone) : "",
-          showTagline ? str(org.tagline) : "",
-          showTrn && tax ? `${brand.trnLabel.replace(/:?\s*$/, "")}: ${tax}` : "",
-          showCrn && registration
-            ? `${brand.crnLabel.replace(/:?\s*$/, "")}: ${registration}`
-            : "",
-        ]
-      : []
-  ).filter(Boolean);
+  const resolved = resolveHeader({
+    organization: org,
+    settings: headerBlock?.settings,
+    brand,
+  });
+  const brandDetails =
+    headerBlock && headerOnPage ? headerDetailLines(resolved) : [];
 
   const titleBlock = title as DocumentTitleBlock | null;
   const titleText = titleBlock
@@ -610,7 +611,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     reference,
     brandColor: orgBrandHex({ brand_color: brand.accentColor }),
     brandDetails,
-    showLogo: preprinted ? false : (flags.showLogo ?? brand.showLogo),
+    showLogo: preprinted ? false : resolved.showLogo,
     tableStyle: (tableStyle as PdfTableStyle | null) ?? {
       header: tmpl.tableHeaderStyle,
       grid: tmpl.tableGridStyle,
@@ -621,6 +622,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       ? { ...page.marginsMm, top: Math.max(page.marginsMm.top, 35) }
       : page.marginsMm,
     preprinted,
+    ...(headerBlock && hasHeaderStyle(headerBlock.settings)
+      ? { headerStyle: resolved.style }
+      : {}),
+    ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,
     flattenedRowIds,
     orientation: landscape ? "landscape" : "portrait",

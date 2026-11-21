@@ -305,3 +305,131 @@ describe("TemplateLayoutSchema v2 Definition & Validation", () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe("company header look and header on letterhead (optional, additive)", () => {
+  const withHeader = (
+    settings: unknown,
+    page: Record<string, unknown> = {},
+  ): unknown => {
+    const schema = JSON.parse(
+      JSON.stringify(createDefaultTemplateSchema("quote")),
+    );
+    schema.pageConfig = { ...schema.pageConfig, ...page };
+    const header = schema.rows
+      .flatMap((r: { columns: { block: { type: string } }[] }) => r.columns)
+      .map((c: { block: { type: string } }) => c.block)
+      .find((b: { type: string }) => b.type === "company_header");
+    header.settings = settings;
+    return schema;
+  };
+  const headerOf = (schema: TemplateLayoutSchema) =>
+    schema.rows
+      .flatMap((r) => r.columns)
+      .map((c) => c.block)
+      .find((b): b is CompanyHeaderBlock => b.type === "company_header")!;
+
+  it("a design saved without the new fields parses and re-serialises unchanged", () => {
+    const json = JSON.parse(
+      JSON.stringify(createDefaultTemplateSchema("tax_invoice")),
+    );
+    const parsed = templateLayoutSchemaValidator.parse(json);
+    expect(parsed.version).toBe(2);
+    expect(JSON.parse(JSON.stringify(parsed))).toEqual(json);
+    expect("headerOnLetterhead" in parsed.pageConfig).toBe(false);
+    const settings = headerOf(parsed).settings ?? {};
+    for (const key of [
+      "align",
+      "nameSize",
+      "detailSize",
+      "color",
+      "logoPosition",
+      "logoSize",
+      "offsetTopMm",
+    ])
+      expect(key in settings).toBe(false);
+  });
+
+  it("every built-in design survives a JSON round trip unchanged", () => {
+    for (const kind of DOCUMENT_KINDS) {
+      const json = JSON.parse(JSON.stringify(createDefaultTemplateSchema(kind)));
+      expect(
+        JSON.parse(
+          JSON.stringify(templateLayoutSchemaValidator.parse(json)),
+        ),
+        kind,
+      ).toEqual(json);
+    }
+  });
+
+  it("accepts every allowed value and keeps it", () => {
+    const settings = {
+      showLogo: true,
+      align: "center",
+      nameSize: "large",
+      detailSize: "small",
+      color: "muted",
+      logoPosition: "right",
+      logoSize: "large",
+      offsetTopMm: 12.5,
+    };
+    const parsed = templateLayoutSchemaValidator.parse(
+      withHeader(settings, { headerOnLetterhead: "print" }),
+    );
+    expect(headerOf(parsed).settings).toEqual(settings);
+    expect(parsed.pageConfig.headerOnLetterhead).toBe("print");
+    expect(
+      templateLayoutSchemaValidator.parse(
+        withHeader({}, { headerOnLetterhead: "hide" }),
+      ).pageConfig.headerOnLetterhead,
+    ).toBe("hide");
+  });
+
+  it("accepts every option of each dropdown", () => {
+    for (const align of ["left", "center", "right"])
+      for (const logoPosition of ["above", "left", "right"])
+        for (const color of ["accent", "dark", "muted"])
+          for (const size of ["small", "medium", "large"])
+            expect(
+              templateLayoutSchemaValidator.safeParse(
+                withHeader({
+                  align,
+                  logoPosition,
+                  color,
+                  nameSize: size,
+                  detailSize: size,
+                  logoSize: size,
+                }),
+              ).success,
+            ).toBe(true);
+    for (const offsetTopMm of [0, 60])
+      expect(
+        templateLayoutSchemaValidator.safeParse(withHeader({ offsetTopMm }))
+          .success,
+      ).toBe(true);
+  });
+
+  it("rejects values outside the allowed lists and the offset range", () => {
+    const bad: Record<string, unknown>[] = [
+      { align: "justify" },
+      { nameSize: "huge" },
+      { detailSize: "tiny" },
+      { color: "red" },
+      { color: "#ff0000" },
+      { logoPosition: "below" },
+      { logoSize: "xl" },
+      { offsetTopMm: -1 },
+      { offsetTopMm: 60.5 },
+      { offsetTopMm: "10" },
+    ];
+    for (const settings of bad)
+      expect(
+        templateLayoutSchemaValidator.safeParse(withHeader(settings)).success,
+        JSON.stringify(settings),
+      ).toBe(false);
+    expect(
+      templateLayoutSchemaValidator.safeParse(
+        withHeader({}, { headerOnLetterhead: "show" }),
+      ).success,
+    ).toBe(false);
+  });
+});
