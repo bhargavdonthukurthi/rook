@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rook API",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "paths": {
     "/health": {
@@ -16387,6 +16387,23 @@
               "type": "string",
               "title": "Template Id"
             }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
           }
         ],
         "responses": {
@@ -16395,6 +16412,210 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions": {
+      "get": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "List Document Template Versions",
+        "operationId": "list_document_template_versions",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Document Template Versions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "Get Document Template Version",
+        "operationId": "get_document_template_version",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Document Template Version"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "Restore Document Template Version",
+        "operationId": "restore_document_template_version",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentTemplateRestorePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Restore Document Template Version"
+                }
               }
             }
           },
@@ -18846,7 +19067,7 @@
           "currency": {
             "type": "string",
             "title": "Currency",
-            "default": "₹"
+            "default": "\u20b9"
           },
           "retention_percent": {
             "type": "number",
@@ -19665,6 +19886,21 @@
           "template_id"
         ],
         "title": "DocumentTemplateDefaultPayload"
+      },
+      "DocumentTemplateRestorePayload": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "DocumentTemplateRestorePayload"
       },
       "DocumentTemplateUpdatePayload": {
         "properties": {
@@ -21260,7 +21496,7 @@
           "currency": {
             "type": "string",
             "title": "Currency",
-            "default": "₹"
+            "default": "\u20b9"
           },
           "letterhead_url": {
             "type": "string",
@@ -21974,7 +22210,7 @@
           "currency": {
             "type": "string",
             "title": "Currency",
-            "default": "₹"
+            "default": "\u20b9"
           },
           "notes": {
             "type": "string",

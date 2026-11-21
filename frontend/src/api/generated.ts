@@ -311,6 +311,7 @@ export type DocumentTemplateCreatePayload = {
   is_default?: boolean;
 };
 export type DocumentTemplateDefaultPayload = { template_id: string | null };
+export type DocumentTemplateRestorePayload = { version: number };
 export type DocumentTemplateUpdatePayload = {
   version: number;
   name?: string | null;
