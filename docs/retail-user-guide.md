@@ -266,6 +266,18 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - **Footer:** **Notes heading**, **Terms heading**, **Show bank details** (invoices only), **Signature line** (with **Signatory name** and **Signatory title**) and **Stamp box** (with **Stamp box label**).
 - **Page:** **Paper and margins** (**Organization default**, **Letterhead**, **Standard**, **Classic corporate**, **Construction**, **Creative studio**, **Compact**) and **Section order**: use the up and down arrows to move a section and the eye to hide or show it.
 
+**Your letterhead.** If you uploaded a letterhead in **Settings > Branding & Assets**, you can print on it. In the editor open the **Document** tab, find **Letterhead** and switch on **Print on my letterhead**.
+- Your letterhead now shows behind the page while you edit, exactly as it prints. It repeats on every page, and a faint dashed line marked "Page 2", "Page 3" shows where the pages break. If you have not uploaded one yet, the page says "No letterhead uploaded yet" with a link to **Settings > Branding & Assets**. If the file cannot be read it says "Could not show your letterhead."
+- **Company details on the letterhead page** decides what happens to your company name and details on that page. **Print them** prints them on top of the letterhead. **Leave the space empty (my letterhead already has them)** keeps that space free, so only your own letterhead shows. A line under the choice says in one sentence what the PDF will do.
+- When the details are left empty, the company header block on the page is shown faded with the note "Not printed: your letterhead provides these", so the page matches the PDF.
+
+**The company header.** Click the header at the top of the page to change how it looks. Besides the show and hide switches you can set:
+- **Alignment** (**Left**, **Centre**, **Right**), **Company name size** and **Details size** (**Small**, **Medium**, **Large**).
+- **Text colour**: **Brand colour**, **Dark** or **Grey**.
+- **Logo position** (**Above the name**, **Left of the name**, **Right of the name**) and **Logo size**.
+- **Space above the header (mm)**, to move the header down, for example to clear a printed logo on your own paper.
+- **Where this comes from** lists each detail (logo, company name, Arabic name, tagline, address, email, phone, tax and registration numbers) with its current value, or "Not set" with a link to **Settings**. The details always come from your organization profile and Branding & Assets, never from the template, and Rook never makes up a detail you have not entered. If everything is empty the header shows "Company details are not set" in the editor only; nothing is printed for it.
+
 **The preview.** The preview is the real PDF, drawn by the same code that draws your quotes and invoices, so what you see is what is printed. It updates as you change a setting. The client and the lines are sample data and are labelled that way ("Sample item 1", reference SAMPLE-001, and the note "Preview uses sample data. Your company details are real."). Your company name, address, tax number and bank details are your real ones, and only the ones you have filled in print.
 
 **Save, Save as new and the default.**
@@ -289,7 +301,7 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - All templates are stored with your organization settings, which have a size limit. When you get close, a warning says "Your templates are close to the size limit": delete a template or shorten some text. A save that would go over the limit is refused with "Your templates are too large to save: delete a template or shorten text."
 
 **What you cannot change.**
-- The company name and details block always comes first on the page. You choose which details it shows (in **Brand**), not where it sits or how it is laid out.
+- The company name and details come from your organization profile, not from the template. You choose which details the header shows and how it looks (see **The company header**), but not the wording of the details themselves.
 - There is no setting for a footer note.
 - Starters cannot be edited or renamed. Customise one to make your own.
 

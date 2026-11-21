@@ -24,6 +24,8 @@ import type {
   WaterfallItem,
   WaterfallTotalsBlock,
 } from "../types/template-schema";
+import { Badge } from "../../../../design-system";
+import { resolveHeader } from "../header-model";
 import { sanitizeRichText } from "./sanitize-html";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
@@ -36,6 +38,8 @@ export interface BlockRenderContext {
   brand: BrandConfig;
   sampleMode?: boolean;
   organization?: Organization;
+  /** A letterhead page is in effect and the design does not print the company header on it: the header is shown dimmed. */
+  headerNotPrinted?: boolean;
   /** Document kind, which picks the sample values for {{variables}}. */
   kind?: string;
   onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
@@ -89,170 +93,129 @@ export const AtomicBlockRenderer: FC<{
 };
 
 /* 1. CompanyHeaderBlockView */
+
+/** The header colour choices as the sheet's own colour variables (the PDF's accent, dark and muted inks). */
+const HEADER_INK = {
+  accent: "var(--doc-accent-color)",
+  dark: "var(--doc-text-color)",
+  muted: "var(--doc-muted-color)",
+} as const;
+
+/**
+ * The company header, drawn from `resolveHeader`: the same function the PDF reads, so the canvas shows exactly the
+ * logo, name and detail lines the PDF prints (design sizes in points scaled by the page's base font size, which the
+ * sheet's own font size already carries, hence `em`). Nothing is invented: an element the organization has not set is
+ * left out, and a header with nothing to show says so in editor-only chrome. When a letterhead page is in effect and
+ * the design does not print the header on it, the block is dimmed and says so.
+ */
 export const CompanyHeaderBlockView: FC<{
   block: CompanyHeaderBlock;
   context: BlockRenderContext;
 }> = ({ block, context }) => {
-  const { brand, organization } = context;
-  const s = block.settings ?? {};
-  const showLogo = s.showLogo ?? brand.showLogo;
-  const showArabic = s.showArabicName ?? brand.showArabicName;
-  const showContact = s.showContactDetails ?? brand.showContactDetails;
-  const showTrn = s.showTrn ?? brand.showTrn;
-  const showCrn = s.showCrn ?? brand.showCrn;
+  const header = resolveHeader({
+    organization: context.organization,
+    settings: block.settings,
+    brand: context.brand,
+  });
+  const { style } = header;
+  const notPrinted = context.headerNotPrinted === true;
+  const offsetMm = block.settings?.offsetTopMm ?? 0;
+  const nameInk = style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
+  const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
+  // Details in the order the PDF prints them: Arabic name, address, email, phone, tagline, tax line, registration line.
+  const rows: { text: string; arabic: boolean }[] = [
+    { text: header.arabicName, arabic: true },
+    ...header.contactLines.map((text) => ({ text, arabic: false })),
+    ...[header.tagline, header.taxLine, header.regLine].map((text) => ({ text, arabic: false })),
+  ].filter((row) => row.text !== "");
+  const empty = header.name === "" && rows.length === 0 && header.logoUrl === null;
+  const beside = style.logoPosition !== "above";
+  const flexAlign = style.align === "right" ? "flex-end" : style.align === "center" ? "center" : "flex-start";
 
-  const layout = brand.headerLayout ?? "bilingual_3col";
+  const logo = header.logoUrl ? (
+    <img
+      src={header.logoUrl}
+      alt={header.name || "Company logo"}
+      className="doc-header-logo-img"
+      style={{
+        maxWidth: `${style.logoMaxWidthPt}pt`,
+        maxHeight: `${style.logoMaxHeightPt}pt`,
+      }}
+    />
+  ) : header.showLogo && !empty ? (
+    <div
+      className="doc-header-logo-placeholder"
+      title="Upload a logo in Settings > Branding & Assets"
+      data-editor-only="true"
+    >
+      <span>LOGO</span>
+    </div>
+  ) : null;
 
-  const orgMeta = (organization?.meta_json ?? {}) as Record<string, unknown>;
-  const orgRecord = organization as Record<string, unknown> | undefined;
-  const companyName = organization?.name || "Company Name";
-  const arabicName =
-    (orgMeta.arabic_name as string) ||
-    (orgRecord?.arabic_name as string) ||
-    "";
-  const tagline =
-    (orgRecord?.tagline as string) ||
-    (orgMeta.tagline as string) ||
-    "";
-  const trn =
-    (orgRecord?.tax_id as string) ||
-    (orgMeta.tax_id as string) ||
-    (orgMeta.trn as string) ||
-    "";
-  const crn =
-    (orgRecord?.registration_number as string) ||
-    (orgMeta.registration_number as string) ||
-    (orgMeta.crn as string) ||
-    "";
-  const address =
-    (orgRecord?.address as string) ||
-    (orgMeta.address as string) ||
-    "";
-  const email =
-    (orgRecord?.billing_email as string) ||
-    (orgRecord?.email as string) ||
-    (orgMeta.email as string) ||
-    "";
-  const phone =
-    (orgRecord?.phone as string) ||
-    (orgMeta.phone as string) ||
-    "";
-  const contactParts = [address, email, phone].filter(Boolean);
-  const contactLine = contactParts.length > 0 ? contactParts.join(" • ") : (showContact ? "Headquarters • info@company.com" : "");
-  const logoUrl =
-    (orgRecord?.logo_url as string) ||
-    (orgMeta.logo_url as string) ||
-    null;
-
-  const renderLogo = () => {
-    if (!showLogo) return null;
-    if (logoUrl) {
-      return (
-        <img
-          src={logoUrl}
-          alt={companyName}
+  const text = (
+    <div
+      className="doc-header-text"
+      style={{ textAlign: style.align, flex: beside ? "1 1 0" : undefined, minWidth: 0 }}
+    >
+      {header.name !== "" && (
+        <div
+          className="doc-header-name"
           style={{
-            maxHeight: "56px",
-            maxWidth: "140px",
-            objectFit: "contain",
-            display: "block",
+            fontSize: `${style.nameSizePt / 10}em`,
+            lineHeight: 18 / 14,
+            fontWeight: 700,
+            color: nameInk,
           }}
-        />
-      );
-    }
-    return (
-      <div
-        className="doc-header-logo-placeholder"
-        title="Upload a logo in Settings > Branding"
-      >
-        <svg
-          width="20"
-          height="16"
-          viewBox="0 0 20 16"
-          fill="none"
-          aria-hidden="true"
-          style={{ display: "block", marginBottom: "3px", opacity: 0.5 }}
         >
-          <rect x="1" y="1" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="6.5" cy="5.5" r="1.5" fill="currentColor" />
-          <path d="M1 11l5-4 3 3 3-2 7 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-        <span style={{ fontSize: "9px", letterSpacing: "0.06em" }}>LOGO</span>
-      </div>
-    );
-  };
-
-  if (layout === "bilingual_3col") {
-    return (
-      <div className="doc-header-bilingual">
-        <div className="doc-header-en">
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
-          {brand.showTagline && tagline && (
-            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-              {tagline}
-            </div>
-          )}
-          {showContact && contactLine && (
-            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-              {contactLine}
-            </div>
-          )}
-          {showTrn && trn && (
-            <div className="doc-trn-badge">
-              {brand.trnLabel || "TRN:"} {trn}
-            </div>
-          )}
+          {header.name}
         </div>
-
-        <div className="doc-header-logo">
-          {renderLogo()}
+      )}
+      {rows.map((row, index) => (
+        <div
+          key={`${index}-${row.text}`}
+          className={row.arabic ? "doc-header-detail doc-header-ar-line" : "doc-header-detail"}
+          dir={row.arabic ? "rtl" : undefined}
+          style={{
+            fontSize: `${style.detailSizePt / 10}em`,
+            lineHeight: 12 / 9,
+            color: detailInk,
+            fontFamily: row.arabic ? "var(--doc-font-ar)" : undefined,
+          }}
+        >
+          {row.text}
         </div>
+      ))}
+    </div>
+  );
 
-        <div className="doc-header-ar">
-          {showArabic && (
-            <>
-              {arabicName && (
-                <div style={{ fontSize: "14px", fontWeight: 800 }}>{arabicName}</div>
-              )}
-              {brand.showTagline && tagline && (
-                <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-                  {tagline}
-                </div>
-              )}
-              {showCrn && crn && (
-                <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-                  {brand.crnLabel || "License / CRN:"} {crn}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Split 2 col or Minimal
   return (
-    <div className={layout === "minimal_left" ? "doc-header-minimal" : "doc-header-split"}>
-      <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-        {renderLogo()}
-        <div>
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
-          {brand.showTagline && tagline && (
-            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-              {tagline}
-            </div>
-          )}
-          {showContact && contactLine && (
-            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "2px" }}>
-              {contactLine}
-            </div>
-          )}
+    <div
+      className="doc-header"
+      data-testid="company-header"
+      data-not-printed={notPrinted ? "true" : undefined}
+      style={{
+        paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined,
+        opacity: notPrinted ? 0.45 : undefined,
+      }}
+    >
+      {notPrinted && (
+        <div className="doc-header-notice" data-editor-only="true">
+          <Badge tone="neutral">Not printed: your letterhead provides these</Badge>
         </div>
-      </div>
-      {showTrn && trn && (
-        <div className="doc-trn-badge">
-          {brand.trnLabel || "TRN:"} {trn}
+      )}
+      {empty ? (
+        <p className="doc-header-empty" data-editor-only="true">
+          Company details are not set
+        </p>
+      ) : beside ? (
+        <div className="doc-header-row" style={{ display: "flex", gap: "10pt", alignItems: "flex-start", flexDirection: style.logoPosition === "right" ? "row-reverse" : "row" }}>
+          {logo && <div style={{ flex: "none" }}>{logo}</div>}
+          {text}
+        </div>
+      ) : (
+        <div className="doc-header-stack" style={{ display: "flex", flexDirection: "column", alignItems: flexAlign, gap: "8pt" }}>
+          {logo}
+          {text}
         </div>
       )}
     </div>

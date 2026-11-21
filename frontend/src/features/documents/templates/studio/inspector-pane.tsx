@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, ButtonGroup } from "../../../../design-system";
+import type { Organization } from "../../../../api/contracts";
 import { BlockInspector } from "../block-inspector";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { RowInspector, type EditSchema } from "./row-inspector";
@@ -16,6 +17,7 @@ export function InspectorPane({
   selection,
   readOnly,
   onEdit,
+  organization,
   onBlockChange,
   onSelect,
 }: {
@@ -23,6 +25,7 @@ export function InspectorPane({
   selection: StudioSelection;
   readOnly: boolean;
   onEdit: EditSchema;
+  organization?: Organization;
   onBlockChange: (next: TemplateLayoutSchema) => void;
   onSelect: (selection: StudioSelection) => void;
 }) {
@@ -71,6 +74,7 @@ export function InspectorPane({
           <BlockInspector
             schema={schema}
             selectedBlockId={selection.blockId}
+            organization={organization}
             onChange={onBlockChange}
           />
         </fieldset>

@@ -758,6 +758,7 @@ function TemplateEditor({
                       }}
                       scale={scale}
                       organization={organization}
+                      pdfLayout={value.pdfLayout}
                     />
                   ) : (
                     <DndCanvasContainer
@@ -771,6 +772,7 @@ function TemplateEditor({
                       onInsertAt={openInsertAt}
                       scale={scale}
                       organization={organization}
+                      pdfLayout={value.pdfLayout}
                     />
                   )}
                 </div>
@@ -795,6 +797,7 @@ function TemplateEditor({
                     selection={live}
                     readOnly={readOnly}
                     onEdit={editSchema}
+                    organization={organization}
                     onBlockChange={(next: TemplateLayoutSchema) =>
                       editSchema(() => next, {
                         source: `block:${live.blockId ?? ""}`,

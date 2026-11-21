@@ -6,21 +6,23 @@ import {
   Select,
 } from "../../../../design-system";
 import type { Organization } from "../../../../api/contracts";
-import { Revealed, Toggle } from "../template-controls";
+import { Revealed, SettingsLink, Toggle } from "../template-controls";
 import type {
   BrandConfig,
+  HeaderOnLetterhead,
   PageConfig,
   TemplateLayoutSchema,
 } from "../types/template-schema";
 import { NumberField } from "./number-field";
 
-const HEADER_LAYOUTS: { value: BrandConfig["headerLayout"]; label: string }[] =
-  [
-    { value: "bilingual_3col", label: "Standard (bilingual, 3 columns)" },
-    { value: "split_2col", label: "Split (name left, details right)" },
-    { value: "banner_full", label: "Banner (full width)" },
-    { value: "minimal_left", label: "Minimal (left aligned)" },
-  ];
+/** The two ways a letterhead page can treat the company details (stored as `pageConfig.headerOnLetterhead`). */
+const LETTERHEAD_DETAILS: { value: HeaderOnLetterhead; label: string }[] = [
+  { value: "print", label: "Print them" },
+  {
+    value: "hide",
+    label: "Leave the space empty (my letterhead already has them)",
+  },
+];
 
 const EN_FONTS: PageConfig["fontFamilyEn"][] = [
   "Inter",
@@ -95,6 +97,13 @@ export function DocumentPanel({
       },
       source,
     );
+  const detailsChoice: HeaderOnLetterhead =
+    page.headerOnLetterhead === "print" ? "print" : "hide";
+  const effect = !page.isPreprintedLetterhead
+    ? "No letterhead: your company details print at the top of the first page."
+    : detailsChoice === "print"
+      ? "The PDF shows your letterhead on every page and prints your company details on top of it."
+      : "The PDF shows your letterhead on every page and leaves the space for company details empty.";
   const notSet = (key: string) =>
     orgHas(organization, key)
       ? undefined
@@ -120,22 +129,6 @@ export function DocumentPanel({
       </Group>
 
       <Group title="Header">
-        <FormField label="Header layout">
-          <Select
-            value={brand.headerLayout}
-            onChange={(event) =>
-              onBrandConfig({
-                headerLayout: event.target.value as BrandConfig["headerLayout"],
-              })
-            }
-          >
-            {HEADER_LAYOUTS.map((layout) => (
-              <option key={layout.value} value={layout.value}>
-                {layout.label}
-              </option>
-            ))}
-          </Select>
-        </FormField>
         <Toggle
           label="Show logo"
           checked={brand.showLogo}
@@ -252,14 +245,51 @@ export function DocumentPanel({
             />
           ))}
         </div>
+      </Group>
+
+      <Group title="Letterhead">
         <Toggle
-          label="Printed on preprinted letterhead"
+          label="Print on my letterhead"
           checked={page.isPreprintedLetterhead}
           onChange={(checked) =>
             onPageConfig({ isPreprintedLetterhead: checked })
           }
-          hint="Leaves the header area empty so your own stationery shows through."
+          hint={
+            orgHas(organization, "letterhead_url") ? (
+              "Shows the letterhead you uploaded behind the page, as it prints."
+            ) : (
+              <>
+                No letterhead uploaded yet:{" "}
+                <SettingsLink orgId={organization.id} section="branding">
+                  add it in Settings &gt; Branding &amp; Assets
+                </SettingsLink>
+              </>
+            )
+          }
         />
+        {page.isPreprintedLetterhead && (
+          <Revealed>
+            <FormField label="Company details on the letterhead page">
+              <Select
+                value={detailsChoice}
+                onChange={(event) =>
+                  onPageConfig({
+                    headerOnLetterhead: event.target.value as HeaderOnLetterhead,
+                  })
+                }
+              >
+                {LETTERHEAD_DETAILS.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          </Revealed>
+        )}
+        <p className="field-hint" data-testid="letterhead-effect">
+          {effect}
+        </p>
       </Group>
 
       <Group title="Typography">

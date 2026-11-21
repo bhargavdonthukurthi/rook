@@ -418,6 +418,28 @@
   pointer-events: none;
 }
 
+/* Where the real pages break while a letterhead shows behind the sheet. */
+.studio-page-break {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 0;
+  border-block-start: 1px dashed var(--control-border);
+  pointer-events: none;
+}
+.studio-page-break-label {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  padding: var(--space-2) var(--space-8);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--font-small);
+}
+.studio-letterhead-note {
+  margin-inline: auto;
+  margin-block-start: var(--space-8);
+}
+
 /* Rows on the editing sheet */
 .studio-row {
   position: relative;
@@ -591,6 +613,8 @@
 }
 @media print {
   .studio-margin-guides,
+  .studio-page-break,
+  .studio-letterhead-note,
   .studio-row-toolbar,
   .studio-insert,
   .studio-end-drop,

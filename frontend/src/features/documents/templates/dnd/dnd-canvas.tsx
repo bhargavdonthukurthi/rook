@@ -31,6 +31,7 @@ import type {
 } from "../types/template-schema";
 import type { BlockRenderContext } from "../canvas/atomic-blocks";
 import { CanvasBlock } from "../canvas/canvas-block";
+import { headerLeftOutOnCanvas } from "../canvas/letterhead-in-effect";
 import { PageSheet } from "../canvas/page-sheet";
 import { rowLabel } from "../studio/block-catalog";
 import { pageOfRow, type StudioSelection } from "../studio/studio-actions";
@@ -49,6 +50,8 @@ export interface DndCanvasContainerProps {
   onInsertAt: (index: number) => void;
   scale?: number;
   organization?: Organization;
+  /** The document's PDF page layout; with the design's letterhead flag it decides whether the letterhead shows. */
+  pdfLayout?: string | null;
 }
 
 /** A "+" between two rows: adds a block at that position. Hidden until the pointer or keyboard focus is near it. */
@@ -273,15 +276,27 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   onInsertAt,
   scale = 1,
   organization,
+  pdfLayout,
 }) => {
   const context: BlockRenderContext = {
     brand: schema.brandConfig,
     sampleMode: true,
     organization,
+    headerNotPrinted: headerLeftOutOnCanvas(
+      schema.pageConfig,
+      organization,
+      pdfLayout,
+    ),
     kind: schema.kind,
   };
   return (
-    <PageSheet schema={schema} scale={scale} mode="edit">
+    <PageSheet
+      schema={schema}
+      scale={scale}
+      mode="edit"
+      organization={organization}
+      pdfLayout={pdfLayout}
+    >
       <SortableContext
         items={schema.rows.map((row) => row.id)}
         strategy={verticalListSortingStrategy}

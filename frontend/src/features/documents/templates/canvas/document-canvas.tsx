@@ -3,6 +3,7 @@ import type { Organization } from "../../../../api/contracts";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { type BlockRenderContext } from "./atomic-blocks";
 import { CanvasBlock } from "./canvas-block";
+import { headerLeftOutOnCanvas } from "./letterhead-in-effect";
 import { PageSheet } from "./page-sheet";
 import "./templates-v2-print.css";
 
@@ -13,6 +14,8 @@ export interface DocumentCanvasProps {
   onSelectBlock?: (blockId: string) => void;
   scale?: number;
   organization?: Organization;
+  /** The document's PDF page layout; with the design's letterhead flag it decides whether the letterhead shows. */
+  pdfLayout?: string | null;
 }
 
 /** The read-only sheet: the design at its real page size with sample data, hidden rows left out as they are in print. */
@@ -23,11 +26,17 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
   onSelectBlock,
   scale = 1,
   organization,
+  pdfLayout,
 }) => {
   const blockContext: BlockRenderContext = {
     brand: schema.brandConfig,
     sampleMode,
     organization,
+    headerNotPrinted: headerLeftOutOnCanvas(
+      schema.pageConfig,
+      organization,
+      pdfLayout,
+    ),
     kind: schema.kind,
   };
   return (
@@ -36,7 +45,13 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
       title="Template preview (sample data)"
       aria-label="Template preview (sample data)"
     >
-      <PageSheet schema={schema} scale={scale} mode="view">
+      <PageSheet
+        schema={schema}
+        scale={scale}
+        mode="view"
+        organization={organization}
+        pdfLayout={pdfLayout}
+      >
         {schema.rows.map((row, index) => {
           if (row.visible === false) return null;
           return (

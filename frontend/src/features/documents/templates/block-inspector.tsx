@@ -8,6 +8,7 @@ import {
   Select,
   Textarea,
 } from "../../../design-system";
+import type { Organization } from "../../../api/contracts";
 import { sanitizeHtml } from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
 import {
@@ -15,10 +16,26 @@ import {
   GRID_STYLE_OPTIONS,
   HEADER_STYLE_OPTIONS,
 } from "./template-labels";
-import { Revealed, Toggle } from "./template-controls";
+import {
+  HEADER_FIELD_SOURCES,
+  resolveHeader,
+  type HeaderElement,
+} from "./header-model";
+import { NumberField as DraftNumberField } from "./studio/number-field";
+import {
+  Revealed,
+  SettingsLink,
+  Toggle,
+  type SettingsSection,
+} from "./template-controls";
 import { VariableField, VariablePicker, insertVariable } from "./variable-field";
 import {
   BLOCK_COLORS,
+  HEADER_ALIGNS,
+  HEADER_COLORS,
+  HEADER_LOGO_POSITIONS,
+  HEADER_OFFSET_MAX_MM,
+  HEADER_SIZE_NAMES,
   IMAGE_BLOCK_SOURCES,
   type BankDetailsBlock,
   type BlockColor,
@@ -741,16 +758,155 @@ const HEADER_TOGGLES = [
   ["showCrn", "Show CRN"],
 ] as const;
 
+const HEADER_ALIGN_OPTIONS: { value: (typeof HEADER_ALIGNS)[number]; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "center", label: "Centre" },
+  { value: "right", label: "Right" },
+];
+
+const HEADER_SIZE_OPTIONS: { value: (typeof HEADER_SIZE_NAMES)[number]; label: string }[] = [
+  { value: "small", label: "Small" },
+  { value: "medium", label: "Medium" },
+  { value: "large", label: "Large" },
+];
+
+const HEADER_COLOR_OPTIONS: { value: (typeof HEADER_COLORS)[number]; label: string }[] = [
+  { value: "accent", label: "Brand colour" },
+  { value: "dark", label: "Dark" },
+  { value: "muted", label: "Grey" },
+];
+
+const HEADER_LOGO_OPTIONS: { value: (typeof HEADER_LOGO_POSITIONS)[number]; label: string }[] = [
+  { value: "above", label: "Above the name" },
+  { value: "left", label: "Left of the name" },
+  { value: "right", label: "Right of the name" },
+];
+
+/** A labelled dropdown over a short list of choices. */
+function ChoiceSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <FormField label={label}>
+      <Select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    </FormField>
+  );
+}
+
+/** The settings page that holds each header element's company detail. */
+const HEADER_ELEMENT_SECTION: Record<HeaderElement, SettingsSection> = {
+  logo: "branding",
+  name: "profile",
+  arabicName: "branding",
+  tagline: "profile",
+  address: "profile",
+  email: "profile",
+  phone: "profile",
+  taxId: "profile",
+  registrationNumber: "profile",
+};
+
+const organizationText = (organization: Organization | undefined, field: string): string => {
+  const value = (organization as Record<string, unknown> | undefined)?.[field];
+  return typeof value === "string" ? value.trim() : "";
+};
+
+/**
+ * Where each header element comes from: the organization's own field, its current value (or "Not set" with a link to
+ * the page that holds it), and whether this header prints it. The header is built by `resolveHeader`, the function the
+ * PDF uses, so "printed" here is what the PDF prints.
+ */
+function HeaderSources({
+  block,
+  brand,
+  organization,
+}: {
+  block: CompanyHeaderBlock;
+  brand: TemplateLayoutSchema["brandConfig"];
+  organization: Organization | undefined;
+}) {
+  const header = resolveHeader({ organization, settings: block.settings, brand });
+  const contact = (element: "address" | "email" | "phone") =>
+    header.contactLines.includes(organizationText(organization, HEADER_FIELD_SOURCES[element].field));
+  const printed: Record<HeaderElement, boolean> = {
+    logo: header.logoUrl !== null,
+    name: header.name !== "",
+    arabicName: header.arabicName !== "",
+    tagline: header.tagline !== "",
+    address: contact("address"),
+    email: contact("email"),
+    phone: contact("phone"),
+    taxId: header.taxLine !== "",
+    registrationNumber: header.regLine !== "",
+  };
+  const elements = Object.keys(HEADER_FIELD_SOURCES) as HeaderElement[];
+  return (
+    <section className="tpl-sources" aria-label="Where this comes from">
+      <p className="tpl-tab-subhead">Where this comes from</p>
+      <p className="field-hint">These come from your organization profile, not from this template.</p>
+      <ul className="tpl-source-list">
+        {elements.map((element) => {
+          const source = HEADER_FIELD_SOURCES[element];
+          const stored = organizationText(organization, source.field);
+          const value = element === "logo" ? (stored ? "Uploaded" : "") : stored;
+          return (
+            <li key={element} data-element={element}>
+              <span className="tpl-source-label">{source.label}: </span>
+              {value ? (
+                <>
+                  <span className="tpl-source-value">{value}</span>
+                  {!printed[element] && " (not printed: switched off above)"}
+                </>
+              ) : (
+                <>
+                  <span className="tpl-source-empty">Not set</span>
+                  {organization && (
+                    <>
+                      {" "}
+                      <SettingsLink orgId={organization.id} section={HEADER_ELEMENT_SECTION[element]}>
+                        Add it in Settings
+                      </SettingsLink>
+                    </>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function HeaderInspector({
   block,
   brand,
+  organization,
   set,
 }: {
   block: CompanyHeaderBlock;
   brand: TemplateLayoutSchema["brandConfig"];
+  organization: Organization | undefined;
   set: Patch<CompanyHeaderBlock>;
 }) {
   const brandFlags = brand as unknown as Record<string, boolean | undefined>;
+  const settings = block.settings ?? {};
+  const change = (patch: Partial<NonNullable<CompanyHeaderBlock["settings"]>>) =>
+    set({ settings: { ...block.settings, ...patch } });
   return (
     <>
       {HEADER_TOGGLES.map(([key, label]) => (
@@ -758,9 +914,54 @@ function HeaderInspector({
           key={key}
           label={label}
           checked={block.settings?.[key] ?? brandFlags[key] ?? true}
-          onChange={(checked) => set({ settings: { ...block.settings, [key]: checked } })}
+          onChange={(checked) => change({ [key]: checked })}
         />
       ))}
+      <ChoiceSelect
+        label="Alignment"
+        value={settings.align ?? "left"}
+        options={HEADER_ALIGN_OPTIONS}
+        onChange={(align) => change({ align })}
+      />
+      <ChoiceSelect
+        label="Company name size"
+        value={settings.nameSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(nameSize) => change({ nameSize })}
+      />
+      <ChoiceSelect
+        label="Details size"
+        value={settings.detailSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(detailSize) => change({ detailSize })}
+      />
+      <ChoiceSelect
+        label="Text colour"
+        value={settings.color ?? "accent"}
+        options={HEADER_COLOR_OPTIONS}
+        onChange={(color) => change({ color })}
+      />
+      <ChoiceSelect
+        label="Logo position"
+        value={settings.logoPosition ?? "above"}
+        options={HEADER_LOGO_OPTIONS}
+        onChange={(logoPosition) => change({ logoPosition })}
+      />
+      <ChoiceSelect
+        label="Logo size"
+        value={settings.logoSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(logoSize) => change({ logoSize })}
+      />
+      <DraftNumberField
+        label="Space above the header"
+        unit="mm"
+        min={0}
+        max={HEADER_OFFSET_MAX_MM}
+        value={settings.offsetTopMm ?? 0}
+        onChange={(offsetTopMm) => change({ offsetTopMm })}
+      />
+      <HeaderSources block={block} brand={brand} organization={organization} />
     </>
   );
 }
@@ -772,10 +973,13 @@ function HeaderInspector({
 export function BlockInspector({
   schema,
   selectedBlockId,
+  organization,
   onChange,
 }: {
   schema: TemplateLayoutSchema | undefined;
   selectedBlockId: string | null | undefined;
+  /** The organization the company details come from (shown under "Where this comes from"). */
+  organization?: Organization;
   onChange: (next: TemplateLayoutSchema) => void;
 }) {
   const block = findBlock(schema, selectedBlockId);
@@ -828,7 +1032,14 @@ export function BlockInspector({
       body = <SpacerInspector block={block} set={set} />;
       break;
     case "company_header":
-      body = <HeaderInspector block={block} brand={schema.brandConfig} set={set} />;
+      body = (
+        <HeaderInspector
+          block={block}
+          brand={schema.brandConfig}
+          organization={organization}
+          set={set}
+        />
+      );
       break;
   }
   return (

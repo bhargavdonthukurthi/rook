@@ -428,12 +428,12 @@ describe("Document tab", () => {
     await userEvent.clear(tint);
     await userEvent.type(tint, "#EEF2FF");
     expect(view.latest().brandConfig.secondaryTintColor).toBe("#EEF2FF");
-    await chooseOption(
-      userEvent.setup(),
-      screen.getByRole("combobox", { name: "Header layout" }),
-      /Banner/,
+    // The old "Header layout" choice only changed the editor, never the PDF: it is no longer offered, and the stored
+    // value is left as it was.
+    expect(screen.queryByRole("combobox", { name: "Header layout" })).toBeNull();
+    expect(view.latest().brandConfig.headerLayout).toBe(
+      quote().brandConfig.headerLayout,
     );
-    expect(view.latest().brandConfig.headerLayout).toBe("banner_full");
     await userEvent.click(
       screen.getByRole("checkbox", { name: "Show Arabic name" }),
     );
@@ -499,11 +499,55 @@ describe("Document tab", () => {
     await user.tab();
     expect(view.latest().pageConfig.marginsMm.top).toBe(50);
     await user.click(
-      screen.getByRole("checkbox", {
-        name: "Printed on preprinted letterhead",
-      }),
+      screen.getByRole("checkbox", { name: "Print on my letterhead" }),
     );
     expect(view.latest().pageConfig.isPreprintedLetterhead).toBe(true);
+  });
+
+  describe("letterhead group", () => {
+    it("offers the company-details choice only while printing on a letterhead, and writes headerOnLetterhead", async () => {
+      const view = setup();
+      const user = userEvent.setup();
+      const details = () =>
+        screen.queryByRole("combobox", {
+          name: "Company details on the letterhead page",
+        });
+      expect(details()).toBeNull();
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "No letterhead: your company details print at the top of the first page.",
+      );
+      await user.click(
+        screen.getByRole("checkbox", { name: "Print on my letterhead" }),
+      );
+      // Nothing is stored for the choice yet: the original behaviour (leave the space empty) is what it shows.
+      expect(view.latest().pageConfig.headerOnLetterhead).toBeUndefined();
+      expect(details()).toHaveValue(
+        "Leave the space empty (my letterhead already has them)",
+      );
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "leaves the space for company details empty",
+      );
+      await chooseOption(user, details()!, "Print them");
+      expect(view.latest().pageConfig.headerOnLetterhead).toBe("print");
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "prints your company details on top of it",
+      );
+      await chooseOption(
+        user,
+        details()!,
+        "Leave the space empty (my letterhead already has them)",
+      );
+      expect(view.latest().pageConfig.headerOnLetterhead).toBe("hide");
+    });
+
+    it("says when no letterhead is uploaded and points to Branding & Assets", () => {
+      setup();
+      expect(screen.getByText(/No letterhead uploaded yet/)).toBeInTheDocument();
+      // Outside a router the pointer is plain text (the panel can be shown on its own).
+      expect(
+        screen.getByText(/add it in Settings > Branding & Assets/),
+      ).toBeInTheDocument();
+    });
   });
 
   it("writes fonts and the base size", async () => {
