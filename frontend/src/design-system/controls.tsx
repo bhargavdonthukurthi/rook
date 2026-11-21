@@ -374,49 +374,55 @@ export function RHFCheckbox<T extends FieldValues>({
     <Controller
       control={control}
       name={name}
-      render={({ field, fieldState }) => (
-        <div className="form-field checkbox-field">
-          <label
-            htmlFor={id}
-            className={cn(
-              "field-label inline-flex items-center gap-2.5 text-sm font-medium text-foreground cursor-pointer select-none",
-              disabled && "opacity-60 cursor-not-allowed",
+      render={({ field, fieldState }) => {
+        const isDisabled = disabled || field.disabled;
+        return (
+          <div className="form-field checkbox-field">
+            <label
+              htmlFor={id}
+              className={cn(
+                "field-label inline-flex items-center gap-2.5 text-sm font-medium text-foreground cursor-pointer select-none",
+                isDisabled && "opacity-60 cursor-not-allowed",
+              )}
+            >
+              <input
+                id={id}
+                type="checkbox"
+                name={field.name}
+                ref={field.ref}
+                onBlur={field.onBlur}
+                checked={!!field.value}
+                onChange={(e) => {
+                  field.onChange(e.target.checked);
+                  onValueChange?.(e.target.checked);
+                }}
+                disabled={isDisabled}
+                aria-invalid={fieldState.error ? true : undefined}
+                aria-describedby={
+                  [hint ? `${id}-hint` : null, fieldState.error ? `${id}-error` : null]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                className={cn(
+                  "h-4 w-4 rounded border-border text-primary accent-primary focus:ring-2 focus:ring-ring focus:ring-offset-1 transition-all",
+                  isDisabled ? "cursor-not-allowed" : "cursor-pointer",
+                )}
+              />
+              <span>{label}</span>
+            </label>
+            {hint && (
+              <p id={`${id}-hint`} className="field-hint pl-6.5">
+                {hint}
+              </p>
             )}
-          >
-            <input
-              id={id}
-              type="checkbox"
-              name={field.name}
-              ref={field.ref}
-              onBlur={field.onBlur}
-              checked={!!field.value}
-              onChange={(e) => {
-                field.onChange(e.target.checked);
-                onValueChange?.(e.target.checked);
-              }}
-              disabled={disabled}
-              aria-invalid={fieldState.error ? true : undefined}
-              aria-describedby={
-                [hint ? `${id}-hint` : null, fieldState.error ? `${id}-error` : null]
-                  .filter(Boolean)
-                  .join(" ") || undefined
-              }
-              className="h-4 w-4 rounded border-border text-primary accent-primary focus:ring-2 focus:ring-ring focus:ring-offset-1 cursor-pointer transition-all"
-            />
-            <span>{label}</span>
-          </label>
-          {hint && (
-            <p id={`${id}-hint`} className="field-hint pl-6.5">
-              {hint}
-            </p>
-          )}
-          {fieldState.error && (
-            <p id={`${id}-error`} className="field-error pl-6.5">
-              {fieldState.error.message}
-            </p>
-          )}
-        </div>
-      )}
+            {fieldState.error && (
+              <p id={`${id}-error`} className="field-error pl-6.5">
+                {fieldState.error.message}
+              </p>
+            )}
+          </div>
+        );
+      }}
     />
   );
 }

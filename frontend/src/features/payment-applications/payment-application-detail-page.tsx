@@ -13,6 +13,7 @@ import {
 } from "../../design-system";
 import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
@@ -55,7 +56,7 @@ export function PaymentApplicationDetailPage() {
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
 
   const query = useQuery({
-    queryKey: ["payment-application", context.orgId, currentId],
+    queryKey: queryKey(context, "payment-application", Number(currentId)),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.get(store.api, context, Number(currentId), signal),
     enabled: Boolean(currentId && Number.isSafeInteger(Number(currentId))),
@@ -78,10 +79,10 @@ export function PaymentApplicationDetailPage() {
         title: "Payment application marked as certified.",
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-application", context.orgId, currentId],
+        queryKey: queryKey(context, "payment-application", Number(currentId)),
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-applications", context.orgId],
+        queryKey: queryKey(context, "payment-applications"),
       });
     } catch (err: unknown) {
       toast?.notify({

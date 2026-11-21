@@ -118,7 +118,7 @@ export default function SettingsPage() {
               : (currentItem?.subtitle ?? "Organization settings.")
         }
       >
-        <div className="settings-workspace max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        <div className="settings-workspace max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
           <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border rounded-lg shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <Link

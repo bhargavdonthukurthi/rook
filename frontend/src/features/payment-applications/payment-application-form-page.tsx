@@ -13,6 +13,7 @@ import {
 } from "../../design-system";
 import { FormPage, FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
@@ -44,7 +45,7 @@ export default function PaymentApplicationFormPage() {
   const { context } = useWorkspace();
 
   const editQuery = useQuery({
-    queryKey: ["payment-application", context.orgId, currentId],
+    queryKey: queryKey(context, "payment-application", Number(currentId)),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.get(store.api, context, Number(currentId), signal),
     enabled: Boolean(isEdit && currentId && Number.isSafeInteger(Number(currentId))),
@@ -169,17 +170,17 @@ function PaymentApplicationFormContent({
 
   // Queries
   const clientsQuery = useQuery({
-    queryKey: ["clients", context.orgId],
+    queryKey: queryKey(context, "clients"),
     queryFn: ({ signal }) => clientsApi.list(store.api, context, signal),
   });
 
   const projectsQuery = useQuery({
-    queryKey: ["projects", context.orgId],
+    queryKey: queryKey(context, "projects"),
     queryFn: ({ signal }) => projectsApi.list(store.api, context, signal),
   });
 
   const contractsQuery = useQuery({
-    queryKey: ["contracts", context.orgId],
+    queryKey: queryKey(context, "contracts"),
     queryFn: ({ signal }) => billingApi.contracts(store.api, context, undefined, signal),
   });
 
@@ -414,8 +415,13 @@ function PaymentApplicationFormContent({
               : "Payment application draft saved successfully",
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-applications", context.orgId],
+        queryKey: queryKey(context, "payment-applications"),
       });
+      if (initial?.id) {
+        await queryClient.invalidateQueries({
+          queryKey: queryKey(context, "payment-application", initial.id),
+        });
+      }
       navigate(listPath);
     } catch (err) {
       setError(safeMessage(err));

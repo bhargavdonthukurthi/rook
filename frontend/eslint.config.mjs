@@ -8,6 +8,8 @@ export default tseslint.config(
     ignores: [
       "node_modules/**",
       "dist/**",
+      "dist*/**",
+      "dist-retail/**",
       "dist-integration/**",
       "dist-identity/**",
       "dist-core/**",

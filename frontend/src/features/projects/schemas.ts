@@ -73,7 +73,7 @@ export function milestonePayload(
       (current.billing_percentage === undefined ||
         current.billing_percentage === percentage)
         ? current.amount
-        : contractValue * (percentage / 100),
+        : Math.round(contractValue * (percentage / 100) * 100) / 100,
     status: v.status,
     invoice_id: current?.invoice_id ?? null,
     meta_json: { ...current?.meta_json },

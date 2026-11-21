@@ -30,6 +30,7 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
@@ -84,7 +85,7 @@ export function PaymentApplicationsListPage() {
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
 
   const query = useQuery({
-    queryKey: ["payment-applications", context.orgId],
+    queryKey: queryKey(context, "payment-applications"),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.list(store.api, context, undefined, signal),
   });
