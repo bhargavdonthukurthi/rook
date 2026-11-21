@@ -114,17 +114,51 @@ export function defaultColumnWeight(
   return totalCols > 7 ? 120 : 160;
 }
 
+/**
+ * Splits one unbreakable word into pieces that each fit `width` (the widest prefix that fits, character by character).
+ * A single character wider than `width` is kept whole so the split always ends.
+ */
+export function breakWord(
+  word: string,
+  width: number,
+  size: number,
+  measure: Measure,
+  bold = false,
+): string[] {
+  const pieces: string[] = [];
+  let current = "";
+  for (const ch of Array.from(word)) {
+    if (current && measure(current + ch, size, bold) > width) {
+      pieces.push(current);
+      current = ch;
+    } else current += ch;
+  }
+  pieces.push(current);
+  return pieces;
+}
+/**
+ * Wraps `text` at spaces. A word wider than `width` stays whole (the caller rejects or tolerates it) unless
+ * `breakLong` is set: then it is broken by character as a last resort, so a long IBAN, URL or e-mail still prints.
+ */
 export function wrapText(
   text: string,
   width: number,
   size: number,
   measure: Measure,
   bold = false,
+  breakLong = false,
 ): string[] {
   const result: string[] = [];
   for (const line of normalizeCanonical(text).split("\n")) {
     let current = "";
     for (const word of line.split(/\s+/)) {
+      if (breakLong && measure(word, size, bold) > width) {
+        const pieces = breakWord(word, width, size, measure, bold);
+        if (current) result.push(current);
+        result.push(...pieces.slice(0, -1));
+        current = pieces.at(-1)!;
+        continue;
+      }
       const candidate = current ? `${current} ${word}` : word;
       if (current && measure(candidate, size, bold) > width) {
         result.push(current);
@@ -170,12 +204,17 @@ export function resolveTableLayout(
       "invalid-layout",
       "The table font or padding is invalid.",
     );
+  // A word wider than this (an IBAN, a URL) is broken by character instead of widening its column, which would shrink
+  // the whole table; ordinary words are far narrower, so they are never capped.
+  const wordCap = availableWidth * 0.4;
   const headers = table.headers.map(normalizeCanonical),
     minima = headers.map((header, c) => {
       const lines = header.split("\n");
       let maxWord = Math.max(
         ...lines.flatMap((line) =>
-          line.split(/\s+/).map((word) => measure(word, fontSize, true)),
+          line
+            .split(/\s+/)
+            .map((word) => Math.min(measure(word, fontSize, true), wordCap)),
         ),
       );
       for (const row of table.rows.slice(0, 50)) {
@@ -188,12 +227,18 @@ export function resolveTableLayout(
         if (value && value !== "<<" && value !== "^^")
           maxWord = Math.max(
             maxWord,
-            ...value.split(/\s+/).map((word) => measure(word, fontSize)),
+            ...value
+              .split(/\s+/)
+              .map((word) => Math.min(measure(word, fontSize), wordCap)),
           );
       }
       const rawMin =
         (lines.length > 1
-          ? Math.max(...lines.map((line) => measure(line, fontSize, true)))
+          ? Math.max(
+              ...lines.map((line) =>
+                Math.min(measure(line, fontSize, true), wordCap),
+              ),
+            )
           : maxWord) +
         2 * hPadding +
         2;
@@ -255,9 +300,9 @@ export function resolveTableLayout(
       }
     }
   }
-  // No mid-word clipping at the font floor: unsupported dense tables require wider page/user changes.
+  // Headings shrink with the table down to the font floor; a word that still does not fit is then broken by character.
   const headerLines = headers.map((h, i) =>
-    wrapText(h, widths[i]! - 2 * hPadding, fontSize, measure, true),
+    wrapText(h, widths[i]! - 2 * hPadding, fontSize, measure, true, true),
   );
   for (let i = 0; i < n; i++)
     if (

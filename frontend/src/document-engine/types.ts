@@ -62,7 +62,17 @@ export type PdfMoney = {
   currency: string;
   boxed?: boolean;
 };
-export type PdfTable = { type: "table"; table: CustomTable; currency: string };
+export type PdfColumnAlign = "left" | "center" | "right";
+export type PdfTable = {
+  type: "table";
+  table: CustomTable;
+  currency: string;
+  /**
+   * Optional alignment of the cell text per column (index = column). `null`/absent keeps the engine default: the amount
+   * column right, the first column and description-like columns left, every other column centred. Headings stay centred.
+   */
+  columnAlign?: (PdfColumnAlign | null)[];
+};
 /** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
 export type PdfImageBlock = {
   type: "image";

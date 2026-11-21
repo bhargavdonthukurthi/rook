@@ -6,7 +6,9 @@ import type {
   PdfBlock,
   PdfBranding,
   PdfCellBlock,
+  PdfColumnAlign,
   PdfTableStyle,
+  PdfText,
 } from "../../../document-engine/types";
 import { orgBrandHex } from "../../../api/org-pdf-branding";
 import type { DocumentRow } from "../model";
@@ -31,6 +33,8 @@ import type {
   DynamicTableBlock,
   ImageBlockSource,
   PartyCardBlock,
+  SignatureColumn,
+  SignatureMatrixBlock,
   TableColumnDef,
   TemplateBlock,
   TemplateLayoutSchema,
@@ -45,9 +49,9 @@ import { resolveVariables, type VariableContext } from "./variables";
  * `COLUMN_PRINT_NOTE`); a row holding a table, a picture, a rule or a spacer reads as one section after the other and
  * is listed in `flattenedRowIds`. Pure: all document data arrives as arguments.
  *
- * What the canvas can say that the engine cannot print is dropped, not approximated: column alignment of a table,
- * italic text, party phone and tax number (a document holds none), progress-claim totals (advance recovery,
- * previously certified) and amount in words. The header (company name, logo, title) is drawn by the engine above the
+ * What the canvas can say that the engine cannot print is dropped, not approximated: italic text, party phone and tax
+ * number (a document holds none), progress-claim totals (advance recovery, previously certified) and amount in words.
+ * Table column alignment is printed (`columnAlign`). The signers of a lone signature block print side by side. The header (company name, logo, title) is drawn by the engine above the
  * blocks, so it always comes first whatever row it sits in.
  */
 
@@ -147,9 +151,13 @@ function aliasOf(value: string): string | null {
 /**
  * The standard item table shaped by the canvas columns: the visible columns that name something the document holds,
  * in canvas order, with the canvas headings and widths. Columns that name data a line item does not have are left
- * out rather than printed empty. When none matches, the table is printed as it is.
+ * out rather than printed empty. When none matches, the table is printed as it is. `align` is the canvas alignment of each
+ * printed column (absent when the table is printed as it is).
  */
-function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
+function shapeItemTable(
+  table: CustomTable,
+  columns: TableColumnDef[],
+): { table: CustomTable; align?: PdfColumnAlign[] } {
   const sources = table.headers.map((h) => aliasOf(h));
   const picked: { source: number; column: TableColumnDef }[] = [];
   for (const column of columns) {
@@ -159,7 +167,7 @@ function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
     if (source >= 0 && !picked.some((p) => p.source === source))
       picked.push({ source, column });
   }
-  if (picked.length === 0) return table;
+  if (picked.length === 0) return { table };
   const position = (index: number | null) => {
     if (index === null) return null;
     const at = picked.findIndex((p) => p.source === index);
@@ -167,13 +175,18 @@ function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
   };
   const total = picked.reduce((sum, p) => sum + Math.max(1, p.column.widthPct), 0);
   return {
-    ...table,
-    headers: picked.map((p) => p.column.header?.trim() || p.column.label),
-    rows: table.rows.map((row) => picked.map((p) => row[p.source] ?? "")),
-    columnWidths: picked.map((p) => (Math.max(1, p.column.widthPct) / total) * 100),
-    amountColumnIndex: position(table.amountColumnIndex),
-    quantityColumnIndex: position(table.quantityColumnIndex),
-    rateColumnIndex: position(table.rateColumnIndex),
+    table: {
+      ...table,
+      headers: picked.map((p) => p.column.header?.trim() || p.column.label),
+      rows: table.rows.map((row) => picked.map((p) => row[p.source] ?? "")),
+      columnWidths: picked.map(
+        (p) => (Math.max(1, p.column.widthPct) / total) * 100,
+      ),
+      amountColumnIndex: position(table.amountColumnIndex),
+      quantityColumnIndex: position(table.quantityColumnIndex),
+      rateColumnIndex: position(table.rateColumnIndex),
+    },
+    align: picked.map((p) => p.column.align),
   };
 }
 
@@ -364,7 +377,71 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     ];
   };
 
-  const blockToPdf = (block: TemplateBlock): PdfBlock[] => {
+  /** The text lines of one signer: label, signature line, name and title, date line, stamp box. */
+  const signerCell = (
+    column: SignatureColumn,
+    lineLength: number,
+    dateLength: number,
+  ): PdfCellBlock[] => {
+    const out: PdfCellBlock[] = [];
+    const label = resolveVariables(column.label, ctx).trim();
+    const name = resolveVariables(column.name ?? "", ctx).trim();
+    const designation = resolveVariables(column.designation ?? "", ctx).trim();
+    if (label) out.push(text(label, { bold: true, keepWithNext: true }) as PdfText);
+    out.push(
+      text(`\n\n${"_".repeat(lineLength)}`, { keepWithNext: true }) as PdfText,
+    );
+    const who = [name, designation].filter(Boolean);
+    if (who.length)
+      out.push(
+        text(who.join("\n"), {
+          keepWithNext: Boolean(column.date || column.stamp),
+        }) as PdfText,
+      );
+    if (column.date)
+      out.push(
+        text(`Date: ${"_".repeat(dateLength)}`, {
+          keepWithNext: Boolean(column.stamp),
+        }) as PdfText,
+      );
+    if (column.stamp)
+      out.push(text(`[ ${tmpl.stampBoxLabel} ]`, { align: "right" }) as PdfText);
+    return out;
+  };
+  /** Signature line and date line lengths (underscores) that fit a cell when 1 to 4 signers share a row. */
+  const SIGNER_LINES: Record<number, [number, number]> = {
+    1: [36, 20],
+    2: [36, 20],
+    3: [26, 20],
+    4: [18, 12],
+  };
+  /**
+   * The signers side by side like the editor shows them (up to 4 to a row, more wrap into further rows); one signer
+   * prints as plain lines. `solo` is false when the matrix shares its row with other blocks: those cells are text lines.
+   */
+  const signatureBlocks = (
+    block: SignatureMatrixBlock,
+    solo: boolean,
+  ): PdfBlock[] => {
+    const count = block.columns.length;
+    if (!solo || count < 2)
+      return block.columns.flatMap((column) => signerCell(column, 36, 20));
+    const rows = Math.ceil(count / 4),
+      perRow = Math.ceil(count / rows),
+      [lineLength, dateLength] = SIGNER_LINES[perRow]!;
+    const out: PdfBlock[] = [];
+    for (let at = 0; at < count; at += perRow)
+      out.push({
+        type: "columns",
+        cells: block.columns.slice(at, at + perRow).map((column) => ({
+          widthPct: 100 / perRow,
+          blocks: signerCell(column, lineLength, dateLength),
+        })),
+      });
+    return out;
+  };
+
+  const blockToPdf = (block: TemplateBlock, solo = false): PdfBlock[] => {
     switch (block.type) {
       case "company_header":
         header ??= block;
@@ -416,10 +493,20 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         };
         if (tablesPrinted) return [];
         tablesPrinted = true;
-        const shaped = d.isCustomTable
-          ? tables
-          : tables.map((t) => shapeItemTable(t, (block as DynamicTableBlock).columns));
-        return tableBlocks(d, shaped);
+        const shaped = tables.map((t) =>
+          d.isCustomTable
+            ? { table: t }
+            : shapeItemTable(t, (block as DynamicTableBlock).columns),
+        );
+        // The canvas column alignment is printed as the editor shows it; a table printed as it is keeps the engine's.
+        return tableBlocks(
+          d,
+          shaped.map((s) => s.table),
+        ).map((printed, i) =>
+          printed.type === "table" && shaped[i]!.align
+            ? { ...printed, columnAlign: shaped[i]!.align }
+            : printed,
+        );
       }
       case "waterfall_totals":
         return totalsBlocks(block);
@@ -448,33 +535,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         ];
       case "spacer":
         return [{ type: "spacer", height: block.heightMm * MM_TO_PT }];
-      case "signature_matrix": {
-        const out: PdfBlock[] = [];
-        for (const column of block.columns) {
-          const label = resolveVariables(column.label, ctx).trim();
-          const name = resolveVariables(column.name ?? "", ctx).trim();
-          const designation = resolveVariables(column.designation ?? "", ctx).trim();
-          if (label)
-            out.push(text(label, { bold: true, keepWithNext: true }));
-          out.push(
-            text("\n\n____________________________________", { keepWithNext: true }),
-          );
-          const who = [name, designation].filter(Boolean);
-          if (who.length)
-            out.push(
-              text(who.join("\n"), {
-                keepWithNext: Boolean(column.date || column.stamp),
-              }),
-            );
-          if (column.date)
-            out.push(
-              text("Date: ____________________", { keepWithNext: Boolean(column.stamp) }),
-            );
-          if (column.stamp)
-            out.push(text(`[ ${tmpl.stampBoxLabel} ]`, { align: "right" }));
-        }
-        return out;
-      }
+      case "signature_matrix":
+        return signatureBlocks(block, solo);
       case "bank_details": {
         // The settings panel's Bank details switch has no block of its own: off hides every bank block.
         if (tmpl.showBankDetails === false) return [];
@@ -523,7 +585,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   let signaturesAt: number | null = null;
   for (const row of schema.rows) {
     if (row.visible === false) continue;
-    const perColumn = row.columns.map((column) => blockToPdf(column.block));
+    const perColumn = row.columns.map((column) =>
+      blockToPdf(column.block, row.columns.length === 1),
+    );
     let rowBlocks: PdfBlock[] = perColumn.flat();
     if (rowBlocks.length === 0) continue;
     if (row.columns.length > 1) {

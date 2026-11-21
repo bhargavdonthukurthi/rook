@@ -27,6 +27,7 @@ import {
   type PdfImage,
   type PdfInk,
   type PdfMoney,
+  type PdfTable,
   type PdfText,
 } from "./types";
 import {
@@ -238,6 +239,8 @@ export async function renderPdfBytes(
           Math.max(40, available - 2 * (pageLabelWidth + 12)),
           footerSize,
           measure,
+          false,
+          true,
         )
       : [],
     floor = footerLines.length
@@ -304,6 +307,21 @@ export async function renderPdfBytes(
       );
     } else background = await image(asset);
   }
+  /**
+   * Where the letterhead is drawn. A source whose aspect ratio matches the page (within 1%) fills it exactly as it always
+   * did; any other source is scaled uniformly to fit inside the page (contain) and centred, never distorted.
+   */
+  const letterheadBox = (source: PDFImage | PDFEmbeddedPage) => {
+    const sw = source.width,
+      sh = source.height;
+    if (!(sw > 0 && sh > 0) || Math.abs(sw / sh / (width / height) - 1) <= 0.01)
+      return { x: 0, y: 0, width, height };
+    const fit = Math.min(width / sw, height / sh),
+      w = sw * fit,
+      h = sh * fit;
+    return { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h };
+  };
+  const backgroundBox = background ? letterheadBox(background) : null;
   const pages: PDFPage[] = [];
   let page!: PDFPage;
   let y = 0,
@@ -403,15 +421,10 @@ export async function renderPdfBytes(
     page = doc.addPage([width, height]);
     pages.push(page);
     if (background) {
+      const box = backgroundBox!;
       if ("scaleToFit" in background)
-        page.drawImage(background as PDFImage, { x: 0, y: 0, width, height });
-      else
-        page.drawPage(background as PDFEmbeddedPage, {
-          x: 0,
-          y: 0,
-          width,
-          height,
-        });
+        page.drawImage(background as PDFImage, box);
+      else page.drawPage(background as PDFEmbeddedPage, box);
     }
     drawWatermark();
     y = height - top;
@@ -587,7 +600,14 @@ export async function renderPdfBytes(
   };
   const paragraph = (block: PdfText, followingHeight = 0) => {
     const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
-      lines = wrapText(text(block.text), available, size, measure, block.bold),
+      lines = wrapText(
+        text(block.text),
+        available,
+        size,
+        measure,
+        block.bold,
+        true,
+      ),
       lineHeight = size * 1.3;
     if (block.keepTogether) ensure(lines.length * lineHeight + 8);
     else if (block.keepWithNext)
@@ -620,14 +640,16 @@ export async function renderPdfBytes(
     }
     y -= 8;
   };
-  const renderTable = (table: CustomTable, currency: string) => {
-    if (table.label?.trim())
-      paragraph({
-        type: "text",
-        text: table.label.trim(),
-        bold: true,
-        keepTogether: true,
-      });
+  /**
+   * `reserveAfter` is the height the blocks right after the table (the money summary) need on its last page: the last
+   * row group moves to the next page with them rather than leaving them alone there.
+   */
+  const renderTable = (
+    table: CustomTable,
+    currency: string,
+    columnAlign: PdfTable["columnAlign"] = undefined,
+    reserveAfter = 0,
+  ) => {
     const layout = resolveTableLayout(table, available, measure, scale),
       { widths, fontSize, hPadding } = layout;
     // Density changes the row padding only; the heading keeps the table's own padding.
@@ -679,6 +701,8 @@ export async function renderPdfBytes(
             cellWidth - 2 * hPadding,
             fontSize,
             measure,
+            false,
+            true,
           );
         if (
           lines.some(
@@ -710,6 +734,9 @@ export async function renderPdfBytes(
       : Math.max(...layout.headerLines.map((lines) => lines.length)) *
           lineHeight +
         2 * headerPadding;
+    const groups = mergedRowGroups(table.rows.length, cells);
+    const groupHeightOf = ([start, end]: [number, number]) =>
+      heights.slice(start, end + 1).reduce((a, b) => a + b, 0);
     const header = () => {
       if (table.hideHeaders) return;
       ensure(headerHeight);
@@ -747,20 +774,45 @@ export async function renderPdfBytes(
       }
       y -= headerHeight;
     };
+    // The label and the heading never end a page on their own: they start on the page where the first row group fits.
+    const leadRoom = Math.min(
+      headerHeight + (groups.length ? groupHeightOf(groups[0]!) : 0),
+      capacity(),
+    );
+    if (table.label?.trim())
+      paragraph(
+        {
+          type: "text",
+          text: table.label.trim(),
+          bold: true,
+          keepWithNext: true,
+        },
+        leadRoom,
+      );
+    ensure(leadRoom);
     header();
-    for (const [start, end] of mergedRowGroups(table.rows.length, cells)) {
-      const groupHeight = heights
-        .slice(start, end + 1)
-        .reduce((a, b) => a + b, 0);
+    // Row groups drawn under the current heading; the last group only moves for the totals when it is not alone.
+    let groupsOnPage = 0;
+    for (const [start, end] of groups) {
+      const groupHeight = groupHeightOf([start, end]);
       if (groupHeight + headerHeight > capacity())
         throw new DocumentEngineError(
           "oversized-group",
           "A merged row group is taller than a printable page. Reduce row heights/text, split the merge or choose a larger page.",
         );
-      if (y - groupHeight < floor) {
+      if (
+        y - groupHeight < floor ||
+        (end === table.rows.length - 1 &&
+          reserveAfter > 0 &&
+          groupsOnPage > 0 &&
+          y - groupHeight - reserveAfter < floor &&
+          headerHeight + groupHeight + reserveAfter <= capacity())
+      ) {
         newPage();
         header();
+        groupsOnPage = 0;
       }
+      groupsOnPage++;
       for (const cell of prepared.filter(
         (c) => c.row >= start && c.row <= end,
       )) {
@@ -793,12 +845,13 @@ export async function renderPdfBytes(
               : cellTop - vPadding;
         const header = table.headers[cell.column]!.trim().toLowerCase();
         const alignment =
-          cell.column === table.amountColumnIndex
+          columnAlign?.[cell.column] ??
+          (cell.column === table.amountColumnIndex
             ? "right"
             : /desc|scope|activity|details|job/.test(header) ||
                 cell.column === 0
               ? "left"
-              : "center";
+              : "center");
         cell.lines.forEach((line, i) => {
           const w = measure(line, fontSize),
             tx = centered
@@ -979,6 +1032,20 @@ export async function renderPdfBytes(
     });
     y -= dims.height + 8;
   };
+  /**
+   * Height the money summary starting at `from` (spacers between it and the table included) takes on the page, so a
+   * table can keep its last row group with it. 0 when no summary follows.
+   */
+  const totalsReserve = (from: number) => {
+    let gap = 12,
+      at = from;
+    for (; spec.blocks[at]?.type === "spacer"; at++)
+      gap += finite((spec.blocks[at] as { height: number }).height, "spacer height", 0, 2000);
+    let run = 0;
+    while (spec.blocks[at + run]?.type === "money") run++;
+    if (!run) return 0;
+    return gap + (run > 1 ? run * moneyRowHeight : 30);
+  };
   for (const [index, block] of spec.blocks.entries()) {
     if (block.type === "page-break") {
       newPage();
@@ -986,7 +1053,13 @@ export async function renderPdfBytes(
     }
     if (block.type === "text")
       paragraph(block, leadHeight(spec.blocks[index + 1]));
-    else if (block.type === "table") renderTable(block.table, block.currency);
+    else if (block.type === "table")
+      renderTable(
+        block.table,
+        block.currency,
+        block.columnAlign,
+        totalsReserve(index + 1),
+      );
     else if (block.type === "columns") renderColumns(block);
     else if (block.type === "image") renderImage(block);
     else if (block.type === "spacer") {
