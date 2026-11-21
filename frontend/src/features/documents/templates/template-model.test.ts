@@ -19,6 +19,7 @@ import {
   resolveInitialTemplate,
   resolveTemplateConfig,
   setDefault,
+  templateCount,
   updateTemplate,
   templateBody,
   type TemplateKind,
@@ -66,6 +67,43 @@ describe("libraryFromRows", () => {
       good!,
     ]);
     expect(lib.items.map((i) => i.name)).toEqual(["Good"]);
+  });
+
+  test("rows it cannot read are kept raw in \"broken\", never in items, and a clean library has no such field", () => {
+    const [good] = rowsFromLibrary(build("Good"));
+    expect(libraryFromRows([good!])).not.toHaveProperty("broken");
+    const lib = libraryFromRows([
+      good!,
+      { ...good!, id: "c", name: "No design", schema: {}, legacy: null, version: 7 },
+      { ...good!, id: "d", name: "Odd kind", kind: "memo", version: 2 },
+    ]);
+    expect(lib.items.map((i) => i.id)).toEqual([good!.id]);
+    expect(lib.broken).toEqual([
+      { id: "c", name: "No design", kind: "quote", version: 7 },
+      { id: "d", name: "Odd kind", kind: "memo", version: 2 },
+    ]);
+    expect(templateCount(lib)).toBe(3);
+  });
+
+  test("a row that needs repair still takes a slot and its name", () => {
+    const [good] = rowsFromLibrary(build("Good"));
+    const lib = libraryFromRows([
+      good!,
+      { ...good!, id: "c", name: "Old quote", schema: {}, legacy: null },
+    ]);
+    const same = addTemplate(lib, createTemplate("old QUOTE", "quote", "", { id: "n1" }));
+    expect(same).toMatchObject({ ok: false, error: "duplicate-name" });
+    // Another kind may reuse the name.
+    expect(addTemplate(lib, createTemplate("Old quote", "invoice", "", { id: "n2" })).ok).toBe(true);
+    // 99 readable templates + 1 that needs repair = the 100 slots.
+    let full = lib;
+    for (let i = 0; i < MAX_TEMPLATES - 2; i += 1)
+      full = must(addTemplate(full, createTemplate(`T${i}`, "quote", "", { id: `t${i}` })));
+    expect(templateCount(full)).toBe(MAX_TEMPLATES);
+    expect(addTemplate(full, createTemplate("One more", "quote", "", { id: "z" }))).toMatchObject({
+      ok: false,
+      error: "limit",
+    });
   });
 
   test("a template saved before canvas designs opens as a canvas", () => {

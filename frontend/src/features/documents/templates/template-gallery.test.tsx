@@ -1,7 +1,8 @@
 /* eslint-disable local/feature-policy -- the tests type and compare user-chosen document colours (user data, not theme colours) */
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
-import { server } from "../../../test/identity-fixtures";
+import { http, HttpResponse } from "msw";
+import { base, server } from "../../../test/identity-fixtures";
 import {
   libraryWith,
   setupTemplates,
@@ -38,7 +39,7 @@ const savedLibrary = (world: ReturnType<typeof templateWorld>) => world.library(
 const titles = () =>
   screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 
-test("lists the organization's templates first, then the built-in designs, with the default marked", async () => {
+test("lists the organization's templates first, then the built-in starters, with the default marked", async () => {
   await setupTemplates(GALLERY, { world: worldWith() });
   await screen.findByRole("heading", { name: "Document templates", level: 1 });
   await screen.findByText("Standard quote"); // the list arrives after the page
@@ -51,13 +52,13 @@ test("lists the organization's templates first, then the built-in designs, with 
   expect(within(card).getByText(/^Contains: Company header, Title, Party details/)).toBeVisible();
   expect(within(card).getByText("Accent colour #1E3A8A")).toBeVisible();
   const design = screen.getByRole("article", { name: "Proposal" });
-  expect(within(design).getByText("Design")).toBeVisible();
+  expect(within(design).getByText("Starter")).toBeVisible();
   expect(within(design).getByText("Document type: Quote")).toBeVisible();
   expect(within(design).getByText(/^Contains: Company header, Title/)).toBeVisible();
   // No picture of a page and none of the old wording: the cards carry text only.
   expect(document.querySelector(".tpl-card img, .tpl-card canvas, .tpl-card iframe")).toBeNull();
-  expect(screen.queryByText(/starter|preset|page layout|boxed|totals:|page:/i)).toBeNull();
-  expect(screen.getByRole("heading", { name: "Designs", level: 2 })).toBeVisible();
+  expect(screen.queryByText(/preset|page layout|boxed|totals:|page:/i)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Starters", level: 2 })).toBeVisible();
   expect(screen.getByText(`3 of ${MAX_TEMPLATES} templates`)).toBeVisible();
 });
 
@@ -164,16 +165,16 @@ test("New template creates from a design or one of your own and saves its canvas
   await user.click(screen.getByRole("button", { name: "New template" }));
   const dialog = await screen.findByRole("dialog", { name: "New template" });
   expect(within(dialog).getByText(/This template is for quotes/)).toBeVisible();
-  // Blank is the first choice; own templates of the same kind are offered next to the designs, the other kind's are not.
+  // Blank is the first choice; own templates of the same kind are offered next to the starters, the other kind's are not.
   const start = within(dialog).getByRole("combobox", { name: "Start from" });
   expect(start).toHaveValue("Blank");
   await user.click(start);
   const listbox = await screen.findByRole("listbox");
   const labels = within(listbox).getAllByRole("option").map((option) => option.textContent ?? "");
   expect(labels.some((label) => label.includes("Standard quote (your template)"))).toBe(true);
-  expect(labels.some((label) => label.includes("Proposal (design)"))).toBe(true);
+  expect(labels.some((label) => label.includes("Proposal (starter)"))).toBe(true);
   expect(labels.some((label) => label.includes("Standard invoice"))).toBe(false);
-  expect(labels.some((label) => /starter/i.test(label))).toBe(false);
+  expect(labels.some((label) => /preset|(design)/i.test(label))).toBe(false);
   await user.keyboard("{Escape}");
   await user.type(within(dialog).getByLabelText(/^Name/), "Retainer quote");
   await chooseOption(user, start, /Proposal/);
@@ -249,7 +250,7 @@ test("with no templates of its own the page explains, and a design becomes a tem
   expect(await screen.findByText("No quote templates of your own yet")).toBeVisible();
   expect(screen.getByText(`0 of ${MAX_TEMPLATES} templates`)).toBeVisible();
   // One step from a design: named like the design, saved as its canvas.
-  await user.click(screen.getByRole("button", { name: "Use the Proposal design" }));
+  await user.click(screen.getByRole("button", { name: "Use the Proposal starter" }));
   await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
   expect(savedLibrary(world).items[0]).toMatchObject({ name: "Proposal", kind: "quote" });
   expect(savedLibrary(world).items[0]!.layoutSchemaV2.rows.length).toBeGreaterThan(3);
@@ -274,7 +275,7 @@ test("a viewer sees everything and can change nothing", async () => {
   expect(screen.queryByRole("button", { name: /Use .* as default/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Duplicate/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Use the .* design/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use the .* starter/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Start from blank" })).toBeNull();
   expect(screen.getByRole("link", { name: "View Standard quote" })).toHaveAttribute(
     "href",
@@ -312,4 +313,95 @@ test("Settings > Branding links to the gallery while quotes or invoices are on",
   await setupTemplates("/org/21/settings/branding", { world: worldWith(), modules: ["clients"] });
   await screen.findByRole("heading", { name: "Brand Appearance" });
   expect(screen.queryByRole("link", { name: "Document templates" })).toBeNull();
+});
+
+const brokenRow = (over: Record<string, unknown> = {}) => ({
+  id: "bad1",
+  kind: "quote",
+  name: "Old quote",
+  schema: {},
+  legacy: null,
+  pdf_layout: null,
+  is_default: false,
+  version: 3,
+  updated_at: null,
+  ...over,
+});
+
+test("a template the app cannot open is listed as needing repair, counts as a slot and can only be deleted", async () => {
+  const world = worldWith();
+  world.rows = [...world.rows, brokenRow()];
+  const { user } = await setupTemplates(GALLERY, { world });
+  const card = await screen.findByRole("article", { name: "Old quote" });
+  expect(within(card).getByText("Needs repair")).toBeVisible();
+  expect(within(card).getByText("This template can't be opened. You can delete it.")).toBeVisible();
+  // No way to open, use or copy it.
+  expect(within(card).queryByRole("link")).toBeNull();
+  expect(within(card).queryByRole("button", { name: /Edit|Use|Duplicate|default/ })).toBeNull();
+  // It holds one of the slots (2 quotes + 1 invoice + this one) and stays on its own tab.
+  expect(screen.getByText(`4 of ${MAX_TEMPLATES} templates`)).toBeVisible();
+  const tabs = screen.getByRole("navigation", { name: "Document types" });
+  await user.click(within(tabs).getByRole("link", { name: "Invoices" }));
+  expect(screen.queryByRole("article", { name: "Old quote" })).toBeNull();
+  await user.click(within(tabs).getByRole("link", { name: "Quotes" }));
+
+  const urls: string[] = [];
+  server.use(
+    http.delete(`${base}/organizations/:id/document-templates/:tid`, ({ request, params }) => {
+      urls.push(request.url);
+      world.rows = world.rows.filter((row) => row.id !== params.tid);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Delete Old quote" }));
+  const confirm = await screen.findByRole("alertdialog");
+  await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
+  await waitFor(() => expect(screen.queryByRole("article", { name: "Old quote" })).toBeNull());
+  // The delete carries the version the screen holds, so a template changed meanwhile is refused.
+  expect(urls).toHaveLength(1);
+  expect(new URL(urls[0]!).searchParams.get("version")).toBe("3");
+  expect(world.rows.map((row) => row.id)).not.toContain("bad1");
+  expect(await screen.findByText(`3 of ${MAX_TEMPLATES} templates`)).toBeVisible();
+});
+
+test("a template that needs repair keeps its name, so a new template cannot take it", async () => {
+  const world = worldWith();
+  world.rows = [...world.rows, brokenRow()];
+  const { user } = await setupTemplates(GALLERY, { world });
+  await screen.findByRole("article", { name: "Old quote" });
+  await user.click(screen.getByRole("button", { name: "New template" }));
+  const dialog = await screen.findByRole("dialog", { name: "New template" });
+  await user.type(within(dialog).getByLabelText(/^Name/), "old QUOTE");
+  await user.click(within(dialog).getByRole("button", { name: "Create template" }));
+  expect(await within(dialog).findByText("A template with this name already exists.")).toBeVisible();
+  expect(world.puts).toHaveLength(0);
+});
+
+test("a viewer sees a template that needs repair without any action", async () => {
+  const world = worldWith();
+  world.rows = [...world.rows, brokenRow()];
+  await setupTemplates(GALLERY, { world, role: "viewer" });
+  const card = await screen.findByRole("article", { name: "Old quote" });
+  expect(within(card).getByText("Needs repair")).toBeVisible();
+  expect(within(card).queryByRole("button")).toBeNull();
+});
+
+test("a stale delete of a template that needs repair says someone else changed it", async () => {
+  const world = worldWith();
+  world.rows = [...world.rows, brokenRow()];
+  const { user } = await setupTemplates(GALLERY, { world });
+  await screen.findByRole("article", { name: "Old quote" });
+  server.use(
+    http.delete(`${base}/organizations/:id/document-templates/:tid`, () =>
+      HttpResponse.json(
+        { detail: "This template was changed elsewhere; reload it and try again" },
+        { status: 409 },
+      ),
+    ),
+  );
+  await user.click(screen.getByRole("button", { name: "Delete Old quote" }));
+  const confirm = await screen.findByRole("alertdialog");
+  await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
+  expect(await within(confirm).findByText("This template was changed by someone else.")).toBeVisible();
+  expect(screen.getByRole("article", { name: "Old quote", hidden: true })).toBeInTheDocument();
 });

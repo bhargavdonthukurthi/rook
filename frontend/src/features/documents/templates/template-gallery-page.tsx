@@ -15,6 +15,7 @@ import {
 import { ListPage } from "../../../layouts";
 import { safeMessage } from "../../../api/errors";
 import {
+  useDeleteStoredTemplate,
   useDocumentTemplates,
   useSaveTemplateLibrary,
 } from "../../../api/document-templates";
@@ -43,8 +44,11 @@ import {
   designSchema,
   designsForKind,
   duplicateTemplate,
+  isTemplateKind,
   renameTemplate,
   setDefault,
+  templateCount,
+  type BrokenTemplate,
   type Design,
   type LibraryResult,
   type TemplateItem,
@@ -95,19 +99,21 @@ export default function TemplateGalleryPage() {
 
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deleting, setDeleting] = useState<TemplateItem | null>(null);
+  const [deletingBroken, setDeletingBroken] = useState<BrokenTemplate | null>(null);
   const [problem, setProblem] = useState("");
   const failure = useRef("");
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
   }, []);
   const saver = useSaveTemplateLibrary(onError);
+  const remover = useDeleteStoredTemplate(onError);
   const { open: openEditor, opening } = useOpenWhenListed(
     library.items.map((item) => item.id),
     (id) => `${base}/${id}`,
   );
   // Reading the failure here marks it as shown inline, so it is not also toasted.
-  const shownProblem = problem || saver.error;
-  const busy = saver.pending || opening;
+  const shownProblem = problem || saver.error || remover.error;
+  const busy = saver.pending || remover.pending || opening;
 
   /** Saves a library the model accepted. Resolves `null` on success, otherwise the reason in plain words. */
   async function commit(
@@ -131,6 +137,10 @@ export default function TemplateGalleryPage() {
     );
 
   const own = library.items.filter((item) => item.kind === kind);
+  // Templates the app cannot open sit under their own type; one with an unknown type is shown on the first tab.
+  const broken = (library.broken ?? []).filter((row) =>
+    isTemplateKind(row.kind) ? row.kind === kind : kind === kinds[0],
+  );
   const defaultId = library.defaultByKind[kind] ?? null;
 
   function create(name: string, from: StartFrom) {
@@ -147,7 +157,7 @@ export default function TemplateGalleryPage() {
       );
     }
     if (!designById(from.id))
-      return Promise.reject(new Error("That design does not exist."));
+      return Promise.reject(new Error("That starter does not exist."));
     return add(createTemplate(name, kind, from.id));
   }
   async function add(item: TemplateItem) {
@@ -196,7 +206,7 @@ export default function TemplateGalleryPage() {
   return (
     <ListPage
       title="Document templates"
-      description="Choose how your quotes, invoices and letters look. Using a template or design copies it into the document, so changing a template later never changes documents you already made."
+      description="Choose how your quotes, invoices and letters look. Using a template or starter copies it into the document, so changing a template later never changes documents you already made."
       actions={newButton}
       metrics={
         <TabLinks label="Document types">
@@ -223,17 +233,17 @@ export default function TemplateGalleryPage() {
         <InlineAlert tone="error">{safeMessage(loadError)}</InlineAlert>
       )}
       <p className="text-secondary">
-        {`${library.items.length} of ${MAX_TEMPLATES} templates`}
+        {`${templateCount(library)} of ${MAX_TEMPLATES} templates`}
       </p>
 
       <section aria-labelledby="tpl-own-heading" className="tpl-section">
         <h2 id="tpl-own-heading">Your templates</h2>
-        {own.length === 0 ? (
+        {own.length === 0 && broken.length === 0 ? (
           <EmptyState
             title={`No ${KIND_LABEL[kind].one} templates of your own yet`}
             description={
               canEdit
-                ? `Use a design below or start from blank to make a template for your ${many}. You can change every detail and the built-in design stays as it is.`
+                ? `Use a starter below or start from blank to make a template for your ${many}. You can change every detail and the starter stays as it is.`
                 : `Owners and admins can make templates for your ${many}.`
             }
             action={
@@ -325,7 +335,7 @@ export default function TemplateGalleryPage() {
                                     onSelect: () =>
                                       void run(
                                         setDefault(library, kind, null),
-                                        `New ${many} start from the built-in design again.`,
+                                        `New ${many} start from the built-in starter again.`,
                                       ),
                                   },
                                 ]
@@ -354,14 +364,38 @@ export default function TemplateGalleryPage() {
                 />
               );
             })}
+            {broken.map((row) => (
+              <TemplateCard
+                key={row.id}
+                name={row.name || "Untitled template"}
+                description="This template can't be opened. You can delete it."
+                traits={[]}
+                accent=""
+                needsRepair
+                actions={
+                  canEdit ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      aria-label={`Delete ${row.name || "Untitled template"}`}
+                      disabled={busy}
+                      onClick={() => setDeletingBroken(row)}
+                    >
+                      <Trash2 aria-hidden="true" />
+                      Delete
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
           </div>
         )}
       </section>
 
       <section aria-labelledby="tpl-designs-heading" className="tpl-section">
-        <h2 id="tpl-designs-heading">Designs</h2>
+        <h2 id="tpl-designs-heading">Starters</h2>
         <p className="text-secondary">
-          Designs are built in and cannot be changed. Use one to make a
+          Starters are built in and cannot be changed. Use one to make a
           template of your own.
         </p>
         <div className="tpl-grid">
@@ -384,12 +418,12 @@ export default function TemplateGalleryPage() {
                       <Button
                         variant="secondary"
                         size="sm"
-                        aria-label={`Use the ${design.name} design`}
+                        aria-label={`Use the ${design.name} starter`}
                         disabled={busy}
                         onClick={() => void createFromDesign(design)}
                       >
                         <Pencil aria-hidden="true" />
-                        Use this design
+                        Use this starter
                       </Button>
                     )}
                     <Link
@@ -436,13 +470,29 @@ export default function TemplateGalleryPage() {
           close={() => setDialog(null)}
         />
       )}
+      {deletingBroken && (
+        <ConfirmDialog
+          open
+          title="Delete template"
+          description={`Delete ${deletingBroken.name || "this template"}? It can't be opened, so there is nothing to recover from it. Documents already made from it keep their design.`}
+          confirmLabel="Delete template"
+          onConfirm={async () => {
+            failure.current = "";
+            const ok = await remover.remove(deletingBroken.id, deletingBroken.version);
+            if (!ok) throw new Error(failure.current || "The template could not be deleted. Try again.");
+          }}
+          onOpenChange={(open) => {
+            if (!open) setDeletingBroken(null);
+          }}
+        />
+      )}
       {deleting && (
         <ConfirmDialog
           open
           title="Delete template"
           description={`Delete ${deleting.name}? Documents already using it keep their design.${
             deleting.id === library.defaultByKind[deleting.kind]
-              ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in design again.`
+              ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in starter again.`
               : ""
           }`}
           confirmLabel="Delete template"

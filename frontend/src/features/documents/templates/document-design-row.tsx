@@ -13,8 +13,11 @@ import type { DocumentForm } from "../schemas";
 import {
   CUSTOM_DESIGN_LABEL,
   DEFAULT_DESIGN_LABEL,
+  DESIGN_TOO_LARGE_NOTICE,
   applySource,
   designState,
+  snapshotBytes,
+  snapshotFit,
   type DesignSource,
 } from "./document-design";
 import {
@@ -25,8 +28,8 @@ import {
 
 export const DESIGN_FIELD_LABEL = "Document design";
 export const MANAGE_LABEL = "Manage templates";
-export const TOO_LARGE_NOTICE =
-  "This design is too large to attach to the document, so the document keeps the layout it had.";
+/** Same wording as the editor's size meter: a design documents cannot keep prints the standard layout. */
+export const TOO_LARGE_NOTICE = DESIGN_TOO_LARGE_NOTICE;
 
 /** Option values: a library template, a built-in design, or the two states that name a design that is not in the list. */
 const TEMPLATE_PREFIX = "t:";
@@ -64,6 +67,15 @@ export function DocumentDesignRow({
   const customization = form.watch("templateCustomization");
   const templateRef = form.watch("templateRef");
   const [tooLarge, setTooLarge] = useState(false);
+  // A new document starts from the default template without a copy of its design when that design is too large for a
+  // document to keep: say so here instead of letting the PDF fall back to the standard layout unannounced.
+  const startedFrom = templateRef
+    ? library.items.find((item) => item.id === templateRef)
+    : undefined;
+  const heldTooLarge =
+    !snapshot &&
+    !!startedFrom &&
+    snapshotFit(snapshotBytes(startedFrom.layoutSchemaV2)) === "over";
 
   const state = useMemo(
     () =>
@@ -160,7 +172,9 @@ export function DocumentDesignRow({
           {MANAGE_LABEL}
         </Link>
       </div>
-      {tooLarge && <InlineAlert tone="warning">{TOO_LARGE_NOTICE}</InlineAlert>}
+      {(tooLarge || heldTooLarge) && (
+        <InlineAlert tone="warning">{TOO_LARGE_NOTICE}</InlineAlert>
+      )}
     </section>
   );
 }

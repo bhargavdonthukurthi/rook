@@ -134,3 +134,30 @@ export function dropIndex(
   if (pointerY === null || !over) return overIndex;
   return pointerY > over.top + over.height / 2 ? overIndex + 1 : overIndex;
 }
+
+/** What is being dragged: a block from the palette, or the row at `index`. */
+export type DropSource = { kind: "palette" } | { kind: "row"; index: number };
+/** What it is over: the strip below the last row, or the row at `index` with its on-screen box. */
+export type DropOver =
+  | { kind: "end" }
+  | { kind: "row"; index: number; top: number; height: number };
+
+/**
+ * The row position (0 = above the first row, `rowCount` = below the last) where a drag would land if it were released
+ * now, or `null` when releasing it would change nothing. One definition for the insertion line, the live announcement
+ * and the drop itself, so what is drawn, said and done always agree.
+ */
+export function dropLineIndex(
+  rowCount: number,
+  source: DropSource,
+  over: DropOver | null,
+  pointerY: number | null,
+): number | null {
+  if (!over) return null;
+  if (source.kind === "palette") {
+    if (over.kind === "end") return rowCount;
+    return dropIndex(over.index, pointerY, over);
+  }
+  if (over.kind === "end" || over.index === source.index) return null;
+  return over.index > source.index ? over.index + 1 : over.index;
+}

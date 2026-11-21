@@ -805,14 +805,6 @@ export const SignatureMatrixBlockView: FC<{
                   opacity="0.5"
                 />
               </svg>
-              {isActive && (
-                <>
-                  <span className="sig-box-handle sig-box-handle-nw" />
-                  <span className="sig-box-handle sig-box-handle-ne" />
-                  <span className="sig-box-handle sig-box-handle-se" />
-                  <span className="sig-box-handle sig-box-handle-sw" />
-                </>
-              )}
             </div>
 
             <div className="sig-col-line" />

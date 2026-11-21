@@ -21,7 +21,7 @@ import {
   resolveHeader,
   type HeaderElement,
 } from "./header-model";
-import { NumberField as DraftNumberField } from "./studio/number-field";
+import { NumberField } from "./studio/number-field";
 import {
   Revealed,
   SettingsLink,
@@ -457,15 +457,14 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
         <Group key={item.id} title={`Line ${i + 1}`}>
           <TextField label={`Line ${i + 1} label`} value={item.label} onChange={(label) => update(i, { label })} />
           {item.percent !== undefined && (
-            <FormField label={`Line ${i + 1} percent`}>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                value={item.percent}
-                onChange={(e) => update(i, { percent: Number(e.target.value) })}
-              />
-            </FormField>
+            <NumberField
+              label={`Line ${i + 1} percent`}
+              min={0}
+              max={100}
+              step={0.5}
+              value={item.percent}
+              onChange={(percent) => update(i, { percent })}
+            />
           )}
           <Toggle label={`Show line ${i + 1}`} checked={item.visible} onChange={(visible) => update(i, { visible })} />
           <RowTools
@@ -551,40 +550,6 @@ function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<P
         Add term
       </Button>
     </>
-  );
-}
-
-/** A number field that only reports values inside [min, max]; an empty or out-of-range entry is ignored. */
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (next: number) => void;
-}) {
-  return (
-    <FormField label={label}>
-      <Input
-        type="number"
-        value={value}
-        min={min}
-        max={max}
-        step={step ?? 1}
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          if (event.target.value !== "" && Number.isFinite(next) && next >= min && next <= max)
-            onChange(next);
-        }}
-      />
-    </FormField>
   );
 }
 
@@ -718,7 +683,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
   return (
     <>
       <NumberField
-        label="Thickness (pt)"
+        label="Thickness"
+        unit="pt"
         value={block.thickness ?? 0.5}
         min={0.25}
         max={6}
@@ -726,7 +692,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
         onChange={(thickness) => set({ thickness })}
       />
       <NumberField
-        label="Space above and below (mm)"
+        label="Space above and below"
+        unit="mm"
         value={block.spacingMm ?? 3}
         min={0}
         max={30}
@@ -740,7 +707,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
 function SpacerInspector({ block, set }: { block: SpacerBlock; set: Patch<SpacerBlock> }) {
   return (
     <NumberField
-      label="Height (mm)"
+      label="Height"
+      unit="mm"
       value={block.heightMm}
       min={1}
       max={100}
@@ -953,7 +921,7 @@ function HeaderInspector({
         options={HEADER_SIZE_OPTIONS}
         onChange={(logoSize) => change({ logoSize })}
       />
-      <DraftNumberField
+      <NumberField
         label="Space above the header"
         unit="mm"
         min={0}

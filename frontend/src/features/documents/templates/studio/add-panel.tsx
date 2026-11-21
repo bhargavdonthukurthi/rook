@@ -114,12 +114,23 @@ export function AddPanel({
           </Button>
         </div>
       )}
-      <FormField label="Search blocks">
+      <FormField
+        label="Search blocks"
+        hint="Press Enter to add the first match."
+      >
         <Input
           type="search"
           value={query}
           placeholder="Table, signature, totals"
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            // Enter adds the first match; it never saves the template (the form around the studio would).
+            event.preventDefault();
+            const first = groups[0]?.entries[0];
+            if (first && !readOnly && needle)
+              onAdd({ kind: "block", type: first.type });
+          }}
         />
       </FormField>
       {groups.map((section) => (

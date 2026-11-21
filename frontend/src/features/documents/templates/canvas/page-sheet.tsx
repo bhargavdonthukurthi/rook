@@ -5,7 +5,7 @@ import {
   letterheadInEffect,
   type LetterheadOrganization,
 } from "./letterhead-in-effect";
-import { mmToPx, sheetSizeMm } from "./sheet-metrics";
+import { PX_PER_MM, mmToPx, sheetSizeMm } from "./sheet-metrics";
 import { useElementSize } from "./use-element-size";
 import { useLetterheadBackdrop } from "./use-letterhead-backdrop";
 import "./templates-v2-print.css";
@@ -73,7 +73,32 @@ export const PageSheet: FC<PageSheetProps> = ({
   const frameStyle: CSSProperties = {
     width: mmToPx(size.width) * zoom,
     height: Math.max(mmToPx(size.height), measured.height) * zoom,
+    // Read by the touch styles: tools inside the zoomed sheet scale themselves back up to a finger-sized target.
+    ["--sheet-scale" as string]: zoom,
   };
+  // The PDF keeps the top and bottom of every page clear for the letterhead; the sheet only pads its first top and its
+  // last bottom, so the bands show where that space is on the later pages and at every page end.
+  const sheetHeightMm = Math.max(size.height, measured.height / PX_PER_MM);
+  const reserved: { key: string; edge: "top" | "bottom"; at: number; height: number }[] = [];
+  if (shown) {
+    for (let page = 0; page < pageCount; page += 1) {
+      if (page > 0)
+        reserved.push({
+          key: `top-${page}`,
+          edge: "top",
+          at: page * size.height,
+          height: margins.top,
+        });
+      const end = (page + 1) * size.height;
+      if (end <= sheetHeightMm + 0.5)
+        reserved.push({
+          key: `bottom-${page}`,
+          edge: "bottom",
+          at: end - margins.bottom,
+          height: margins.bottom,
+        });
+    }
+  }
   const sheetStyle: CSSProperties = {
     width: `${size.width}mm`,
     minHeight: `${size.height}mm`,
@@ -157,6 +182,20 @@ export const PageSheet: FC<PageSheetProps> = ({
             }}
           />
         )}
+        {reserved.map((band) => (
+          <div
+            key={band.key}
+            className="studio-reserved-band"
+            data-testid="reserved-band"
+            data-edge={band.edge}
+            aria-hidden="true"
+            style={{ top: `${band.at}mm`, height: `${band.height}mm` }}
+          >
+            <span className="studio-reserved-label">
+              Kept clear in the PDF for the letterhead
+            </span>
+          </div>
+        ))}
         {Array.from({ length: pageCount - 1 }, (_, index) => (
           <div
             key={index}

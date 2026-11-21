@@ -165,3 +165,124 @@ test("other errors pass through unchanged", () => {
   const plain = new Error("x");
   expect(mapTemplateSaveError(plain)).toBe(plain);
 });
+
+test("a 422 list entry about size reads as the size message; any other 422 keeps the server text, not \"too large\"", async () => {
+  server.use(
+    http.post(`${base}/organizations/21/document-templates`, () =>
+      HttpResponse.json(
+        {
+          detail: [
+            {
+              type: "value_error",
+              loc: ["body", "schema"],
+              msg: "Value error, schema must be at most 65536 bytes when serialized (got 70001)",
+              input: {},
+            },
+          ],
+        },
+        { status: 422 },
+      ),
+    ),
+  );
+  const size = await applySavePlan(api, context, planSave([], library())).catch((e: unknown) => e);
+  expect((size as ApiError).message).toBe(TOO_LARGE_MESSAGE);
+
+  server.use(
+    http.post(`${base}/organizations/21/document-templates`, () =>
+      HttpResponse.json({ detail: "This template is for the other document type" }, { status: 422 }),
+    ),
+  );
+  const other = await applySavePlan(api, context, planSave([], library())).catch((e: unknown) => e);
+  expect(other).toBeInstanceOf(ApiError);
+  expect((other as ApiError).message).toBe("This template is for the other document type");
+  expect((other as ApiError).message).not.toBe(TOO_LARGE_MESSAGE);
+
+  // An unlisted 422 keeps the generic validation sentence rather than claiming the design is too large.
+  server.use(
+    http.post(`${base}/organizations/21/document-templates`, () =>
+      HttpResponse.json({ detail: "something internal" }, { status: 422 }),
+    ),
+  );
+  const generic = await applySavePlan(api, context, planSave([], library())).catch((e: unknown) => e);
+  expect((generic as ApiError).message).toBe("Check the highlighted information.");
+});
+
+test("a validation list that mentions pageConfig.size is validation text, not a size message", async () => {
+  server.use(
+    http.post(`${base}/organizations/21/document-templates`, () =>
+      HttpResponse.json(
+        { detail: ["pageConfig.size must be one of A4, LETTER", "rows[0].columns must be a list of 1 to 6 columns"] },
+        { status: 422 },
+      ),
+    ),
+  );
+  const error = await applySavePlan(api, context, planSave([], library())).catch((e: unknown) => e);
+  expect((error as ApiError).message).toBe(
+    "This template has problems: pageConfig.size must be one of A4, LETTER; rows[0].columns must be a list of 1 to 6 columns.",
+  );
+});
+
+test("a delete in a plan carries the version that was loaded", async () => {
+  const lib = library();
+  const rows = rowsFromLibrary(lib).map((row) => (row.id === "t2" ? { ...row, version: 6 } : row));
+  const ops = planSave(rows, deleteTemplate(lib, "t2"));
+  expect(ops).toEqual([{ type: "delete", id: "t2", version: 6 }]);
+  const urls: string[] = [];
+  server.use(
+    http.delete(`${base}/organizations/21/document-templates/t2`, ({ request }) => {
+      urls.push(request.url);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await applySavePlan(api, context, ops);
+  expect(new URL(urls[0]!).searchParams.get("version")).toBe("6");
+  // Without a version the request has no query at all.
+  await documentTemplatesApi.remove(api, context, "t2");
+  expect(new URL(urls[1]!).search).toBe("");
+});
+
+test("the version list, one version and a restore are parsed and sent", async () => {
+  const seen: string[] = [];
+  server.use(
+    http.get(`${base}/organizations/21/document-templates/t1/versions`, () =>
+      HttpResponse.json({
+        data: [
+          { version: 3, name: "Mine", pdf_layout: null, size_bytes: 4100, created_at: "2026-11-02 10:00:00", created_by_user_id: 7 },
+          { version: 2, name: "Mine", created_at: null },
+        ],
+        total: 2,
+      }),
+    ),
+    http.get(`${base}/organizations/21/document-templates/t1/versions/2`, () =>
+      HttpResponse.json({ name: "Mine", schema: { rows: [] }, pdf_layout: "letterhead", version: 2, is_current: false }),
+    ),
+    http.post(`${base}/organizations/21/document-templates/t1/versions/2/restore`, async ({ request }) => {
+      seen.push(JSON.stringify(await request.json()));
+      return HttpResponse.json({
+        ...rowsFromLibrary(library())[0]!,
+        version: 4,
+      });
+    }),
+  );
+  const versions = await documentTemplatesApi.versions(api, context, "t1");
+  expect(versions.map((v) => v.version)).toEqual([3, 2]);
+  // Fields the backend may leave out read as empty rather than failing the whole list.
+  expect(versions[1]).toMatchObject({ size_bytes: null, created_at: null, created_by_user_id: null, pdf_layout: null });
+  expect(versions[0]).toMatchObject({ size_bytes: 4100, created_by_user_id: 7 });
+  const detail = await documentTemplatesApi.version(api, context, "t1", 2);
+  expect(detail).toMatchObject({ version: 2, pdf_layout: "letterhead", is_current: false });
+  const restored = await documentTemplatesApi.restore(api, context, "t1", 2, 3);
+  expect(restored.version).toBe(4);
+  expect(seen).toEqual([JSON.stringify({ version: 3 })]);
+});
+
+test("a stale restore reads as someone else changed the template", async () => {
+  server.use(
+    http.post(`${base}/organizations/21/document-templates/t1/versions/2/restore`, () =>
+      HttpResponse.json({ detail: "This template was changed elsewhere; reload it and try again" }, { status: 409 }),
+    ),
+  );
+  const error = await documentTemplatesApi.restore(api, context, "t1", 2, 1).catch((e: unknown) => e);
+  expect((error as ApiError).status).toBe(409);
+  expect((error as ApiError).message).toBe("This template was changed by someone else.");
+});

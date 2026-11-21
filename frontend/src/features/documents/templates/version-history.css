@@ -1,0 +1,67 @@
+/* Template version history and size meter (features/documents/templates). Tokens only; see docs/design-standard.md. */
+
+.tpl-versions {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tpl-version {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  min-width: 0;
+}
+.tpl-version[data-current] {
+  border-color: var(--border-strong);
+}
+.tpl-version-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.tpl-version-meta {
+  margin: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  overflow-wrap: anywhere;
+}
+.tpl-version-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.tpl-history {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.tpl-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+.tpl-history-toolbar h3 {
+  margin: 0;
+  font-size: var(--font-h3);
+  line-height: var(--line-h3);
+}
+
+.tpl-size-meter {
+  display: grid;
+  gap: var(--space-8);
+}
+.tpl-size-meter > p {
+  margin: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}

@@ -193,7 +193,6 @@ describe("Add tab", () => {
     render(
       <StudioDndProvider
         schema={quote()}
-        scale={1}
         onMoveRow={() => {}}
         onPaletteDrop={() => {}}
       >
@@ -770,7 +769,7 @@ describe("Row inspector", () => {
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Move column 2 to" }),
-      "A new row at the end",
+      "Its own row at the end of the page",
     );
     const next = view.latest();
     expect(next.rows).toHaveLength(rows + 1);
@@ -784,7 +783,7 @@ describe("Row inspector", () => {
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Move column 2 to" }),
-      /^Beside row 2/,
+      "Next to Document title, row 2",
     );
     const next = view.latest();
     expect(next.rows[1]!.columns).toHaveLength(2);

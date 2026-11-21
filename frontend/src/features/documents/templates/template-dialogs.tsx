@@ -32,7 +32,7 @@ function nameSchema(
     );
 }
 
-/** Where a new template starts: a built-in design, or a copy of one of the organization's own templates. */
+/** Where a new template starts: a built-in starter, or a copy of one of the organization's own templates. */
 export type StartFrom =
   | { type: "design"; id: string }
   | { type: "template"; id: string };
@@ -71,7 +71,7 @@ export function NewTemplateDialog({
   const options = [
     ...designsForKind(kind).map((design) => ({
       value: startValue({ type: "design", id: design.id }),
-      label: design.blank ? "Blank" : `${design.name} (design)`,
+      label: design.blank ? "Blank" : `${design.name} (starter)`,
     })),
     ...library.items
       .filter((item) => item.kind === kind)
@@ -94,7 +94,7 @@ export function NewTemplateDialog({
     <FormDialog
       open
       title="New template"
-      description={`A template sets how your ${KIND_LABEL[kind].many} look. Start from a design or copy one of your own, then change what you need.`}
+      description={`A template sets how your ${KIND_LABEL[kind].many} look. Start from a starter or copy one of your own templates, then change what you need.`}
       submitLabel="Create template"
       dirty={form.formState.isDirty}
       onOpenChange={(open) => {

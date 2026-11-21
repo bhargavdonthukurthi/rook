@@ -15,6 +15,7 @@ export function TemplateCard({
   accent,
   isDefault = false,
   builtIn = false,
+  needsRepair = false,
   actions,
 }: {
   name: string;
@@ -24,6 +25,8 @@ export function TemplateCard({
   accent: string;
   isDefault?: boolean;
   builtIn?: boolean;
+  /** The stored template cannot be opened: it is badged and offers delete only. */
+  needsRepair?: boolean;
   actions: ReactNode;
 }) {
   const headingId = useId();
@@ -36,25 +39,28 @@ export function TemplateCard({
         </h3>
         <span className="tpl-card-badges">
           {isDefault && <Badge tone="brand">Default</Badge>}
-          {builtIn && <Badge tone="neutral">Design</Badge>}
+          {builtIn && <Badge tone="neutral">Starter</Badge>}
+          {needsRepair && <Badge tone="warning">Needs repair</Badge>}
         </span>
       </div>
       <p className="text-secondary">{description}</p>
-      <ul className="tpl-traits">
-        {traits.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
-        {colour && (
-          <li className="tpl-accent">
-            <span
-              className="tpl-swatch"
-              aria-hidden="true"
-              style={{ "--swatch": colour } as CSSProperties}
-            />
-            <span>Accent colour {colour}</span>
-          </li>
-        )}
-      </ul>
+      {(traits.length > 0 || colour) && (
+        <ul className="tpl-traits">
+          {traits.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+          {colour && (
+            <li className="tpl-accent">
+              <span
+                className="tpl-swatch"
+                aria-hidden="true"
+                style={{ "--swatch": colour } as CSSProperties}
+              />
+              <span>Accent colour {colour}</span>
+            </li>
+          )}
+        </ul>
+      )}
       <div className="tpl-card-actions">{actions}</div>
     </article>
   );

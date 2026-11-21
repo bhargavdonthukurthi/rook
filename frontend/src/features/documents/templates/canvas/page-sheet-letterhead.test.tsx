@@ -214,6 +214,60 @@ describe("the letterhead behind the sheet", () => {
     expect(screen.queryByTestId("page-boundary")).toBeNull();
   });
 
+  it("hatches the space the PDF keeps clear: every page end, and the top of pages 2 and later", () => {
+    backdrop.mockReturnValue(ready);
+    // Two and a half pages of content: the PDF clears 105 pt at the top of pages 2 and 3 and 60 pt at the end of 1 and 2.
+    stubSheetHeight(mmToPx(297) * 2.5);
+    render(
+      <PageSheet
+        schema={schema({ isPreprintedLetterhead: true })}
+        mode="edit"
+        organization={org}
+      >
+        <p>content</p>
+      </PageSheet>,
+    );
+    const bands = screen.getAllByTestId("reserved-band");
+    const tops = bands.filter((band) => band.dataset.edge === "top");
+    const bottoms = bands.filter((band) => band.dataset.edge === "bottom");
+    // The first page's top is the sheet's own padding, and page 3's end is not reached yet.
+    expect(tops.map((band) => band.style.top)).toEqual(["297mm", "594mm"]);
+    for (const band of tops) expect(parseFloat(band.style.height)).toBeCloseTo(37.04, 1);
+    expect(bottoms).toHaveLength(2);
+    expect(parseFloat(bottoms[0]!.style.top)).toBeCloseTo(297 - 21.17, 1);
+    expect(parseFloat(bottoms[1]!.style.top)).toBeCloseTo(594 - 21.17, 1);
+    for (const band of bottoms) expect(parseFloat(band.style.height)).toBeCloseTo(21.17, 1);
+    for (const band of bands) {
+      expect(band).toHaveAttribute("aria-hidden", "true");
+      expect(band).toHaveTextContent("Kept clear in the PDF for the letterhead");
+    }
+  });
+
+  it("a single page only shows its end band, and a plain page shows none", () => {
+    backdrop.mockReturnValue(ready);
+    stubSheetHeight(mmToPx(297));
+    const { unmount } = render(
+      <PageSheet
+        schema={schema({ isPreprintedLetterhead: true })}
+        mode="edit"
+        organization={org}
+      >
+        <p>content</p>
+      </PageSheet>,
+    );
+    expect(
+      screen.getAllByTestId("reserved-band").map((band) => band.dataset.edge),
+    ).toEqual(["bottom"]);
+    unmount();
+    backdrop.mockReturnValue({ url: null, status: "idle" });
+    render(
+      <PageSheet schema={schema()} mode="edit" organization={org}>
+        <p>content</p>
+      </PageSheet>,
+    );
+    expect(screen.queryByTestId("reserved-band")).toBeNull();
+  });
+
   it("one page of content has no page lines", () => {
     backdrop.mockReturnValue(ready);
     stubSheetHeight(mmToPx(297));

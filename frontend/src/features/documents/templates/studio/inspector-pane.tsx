@@ -3,6 +3,8 @@ import { Button, ButtonGroup } from "../../../../design-system";
 import type { Organization } from "../../../../api/contracts";
 import { BlockInspector } from "../block-inspector";
 import type { TemplateLayoutSchema } from "../types/template-schema";
+import { BlockActions } from "./block-actions";
+import type { RowCommands } from "./row-commands";
 import { RowInspector, type EditSchema } from "./row-inspector";
 import { findRow, type StudioSelection } from "./studio-actions";
 
@@ -10,7 +12,8 @@ type View = "block" | "row";
 
 /**
  * The right pane. Nothing selected: a hint. A block selected: its inspector (the block's own settings) and, one switch
- * away, the row that holds it. A row selected on its own: the row inspector.
+ * away, the row that holds it. A row selected on its own: the row inspector. Both start with the Block (or Row)
+ * actions: Move up, Move down, Duplicate and Delete.
  */
 export function InspectorPane({
   schema,
@@ -20,6 +23,7 @@ export function InspectorPane({
   organization,
   onBlockChange,
   onSelect,
+  commands,
 }: {
   schema: TemplateLayoutSchema;
   selection: StudioSelection;
@@ -28,6 +32,8 @@ export function InspectorPane({
   organization?: Organization;
   onBlockChange: (next: TemplateLayoutSchema) => void;
   onSelect: (selection: StudioSelection) => void;
+  /** The shared row and block commands; without them the actions group is left out. */
+  commands?: RowCommands;
 }) {
   const key = `${selection.rowId ?? ""}:${selection.blockId ?? ""}`;
   const [seen, setSeen] = useState(key);
@@ -67,6 +73,15 @@ export function InspectorPane({
             Row
           </Button>
         </ButtonGroup>
+      )}
+      {commands && (
+        <BlockActions
+          mode={effective}
+          row={row}
+          blockId={selection.blockId}
+          commands={commands}
+          readOnly={readOnly}
+        />
       )}
       {effective === "block" ? (
         <fieldset className="studio-fieldset" disabled={readOnly}>

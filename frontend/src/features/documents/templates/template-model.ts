@@ -75,6 +75,19 @@ export interface TemplateItem {
   updatedAt: string;
 }
 
+/**
+ * A stored template the app cannot open (its design is unreadable). It still holds a name and one of the template
+ * slots, so the library keeps its raw row: the gallery shows it as "Needs repair" and can delete it (with `version`).
+ */
+export interface BrokenTemplate {
+  id: string;
+  /** The stored name; empty when the row has none. */
+  name: string;
+  /** The stored kind as it came (may not be a known kind). */
+  kind: string;
+  version: number;
+}
+
 export interface TemplateLibrary {
   v: 1;
   defaultByKind: {
@@ -83,6 +96,8 @@ export interface TemplateLibrary {
     letter?: string | null;
   };
   items: TemplateItem[];
+  /** Rows that could not be read; absent when there are none. They count towards `MAX_TEMPLATES` and block their name. */
+  broken?: BrokenTemplate[];
 }
 
 export type TemplateError =
@@ -334,11 +349,12 @@ export interface TemplateRow {
 }
 
 /**
- * The library out of the backend rows. Never throws: one broken template is skipped without losing the others, and a
- * default that points at nothing (or at another kind) is dropped.
+ * The library out of the backend rows. Never throws: one broken template does not hide the others (it is kept in
+ * `broken`, never in `items`), and a default that points at nothing (or at another kind) is dropped.
  */
 export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
   const items: TemplateItem[] = [];
+  const broken: BrokenTemplate[] = [];
   const seen = new Set<string>();
   const wanted: Record<string, string> = {};
   for (const row of rows) {
@@ -352,12 +368,35 @@ export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
       pdfLayout: row.pdf_layout ?? undefined,
       updatedAt: row.updated_at ?? "",
     });
-    if (!item || seen.has(item.id)) continue;
+    if (!item) {
+      // Unreadable, yet stored: it keeps its name and slot, so it is listed to be deleted rather than hidden.
+      if (!seen.has(row.id)) {
+        seen.add(row.id);
+        broken.push({
+          id: row.id,
+          name: typeof row.name === "string" ? row.name.trim() : "",
+          kind: String(row.kind),
+          version: row.version,
+        });
+      }
+      continue;
+    }
+    if (seen.has(item.id)) continue;
     seen.add(item.id);
     items.push(item);
     if (row.is_default) wanted[row.kind] = row.id;
   }
-  return { v: 1, defaultByKind: normalizeDefaults(items, wanted), items };
+  return {
+    v: 1,
+    defaultByKind: normalizeDefaults(items, wanted),
+    items,
+    ...(broken.length ? { broken } : {}),
+  };
+}
+
+/** Templates that take a slot: the readable ones and the ones that need repair. */
+export function templateCount(library: TemplateLibrary): number {
+  return library.items.length + (library.broken?.length ?? 0);
 }
 
 /** What the backend stores for a template's design: its canvas without the sample rows of its tables (they only fill the editor canvas). */
@@ -388,8 +427,14 @@ function nameTaken(
   exceptId?: string,
 ): boolean {
   const key = name.trim().toLowerCase();
-  return library.items.some(
-    (i) => i.kind === kind && i.id !== exceptId && i.name.toLowerCase() === key,
+  return (
+    library.items.some(
+      (i) => i.kind === kind && i.id !== exceptId && i.name.toLowerCase() === key,
+    ) ||
+    // A template that needs repair still holds its name until it is deleted.
+    (library.broken ?? []).some(
+      (b) => b.kind === kind && b.id !== exceptId && b.name.toLowerCase() === key,
+    )
   );
 }
 
@@ -460,7 +505,7 @@ export function addTemplate(
   library: TemplateLibrary,
   item: TemplateItem,
 ): LibraryResult {
-  if (library.items.length >= MAX_TEMPLATES)
+  if (templateCount(library) >= MAX_TEMPLATES)
     return fail(
       "limit",
       `You can keep up to ${MAX_TEMPLATES} templates. Delete one to add another.`,

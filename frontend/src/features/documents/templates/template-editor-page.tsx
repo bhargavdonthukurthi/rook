@@ -27,6 +27,9 @@ import {
   useTemplatePreview,
 } from "./pdf-preview-frame";
 import { KIND_LABEL } from "./template-labels";
+import { TemplateProblemAlert } from "./template-problem-alert";
+import { TemplateSizeMeter } from "./template-size-meter";
+import { VersionHistoryButton } from "./version-history-panel";
 import { customName, nameProblem, useOpenWhenListed } from "./template-names";
 import {
   TEMPLATE_KINDS,
@@ -46,14 +49,9 @@ import { DocumentCanvas } from "./canvas/document-canvas";
 import { fitScale, sheetSizeMm } from "./canvas/sheet-metrics";
 import { useElementSize } from "./canvas/use-element-size";
 import { DndCanvasContainer } from "./dnd/dnd-canvas";
-import {
-  deleteRow,
-  duplicateRow,
-  moveRow,
-  setPageBreak,
-  setRowVisible,
-} from "./layout-ops";
+import { moveRow, setPageBreak, setRowVisible } from "./layout-ops";
 import { InspectorPane } from "./studio/inspector-pane";
+import { useRowCommands } from "./studio/row-commands";
 import { StudioLeftRail, type LeftTab } from "./studio/left-rail";
 import { blockLabel, rowLabel } from "./studio/block-catalog";
 import type { EditSchema } from "./studio/row-inspector";
@@ -69,9 +67,11 @@ import {
   type StudioSelection,
 } from "./studio/studio-actions";
 import { StudioDndProvider, type PaletteItem } from "./studio/studio-dnd";
+import { canvasShortcut, studioEnterKey } from "./studio/studio-keyboard";
 import { StudioToolbar } from "./studio/studio-toolbar";
 import {
   SignersFieldDrawer,
+  type FieldPlacement,
   type StudioFieldType,
 } from "./studio/signers-field-drawer";
 import {
@@ -96,6 +96,7 @@ import {
   type TemplateValue,
 } from "./template-value";
 import { useEditHistory, useUndoRedoShortcuts } from "./use-edit-history";
+import { useLivePreviewPreference } from "./use-live-preview";
 import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import "./templates.css";
 import "./studio/studio.css";
@@ -193,9 +194,12 @@ function TemplateEditor({
   const [zoom, setZoom] = useState<Zoom>("fit");
   const [showSignersDrawer, setShowSignersDrawer] = useState<boolean>(false);
   const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
+  const [fieldPlacement, setFieldPlacement] = useState<FieldPlacement>("end");
+  const [livePreview, setLivePreview] = useLivePreviewPreference(context.userId);
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const failure = useRef("");
   const stage = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const scrollToSelection = useRef(false);
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
@@ -235,11 +239,13 @@ function TemplateEditor({
   const live = liveSelection(schema, selection);
 
   const wide = useMediaQuery(WIDE_QUERY);
+  // The live preview pane sits beside the sheet on wide screens; narrow ones keep the PDF Preview dialog.
+  const showLive = wide && !!schema && livePreview;
   const preview = useTemplatePreview({
     org: organization,
     kind,
     value,
-    active: previewOpen || !schema,
+    active: previewOpen || !schema || showLive,
   });
   const hasLogo =
     typeof organization.logo_url === "string" && organization.logo_url !== "";
@@ -356,6 +362,8 @@ function TemplateEditor({
   const select = (next: StudioSelection, scroll = false) => {
     scrollToSelection.current = scroll;
     setSelection(next);
+    // Picking something on the sheet means the inspector is wanted, not the signers drawer.
+    setShowSignersDrawer(false);
   };
 
   // Selecting from the outline brings the row or block into view on the sheet.
@@ -415,6 +423,16 @@ function TemplateEditor({
     });
   };
 
+  // Move, duplicate and delete for rows and blocks: the inspector, the canvas shortcuts, the toolbar and the Outline.
+  const commands = useRowCommands({
+    schema,
+    readOnly,
+    edit: editSchema,
+    select,
+    undo: history.undo,
+    scrollerRef: scroller,
+  });
+
   const openInsertAt = (index: number) => {
     setInsertAt(index);
     setLeftTab("add");
@@ -435,22 +453,8 @@ function TemplateEditor({
         announce: `Row ${schema.rows.indexOf(row) + 1} ${visible ? "shown" : "hidden"}.`,
       });
     },
-    onDuplicate: (rowId: string) => {
-      if (!schema) return;
-      const at = schema.rows.findIndex((row) => row.id === rowId);
-      if (at < 0) return;
-      const next = duplicateRow(schema, rowId);
-      editSchema(() => next, { announce: `Row ${at + 1} duplicated.` });
-      const copy = next.rows[at + 1];
-      if (copy) select({ rowId: copy.id, blockId: null }, true);
-    },
-    onDelete: (rowId: string) => {
-      if (!schema) return;
-      const at = schema.rows.findIndex((row) => row.id === rowId);
-      editSchema((current) => deleteRow(current, rowId), {
-        announce: at >= 0 ? `Row ${at + 1} deleted.` : undefined,
-      });
-    },
+    onDuplicate: (rowId: string) => commands.duplicateRow(rowId),
+    onDelete: (rowId: string) => commands.removeRow(rowId),
     onTogglePageBreak: togglePageBreakOf,
     onAddPage: () => {
       if (!schema) return;
@@ -488,8 +492,26 @@ function TemplateEditor({
     ? selectedSignerId
     : (signers[0]?.id ?? "");
 
-  const handleAddField = (fieldType: StudioFieldType, signerId: string) =>
-    editSchema((current) => addField(current, fieldType, signerId));
+  // "After the selected row" needs a selected row; without one the field goes to the end.
+  const selectedRow = schema?.rows.find((row) => row.id === live.rowId);
+  const selectedRowNumber = selectedRow ? (schema?.rows.indexOf(selectedRow) ?? 0) + 1 : 0;
+  const handleAddField = (fieldType: StudioFieldType, signerId: string) => {
+    const after = fieldPlacement === "after" && selectedRow;
+    editSchema(
+      (current) =>
+        addField(
+          current,
+          fieldType,
+          signerId,
+          after ? selectedRowNumber : undefined,
+        ),
+      {
+        announce: after
+          ? `Field added after row ${selectedRowNumber}.`
+          : "Field added at the end of the page.",
+      },
+    );
+  };
 
   const handleAddSigner = () => {
     if (readOnly || !schema) return;
@@ -613,8 +635,23 @@ function TemplateEditor({
           You can look at this template. Only owners and admins can change it.
         </InlineAlert>
       )}
-      {shownProblem && <InlineAlert tone="error">{shownProblem}</InlineAlert>}
+      <TemplateProblemAlert
+        problem={shownProblem}
+        item={item}
+        name={name}
+        schema={schema}
+        busy={busy}
+        onDiscardEdits={() => {
+          history.reset({});
+          setProblem("");
+          setSelection(NO_SELECTION);
+        }}
+        onSaveCopy={saveAsNew}
+      />
+      <TemplateSizeMeter schema={schema} />
 
+      {/* Enter in a text box must not save the whole template; display: contents keeps the layout as it was. */}
+      <div className="studio-keys" role="presentation" onKeyDown={studioEnterKey}>
       <div className="studio-topbar">
         <div className="tpl-name-row">
           <FormField
@@ -664,6 +701,26 @@ function TemplateEditor({
             <Eye aria-hidden="true" />
             PDF Preview
           </Button>
+          {wide && schema && (
+            <Button
+              variant={livePreview ? "primary" : "secondary"}
+              aria-pressed={livePreview}
+              onClick={() => setLivePreview(!livePreview)}
+            >
+              Live preview
+            </Button>
+          )}
+          {item && (
+            <VersionHistoryButton
+              item={item}
+              dirty={dirty}
+              onDiscardEdits={() => {
+                history.reset({});
+                setProblem("");
+                setSelection(NO_SELECTION);
+              }}
+            />
+          )}
           {schema && (
             <Button
               variant={showSignersDrawer ? "primary" : "secondary"}
@@ -704,7 +761,6 @@ function TemplateEditor({
       {schema ? (
         <StudioDndProvider
           schema={schema}
-          scale={scale}
           readOnly={readOnly}
           onMoveRow={moveRowTo}
           onPaletteDrop={(dropped, index) => addItem(dropped, index)}
@@ -712,6 +768,7 @@ function TemplateEditor({
           <div
             className="studio-shell"
             data-wide={wide || undefined}
+            data-preview={showLive || undefined}
             data-pane={wide ? undefined : pane}
           >
             <div className="studio-pane studio-pane-tools">
@@ -741,7 +798,21 @@ function TemplateEditor({
                 currentPage={currentPage}
                 totalPages={pageCount}
               />
-              <div className="studio-canvas-scroll">
+              {/* Focusable so a click on the sheet puts the keyboard here: Delete, Ctrl+D and Alt+Arrows act on the row. */}
+              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+              <div
+                ref={scroller}
+                className="studio-canvas-scroll"
+                tabIndex={readOnly ? undefined : -1}
+                onKeyDown={(event) => {
+                  if (readOnly) return;
+                  canvasShortcut(event, live.rowId, {
+                    remove: (rowId) => commands.removeRow(rowId, { focus: true }),
+                    duplicate: (rowId) => commands.duplicateRow(rowId, { focus: true }),
+                    move: (rowId, delta) => commands.moveRow(rowId, delta, { focus: true }),
+                  });
+                }}
+              >
                 <div ref={stage} className="studio-canvas-stage">
                   {readOnly ? (
                     <DocumentCanvas
@@ -770,6 +841,7 @@ function TemplateEditor({
                       }}
                       onEdit={editSchema}
                       onInsertAt={openInsertAt}
+                      rowCommands={commands}
                       scale={scale}
                       organization={organization}
                       pdfLayout={value.pdfLayout}
@@ -778,6 +850,14 @@ function TemplateEditor({
                 </div>
               </div>
             </div>
+            {showLive && (
+              <div className="studio-pane studio-pane-preview">
+                <h2 className="studio-preview-title">Live preview</h2>
+                <div className="studio-preview-body">
+                  <PdfPreviewFrame preview={preview} />
+                </div>
+              </div>
+            )}
             <div className="studio-pane studio-pane-inspector">
               {showSignersDrawer ? (
                 <SignersFieldDrawer
@@ -789,6 +869,14 @@ function TemplateEditor({
                   onUpdateSigner={handleUpdateSigner}
                   onRemoveSigner={handleRemoveSigner}
                   onClose={() => setShowSignersDrawer(false)}
+                  readOnly={readOnly}
+                  placement={fieldPlacement}
+                  onPlacementChange={setFieldPlacement}
+                  selectedRowLabel={
+                    selectedRow
+                      ? `row ${selectedRowNumber}: ${rowLabel(selectedRow)}`
+                      : null
+                  }
                 />
               ) : (
                 <section className="studio-inspector" aria-label="Inspector">
@@ -804,6 +892,7 @@ function TemplateEditor({
                       })
                     }
                     onSelect={(next) => select(next, true)}
+                    commands={commands}
                   />
                 </section>
               )}
@@ -813,6 +902,7 @@ function TemplateEditor({
       ) : (
         <PdfPreviewFrame preview={preview} />
       )}
+      </div>
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement.text}
         {announcement.count % 2 === 0 ? "" : "​"}

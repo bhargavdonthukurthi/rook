@@ -609,7 +609,6 @@
     break-before: page !important;
   }
 
-  .sig-box-handle,
   .sig-box-tag {
     display: none !important;
   }
