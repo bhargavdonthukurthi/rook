@@ -1,13 +1,17 @@
 pub mod clients;
+pub mod contracts;
 pub mod documents;
 pub mod employees;
 pub mod events;
 pub mod expenses;
 pub mod milestones;
 pub mod organizations;
+pub mod payment_applications;
+pub mod payments;
 pub mod projects;
 pub mod row;
 pub mod uow;
+pub mod workflows;
 
 pub use events::emit_event;
 pub use row::row_to_json;

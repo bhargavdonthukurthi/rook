@@ -1,17 +1,21 @@
 pub mod auth;
 pub mod clients;
+pub mod contracts;
 pub mod documents;
 pub mod employees;
 pub mod expenses;
 pub mod health;
 pub mod milestones;
 pub mod organizations;
+pub mod payment_applications;
+pub mod payments;
 pub mod projects;
+pub mod workflows;
 
 use crate::state::AppState;
 use axum::{
     Router,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -56,6 +60,46 @@ pub fn create_router(state: AppState) -> Router {
             get(milestones::list_milestones),
         )
         .route(
+            "/api/v1/organizations/{org_id}/contracts",
+            get(contracts::list_contracts).post(contracts::create_contract),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}",
+            get(contracts::get_contract)
+                .put(contracts::update_contract)
+                .delete(contracts::delete_contract),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/items",
+            get(contracts::list_contract_items).post(contracts::create_contract_item),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/items/{item_id}",
+            put(contracts::update_contract_item).delete(contracts::delete_contract_item),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline",
+            get(payment_applications::get_payment_application_baseline),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payment-applications",
+            get(payment_applications::list_payment_applications)
+                .post(payment_applications::create_payment_application),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payment-applications/{app_id}",
+            get(payment_applications::get_payment_application)
+                .put(payment_applications::update_payment_application),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payment-applications/{app_id}/status",
+            post(payment_applications::update_payment_application_status),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payment-applications/{app_id}/convert-to-invoice",
+            post(payment_applications::convert_payment_application_to_invoice),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/documents",
             get(documents::list_documents).post(documents::create_document),
         )
@@ -78,6 +122,34 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/documents/{quote_id}/convert-to-invoice",
             post(documents::convert_quote_to_invoice),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/create-project",
+            post(workflows::quote_to_project),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}/invoice",
+            post(workflows::milestone_invoice),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments",
+            get(payments::list_invoice_payments).post(payments::record_payment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payments/{payment_id}",
+            delete(payments::remove_payment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payments",
+            get(payments::list_all_payments),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/{invoice_id}/retention-release",
+            post(payments::retention_release),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/summary",
+            get(payments::invoice_summary),
         )
         .route(
             "/api/v1/organizations/{org_id}/employees",

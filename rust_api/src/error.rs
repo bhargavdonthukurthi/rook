@@ -15,8 +15,14 @@ pub enum AppError {
     #[error("Organization not found")]
     NotFound,
 
+    #[error("Not found: {0}")]
+    CustomNotFound(String),
+
     #[error("Resource not found")]
     ResourceNotFound,
+
+    #[error("Bad request: {0}")]
+    BadRequest(String),
 
     #[error("Your organization role cannot perform this action")]
     Forbidden,
@@ -48,11 +54,13 @@ impl IntoResponse for AppError {
                 // Match exact Python FastAPI error shape
                 json!({ "detail": "Organization not found" }),
             ),
+            AppError::CustomNotFound(msg) => (StatusCode::NOT_FOUND, json!({ "detail": msg })),
             AppError::ResourceNotFound => (
                 StatusCode::NOT_FOUND,
                 // Match exact Python FastAPI verify_child error shape
                 json!({ "detail": "Resource not found" }),
             ),
+            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, json!({ "detail": msg })),
             AppError::Forbidden => (
                 StatusCode::FORBIDDEN,
                 json!({ "detail": "Your organization role cannot perform this action" }),
