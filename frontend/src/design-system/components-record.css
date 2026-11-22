@@ -7,11 +7,18 @@
 .page-record .page-content {
   gap: var(--space-16);
 }
-.form-page-body {
+.page-content.form-page-body {
   min-width: 0;
   max-width: 100%;
-  /* Room for the sticky form-actions bar. */
-  padding-bottom: calc(var(--space-64) + var(--space-48));
+  /* Flex column so margin-top:auto can push the actions footer to the bottom
+     edge when the page is shorter than the viewport (sticky alone only pulls
+     the bar up; it cannot push it down). */
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-gap);
+}
+.page-content.form-page-body > .form-actions {
+  margin-top: auto;
 }
 
 /* ---- RecordHeader / HighlightsPanel ---- */

@@ -763,10 +763,35 @@ th {
 .shell-main {
   min-width: 0;
   max-width: 100%;
+  /* Fill the viewport so bottom-anchored page chrome (the FormPage actions
+     footer) can be pushed to the visible bottom edge on short pages. */
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 #main-content {
   min-width: 0;
   max-width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+#main-content > * {
+  min-width: 0;
+}
+.shell-main > * {
+  min-width: 0;
+}
+#main-content > .form-page-root {
+  flex: 1 1 auto;
+}
+/* Bare <main id="main-content"> used outside the workspace shell (organization
+   creation): same fill-the-viewport treatment so the FormPage actions footer
+   anchors to the bottom edge on short pages. */
+#main-content.standalone-page-main {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
 }
 .app-header {
   min-height: var(--header-height);
@@ -842,6 +867,9 @@ th {
   width: 100%;
   max-width: var(--form-max);
   margin-inline: 0;
+  /* Header in the first row; the form body grows so the actions footer can
+     sit at the bottom edge when the page is shorter than the viewport. */
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .page-wide,
 .page-form.page-wide {

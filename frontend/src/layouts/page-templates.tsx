@@ -153,6 +153,7 @@ export function FormPage({
     <div
       className={cn(
         "page page-form",
+        "form-page-root",
         wide && "page-wide",
         header.headingLevel === 2 && "page-embedded",
       )}

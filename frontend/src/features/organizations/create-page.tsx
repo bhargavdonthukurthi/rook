@@ -172,7 +172,7 @@ export default function CreateOrganization() {
     }
   }
   return (
-    <main id="main-content">
+    <main id="main-content" className="standalone-page-main">
       <FormPage
         title="Create organization"
         description="Choose a preset, review modules, and enter company details."
