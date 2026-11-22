@@ -78,6 +78,50 @@
   gap: var(--space-8);
   flex-wrap: wrap;
 }
+/* The picture of page one. The box always holds the A4 shape (210 x 297, the domain page size the PDF is drawn on), so the
+   skeleton, the picture and a later change of picture take the same space and the grid never shifts. */
+.tpl-thumb {
+  justify-self: center;
+  width: min(100%, calc(var(--space-16) * 15));
+  aspect-ratio: 210 / 297;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+.tpl-thumb-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.tpl-thumb-skeleton {
+  border-radius: 0;
+}
+.tpl-usage {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.tpl-details > summary {
+  cursor: pointer;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.tpl-details > .tpl-traits {
+  margin-top: var(--space-8);
+}
+/* Search and sort above the lists: the search takes the free width, the sort sits beside it. */
+.tpl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  flex-wrap: wrap;
+}
+.tpl-toolbar .search-bar {
+  flex: 1 1 calc(var(--space-64) * 3);
+  max-width: calc(var(--space-64) * 6);
+}
 
 /* ----------------------------------------------------------------- editor */
 .tpl-name-row {

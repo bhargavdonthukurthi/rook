@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { documentFormSchema, formDefaults } from "./schemas";
@@ -18,6 +19,7 @@ const mockClients: Client[] = [
     industry: "Tech",
     website: "https://acme.com",
     notes: "",
+    tax_id: "29ABCDE1234F1Z5",
     status: "active",
     created_at: "2026-01-01",
     updated_at: "2026-01-01",
@@ -105,6 +107,22 @@ describe("ClientCard", () => {
       "Document-specific customer",
     );
     expect(screen.getByRole("combobox")).toHaveValue("");
+  });
+
+  it("copies the saved client's tax number into the document and lets the document override it", async () => {
+    const user = userEvent.setup();
+    render(<TestWrapper />);
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: /acme corp/i }));
+    expect(screen.getByLabelText(/client tax number/i)).toHaveValue(
+      "29ABCDE1234F1Z5",
+    );
+    fireEvent.change(screen.getByLabelText(/client tax number/i), {
+      target: { value: "TRN-OVERRIDE" },
+    });
+    expect(screen.getByLabelText(/client tax number/i)).toHaveValue(
+      "TRN-OVERRIDE",
+    );
   });
 
   it("adds PO number and custom fields via action chips", () => {

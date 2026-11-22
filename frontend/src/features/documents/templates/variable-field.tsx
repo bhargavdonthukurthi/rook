@@ -1,8 +1,8 @@
 import { useRef, type ChangeEvent } from "react";
 import { FormField, Input, Select, Textarea } from "../../../design-system";
-import { TEMPLATE_VARIABLES } from "./variables";
+import { PICKER_VARIABLES } from "./variables";
 
-const GROUPS = Array.from(new Set(TEMPLATE_VARIABLES.map((v) => v.group)));
+const GROUPS = Array.from(new Set(PICKER_VARIABLES.map((v) => v.group)));
 
 /** Puts `{{key}}` into `text` over the selection (or at the end when nothing was selected). Pure, so it is testable. */
 export function insertVariable(
@@ -38,7 +38,7 @@ export function VariablePicker({
       <option value="">Insert variable...</option>
       {GROUPS.map((group) => (
         <optgroup key={group} label={group}>
-          {TEMPLATE_VARIABLES.filter((v) => v.group === group).map((v) => (
+          {PICKER_VARIABLES.filter((v) => v.group === group).map((v) => (
             <option key={v.key} value={v.key}>
               {v.label}
             </option>

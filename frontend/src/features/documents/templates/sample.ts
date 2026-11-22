@@ -54,6 +54,7 @@ export function sampleDraft(
     clientName: isLetter ? "Sample Recipient LLC" : "Sample Client",
     clientEmail: isLetter ? "recipient@example.com" : "sample.client@example.com",
     clientAddress: "Sample address, Sample city",
+    clientTaxId: "100000000000003",
     project: "Sample project",
     subject: isLetter ? "Official Notice & Handover Agreement" : "Sample subject",
     notes: isLetter

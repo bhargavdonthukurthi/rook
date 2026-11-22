@@ -87,6 +87,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   clientDisplayName: "Display name",
   clientEmail: "Client email",
   clientAddress: "Billing address",
+  clientTaxId: "Client tax number",
   salutation: "Attention / salutation",
   subject: "Subject",
   issueDate: "Issue date",

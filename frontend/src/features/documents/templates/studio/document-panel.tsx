@@ -6,13 +6,16 @@ import {
   Select,
 } from "../../../../design-system";
 import type { Organization } from "../../../../api/contracts";
+import type { LabelLanguage } from "../label-dictionary";
 import { Revealed, SettingsLink, Toggle } from "../template-controls";
-import type {
-  BrandConfig,
-  HeaderOnLetterhead,
-  PageConfig,
-  TemplateLayoutSchema,
+import {
+  FOOTER_TEXT_LIMIT,
+  type BrandConfig,
+  type HeaderOnLetterhead,
+  type PageConfig,
+  type TemplateLayoutSchema,
 } from "../types/template-schema";
+import { VariableField } from "../variable-field";
 import { NumberField } from "./number-field";
 
 /** The two ways a letterhead page can treat the company details (stored as `pageConfig.headerOnLetterhead`). */
@@ -24,17 +27,15 @@ const LETTERHEAD_DETAILS: { value: HeaderOnLetterhead; label: string }[] = [
   },
 ];
 
-const EN_FONTS: PageConfig["fontFamilyEn"][] = [
-  "Inter",
-  "Plus Jakarta Sans",
-  "Roboto",
-  "Times New Roman",
+/** The language of the fixed labels the app prints (stored as `pageConfig.labelLanguage`; absent is English). */
+const LABEL_LANGUAGE_CHOICES: { value: LabelLanguage; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "ar", label: "Arabic" },
+  { value: "both", label: "English and Arabic" },
 ];
-const AR_FONTS: PageConfig["fontFamilyAr"][] = [
-  "Cairo",
-  "Tajawal",
-  "Noto Naskh Arabic",
-];
+
+// Not offered here, because the PDF never reads them: the secondary tint colour and the English / Arabic font families
+// (the PDF has one fixed typeface). They stay in the stored design untouched, so older templates still round-trip.
 const FONT_SIZES: PageConfig["baseFontSizePt"][] = [9, 10, 11];
 const MARGIN_SIDES = [
   { side: "top", label: "Top" },
@@ -119,12 +120,6 @@ export function DocumentPanel({
           value={brand.accentColor}
           onChange={(hex) => onBrandConfig({ accentColor: hex }, "accent")}
           hint="Colours the title, rules and solid table headings."
-        />
-        <ColorField
-          label="Secondary tint"
-          value={brand.secondaryTintColor}
-          onChange={(hex) => onBrandConfig({ secondaryTintColor: hex }, "tint")}
-          hint="A light shade behind cards and table stripes."
         />
       </Group>
 
@@ -293,38 +288,6 @@ export function DocumentPanel({
       </Group>
 
       <Group title="Typography">
-        <FormField label="English font">
-          <Select
-            value={page.fontFamilyEn}
-            onChange={(event) =>
-              onPageConfig({
-                fontFamilyEn: event.target.value as PageConfig["fontFamilyEn"],
-              })
-            }
-          >
-            {EN_FONTS.map((font) => (
-              <option key={font} value={font}>
-                {font}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="Arabic font">
-          <Select
-            value={page.fontFamilyAr}
-            onChange={(event) =>
-              onPageConfig({
-                fontFamilyAr: event.target.value as PageConfig["fontFamilyAr"],
-              })
-            }
-          >
-            {AR_FONTS.map((font) => (
-              <option key={font} value={font}>
-                {font}
-              </option>
-            ))}
-          </Select>
-        </FormField>
         <FormField label="Base font size">
           <Select
             value={String(page.baseFontSizePt)}
@@ -339,6 +302,46 @@ export function DocumentPanel({
             {FONT_SIZES.map((size) => (
               <option key={size} value={String(size)}>
                 {`${size} pt`}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </Group>
+
+      <Group title="Printed text">
+        <Toggle
+          label="Print the document's additional details"
+          checked={page.printCustomFields !== false}
+          onChange={(checked) => onPageConfig({ printCustomFields: checked })}
+          hint="The extra label and value lines typed on a quote or invoice print as an Additional details block. The sample preview has none."
+        />
+        <VariableField
+          label="Footer text on every page"
+          value={page.footerText ?? ""}
+          onChange={(next) =>
+            onPageConfig(
+              { footerText: next.slice(0, FOOTER_TEXT_LIMIT) },
+              "footer-text",
+            )
+          }
+          hint={`Printed at the foot of every page next to the page number, up to ${FOOTER_TEXT_LIMIT} characters.`}
+          disabled={readOnly}
+        />
+        <FormField
+          label="Language of the fixed labels"
+          hint="Labels the app adds itself (Date, Account name, Retention release and so on). Your own titles, column names and notes print as you typed them."
+        >
+          <Select
+            value={page.labelLanguage ?? "en"}
+            onChange={(event) =>
+              onPageConfig({
+                labelLanguage: event.target.value as LabelLanguage,
+              })
+            }
+          >
+            {LABEL_LANGUAGE_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
               </option>
             ))}
           </Select>

@@ -315,6 +315,7 @@ function ClientDetail({ id }: { id: number }) {
                 { label: "Display name", value: metaText("display_name") },
                 { label: "Salutation", value: metaText("salutation") },
                 { label: "Industry", value: client.industry },
+                { label: "Tax number", value: client.tax_id },
                 {
                   label: "Notes",
                   value: client.notes ? (

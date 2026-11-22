@@ -1,5 +1,6 @@
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import { z } from "zod";
+import { LABEL_LANGUAGES, type LabelLanguage } from "../label-dictionary";
 import { buildDesignForSchemaKind, designDefById } from "../template-designs";
 
 export const DOCUMENT_KINDS = [
@@ -47,7 +48,18 @@ export interface PageConfig {
    * the original behaviour: the header is left out whenever a letterhead page is in effect.
    */
   headerOnLetterhead?: HeaderOnLetterhead;
+  /**
+   * Whether the document's own additional details (custom fields) print. Absent prints them when the document has any.
+   */
+  printCustomFields?: boolean;
+  /** A line printed at the foot of every page, next to "Page X of Y"; `{{variables}}` allowed. Absent prints none. */
+  footerText?: string;
+  /** The language of the fixed labels ("Date:", "Account name", ...). Absent is English. */
+  labelLanguage?: LabelLanguage;
 }
+
+/** Longest footer text a design may carry (characters). */
+export const FOOTER_TEXT_LIMIT = 200;
 
 export const HEADER_ON_LETTERHEAD = ["hide", "print"] as const;
 export type HeaderOnLetterhead = (typeof HEADER_ON_LETTERHEAD)[number];
@@ -73,6 +85,9 @@ export const pageConfigSchema = z.object({
     .default("Cairo"),
   baseFontSizePt: z.union([z.literal(9), z.literal(10), z.literal(11)]).default(10),
   headerOnLetterhead: z.enum(HEADER_ON_LETTERHEAD).optional(),
+  printCustomFields: z.boolean().optional(),
+  footerText: z.string().max(FOOTER_TEXT_LIMIT).optional(),
+  labelLanguage: z.enum(LABEL_LANGUAGES).optional(),
 });
 
 /* ------------------------------------------------------------ Brand Config */
@@ -214,6 +229,8 @@ export interface PartyCardBlock {
   showEmail?: boolean;
   showPhone?: boolean;
   showTrn?: boolean;
+  /** Prints the client's tax number ("<tax label>: <number>") when the document holds one; default on, client cards only. */
+  showTaxId?: boolean;
   customPartyName?: string;
 }
 
@@ -226,6 +243,7 @@ const partyCardBlockSchema = z.object({
   showEmail: z.boolean().optional(),
   showPhone: z.boolean().optional(),
   showTrn: z.boolean().optional(),
+  showTaxId: z.boolean().optional(),
   customPartyName: z.string().optional(),
 });
 
@@ -343,11 +361,15 @@ export interface WaterfallItem {
   releaseDate?: string;
 }
 
+export type TaxDisplay = "single" | "cgst_sgst";
+
 export interface WaterfallTotalsBlock {
   type: "waterfall_totals";
   id: string;
   items: WaterfallItem[];
   showAmountInWords?: boolean;
+  /** How the tax line prints: `single` (default) one line with the document's rate, `cgst_sgst` two lines at half the rate each. */
+  taxDisplay?: TaxDisplay;
   currency?: string;
   layoutStyle?: "boxed" | "clean_ruled";
 }
@@ -382,6 +404,7 @@ const waterfallTotalsBlockSchema = z.object({
     }),
   ),
   showAmountInWords: z.boolean().optional(),
+  taxDisplay: z.enum(["single", "cgst_sgst"]).optional(),
   currency: z.string().optional(),
   layoutStyle: z.enum(["boxed", "clean_ruled"]).optional(),
 });

@@ -304,7 +304,7 @@ export function documentPayload(
   d: DocumentDraft,
   version?: string | null,
 ): DocumentPayload {
-  return {
+  const payload: DocumentPayload = {
     client_id: d.clientId,
     project_id: d.projectId,
     kind: d.kind,
@@ -352,8 +352,12 @@ export function documentPayload(
       salutation: d.salutation,
       show_subtotal: d.showSubtotal,
       custom_fields: extraFields(d.metaJson),
+      // A snapshot of the client's tax number; absent when the document has none (a stale stored one is dropped).
+      ...(d.clientTaxId.trim() ? { client_tax_id: d.clientTaxId.trim() } : {}),
     },
   };
+  if (!d.clientTaxId.trim()) delete payload.meta_json?.client_tax_id;
+  return payload;
 }
 export function financialSummary(
   rows: readonly DocumentRow[],

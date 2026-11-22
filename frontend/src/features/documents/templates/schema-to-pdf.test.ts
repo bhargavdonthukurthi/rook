@@ -199,14 +199,16 @@ describe("schemaToPdfBlocks", () => {
         ],
       },
     ]);
-    const out = run(schema).blocks.map((b) => (b.type === "text" ? b.text : b.type));
+    const out = run(schema).blocks.map((b) =>
+      b.type === "rich" ? b.runs.map((r) => r.text).join("") : b.type,
+    );
     expect(out).toEqual(["First", "page-break", "columns"]);
     const columns = run(schema).blocks.at(-1);
     expect(columns).toMatchObject({
       type: "columns",
       cells: [
-        { widthPct: 50, blocks: [{ text: "Left" }] },
-        { widthPct: 50, blocks: [{ text: "Right" }] },
+        { widthPct: 50, blocks: [{ type: "rich", runs: [{ text: "Left" }] }] },
+        { widthPct: 50, blocks: [{ type: "rich", runs: [{ text: "Right" }] }] },
       ],
     });
   });
@@ -231,10 +233,11 @@ describe("schemaToPdfBlocks", () => {
     const out = run(schema).blocks;
     expect(out[0]).toMatchObject({ text: "Ref: DOC-1 / Tower" });
     expect(out[1]).toMatchObject({ text: "Scope for Client Co", bold: true, keepWithNext: true });
-    expect(out[2]).toMatchObject({ text: "Heading", bold: true });
-    expect(out[3]).toMatchObject({ text: "• one\n• two" });
-    expect(out[4]).toMatchObject({ text: "Dear Client Co" });
-    expect(out).toHaveLength(5);
+    expect(out[2]).toMatchObject({ type: "rich", heading: 2, runs: [{ text: "Heading" }] });
+    expect(out[3]).toMatchObject({ type: "rich", list: { type: "bullet", level: 0 }, runs: [{ text: "one" }] });
+    expect(out[4]).toMatchObject({ type: "rich", list: { type: "bullet", level: 0 }, runs: [{ text: "two" }] });
+    expect(out[5]).toMatchObject({ type: "rich", runs: [{ text: "Dear Client Co" }] });
+    expect(out).toHaveLength(6);
   });
 
   it("shapes the item table to the canvas columns and widths", () => {

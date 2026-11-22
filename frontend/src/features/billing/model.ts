@@ -276,6 +276,7 @@ export function milestoneInvoiceDraft(
     clientName: client?.name ?? "",
     clientEmail: client?.email ?? "",
     clientAddress: client?.address ?? "",
+    clientTaxId: client?.tax_id ?? "",
     metaJson: client
       ? { client_display_name: client.meta_json.display_name ?? client.name }
       : {},

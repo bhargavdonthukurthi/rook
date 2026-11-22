@@ -303,6 +303,55 @@
   color: var(--doc-muted-color);
 }
 
+/* Rich text content: lists, headings and (via the style attribute the sanitizer keeps) text alignment. */
+.rich-text-container p,
+.rich-text-container ul,
+.rich-text-container ol {
+  margin: 0 0 4px;
+}
+.rich-text-container ul,
+.rich-text-container ol {
+  padding-inline-start: 18px;
+}
+.rich-text-container ul {
+  list-style: disc;
+}
+.rich-text-container ol {
+  list-style: decimal;
+}
+.rich-text-container ul ul {
+  list-style: circle;
+}
+.rich-text-container li > p {
+  margin: 0;
+}
+.rich-text-container ul ul,
+.rich-text-container ol ol,
+.rich-text-container ul ol,
+.rich-text-container ol ul {
+  margin: 0;
+}
+.rich-text-container h1,
+.rich-text-container h2,
+.rich-text-container h3,
+.rich-text-container h4 {
+  margin: 4px 0;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.rich-text-container h1 {
+  font-size: 15px;
+}
+.rich-text-container h2 {
+  font-size: 13px;
+}
+.rich-text-container h3 {
+  font-size: 12px;
+}
+.rich-text-container h4 {
+  font-size: 11px;
+}
+
 /* 6. Dynamic Table */
 .doc-table-container {
   width: 100%;

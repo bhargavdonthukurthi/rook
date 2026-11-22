@@ -91,6 +91,13 @@ const versionDetailSchema = z.object({
     .nullish()
     .transform((value) => value ?? false),
 });
+/**
+ * How many documents were created from each template: `{ data: { "<template_id>": <count> } }`. A template nobody used
+ * is absent, so a missing key reads as 0.
+ */
+const usageSchema = z.object({
+  data: z.record(z.string(), z.number().int().nonnegative()),
+});
 export type TemplateVersionSummary = z.infer<typeof versionSummarySchema>;
 export type TemplateVersionDetail = z.infer<typeof versionDetailSchema>;
 
@@ -192,6 +199,19 @@ export const documentTemplatesApi = {
       `${root(context)}/${encodeURIComponent(id)}/versions/${version}`,
       { context, signal, schema: versionDetailSchema },
     ),
+  /** Documents created from each template (`GET /document-templates/usage`). */
+  usage: async (
+    api: ApiClient,
+    context: RequestContext,
+    signal?: AbortSignal,
+  ): Promise<Readonly<Record<string, number>>> =>
+    (
+      await api.request(`${root(context)}/usage`, {
+        context,
+        signal,
+        schema: usageSchema,
+      })
+    ).data,
   /** Makes an older version the current one by writing it as a NEW version; `current` is the version the screen holds (the lock). */
   restore: (
     api: ApiClient,
@@ -363,6 +383,27 @@ export function useDocumentTemplates(): DocumentTemplates {
     canEdit: can(role, "editTemplates"),
     versions,
   };
+}
+
+/**
+ * How many documents were created from each own template, by template id. `null` while it loads and whenever it is
+ * unknown (an older server answers 404, or the request fails): the gallery then shows no usage at all instead of a
+ * wrong "0". A template with no documents is absent from the map.
+ */
+export function useTemplateUsage(): ReadonlyMap<string, number> | null {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const query = useQuery({
+    queryKey: queryKey(context, TEMPLATES_RESOURCE, "usage"),
+    queryFn: ({ signal }) =>
+      documentTemplatesApi.usage(store.api, context, signal),
+    retry: false,
+  });
+  const data = query.data;
+  return useMemo(
+    () => (data ? new Map(Object.entries(data)) : null),
+    [data],
+  );
 }
 
 /** The saved versions of one template (newest first); `enabled` keeps the request back until the history is opened. */

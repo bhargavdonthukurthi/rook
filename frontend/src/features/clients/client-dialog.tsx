@@ -30,6 +30,7 @@ const fieldLabels: Record<keyof ClientForm, string> = {
   address: "Address",
   industry: "Industry",
   website: "Website",
+  tax_id: "Tax number",
   notes: "Notes",
   status: "Status",
 };
@@ -71,6 +72,7 @@ export function ClientDialog({
       address: current?.address ?? "",
       industry: current?.industry ?? "",
       website: current?.website ?? "",
+      tax_id: current?.tax_id ?? "",
       notes: current?.notes ?? "",
       status: current?.status ?? "Active",
     },
@@ -173,6 +175,13 @@ export function ClientDialog({
           name="website"
           label={fieldLabels.website}
           inputProps={{ inputMode: "url" }}
+        />
+        <RHFField
+          control={form.control}
+          name="tax_id"
+          label={fieldLabels.tax_id}
+          hint="GST, VAT or TRN number. Printed on this client's invoices and quotes."
+          inputProps={{ maxLength: 50 }}
         />
         <div className="sm:col-span-2">
           <RHFTextarea

@@ -421,12 +421,13 @@ describe("Document tab", () => {
     await userEvent.clear(accent);
     await userEvent.type(accent, "#112233");
     expect(view.latest().brandConfig.accentColor).toBe("#112233");
-    const tint = screen.getByRole("textbox", {
-      name: "Secondary tint hex code",
-    });
-    await userEvent.clear(tint);
-    await userEvent.type(tint, "#EEF2FF");
-    expect(view.latest().brandConfig.secondaryTintColor).toBe("#EEF2FF");
+    // The secondary tint never reached the PDF: it is no longer offered, and the stored value is left as it was.
+    expect(
+      screen.queryByRole("textbox", { name: "Secondary tint hex code" }),
+    ).toBeNull();
+    expect(view.latest().brandConfig.secondaryTintColor).toBe(
+      quote().brandConfig.secondaryTintColor,
+    );
     // The old "Header layout" choice only changed the editor, never the PDF: it is no longer offered, and the stored
     // value is left as it was.
     expect(screen.queryByRole("combobox", { name: "Header layout" })).toBeNull();
@@ -549,27 +550,52 @@ describe("Document tab", () => {
     });
   });
 
-  it("writes fonts and the base size", async () => {
+  it("writes the base size; the font families the PDF ignores are not offered and stay stored", async () => {
     const view = setup();
     const user = userEvent.setup();
-    await chooseOption(
-      user,
-      screen.getByRole("combobox", { name: "English font" }),
-      "Roboto",
+    expect(screen.queryByRole("combobox", { name: "English font" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Arabic font" })).toBeNull();
+    expect(view.latest().pageConfig.fontFamilyEn).toBe(
+      quote().pageConfig.fontFamilyEn,
     );
-    expect(view.latest().pageConfig.fontFamilyEn).toBe("Roboto");
-    await chooseOption(
-      user,
-      screen.getByRole("combobox", { name: "Arabic font" }),
-      "Tajawal",
+    expect(view.latest().pageConfig.fontFamilyAr).toBe(
+      quote().pageConfig.fontFamilyAr,
     );
-    expect(view.latest().pageConfig.fontFamilyAr).toBe("Tajawal");
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Base font size" }),
       "11 pt",
     );
     expect(view.latest().pageConfig.baseFontSizePt).toBe(11);
+  });
+
+  it("writes the printed-text settings: additional details switch, footer text and label language", async () => {
+    const view = setup();
+    const user = userEvent.setup();
+    // Absent means on: the switch shows on and a design that never set it keeps printing the details.
+    const details = screen.getByRole("checkbox", {
+      name: "Print the document's additional details",
+    });
+    expect(details).toBeChecked();
+    expect(view.latest().pageConfig.printCustomFields).toBeUndefined();
+    await user.click(details);
+    expect(view.latest().pageConfig.printCustomFields).toBe(false);
+
+    const footer = screen.getByLabelText("Footer text on every page");
+    fireEvent.change(footer, { target: { value: "Thank you - {{company.name}}" } });
+    expect(view.latest().pageConfig.footerText).toBe(
+      "Thank you - {{company.name}}",
+    );
+    fireEvent.change(footer, { target: { value: "x".repeat(250) } });
+    expect(view.latest().pageConfig.footerText).toHaveLength(200);
+
+    const language = screen.getByRole("combobox", {
+      name: "Language of the fixed labels",
+    });
+    await chooseOption(user, language, "English and Arabic");
+    expect(view.latest().pageConfig.labelLanguage).toBe("both");
+    await chooseOption(user, language, "Arabic");
+    expect(view.latest().pageConfig.labelLanguage).toBe("ar");
   });
 
   it("writes the watermark: switch, text and opacity", async () => {

@@ -302,7 +302,12 @@ function schemaPdfSpec(
       ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
     },
     blocks: printed.blocks,
-    ...(tmpl.footerNote?.trim() ? { footerNote: tmpl.footerNote.trim() } : {}),
+    // The design's own footer line wins; otherwise the template's footer note, as before.
+    ...(printed.footerText
+      ? { footerNote: printed.footerText }
+      : tmpl.footerNote?.trim()
+        ? { footerNote: tmpl.footerNote.trim() }
+        : {}),
     tableStyle: printed.tableStyle,
     baseFontSize: printed.baseFontSize,
     page: {

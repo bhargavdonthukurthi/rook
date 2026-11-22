@@ -286,3 +286,31 @@ test("a stale restore reads as someone else changed the template", async () => {
   expect((error as ApiError).status).toBe(409);
   expect((error as ApiError).message).toBe("This template was changed by someone else.");
 });
+
+test("the usage map is parsed from { data: { id: count } }", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/document-templates/usage`, () =>
+      HttpResponse.json({ data: { t1: 3, t2: 0 } }),
+    ),
+  );
+  expect(await documentTemplatesApi.usage(api, context)).toEqual({ t1: 3, t2: 0 });
+});
+
+test("an older server without the usage route answers 404, which the caller can treat as unknown", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/document-templates/usage`, () =>
+      HttpResponse.json({ detail: "Resource not found" }, { status: 404 }),
+    ),
+  );
+  const error = await documentTemplatesApi.usage(api, context).catch((e: unknown) => e);
+  expect((error as ApiError).status).toBe(404);
+});
+
+test("a usage answer with a negative or fractional count is refused rather than shown", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/document-templates/usage`, () =>
+      HttpResponse.json({ data: { t1: -1 } }),
+    ),
+  );
+  await expect(documentTemplatesApi.usage(api, context)).rejects.toBeTruthy();
+});

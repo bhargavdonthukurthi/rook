@@ -28,6 +28,8 @@ export type TemplateWorld = {
   /** Status the next writes answer with; anything but 200 refuses the save. */
   putStatus: number;
   extra: Record<string, unknown>;
+  /** What `GET /document-templates/usage` answers (`{ id: count }`); `null` is an older server without the route (404). */
+  usage: Record<string, number> | null;
   /** The stored templates as a library. */
   library: () => TemplateLibrary;
 };
@@ -56,6 +58,7 @@ export function templateWorld(
     puts: [],
     putStatus: 200,
     extra,
+    usage: null,
     library: () => libraryFromRows(world.rows),
   };
   return world;
@@ -94,6 +97,11 @@ export async function setupTemplates(
     return body;
   };
   server.use(
+    http.get(`${root}/usage`, () =>
+      world.usage
+        ? HttpResponse.json({ data: world.usage })
+        : HttpResponse.json({ detail: "Resource not found" }, { status: 404 }),
+    ),
     http.get(root, () =>
       HttpResponse.json({ data: world.rows, total: world.rows.length, limit: 100, offset: 0 }),
     ),

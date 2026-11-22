@@ -1,13 +1,27 @@
 import { useCallback, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Copy, Eye, FilePlus, Pencil, Plus, Star, StarOff, Trash2 } from "lucide-react";
+import {
+  Copy,
+  Download,
+  Eye,
+  FilePlus,
+  Pencil,
+  Plus,
+  Star,
+  StarOff,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import {
   Button,
   ConfirmDialog,
   EmptyState,
+  FilterField,
   InlineAlert,
   LoadingState,
   RowActions,
+  SearchBar,
+  Select,
   TabLink,
   TabLinks,
   buttonVariants,
@@ -18,10 +32,13 @@ import {
   useDeleteStoredTemplate,
   useDocumentTemplates,
   useSaveTemplateLibrary,
+  useTemplateUsage,
 } from "../../../api/document-templates";
+import { saveBlob } from "../../../api/exports";
 import { useWorkspace } from "../../../app/workspace-context";
 import { moduleVisible } from "../../../app/module-registry";
 import {
+  ImportTemplateDialog,
   NewTemplateDialog,
   RenameTemplateDialog,
   type StartFrom,
@@ -32,6 +49,12 @@ import {
   KIND_TYPE_LABEL,
   designSummary,
 } from "./template-labels";
+import {
+  importedName,
+  templateFileBlob,
+  templateFileName,
+  type ParsedTemplateFile,
+} from "./template-import-export";
 import { freeName, useOpenWhenListed } from "./template-names";
 import {
   MAX_TEMPLATES,
@@ -67,7 +90,50 @@ const TAB_LABEL: Record<TemplateKind, string> = {
   letter: "Letters & Agreements",
 };
 
+/** How the organization's own templates are ordered. "Default first" is the starting order: the default, then as created. */
+type SortKey = "default" | "name" | "recent";
+const SORT_LABEL: Record<SortKey, string> = {
+  default: "Default first",
+  name: "Name A to Z",
+  recent: "Recently changed",
+};
+const SORT_KEYS = Object.keys(SORT_LABEL) as SortKey[];
+const isSortKey = (value: string): value is SortKey =>
+  (SORT_KEYS as string[]).includes(value);
+
+const byName = (a: { name: string }, b: { name: string }) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+const changedAt = (item: TemplateItem) => Date.parse(item.updatedAt) || 0;
+
+/** A sorted copy. Every order keeps the library's own order for templates it treats as equal. */
+function sortTemplates(
+  items: readonly TemplateItem[],
+  sort: SortKey,
+  defaultId: string | null,
+): TemplateItem[] {
+  const list = [...items];
+  if (sort === "name") return list.sort(byName);
+  if (sort === "recent")
+    return list.sort((a, b) => changedAt(b) - changedAt(a) || byName(a, b));
+  return list.sort(
+    (a, b) => Number(b.id === defaultId) - Number(a.id === defaultId),
+  );
+}
+
+/** What happens to documents made from a template that is deleted; the count is said only when it is known and not zero. */
+function deletedDocuments(count: number | undefined): string {
+  if (!count) return "Documents already using it keep their design.";
+  return count === 1
+    ? "1 document was created from it; it keeps its design."
+    : `${count} documents were created from it; they keep their design.`;
+}
+
+/** "Used by 3 documents": shown only when the server told the count. */
+const usageText = (count: number) =>
+  `Used by ${count} document${count === 1 ? "" : "s"}`;
+
 type DialogState =
+  | { type: "import" }
   | { type: "new"; start?: StartFrom }
   | { type: "rename"; item: TemplateItem }
   | null;
@@ -78,7 +144,12 @@ type DialogState =
  */
 export default function TemplateGalleryPage() {
   const { context, modules, role } = useWorkspace();
-  const { library, loading, loadError, canEdit } = useDocumentTemplates();
+  const { library, loading, loadError, canEdit, versions } =
+    useDocumentTemplates();
+  // How many documents each template made; null when unknown (older server, failed request): nothing is said then.
+  const usage = useTemplateUsage();
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortKey>("default");
   const [params] = useSearchParams();
   const base = `/org/${context.orgId}/documents/templates`;
 
@@ -136,12 +207,31 @@ export default function TemplateGalleryPage() {
       </ListPage>
     );
 
-  const own = library.items.filter((item) => item.kind === kind);
+  const defaultId = library.defaultByKind[kind] ?? null;
+  // Search by name, ignoring case; it filters the templates and the starters, the sort only the templates.
+  const needle = query.trim().toLowerCase();
+  const matches = (name: string) =>
+    needle === "" || name.toLowerCase().includes(needle);
+  const allOwn = library.items.filter((item) => item.kind === kind);
+  const own = sortTemplates(
+    allOwn.filter((item) => matches(item.name)),
+    sort,
+    defaultId,
+  );
   // Templates the app cannot open sit under their own type; one with an unknown type is shown on the first tab.
-  const broken = (library.broken ?? []).filter((row) =>
+  const allBroken = (library.broken ?? []).filter((row) =>
     isTemplateKind(row.kind) ? row.kind === kind : kind === kinds[0],
   );
-  const defaultId = library.defaultByKind[kind] ?? null;
+  const broken = allBroken.filter((row) => matches(row.name || "Untitled template"));
+  const allStarters = designsForKind(kind);
+  const starters = allStarters.filter((design) => matches(design.name));
+  const searching = needle !== "";
+  const nothingFound = searching && own.length + broken.length + starters.length === 0;
+  const clearSearch = (
+    <Button variant="secondary" onClick={() => setQuery("")}>
+      Clear search
+    </Button>
+  );
 
   function create(name: string, from: StartFrom) {
     if (from.type === "template") {
@@ -160,13 +250,35 @@ export default function TemplateGalleryPage() {
       return Promise.reject(new Error("That starter does not exist."));
     return add(createTemplate(name, kind, from.id));
   }
-  async function add(item: TemplateItem) {
-    const error = await commit(
-      addTemplate(library, item),
-      "Template created.",
-    );
+  async function add(item: TemplateItem, message = "Template created.") {
+    const error = await commit(addTemplate(library, item), message);
     if (error) throw new Error(error);
     openEditor(item.id);
+  }
+  /** A template file: always a NEW template (new id, a free name) of the kind the file says, opened for editing. */
+  function importFile(file: Extract<ParsedTemplateFile, { ok: true }>) {
+    if (!kinds.includes(file.kind))
+      return Promise.reject(
+        new Error(
+          `This template is for ${KIND_LABEL[file.kind].many}, which are turned off for this organization.`,
+        ),
+      );
+    return add(
+      createTemplate(importedName(file.name, file.kind, library), file.kind, "", {
+        layoutSchemaV2: file.layoutSchemaV2,
+        pdfLayout: file.pdfLayout,
+      }),
+      "Template imported.",
+    );
+  }
+  /** Saves the design as `<name>.rook-template.json`. */
+  function exportTemplate(item: TemplateItem) {
+    try {
+      saveBlob(templateFileBlob(item), templateFileName(item.name));
+      setProblem("");
+    } catch {
+      setProblem("The template file could not be saved. Try again.");
+    }
   }
   /** "Use this design" and "Start from blank": a template of its own from the design, opened for editing. */
   async function createFromDesign(design: Design) {
@@ -190,6 +302,14 @@ export default function TemplateGalleryPage() {
     <>
       <Button
         variant="secondary"
+        onClick={() => setDialog({ type: "import" })}
+        disabled={busy}
+      >
+        <Upload aria-hidden="true" />
+        Import template
+      </Button>
+      <Button
+        variant="secondary"
         onClick={() => void createFromDesign(blankDesignForKind(kind))}
         disabled={busy}
       >
@@ -208,6 +328,29 @@ export default function TemplateGalleryPage() {
       title="Document templates"
       description="Choose how your quotes, invoices and letters look. Using a template or starter copies it into the document, so changing a template later never changes documents you already made."
       actions={newButton}
+      filters={
+        <div className="tpl-toolbar">
+          <SearchBar
+            label="Search templates by name"
+            value={query}
+            onValueChange={setQuery}
+          />
+          <FilterField label="Sort by">
+            <Select
+              value={sort}
+              onChange={(event) => {
+                if (isSortKey(event.target.value)) setSort(event.target.value);
+              }}
+            >
+              {SORT_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {SORT_LABEL[key]}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+        </div>
+      }
       metrics={
         <TabLinks label="Document types">
           {kinds.map((candidate) => (
@@ -236,9 +379,19 @@ export default function TemplateGalleryPage() {
         {`${templateCount(library)} of ${MAX_TEMPLATES} templates`}
       </p>
 
+      {nothingFound && (
+        <EmptyState
+          title={`No templates match "${query.trim()}"`}
+          description="Check the spelling or try a shorter name. Search looks at template and starter names."
+          action={clearSearch}
+        />
+      )}
+      {!nothingFound && (
       <section aria-labelledby="tpl-own-heading" className="tpl-section">
         <h2 id="tpl-own-heading">Your templates</h2>
-        {own.length === 0 && broken.length === 0 ? (
+        {searching && allOwn.length + allBroken.length > 0 && own.length === 0 && broken.length === 0 ? (
+          <p className="text-secondary">No templates of yours match this search.</p>
+        ) : own.length === 0 && broken.length === 0 ? (
           <EmptyState
             title={`No ${KIND_LABEL[kind].one} templates of your own yet`}
             description={
@@ -271,6 +424,13 @@ export default function TemplateGalleryPage() {
                   traits={[`Contains: ${designSummary(schema).join(", ")}`]}
                   accent={schema.brandConfig.accentColor}
                   isDefault={isDefault}
+                  usage={
+                    usage ? usageText(usage.get(item.id) ?? 0) : undefined
+                  }
+                  thumbnail={{
+                    source: { type: "template", item },
+                    version: versions.get(item.id) ?? item.updatedAt,
+                  }}
                   actions={
                     canEdit ? (
                       <>
@@ -326,6 +486,11 @@ export default function TemplateGalleryPage() {
                                   () => setDialog({ type: "rename", item }),
                                   0,
                                 ),
+                            },
+                            {
+                              label: "Export",
+                              icon: <Download />,
+                              onSelect: () => exportTemplate(item),
                             },
                             ...(isDefault
                               ? [
@@ -391,15 +556,20 @@ export default function TemplateGalleryPage() {
           </div>
         )}
       </section>
+      )}
 
+      {!nothingFound && (
       <section aria-labelledby="tpl-designs-heading" className="tpl-section">
         <h2 id="tpl-designs-heading">Starters</h2>
         <p className="text-secondary">
           Starters are built in and cannot be changed. Use one to make a
           template of your own.
         </p>
+        {starters.length === 0 && (
+          <p className="text-secondary">No starters match this search.</p>
+        )}
         <div className="tpl-grid">
-          {designsForKind(kind).map((design) => {
+          {starters.map((design) => {
             const schema = designSchema(design);
             return (
               <TemplateCard
@@ -411,6 +581,7 @@ export default function TemplateGalleryPage() {
                   `Contains: ${designSummary(schema).join(", ")}`,
                 ]}
                 accent={schema.brandConfig.accentColor}
+                thumbnail={{ source: { type: "starter", design }, version: "starter" }}
                 builtIn
                 actions={
                   <>
@@ -444,7 +615,14 @@ export default function TemplateGalleryPage() {
           })}
         </div>
       </section>
+      )}
 
+      {dialog?.type === "import" && (
+        <ImportTemplateDialog
+          onImport={importFile}
+          close={() => setDialog(null)}
+        />
+      )}
       {dialog?.type === "new" && (
         <NewTemplateDialog
           kind={kind}
@@ -490,7 +668,7 @@ export default function TemplateGalleryPage() {
         <ConfirmDialog
           open
           title="Delete template"
-          description={`Delete ${deleting.name}? Documents already using it keep their design.${
+          description={`Delete ${deleting.name}? ${deletedDocuments(usage?.get(deleting.id))}${
             deleting.id === library.defaultByKind[deleting.kind]
               ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in starter again.`
               : ""

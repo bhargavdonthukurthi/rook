@@ -352,6 +352,39 @@ test("member creates client through real POST with legal name and display metada
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(saved).not.toHaveProperty("id");
 });
+test("a client's tax number is saved trimmed, loaded back for editing, and an empty one is sent as empty", async () => {
+  let clients = [{ ...coreClient, tax_id: "29ABCDE1234F1Z5" }];
+  const saved: Record<string, unknown>[] = [];
+  const { user } = await coreSetup("/org/21/clients", "member");
+  server.use(
+    http.get(`${base}/organizations/21/clients`, () => HttpResponse.json(clients)),
+    http.post(`${base}/organizations/21/clients`, async ({ request }) => {
+      saved.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json({ id: 12, ...saved.at(-1) });
+    }),
+    http.put(`${base}/organizations/21/clients/4`, async ({ request }) => {
+      saved.push((await request.json()) as Record<string, unknown>);
+      clients = [{ ...clients[0]!, ...saved.at(-1) }];
+      return HttpResponse.json(clients[0]);
+    }),
+  );
+  // New client: the number is trimmed.
+  await user.click(await screen.findByRole("button", { name: "Add client" }));
+  let dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByLabelText(/^Tax number/)).toHaveValue("");
+  await user.type(within(dialog).getByLabelText(/^Legal name/), "Taxed Client");
+  await user.type(within(dialog).getByLabelText(/^Tax number/), "  GB123456789  ");
+  await user.click(within(dialog).getByRole("button", { name: "Save client" }));
+  await waitFor(() => expect(saved[0]).toMatchObject({ name: "Taxed Client", tax_id: "GB123456789" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // Edit: the stored number is loaded, and clearing it sends an empty string (a key that is sent replaces the stored one).
+  await user.click(await screen.findByRole("button", { name: "Edit Short Client" }));
+  dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByLabelText(/^Tax number/)).toHaveValue("29ABCDE1234F1Z5");
+  await user.clear(within(dialog).getByLabelText(/^Tax number/));
+  await user.click(within(dialog).getByRole("button", { name: "Save client" }));
+  await waitFor(() => expect(saved[1]).toMatchObject({ tax_id: "" }));
+});
 test("client dialog groups fields, validates email and website, and summarizes errors before any request", async () => {
   const { user } = await coreSetup("/org/21/clients", "member");
   let writes = 0;

@@ -1,12 +1,12 @@
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   Button,
   FormField,
   IconButton,
   Input,
+  RichTextEditor,
   Select,
-  Textarea,
 } from "../../../design-system";
 import type { Organization } from "../../../api/contracts";
 import { sanitizeHtml } from "./canvas/atomic-blocks";
@@ -28,7 +28,8 @@ import {
   Toggle,
   type SettingsSection,
 } from "./template-controls";
-import { VariableField, VariablePicker, insertVariable } from "./variable-field";
+import { VariableField } from "./variable-field";
+import { TEMPLATE_VARIABLES } from "./variables";
 import {
   BLOCK_COLORS,
   HEADER_ALIGNS,
@@ -51,10 +52,10 @@ import {
   type SignatureColumn,
   type SignatureMatrixBlock,
   type SpacerBlock,
+  type TaxDisplay,
   type TemplateBlock,
   type TemplateLayoutSchema,
   type TextBlock,
-  type TitleLayoutStyle,
   type WaterfallItem,
   type WaterfallTotalsBlock,
 } from "./types/template-schema";
@@ -138,16 +139,6 @@ const IMAGE_SIZES: { value: NonNullable<ImageBlock["size"]>; label: string }[] =
   { value: "small", label: "Small" },
   { value: "medium", label: "Medium" },
   { value: "large", label: "Large" },
-];
-
-const TITLE_STYLES: { value: TitleLayoutStyle; label: string }[] = [
-  { value: "left_title_badge_right", label: "Title left, reference right" },
-  {
-    value: "center_title_ref_left_date_right",
-    label: "Centered title, reference left, date right",
-  },
-  { value: "center_title_only", label: "Centered title only" },
-  { value: "left_title_only", label: "Title only, left" },
 ];
 
 const PARTY_TYPES: { value: PartyCardBlock["partyType"]; label: string }[] = [
@@ -244,8 +235,9 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 type Patch<B> = (patch: Partial<B>) => void;
 
+// The title's layout style and underline are not offered: the PDF always prints the title and reference the same way,
+// so the two choices only changed the editor. Their stored values stay in the design untouched.
 function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<DocumentTitleBlock> }) {
-  const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
   return (
     <>
       <VariableField label="Title" value={block.title} onChange={(title) => set({ title })} />
@@ -254,18 +246,6 @@ function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<
         value={block.subtitle ?? ""}
         onChange={(subtitle) => set({ subtitle: subtitle || undefined })}
       />
-      <FormField label="Layout style">
-        <Select
-          value={block.layoutStyle ?? "left_title_badge_right"}
-          onChange={(event) => set({ layoutStyle: event.target.value as TitleLayoutStyle })}
-        >
-          {TITLE_STYLES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </Select>
-      </FormField>
       <TextField
         label="Reference label"
         value={block.referenceLabel ?? ""}
@@ -275,11 +255,6 @@ function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<
         label="Show reference badge"
         checked={block.showReferenceBadge !== false}
         onChange={(showReferenceBadge) => set({ showReferenceBadge })}
-      />
-      <Toggle
-        label="Underline title"
-        checked={block.underline ?? is3Col}
-        onChange={(underline) => set({ underline })}
       />
       <Toggle
         label="Show date"
@@ -324,6 +299,9 @@ function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<Part
       <Toggle label="Show email" checked={block.showEmail !== false} onChange={(showEmail) => set({ showEmail })} />
       <Toggle label="Show phone" checked={block.showPhone !== false} onChange={(showPhone) => set({ showPhone })} />
       <Toggle label="Show TRN" checked={block.showTrn !== false} onChange={(showTrn) => set({ showTrn })} />
+      {block.partyType === "client" && (
+        <Toggle label="Show client tax number" checked={block.showTaxId !== false} onChange={(showTaxId) => set({ showTaxId })} />
+      )}
     </>
   );
 }
@@ -355,50 +333,25 @@ function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patc
   );
 }
 
-function wrapSelection(
-  el: HTMLTextAreaElement | null,
-  text: string,
-  open: string,
-  close: string,
-): string {
-  const start = el?.selectionStart ?? text.length;
-  const end = el?.selectionEnd ?? text.length;
-  return `${text.slice(0, start)}${open}${text.slice(start, end)}${close}${text.slice(end)}`;
-}
-
 function RichTextInspector({ block, set }: { block: RichTextSectionBlock; set: Patch<RichTextSectionBlock> }) {
-  const area = useRef<HTMLTextAreaElement>(null);
-  const wrap = (open: string, close: string) =>
-    set({ contentHtml: wrapSelection(area.current, block.contentHtml, open, close) });
   return (
     <>
       <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
-      <FormField label="Content" hint="Simple markup: p, br, strong, em, u, ul, ol, li, h1-h4.">
-        <Textarea
-          ref={area}
-          rows={8}
+      <div className="form-field">
+        <p className="field-label">Content</p>
+        {/* One editor per block, so undo never reaches into another block's text. */}
+        <RichTextEditor
+          key={block.id}
+          ariaLabel="Content"
           value={block.contentHtml}
-          onChange={(event) => set({ contentHtml: event.target.value })}
+          onChange={(contentHtml) => set({ contentHtml })}
+          variables={TEMPLATE_VARIABLES}
+          minHeight="10rem"
         />
-      </FormField>
-      <div className="tpl-row-tools">
-        <Button variant="secondary" onClick={() => wrap("<strong>", "</strong>")}>Bold</Button>
-        <Button variant="secondary" onClick={() => wrap("<em>", "</em>")}>Italic</Button>
-        <Button variant="secondary" onClick={() => wrap("<ul><li>", "</li></ul>")}>Bullet list</Button>
+        <p className="field-hint">
+          Use the buttons for bold, lists and alignment. Insert variable adds a field that is filled in when the document is made.
+        </p>
       </div>
-      <VariablePicker
-        label="content"
-        onPick={(key) =>
-          set({
-            contentHtml: insertVariable(
-              block.contentHtml,
-              key,
-              area.current?.selectionStart ?? null,
-              area.current?.selectionEnd ?? null,
-            ),
-          })
-        }
-      />
       <p className="tpl-tab-subhead">Preview</p>
       <div
         className="rich-text-container"
@@ -445,7 +398,6 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
     set({ items: items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)) });
   return (
     <>
-      <TextField label="Currency" value={block.currency ?? ""} max={8} onChange={(currency) => set({ currency })} />
       <FormField label="Totals style">
         <Select value={block.layoutStyle ?? "boxed"} onChange={(e) => set({ layoutStyle: e.target.value as "boxed" | "clean_ruled" })}>
           <option value="boxed">Boxed</option>
@@ -453,6 +405,12 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
         </Select>
       </FormField>
       <Toggle label="Show amount in words" checked={block.showAmountInWords === true} onChange={(showAmountInWords) => set({ showAmountInWords })} />
+      <FormField label="Tax display">
+        <Select value={block.taxDisplay ?? "single"} onChange={(e) => set({ taxDisplay: e.target.value as TaxDisplay })}>
+          <option value="single">One line</option>
+          <option value="cgst_sgst">CGST and SGST</option>
+        </Select>
+      </FormField>
       {items.map((item, i) => (
         <Group key={item.id} title={`Line ${i + 1}`}>
           <TextField label={`Line ${i + 1} label`} value={item.label} onChange={(label) => update(i, { label })} />
