@@ -240,7 +240,7 @@ When the option is on, these are the rules.
 
 ## 8. Document templates
 
-A document template decides how your quotes and invoices look when they are printed or shared as a PDF: colours, which details show, the table style, the totals, the footer and the page. You make a template once and every new quote or invoice can start from it. Customer statements and receipts are not part of this: they use the brand colour and logo from **Settings > Branding & Assets**.
+A document template decides how your quotes and invoices look when they are printed or shared as a PDF: colours, which details show, the table style, the totals, the footer and the page. You make a template once and every new quote or invoice can start from it. Customer statements and receipts are not templates of their own: they use the brand colour and logo from **Settings > Branding & Assets**, and on A4 paper (customer statements, the client statement, A4 receipts, payment applications, payslips and HR letters) they also follow your **default invoice template**: its header look, footer text and, when it uses a letterhead, the letterhead page (HR letters keep their own page layout choice for the letterhead). Thermal and A5 receipts stay as they are. Without a default invoice template nothing changes. Statements and receipts are always printed in English.
 
 Templates are for **Quotes** and **Invoices** only, and the screens appear while the **Quotes** or **Invoices** module is on.
 

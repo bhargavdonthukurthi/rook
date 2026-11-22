@@ -33,6 +33,8 @@ import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { lettersApi } from "../../api/letters";
 import { employeesApi } from "../../api/employees";
+import { withStyleText } from "../../api/org-pdf-branding";
+import { useDocumentStyle } from "../documents/document-style";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployees } from "../employees/hooks";
 import { piiHidden, type Employee } from "../employees/model";
@@ -338,6 +340,7 @@ function Generator() {
       }
     }
   }, [employees.data, form]);
+  const documentStyle = useDocumentStyle();
   const current = () => owner.current.active && store.isCurrent(context);
   const finish = async (values: LetterForm) => {
     const token = owner.current;
@@ -351,9 +354,14 @@ function Generator() {
         try {
           return await renderBrandedPdf(
             organization,
-            values.type === "undertaking"
-              ? undertakingSpec(organization, values, printable.current)
-              : letterSpec(organization, values),
+            // The header look and footer line of the organization's default invoice template fill what the letter
+            // leaves empty; the letterhead stays the "PDF page layout" choice.
+            withStyleText(
+              values.type === "undertaking"
+                ? undertakingSpec(organization, values, printable.current)
+                : letterSpec(organization, values),
+              documentStyle,
+            ),
             values.pdf_layout,
             context,
             () => fresh(),

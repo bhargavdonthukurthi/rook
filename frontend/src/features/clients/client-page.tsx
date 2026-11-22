@@ -35,10 +35,12 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { useDocumentStyle } from "../documents/document-style";
 import { canEditRecords } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
+import { ClientDocumentDesigns } from "./client-document-designs";
 import { ClientRelatedTab } from "./client-related-tab";
 import { ClientStatementTab } from "./client-statement-tab";
 import { ClientGoodsTab } from "../goods-ledger/client-goods-tab";
@@ -75,6 +77,7 @@ function ClientDetail({ id }: { id: number }) {
   const { context, role, organization, modules } = useWorkspace();
   const clients = useClients();
   const action = useResourceAction();
+  const documentStyle = useDocumentStyle();
   const [tab, setTab] = useTabParam(CLIENT_TABS, "details");
   const [edit, setEdit] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -220,7 +223,8 @@ function ClientDetail({ id }: { id: number }) {
     if (!model || !client) return;
     const owner = abort.current;
     const current = () => store.isCurrent(context) && !owner.signal.aborted;
-    // The statement carries the organization's brand colour and logo like its invoices do.
+    // The statement carries the organization's brand colour and logo like its invoices do, and the header look, footer
+    // line and letterhead of its default invoice template.
     const spec = await withOrgBranding(
       statementPdfSpec(
         organization,
@@ -232,6 +236,7 @@ function ClientDetail({ id }: { id: number }) {
       context,
       () => current(),
       owner.signal,
+      documentStyle,
     );
     const bytes = await renderDocumentPdf(spec, current, owner.signal);
     if (!current()) return;
@@ -357,6 +362,7 @@ function ClientDetail({ id }: { id: number }) {
               ]}
             />
           </DetailPanel>
+          <ClientDocumentDesigns clientId={id} modules={modules} />
         </TabsContent>
         <TabsContent value="related" className="page-content">
           <ClientRelatedTab

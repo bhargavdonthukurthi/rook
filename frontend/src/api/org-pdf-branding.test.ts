@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import type { PdfDocumentSpec } from "../document-engine/types";
-import { orgBrandHex, withOrgBranding } from "./org-pdf-branding";
+import {
+  orgBrandHex,
+  withDocumentStyle,
+  withOrgBranding,
+  withStyleText,
+  type DocumentStyle,
+} from "./org-pdf-branding";
 
 let fail = false;
 const reads: string[] = [];
@@ -90,6 +96,64 @@ describe("withOrgBranding (statements and receipts)", () => {
         logo_url: "https://files.example.test/logo.png",
       }),
     ).toBe(original);
+    expect(reads).toEqual([]);
+  });
+});
+
+describe("organization document style", () => {
+  const style: DocumentStyle = {
+    accentColor: null,
+    headerStyle: {
+      align: "center",
+      nameSizePt: 18,
+      detailSizePt: 9,
+      color: "accent",
+      logoPosition: "above",
+      logoMaxWidthPt: 80,
+      logoMaxHeightPt: 40,
+      offsetTopPt: 0,
+    },
+    footerText: "Thank you",
+    useLetterhead: true,
+    preprinted: false,
+    headerOnLetterhead: "hide",
+    labelLanguage: "en",
+  };
+  const empty: DocumentStyle = {
+    ...style,
+    headerStyle: null,
+    footerText: null,
+    useLetterhead: false,
+  };
+  const files = {
+    id: 21,
+    logo_url: "https://files.example.test/logo.png",
+    letterhead_url: "https://files.example.test/letterhead.png",
+  };
+  test("a style that asks for nothing returns the very same spec and reads no file", async () => {
+    reads.length = 0;
+    const original = spec();
+    expect(await withDocumentStyle(original, files, context, () => true, undefined, empty)).toBe(original);
+    expect(withStyleText(original, empty)).toBe(original);
+    expect(reads).toEqual([]);
+  });
+  test("adds the header look, footer line and letterhead, and keeps the logo off the stationery", async () => {
+    reads.length = 0;
+    fail = false;
+    const styled = await withOrgBranding(spec(), files, context, () => true, undefined, style);
+    expect(styled.branding.header).toEqual(style.headerStyle);
+    expect(styled.footerNote).toBe("Thank you");
+    expect(styled.branding.letterhead?.format).toBe("png");
+    expect(styled.branding.logo).toBeUndefined();
+    expect(styled.page).toEqual({ margin: 30, top: 105, bottom: 60 });
+    expect(reads).toEqual(["https://files.example.test/letterhead.png"]);
+  });
+  test("a spec that already has a letterhead keeps it and loads nothing", async () => {
+    reads.length = 0;
+    const letterhead = { format: "png" as const, bytes: new Uint8Array([1]) };
+    const original = spec({ letterhead });
+    const styled = await withDocumentStyle(original, files, context, () => true, undefined, style);
+    expect(styled.branding.letterhead).toBe(letterhead);
     expect(reads).toEqual([]);
   });
 });

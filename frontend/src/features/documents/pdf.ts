@@ -23,6 +23,10 @@ import {
   type TemplateBlockId,
 } from "./template-customization";
 import { pdfImageBytes } from "../../api/pdf-image";
+import {
+  letterheadFromBlob,
+  reserveLetterheadSpace,
+} from "../../api/letterhead-asset";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
@@ -422,21 +426,9 @@ export async function createDocumentPdf(
   }
 
   if (letterhead) {
-    spec.branding.letterhead =
-      letterhead.type === "application/pdf"
-        ? {
-            format: "pdf",
-            bytes: new Uint8Array(await letterhead.arrayBuffer()),
-            pageIndex: 0,
-          }
-        : await pdfImageBytes(letterhead);
+    spec.branding.letterhead = await letterheadFromBlob(letterhead);
     // A letterhead reserves its own space; page margins can only widen it.
-    spec.page = {
-      ...spec.page,
-      top: Math.max(105, spec.page?.top ?? 0),
-      bottom: Math.max(60, spec.page?.bottom ?? 0),
-      margin: Math.max(30, spec.page?.margin ?? 0),
-    };
+    spec.page = reserveLetterheadSpace(spec.page);
   }
   if (logo) spec.branding.logo = await pdfImageBytes(logo);
   if (!current(context) || signal?.aborted)
