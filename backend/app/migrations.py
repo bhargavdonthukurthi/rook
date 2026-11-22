@@ -1302,6 +1302,41 @@ async def migrate(db: TursoPipelineClient) -> None:
             "SELECT org_id, id, version, name, schema_json, legacy_json, pdf_layout, length(CAST(schema_json AS BLOB)), NULL, updated_at FROM document_templates")
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (40)")
 
+    if 41 not in versions:
+        # Template categories and per-customer default templates. `document_templates.category` is a nullable label (NULL = uncategorised,
+        # which is every existing row); the one-default-per-kind index becomes one default per (kind, category) so a letter template can be
+        # the default of each letter type. COALESCE makes all uncategorised templates of a kind share one slot, exactly as before. The old
+        # index is dropped first; both statements are idempotent. `client_template_defaults` maps (customer, document kind) to a template:
+        # no foreign keys (like the rest of the schema), the app clears a row when its template or customer is deleted.
+        try:
+            await db.execute("ALTER TABLE document_templates ADD COLUMN category TEXT")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("DROP INDEX IF EXISTS uq_document_templates_default")
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category "
+            "ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1")
+        await db.execute('''CREATE TABLE IF NOT EXISTS client_template_defaults (
+            org_id INTEGER NOT NULL, client_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter')),
+            template_id TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (org_id, client_id, kind)
+        )''')
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (41)")
+
+    if 42 not in versions:
+        # The customer's tax registration number (GST / VAT / TRN), printed on documents next to the organization's own. A plain column,
+        # not a key in `meta_json`, because a client edit replaces meta_json from its payload. '' = not set, so every existing client
+        # prints exactly as before. ADD COLUMN has no IF NOT EXISTS: an already-added column is fine, anything else is a real failure.
+        try:
+            await db.execute("ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (42)")
+
 
 
 _TEMPLATE_KINDS = ("quote", "invoice", "letter")

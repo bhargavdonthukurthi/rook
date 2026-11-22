@@ -1908,14 +1908,16 @@ def _client_meta(payload_meta: dict[str, Any], existing_meta_json: str | None) -
 async def save_client(db: TursoPipelineClient, org_id: int, payload: ClientPayload, client_id: int | None = None) -> dict[str, Any]:
     existing = await verify_child(db, org_id, "clients", client_id) if client_id is not None else None
     meta = _client_meta(payload.meta_json, existing.get("meta_json") if existing else None)
-    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(meta)]
+    # tax_id: an update that does not send the key keeps what is stored (see ClientPayload); a send, even "", replaces it.
+    tax_id = str(existing.get("tax_id") or "") if existing and "tax_id" not in payload.model_fields_set else payload.tax_id
+    values = [payload.name, payload.contact_name, payload.email, payload.phone, payload.address, payload.industry, payload.website, payload.notes, payload.status, json.dumps(meta), tax_id]
     uow = UnitOfWork(db, org_id)
     if client_id is None:
-        uow.add('''INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
+        uow.add('''INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json, tax_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, *values])
         uow.event("client.created", entity_type="clients", entity_id=Latest("clients"))
     else:
-        uow.add('''UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?,
+        uow.add('''UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?, tax_id=?,
             updated_at=datetime('now') WHERE org_id = ? AND id = ?''', [*values, org_id, client_id])
         uow.event("client.updated", entity_type="clients", entity_id=client_id)
     results = await uow.commit()
@@ -1937,14 +1939,19 @@ async def delete_client(db: TursoPipelineClient, org_id: int, client_id: int) ->
     if await db.one("SELECT 1 AS x FROM goods_ledger_entries WHERE org_id = ? AND client_id = ? LIMIT 1", [org_id, client_id]):
         raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_GOODS)
     uow = UnitOfWork(db, org_id)
-    # Guarded in SQL as well, so an entry recorded between the checks above and the delete still blocks it.
-    uow.add("DELETE FROM clients WHERE org_id = ? AND id = ? "
+    # The customer's default templates go with it (same guard as the delete below, so a refused delete keeps them).
+    uow.add("DELETE FROM client_template_defaults WHERE org_id = ? AND client_id = ? "
             "AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND client_id = ?) "
             "AND NOT EXISTS (SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND client_id = ?)",
             [org_id, client_id, org_id, client_id, org_id, client_id])
+    # Guarded in SQL as well, so an entry recorded between the checks above and the delete still blocks it.
+    deleted = uow.add("DELETE FROM clients WHERE org_id = ? AND id = ? "
+                      "AND NOT EXISTS (SELECT 1 FROM account_entries WHERE org_id = ? AND client_id = ?) "
+                      "AND NOT EXISTS (SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND client_id = ?)",
+                      [org_id, client_id, org_id, client_id, org_id, client_id])
     uow.event("client.deleted", entity_type="clients", entity_id=client_id, only_if_last_step_changed=True)
     results = await uow.commit()
-    if results[0].affected_rows == 0:
+    if results[deleted].affected_rows == 0:
         raise HTTPException(status_code=409, detail=CLIENT_DELETE_HAS_ACCOUNT_ENTRIES)
 
 

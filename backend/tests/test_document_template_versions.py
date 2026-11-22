@@ -152,7 +152,7 @@ async def test_one_version_has_the_shape_of_a_template_and_says_if_it_is_current
     assert old["id"] == created["id"] and old["kind"] == "quote" and old["name"] == "Studio" and old["schema"] == CANVAS
     assert old["version"] == 1 and old["is_current"] is False and old["pdf_layout"] == "letterhead" and old["legacy"] is None
     assert old["is_default"] is True and old["created_at"] and old["updated_at"]
-    assert set(old) == {"id", "kind", "name", "schema", "legacy", "pdf_layout", "is_default", "version", "created_at", "updated_at", "is_current"}
+    assert set(old) == {"id", "kind", "name", "schema", "legacy", "pdf_layout", "category", "is_default", "version", "created_at", "updated_at", "is_current"}
     current = (await world.request("GET", url(world.a, f"/{created['id']}/versions/2"), world.a.viewer_id)).json()
     assert current["is_current"] is True and current["name"] == "Second" and current["schema"] == {**CANVAS, "rows": []}
 

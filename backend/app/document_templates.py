@@ -9,6 +9,10 @@ Every create, update and restore also writes the template's new `version` into `
 (at most 50 per template, the oldest pruned in that batch); a restore adds a NEW row, history is never rewritten, and deleting a template
 deletes its history with it. Writes that must not half-apply (default switches, version writes, deletes) commit with `atomic=True`
 because `TURSO_TRANSACTIONAL_BATCHES` is off by default, and every step that depends on an earlier compare-and-set is guarded in SQL.
+
+A template may carry a `category` (a short label; NULL = uncategorised): the default is one per (kind, category), so each letter type can
+have its own. `usage_counts` counts the documents that were started from each template (`documents.meta_json.template_ref`). A customer
+can have a default template per document kind (`client_template_defaults`); deleting the template or the customer clears those rows.
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ MAX_VERSIONS_PER_TEMPLATE = 50
 SCHEMA_MAX_BYTES = 64 * 1024
 NAME_MAX = 60
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+CATEGORY_PATTERN = r"^[A-Za-z0-9_-]{1,40}$"
 
 NAME_TAKEN = "A template with this name already exists"
 LIMIT_REACHED = f"You can keep up to {MAX_TEMPLATES_PER_ORG} templates. Delete one to add another."
@@ -38,6 +43,9 @@ STALE = "This template was changed elsewhere; reload it and try again"
 NOT_FOUND = "Resource not found"
 ID_TAKEN = "A template with this id already exists"
 DEFAULT_RACE = "Another template just became the default for this kind; reload and try again"
+KIND_MISMATCH = "This template is for the other document type"
+CATEGORY_MISMATCH = "This template is in another category"
+CLIENT_KINDS = ("quote", "invoice", "letter")
 
 
 def _check_schema(value: dict[str, Any]) -> dict[str, Any]:
@@ -60,6 +68,7 @@ class DocumentTemplateCreatePayload(APIModel):
     name: str = Field(min_length=1, max_length=NAME_MAX)
     schema_: dict[str, Any] = Field(alias="schema")
     pdf_layout: str | None = Field(default=None, max_length=40)
+    category: str | None = Field(default=None, pattern=CATEGORY_PATTERN)
     is_default: bool = False
 
     @field_validator("name", mode="before")
@@ -80,6 +89,7 @@ class DocumentTemplateUpdatePayload(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
     schema_: dict[str, Any] | None = Field(default=None, alias="schema")
     pdf_layout: str | None = Field(default=None, max_length=40)       # sent as null to clear; omitted to keep
+    category: str | None = Field(default=None, pattern=CATEGORY_PATTERN)   # sent as null to clear; omitted to keep
 
     @field_validator("name", mode="before")
     @classmethod
@@ -94,6 +104,16 @@ class DocumentTemplateUpdatePayload(APIModel):
 
 class DocumentTemplateDefaultPayload(APIModel):
     template_id: str | None = Field(pattern=ID_PATTERN)             # required: an explicit null clears the kind's default
+    # The category the default applies to. Omitted: the template's own category when setting, "uncategorised" when clearing. Given while
+    # setting, it must be the template's own category (422 otherwise).
+    category: str | None = Field(default=None, pattern=CATEGORY_PATTERN)
+
+
+class ClientTemplateDefaultPayload(APIModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: TemplateKind
+    template_id: str | None = Field(pattern=ID_PATTERN)             # required: an explicit null clears the customer's default for the kind
 
 
 class DocumentTemplateRestorePayload(APIModel):
@@ -114,7 +134,8 @@ def _shape(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"], "kind": row["kind"], "name": row["name"],
         "schema": schema if isinstance(schema, dict) else {}, "legacy": _load(row.get("legacy_json")),
-        "pdf_layout": row.get("pdf_layout"), "is_default": bool(row.get("is_default")), "version": int(row.get("version") or 1),
+        "pdf_layout": row.get("pdf_layout"), "category": row.get("category"), "is_default": bool(row.get("is_default")),
+        "version": int(row.get("version") or 1),
         "created_at": row.get("created_at"), "updated_at": row.get("updated_at"),
     }
 
@@ -250,14 +271,16 @@ async def create_template(db: TursoPipelineClient, org_id: int, payload: Documen
     uow = UnitOfWork(db, org_id)
     uow.add("DELETE FROM document_template_versions WHERE org_id = ? AND template_id = ?", [org_id, template_id])   # never inherit stray history
     if payload.is_default:
-        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1", [org_id, payload.kind])
-    uow.add("INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [org_id, template_id, payload.kind, payload.name, schema_json, payload.pdf_layout, 1 if payload.is_default else 0])
+        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1 AND COALESCE(category, '') = ?",
+                [org_id, payload.kind, payload.category or ""])
+    uow.add("INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, category, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [org_id, template_id, payload.kind, payload.name, schema_json, payload.pdf_layout, payload.category, 1 if payload.is_default else 0])
     uow.add("INSERT INTO document_template_versions (org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, "
             "size_bytes, created_by_user_id, created_at) VALUES (?, ?, 1, ?, ?, NULL, ?, ?, ?, datetime('now'))",
             [org_id, template_id, payload.name, schema_json, payload.pdf_layout, size_bytes, _actor_user_id()])
     uow.event("document_template.created", entity_type="document_templates", entity_id=None,
-              payload={"template_id": template_id, "name": payload.name, "kind": payload.kind, "version": 1, "size_bytes": size_bytes})
+              payload={"template_id": template_id, "name": payload.name, "kind": payload.kind, "category": payload.category,
+                       "version": 1, "size_bytes": size_bytes})
     await _commit(uow, retry_default=payload.is_default)
     return await _fetch(db, org_id, template_id)
 
@@ -282,7 +305,15 @@ async def update_template(db: TursoPipelineClient, org_id: int, template_id: str
     if "pdf_layout" in payload.model_fields_set:
         sets.append("pdf_layout = ?")
         args.append(payload.pdf_layout)
-    await _save_revision(db, org_id, current, sets, args, event_type="document_template.updated", name=name, size_bytes=_size(schema_json))
+    category = current["category"]
+    if "category" in payload.model_fields_set and payload.category != category:
+        category = payload.category
+        sets.append("category = ?")
+        args.append(category)
+        if current["is_default"]:
+            sets.append("is_default = 0")            # a default belongs to its category: moving the template out of it gives the default up
+    await _save_revision(db, org_id, current, sets, args, event_type="document_template.updated", name=name, size_bytes=_size(schema_json),
+                         extra={"category": category})
     return await _fetch(db, org_id, template_id)
 
 
@@ -297,6 +328,9 @@ async def delete_template(db: TursoPipelineClient, org_id: int, template_id: str
     uow.add("DELETE FROM document_template_versions WHERE org_id = ? AND template_id = ? "
             f"AND EXISTS (SELECT 1 FROM document_templates WHERE org_id = ? AND id = ?{guard})",
             [org_id, template_id, org_id, template_id, *guard_args])
+    uow.add("DELETE FROM client_template_defaults WHERE org_id = ? AND template_id = ? "
+            f"AND EXISTS (SELECT 1 FROM document_templates WHERE org_id = ? AND id = ?{guard})",
+            [org_id, template_id, org_id, template_id, *guard_args])
     deleted = uow.add(f"DELETE FROM document_templates WHERE org_id = ? AND id = ?{guard}", [org_id, template_id, *guard_args])
     uow.event("document_template.deleted", entity_type="document_templates", entity_id=None, only_if_last_step_changed=True,
               payload={"template_id": template_id, "name": row["name"], "kind": row["kind"],
@@ -308,30 +342,95 @@ async def delete_template(db: TursoPipelineClient, org_id: int, template_id: str
         raise HTTPException(status_code=409, detail=STALE)
 
 
-async def set_default(db: TursoPipelineClient, org_id: int, kind: str, template_id: str | None) -> dict[str, Any]:
-    """Makes `template_id` the template new documents of `kind` start from; `None` clears it. Returns the org's templates.
+async def set_default(
+    db: TursoPipelineClient, org_id: int, kind: str, template_id: str | None, category: str | None = None, category_given: bool = False,
+) -> dict[str, Any]:
+    """Makes `template_id` the template new documents of `kind` (and of the template's category) start from; `None` clears the default of
+    (`kind`, `category`), uncategorised when `category` is None. Returns the org's templates.
     Atomic: a failure (or a template deleted in between: 404) never leaves the kind without the default it had."""
     uow = UnitOfWork(db, org_id)
     target: int | None = None
     if template_id is None:
-        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1", [org_id, kind])
+        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1 AND COALESCE(category, '') = ?",
+                [org_id, kind, category or ""])
         uow.event("document_template.default_changed", entity_type="document_templates", entity_id=None,
-                  payload={"kind": kind, "template_id": None})
+                  payload={"kind": kind, "category": category, "template_id": None})
     else:
         current = await _fetch(db, org_id, template_id)
         if current["kind"] != kind:
-            raise HTTPException(status_code=422, detail="This template is for the other document type")
+            raise HTTPException(status_code=422, detail=KIND_MISMATCH)
+        if category_given and category != current["category"]:
+            raise HTTPException(status_code=422, detail=CATEGORY_MISMATCH)
+        scope = current["category"] or ""
         # The old default is cleared only while the target still exists, so a template deleted since the read changes nothing.
-        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1 "
-                "AND EXISTS (SELECT 1 FROM document_templates WHERE org_id = ? AND id = ? AND kind = ?)",
-                [org_id, kind, org_id, template_id, kind])
-        target = uow.add("UPDATE document_templates SET is_default = 1 WHERE org_id = ? AND id = ? AND kind = ?", [org_id, template_id, kind])
+        uow.add("UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1 AND COALESCE(category, '') = ? "
+                "AND EXISTS (SELECT 1 FROM document_templates WHERE org_id = ? AND id = ? AND kind = ? AND COALESCE(category, '') = ?)",
+                [org_id, kind, scope, org_id, template_id, kind, scope])
+        target = uow.add("UPDATE document_templates SET is_default = 1 WHERE org_id = ? AND id = ? AND kind = ? AND COALESCE(category, '') = ?",
+                         [org_id, template_id, kind, scope])
         uow.event("document_template.default_changed", entity_type="document_templates", entity_id=None, only_if_last_step_changed=True,
-                  payload={"kind": kind, "template_id": template_id})
+                  payload={"kind": kind, "category": current["category"], "template_id": template_id})
     results = await _commit(uow, retry_default=True)
     if target is not None and results[target].affected_rows == 0:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     return await list_templates(db, org_id)
+
+
+async def usage_counts(db: TursoPipelineClient, org_id: int) -> dict[str, Any]:
+    """How many documents (any status, quotes and invoices) were started from each template: `{data: {template_id: count}}`. A document
+    carries its template's id in `meta_json.template_ref` (display only: the document holds its own copy of the canvas). Templates that no
+    document uses, ids of templates that no longer exist and another organization's documents are all absent. One aggregate query that
+    reads `meta_json` of every document of the organization (a JSON scan: see docs/retail-runbook.md known limits)."""
+    rows = await db.query(
+        "SELECT t.id AS template_id, COUNT(*) AS n FROM documents d "
+        "JOIN document_templates t ON t.org_id = d.org_id "
+        "AND t.id = (CASE WHEN json_valid(d.meta_json) THEN json_extract(d.meta_json, '$.template_ref') END) "
+        "WHERE d.org_id = ? GROUP BY t.id", [org_id])
+    return {"data": {str(r["template_id"]): int(r["n"]) for r in rows}}
+
+
+# ---------------------------------------------------------------- per-customer default templates
+
+async def get_client_defaults(db: TursoPipelineClient, org_id: int, client_id: int) -> dict[str, Any]:
+    """`{defaults: {quote, invoice, letter}}`: the template id each document kind starts from for this customer, or null. The caller has
+    checked that the customer belongs to the organization. A row whose template is gone (never expected: deletes clear them) reads as null."""
+    rows = await db.query(
+        "SELECT d.kind AS kind, d.template_id AS template_id FROM client_template_defaults d "
+        "JOIN document_templates t ON t.org_id = d.org_id AND t.id = d.template_id AND t.kind = d.kind "
+        "WHERE d.org_id = ? AND d.client_id = ?", [org_id, client_id])
+    defaults: dict[str, str | None] = {kind: None for kind in CLIENT_KINDS}
+    for row in rows:
+        defaults[row["kind"]] = row["template_id"]
+    return {"defaults": defaults}
+
+
+async def set_client_default(
+    db: TursoPipelineClient, org_id: int, client_id: int, kind: str, template_id: str | None,
+) -> dict[str, Any]:
+    """Sets (or, with `template_id` None, clears) the customer's default template for `kind`. The caller has checked that the customer
+    belongs to the organization; the template must belong to it too (404) and be of `kind` (422). The write is guarded in SQL on both,
+    so a customer or template deleted in between is a 404 and writes no event. Clearing a default that is not set changes nothing."""
+    uow = UnitOfWork(db, org_id)
+    if template_id is None:
+        uow.add("DELETE FROM client_template_defaults WHERE org_id = ? AND client_id = ? AND kind = ?", [org_id, client_id, kind])
+        uow.event("client.template_default_set", entity_type="clients", entity_id=client_id, only_if_last_step_changed=True,
+                  payload={"client_id": client_id, "kind": kind, "template_id": None})
+        await _commit(uow)
+    else:
+        current = await _fetch(db, org_id, template_id)
+        if current["kind"] != kind:
+            raise HTTPException(status_code=422, detail=KIND_MISMATCH)
+        saved = uow.add(
+            "INSERT OR REPLACE INTO client_template_defaults (org_id, client_id, kind, template_id, updated_at) "
+            "SELECT ?, ?, ?, ?, datetime('now') WHERE EXISTS (SELECT 1 FROM clients WHERE org_id = ? AND id = ?) "
+            "AND EXISTS (SELECT 1 FROM document_templates WHERE org_id = ? AND id = ? AND kind = ?)",
+            [org_id, client_id, kind, template_id, org_id, client_id, org_id, template_id, kind])
+        uow.event("client.template_default_set", entity_type="clients", entity_id=client_id, only_if_last_step_changed=True,
+                  payload={"client_id": client_id, "kind": kind, "template_id": template_id})
+        results = await _commit(uow)
+        if results[saved].affected_rows == 0:
+            raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return await get_client_defaults(db, org_id, client_id)
 
 
 # ---------------------------------------------------------------- version history
@@ -351,7 +450,7 @@ async def get_version(db: TursoPipelineClient, org_id: int, template_id: str, ve
     """One saved version in the shape of the template itself, with that version's name, canvas and page layout; `is_current` says
     whether it is the version the template is at now. `created_at` is the template's, `updated_at` is when this version was saved."""
     row = await db.one(
-        "SELECT t.id, t.kind, t.is_default, t.version AS current_version, t.created_at AS template_created_at, "
+        "SELECT t.id, t.kind, t.category, t.is_default, t.version AS current_version, t.created_at AS template_created_at, "
         "v.name, v.schema_json, v.legacy_json, v.pdf_layout, v.version_number, v.created_at AS saved_at "
         "FROM document_templates t JOIN document_template_versions v ON v.org_id = t.org_id AND v.template_id = t.id "
         "WHERE t.org_id = ? AND t.id = ? AND v.version_number = ?", [org_id, template_id, version])

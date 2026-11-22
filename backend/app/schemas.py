@@ -351,6 +351,14 @@ class ClientPayload(MetaJsonMixin):
     website: str = ""
     notes: str = ""
     status: str = "Active"
+    # The customer's tax registration number (migration 42), at most 50 characters after trimming. A key that is not sent leaves the
+    # stored value as it is on an update (an older client that sends the whole record back must not wipe it); "" clears it.
+    tax_id: str = Field(default="", max_length=50)
+
+    @field_validator("tax_id", mode="before")
+    @classmethod
+    def _trim_tax_id(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class ProjectPayload(MetaJsonMixin):
