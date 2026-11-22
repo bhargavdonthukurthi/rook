@@ -16162,6 +16162,55 @@
         }
       }
     },
+    "/api/v1/organizations/{org_id}/document-templates/usage": {
+      "get": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "Get Document Template Usage",
+        "operationId": "get_document_template_usage",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Document Template Usage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{org_id}/document-templates/defaults/{kind}": {
       "put": {
         "tags": [
@@ -16615,6 +16664,130 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Restore Document Template Version"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{org_id}/clients/{client_id}/template-defaults": {
+      "get": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "Get Client Template Defaults",
+        "operationId": "get_client_template_defaults",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Client Template Defaults"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "document_templates"
+        ],
+        "summary": "Set Client Template Default",
+        "operationId": "set_client_template_default",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientTemplateDefaultPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Set Client Template Default"
                 }
               }
             }
@@ -18699,6 +18872,12 @@
             "type": "string",
             "title": "Status",
             "default": "Active"
+          },
+          "tax_id": {
+            "type": "string",
+            "maxLength": 50,
+            "title": "Tax Id",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -18707,6 +18886,38 @@
           "name"
         ],
         "title": "ClientPayload"
+      },
+      "ClientTemplateDefaultPayload": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "quote",
+              "invoice",
+              "letter"
+            ],
+            "title": "Kind"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "template_id"
+        ],
+        "title": "ClientTemplateDefaultPayload"
       },
       "CompensationComponentPayload": {
         "properties": {
@@ -19850,6 +20061,18 @@
             ],
             "title": "Pdf Layout"
           },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "is_default": {
             "type": "boolean",
             "title": "Is Default",
@@ -19878,6 +20101,18 @@
               }
             ],
             "title": "Template Id"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           }
         },
         "additionalProperties": false,
@@ -19945,6 +20180,18 @@
               }
             ],
             "title": "Pdf Layout"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
           }
         },
         "additionalProperties": false,
