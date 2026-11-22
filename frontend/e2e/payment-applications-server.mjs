@@ -1,9 +1,10 @@
 // Test-only fixture HTTP boundary for the payment applications e2e suite:
 // real browser fetch -> fixture responses for the payment-application workflows.
 import { createServer } from "node:http";
+import { Buffer } from "node:buffer";
 const { URL } = await import("node:url");
 
-const API_PORT = Number(process.env.PA_SERVER_PORT ?? 4193);
+const API_PORT = Number(globalThis.process?.env?.PA_SERVER_PORT ?? 4193);
 const WEB_PORT = 4180;
 const ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
 const base = "/api/v1";
