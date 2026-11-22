@@ -463,3 +463,160 @@ async fn test_auth_me_returning_user_profile_and_memberships() {
     let sa_orgs = sa_me_body["organizations"].as_array().unwrap();
     assert_eq!(sa_orgs[0]["role"], "owner");
 }
+
+#[tokio::test]
+async fn test_login_nonexistent_email_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "email": "nobody@example.com",
+        "password": "correctpassword"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["detail"], "Invalid username or password");
+}
+
+#[tokio::test]
+async fn test_logout_unauthenticated_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "session_id": "test_session_id"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["detail"], "Authentication is required");
+}
+
+#[tokio::test]
+async fn test_refresh_tampered_token_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // Login first
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let session_id = login_body["tokens"]["session_id"].as_str().unwrap();
+
+    // Call refresh with wrong token
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": "wrong_refresh_token_value"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let refresh_resp = app.oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::UNAUTHORIZED);
+    let err_body: Value =
+        serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(err_body["detail"], "Invalid refresh token");
+}
+
+#[tokio::test]
+async fn test_refresh_revoked_session_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // Login first
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let session_id = login_body["tokens"]["session_id"].as_str().unwrap();
+    let refresh_token = login_body["tokens"]["refresh_token"].as_str().unwrap();
+    let access_token = login_body["tokens"]["access_token"].as_str().unwrap();
+
+    // Logout to revoke session
+    let logout_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Authorization", format!("Bearer {}", access_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "session_id": session_id })).unwrap(),
+        ))
+        .unwrap();
+
+    let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+
+    // Now try to refresh with the revoked session
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let refresh_resp = app.oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::UNAUTHORIZED);
+    let err_body: Value =
+        serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(err_body["detail"], "Invalid refresh token");
+}

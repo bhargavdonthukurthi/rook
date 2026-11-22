@@ -18,8 +18,8 @@ use crate::{
 
 #[derive(Deserialize)]
 pub struct DocumentQueryWithKind {
-    kind: String,
-    client_id: Option<i64>,
+    pub kind: Option<String>,
+    pub client_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -52,16 +52,29 @@ fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
         "round_off",
         "expected_updated_at",
         "currency",
+        "project",
+        "payment_terms",
+        "bank_details",
+        "pdf_layout",
+        "quote_pricing_mode",
+        "source_rates_quote_id",
     ];
     for key in extra_keys {
         if let Some(v) = val.get(key) {
-            meta.insert(key.to_string(), v.clone());
+            if !meta.contains_key(key) {
+                meta.insert(key.to_string(), v.clone());
+            }
+        } else if let Some(v) = meta.get(key)
+            && let Some(obj) = val.as_object_mut()
+            && !obj.contains_key(key)
+        {
+            obj.insert(key.to_string(), v.clone());
         }
     }
 
     if let Some(obj) = val.as_object_mut() {
         obj.insert("meta_json".to_string(), Value::Object(meta));
-        if let Some(items) = obj.remove("items")
+        if let Some(items) = obj.remove("items").or_else(|| obj.remove("lines"))
             && !obj.contains_key("items_json")
         {
             obj.insert("items_json".to_string(), items);
@@ -80,17 +93,18 @@ pub async fn list_documents(
         return Err(AppError::Forbidden);
     }
 
-    if query.kind != "quote" && query.kind != "invoice" {
-        return Err(AppError::UnprocessableEntity(
-            "kind must be quote or invoice".to_string(),
-        ));
-    }
+    let kind = match query.kind {
+        Some(ref k) if k == "quote" || k == "invoice" => k.as_str(),
+        _ => {
+            return Err(AppError::UnprocessableEntity(
+                "kind must be quote or invoice".to_string(),
+            ));
+        }
+    };
 
-    ctx.require_module(&state.db, document_module(&query.kind))
-        .await?;
+    ctx.require_module(&state.db, document_module(kind)).await?;
 
-    let documents =
-        list_by_org_and_kind(&state.db, ctx.org_id, &query.kind, query.client_id).await?;
+    let documents = list_by_org_and_kind(&state.db, ctx.org_id, kind, query.client_id).await?;
     Ok(Json(documents))
 }
 

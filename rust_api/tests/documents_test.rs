@@ -132,6 +132,18 @@ async fn setup_doc_test_db() -> AppState {
     .await
     .unwrap();
 
+    conn.execute(
+        r#"CREATE TABLE invoice_payments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL,
+            amount REAL NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0, payment_date TEXT NOT NULL DEFAULT (datetime('now')),
+            method TEXT NOT NULL DEFAULT 'Bank Transfer', notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
     // Seed users
     // User 1: Owner of Org 1
     conn.execute(
@@ -671,4 +683,779 @@ async fn test_quote_conversion_to_invoice() {
 
     let convert2_resp = app.oneshot(convert2_req).await.unwrap();
     assert_eq!(convert2_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_documents_route_missing_kind_query_returns_422() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["detail"], "kind must be quote or invoice");
+}
+
+#[tokio::test]
+async fn test_document_fields_persisted_in_database() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    let payload = json!({
+        "kind": "quote",
+        "client_id": 10,
+        "project": "Metropolis Tower",
+        "payment_terms": "Net 45",
+        "bank_details": "IBAN123456789",
+        "pdf_layout": "modern_clean",
+        "retention_percent": 5.0,
+        "retention_status": "held",
+        "items": [
+            {
+                "description": "Steel Structural Design",
+                "quantity": 1.0,
+                "unit_price": 10000.0,
+                "type": "standard"
+            }
+        ]
+    });
+
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+        .unwrap();
+
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Verify fields in API response
+    assert_eq!(doc["project"], "Metropolis Tower");
+    assert_eq!(doc["payment_terms"], "Net 45");
+    assert_eq!(doc["bank_details"], "IBAN123456789");
+    assert_eq!(doc["pdf_layout"], "modern_clean");
+    assert_eq!(doc["retention_percent"], 5.0);
+
+    // Verify directly in SQLite
+    let mut rows = state
+        .db
+        .query(
+            "SELECT project, payment_terms, bank_details, pdf_layout, retention_percent FROM documents WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    let proj: String = row.get(0).unwrap();
+    let pt: String = row.get(1).unwrap();
+    let bd: String = row.get(2).unwrap();
+    let pl: String = row.get(3).unwrap();
+    let rp: f64 = row.get(4).unwrap();
+
+    assert_eq!(proj, "Metropolis Tower");
+    assert_eq!(pt, "Net 45");
+    assert_eq!(bd, "IBAN123456789");
+    assert_eq!(pl, "modern_clean");
+    assert_eq!(rp, 5.0);
+
+    // Update with modified fields
+    let update_payload = json!({
+        "kind": "quote",
+        "client_id": 10,
+        "project": "Metropolis Tower Phase 2",
+        "payment_terms": "Due on Receipt",
+        "bank_details": "IBAN987654321",
+        "pdf_layout": "executive",
+        "retention_percent": 10.0,
+        "items": [
+            {
+                "description": "Steel Structural Design",
+                "quantity": 1.0,
+                "unit_price": 10000.0,
+                "type": "standard"
+            }
+        ]
+    });
+
+    let update_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&update_payload).unwrap()))
+        .unwrap();
+
+    let update_resp = app.oneshot(update_req).await.unwrap();
+    assert_eq!(update_resp.status(), StatusCode::OK);
+    let updated: Value =
+        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(updated["project"], "Metropolis Tower Phase 2");
+    assert_eq!(updated["payment_terms"], "Due on Receipt");
+    assert_eq!(updated["bank_details"], "IBAN987654321");
+    assert_eq!(updated["pdf_layout"], "executive");
+    assert_eq!(updated["retention_percent"], 10.0);
+}
+
+#[tokio::test]
+async fn test_issued_invoice_immutability_enforced() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create Invoice
+    let payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "items": [
+            {"description": "Base Work", "quantity": 1.0, "unit_price": 100.0, "type": "standard"}
+        ]
+    });
+
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+        .unwrap();
+
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // 2. Approve Invoice (moves out of pre-issue statuses)
+    let approve_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+        ))
+        .unwrap();
+
+    let approve_resp = app.clone().oneshot(approve_req).await.unwrap();
+    assert_eq!(approve_resp.status(), StatusCode::OK);
+
+    // 3. Attempt to mutate line items on issued invoice -> 422
+    let mutate_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "kind": "invoice",
+                "status": "approved",
+                "client_id": 10,
+                "items": [
+                    {"description": "Tampered Work", "quantity": 5.0, "unit_price": 500.0, "type": "standard"}
+                ]
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let mutate_resp = app.oneshot(mutate_req).await.unwrap();
+    assert_eq!(mutate_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let err_body: Value =
+        serde_json::from_slice(&mutate_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert!(
+        err_body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("An issued invoice cannot change")
+    );
+}
+
+#[tokio::test]
+async fn test_paid_invoice_cannot_be_voided() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create Invoice and approve
+    let payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "items": [
+            {"description": "Service", "quantity": 1.0, "unit_price": 500.0, "type": "standard"}
+        ]
+    });
+
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/status",
+                    doc_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // 2. Record partial payment in invoice_payments table
+    state
+        .db
+        .execute(
+            "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor) VALUES (1, ?, 250.0, 25000)",
+            [libsql::Value::Integer(doc_id)],
+        )
+        .await
+        .unwrap();
+
+    // 3. Query transitions endpoint: allowed must NOT contain "void"
+    let trans_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/transitions",
+                    doc_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(trans_resp.status(), StatusCode::OK);
+    let trans_body: Value =
+        serde_json::from_slice(&trans_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let allowed = trans_body["allowed"].as_array().unwrap();
+    assert!(!allowed.contains(&json!("void")));
+
+    // 4. Attempt to void paid invoice directly -> 422
+    let void_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/status",
+                    doc_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"status": "void"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(void_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn test_payment_driven_status_cannot_be_set_manually() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Create Draft Invoice
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Attempt to set status to 'paid' manually -> 422
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "paid"})).unwrap(),
+        ))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body["detail"],
+        "Invoice paid statuses are calculated from payments"
+    );
+}
+
+#[tokio::test]
+async fn test_rates_only_quote_conversion_rejected() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Create rates-only quote
+    let quote_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "quote",
+                        "client_id": 10,
+                        "meta_json": {
+                            "quote_pricing_mode": "rates_only"
+                        }
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(quote_resp.status(), StatusCode::OK);
+    let quote_doc: Value =
+        serde_json::from_slice(&quote_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let quote_id = quote_doc["id"].as_i64().unwrap();
+
+    // Approve the quote
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/status",
+                    quote_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Convert quote to invoice -> 422 rejected because rates-only mode requires line item review
+    let convert_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/organizations/1/quotes/{}/convert-to-invoice",
+                    quote_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(convert_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&convert_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(
+        body["detail"],
+        "Rates-only quotes require reviewing billed quantities and amounts in the invoice editor"
+    );
+}
+
+#[tokio::test]
+async fn test_rates_only_mode_not_allowed_for_invoice() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Creating invoice with quote_pricing_mode = "rates_only" -> 422
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "meta_json": {
+                            "quote_pricing_mode": "rates_only"
+                        }
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body["detail"],
+        "Rates-only mode is available only for quotes"
+    );
+}
+
+#[tokio::test]
+async fn test_document_optimistic_concurrency_conflict_returns_409() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create a draft invoice
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "Original notes"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+    let real_ts = doc["updated_at"]
+        .as_str()
+        .or_else(|| doc["created_at"].as_str())
+        .unwrap();
+
+    // 2. Attempt update with stale expected_updated_at -> 409
+    let stale_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "Conflicting update",
+                        "expected_updated_at": "1999-01-01 00:00:00"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(stale_resp.status(), StatusCode::CONFLICT);
+    let stale_body: Value =
+        serde_json::from_slice(&stale_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(
+        stale_body["detail"],
+        "This document was changed by someone else. Reload it and try again."
+    );
+
+    // 3. Update with matching expected_updated_at -> 200 OK
+    let match_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "Successful update",
+                        "expected_updated_at": real_ts
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(match_resp.status(), StatusCode::OK);
+    let updated_doc: Value =
+        serde_json::from_slice(&match_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(updated_doc["notes"], "Successful update");
+}
+
+#[tokio::test]
+async fn test_document_kind_cannot_change_returns_422() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Create quote
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "quote",
+                        "client_id": 10,
+                        "notes": "Quote notes"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Attempt to update kind to invoice
+    let update_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "Trying to change kind"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(update_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(body["detail"], "Document kind cannot change");
+}
+
+#[tokio::test]
+async fn test_duplicate_reference_returns_409() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create invoice with custom reference
+    let resp1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "reference": "INV-UNIQUE-999"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp1.status(), StatusCode::OK);
+
+    // 2. Create another invoice with identical reference -> 409 Conflict
+    let resp2 = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "reference": "INV-UNIQUE-999"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp2.status(), StatusCode::CONFLICT);
+    let body: Value =
+        serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body["detail"],
+        "Invoice number INV-UNIQUE-999 is already in use"
+    );
+}
+
+#[tokio::test]
+async fn test_invalid_status_transition_returns_422() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Create draft invoice
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Invalid status string
+    let invalid_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/status",
+                    doc_id
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "status": "not_a_real_status"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(invalid_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value =
+        serde_json::from_slice(&invalid_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(
+        body["detail"],
+        "'not_a_real_status' is not a valid invoice status"
+    );
 }

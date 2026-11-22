@@ -1803,6 +1803,7 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         total: 550.0,
         balance_due: 550.0,
         meta_json: serde_json::json!({}),
+        ..Default::default()
     };
     let doc = rust_api::db::documents::save_document(&state.db, 1, doc_payload, None, 1)
         .await

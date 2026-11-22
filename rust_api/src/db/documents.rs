@@ -34,6 +34,18 @@ fn default_status() -> String {
     "draft".to_string()
 }
 
+fn default_pdf_layout() -> String {
+    "letterhead".to_string()
+}
+
+fn default_retention_status() -> String {
+    "held".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct DocumentPayload {
     pub kind: String,
@@ -59,14 +71,82 @@ pub struct DocumentPayload {
     pub notes: String,
     #[serde(default)]
     pub tax_percent: f64,
-    #[serde(default, alias = "lines_json")]
+    #[serde(default, alias = "lines_json", alias = "lines", alias = "items")]
     pub items_json: Value,
     #[serde(default)]
     pub total: f64,
     #[serde(default)]
     pub balance_due: f64,
     #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub payment_terms: String,
+    #[serde(default)]
+    pub bank_details: String,
+    #[serde(default = "default_pdf_layout")]
+    pub pdf_layout: String,
+    #[serde(default)]
+    pub retention_percent: f64,
+    #[serde(default)]
+    pub retention_amount: f64,
+    #[serde(default)]
+    pub retention_release_date: Option<String>,
+    #[serde(default = "default_retention_status")]
+    pub retention_status: String,
+    #[serde(default)]
+    pub discount_value: f64,
+    #[serde(default = "default_true")]
+    pub discount_is_percent: bool,
+    #[serde(default)]
+    pub shipping_charges: f64,
+    #[serde(default)]
+    pub adjustment: f64,
+    #[serde(default)]
+    pub round_off: f64,
+    #[serde(default)]
+    pub expected_updated_at: Option<String>,
+    #[serde(default)]
+    pub currency: Option<String>,
+    #[serde(default)]
     pub meta_json: Value,
+}
+
+impl Default for DocumentPayload {
+    fn default() -> Self {
+        DocumentPayload {
+            kind: "invoice".to_string(),
+            client_id: None,
+            project_id: None,
+            reference: None,
+            recipient: None,
+            client_email: String::new(),
+            client_address: String::new(),
+            status: default_status(),
+            issue_date: None,
+            due_date: None,
+            notes: String::new(),
+            tax_percent: 0.0,
+            items_json: json!([]),
+            total: 0.0,
+            balance_due: 0.0,
+            project: String::new(),
+            payment_terms: String::new(),
+            bank_details: String::new(),
+            pdf_layout: default_pdf_layout(),
+            retention_percent: 0.0,
+            retention_amount: 0.0,
+            retention_release_date: None,
+            retention_status: default_retention_status(),
+            discount_value: 0.0,
+            discount_is_percent: true,
+            shipping_charges: 0.0,
+            adjustment: 0.0,
+            round_off: 0.0,
+            expected_updated_at: None,
+            currency: None,
+            meta_json: json!({}),
+        }
+    }
 }
 
 pub const PRE_ISSUE_STATUSES: &[&str] = &["draft", "open", "pending_approval"];
@@ -311,6 +391,220 @@ pub fn check_transition(
     )))
 }
 
+pub async fn get_paid_minor(db: &Connection, org_id: i64, invoice_id: i64) -> i64 {
+    let check = db.prepare("SELECT 1 FROM invoice_payments LIMIT 1").await;
+    if check.is_err() {
+        return 0;
+    }
+    let stmt = match db
+        .prepare(
+            "SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM invoice_payments WHERE org_id = ? AND invoice_id = ?",
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    match stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(invoice_id),
+        ])
+        .await
+    {
+        Ok(mut rows) => {
+            if let Ok(Some(row)) = rows.next().await {
+                if let Ok(j) = row_to_json(&row) {
+                    j.get("paid").and_then(|v| v.as_i64()).unwrap_or(0)
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        }
+        Err(_) => 0,
+    }
+}
+
+pub fn derive_invoice_state(
+    total_minor: i64,
+    retention_minor: i64,
+    paid_minor: i64,
+    current_status: &str,
+) -> (i64, String) {
+    let balance = std::cmp::max(0, total_minor - retention_minor - paid_minor);
+    let status = if paid_minor <= 0
+        && (current_status == "paid"
+            || current_status == "paid_retention"
+            || current_status == "partially_paid")
+    {
+        "approved".to_string()
+    } else if paid_minor > 0 && balance == 0 {
+        if retention_minor > 0 && paid_minor < total_minor {
+            "paid_retention".to_string()
+        } else {
+            "paid".to_string()
+        }
+    } else if paid_minor > 0 {
+        "partially_paid".to_string()
+    } else {
+        current_status.to_string()
+    };
+    (balance, status)
+}
+
+pub fn issued_invoice_changes(
+    previous: &Value,
+    payload: &DocumentPayload,
+    items_json: &Value,
+    currency: &str,
+) -> Vec<String> {
+    let mut changed = Vec::new();
+
+    let prev_currency = previous
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or(currency);
+    if prev_currency != currency {
+        changed.push("currency".to_string());
+    }
+
+    let prev_client_id = previous.get("client_id").and_then(|v| v.as_i64());
+    if prev_client_id != payload.client_id {
+        changed.push("client_id".to_string());
+    }
+
+    let prev_project_id = previous.get("project_id").and_then(|v| v.as_i64());
+    if prev_project_id != payload.project_id {
+        changed.push("project_id".to_string());
+    }
+
+    let prev_ref = previous
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if let Some(ref r) = payload.reference
+        && !r.trim().is_empty()
+        && r.trim() != prev_ref
+    {
+        changed.push("reference".to_string());
+    }
+
+    let prev_recipient = previous
+        .get("recipient")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let new_recipient = payload.recipient.as_deref().unwrap_or("");
+    if prev_recipient != new_recipient {
+        changed.push("recipient".to_string());
+    }
+
+    let prev_email = previous
+        .get("client_email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if prev_email != payload.client_email {
+        changed.push("client_email".to_string());
+    }
+
+    let prev_address = previous
+        .get("client_address")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if prev_address != payload.client_address {
+        changed.push("client_address".to_string());
+    }
+
+    let prev_tax = previous
+        .get("tax_percent")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_tax - payload.tax_percent).abs() > 1e-9 {
+        changed.push("tax_percent".to_string());
+    }
+
+    let prev_discount = previous
+        .get("discount_value")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_discount - payload.discount_value).abs() > 1e-9 {
+        changed.push("discount_value".to_string());
+    }
+
+    let prev_disc_pct = previous
+        .get("discount_is_percent")
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            previous
+                .get("discount_is_percent")
+                .and_then(|v| v.as_i64())
+                .map(|i| i == 1)
+        })
+        .unwrap_or(true);
+    if prev_disc_pct != payload.discount_is_percent {
+        changed.push("discount_is_percent".to_string());
+    }
+
+    let prev_shipping = previous
+        .get("shipping_charges")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_shipping - payload.shipping_charges).abs() > 1e-9 {
+        changed.push("shipping_charges".to_string());
+    }
+
+    let prev_adj = previous
+        .get("adjustment")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_adj - payload.adjustment).abs() > 1e-9 {
+        changed.push("adjustment".to_string());
+    }
+
+    let prev_round = previous
+        .get("round_off")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_round - payload.round_off).abs() > 1e-9 {
+        changed.push("round_off".to_string());
+    }
+
+    let prev_ret_pct = previous
+        .get("retention_percent")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if (prev_ret_pct - payload.retention_percent).abs() > 1e-9 {
+        changed.push("retention_percent".to_string());
+    }
+
+    let prev_issue = previous
+        .get("issue_date")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let new_issue = payload.issue_date.as_deref().unwrap_or("");
+    let prev_date_prefix = if prev_issue.len() >= 10 {
+        &prev_issue[..10]
+    } else {
+        prev_issue
+    };
+    let new_date_prefix = if new_issue.len() >= 10 {
+        &new_issue[..10]
+    } else {
+        new_issue
+    };
+    if prev_date_prefix != new_date_prefix {
+        changed.push("issue_date".to_string());
+    }
+
+    let prev_items = previous.get("items_json").unwrap_or(&Value::Null);
+    if prev_items != items_json && !prev_items.is_null() {
+        changed.push("items".to_string());
+    }
+
+    changed
+}
+
 pub async fn claim_reference(
     db: &Connection,
     org_id: i64,
@@ -343,46 +637,83 @@ pub async fn claim_reference(
         return Ok(requested.to_string());
     }
 
-    let (prefix_col, counter_col) = if kind == "invoice" {
-        ("invoice_number_prefix", "next_invoice_number")
+    let (prefix_col, counter_col, default_prefix) = if kind == "invoice" {
+        ("invoice_number_prefix", "next_invoice_number", "INV-")
     } else {
-        ("quote_number_prefix", "next_quote_number")
+        ("quote_number_prefix", "next_quote_number", "QUO-")
     };
 
-    for _ in 0..50 {
-        let sql = format!(
-            "UPDATE orgs SET {counter_col} = {counter_col} + 1 WHERE id = ? RETURNING {prefix_col} AS prefix, {counter_col} - 1 AS number"
-        );
-        let stmt = db.prepare(&sql).await?;
-        let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-        let (prefix, number) = match rows.next().await? {
-            Some(row) => {
-                let j = row_to_json(&row)?;
-                let prefix = j
-                    .get("prefix")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let number = j.get("number").and_then(|v| v.as_i64()).unwrap_or(1);
-                (prefix, number)
+    let check_query = format!("SELECT {} FROM orgs LIMIT 1", counter_col);
+    let has_counter_col = db.prepare(&check_query).await.is_ok();
+
+    if has_counter_col {
+        for _ in 0..50 {
+            let sql = format!(
+                "UPDATE orgs SET {counter_col} = {counter_col} + 1 WHERE id = ? RETURNING {prefix_col} AS prefix, {counter_col} - 1 AS number"
+            );
+            let stmt = db.prepare(&sql).await?;
+            let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+            let (prefix, number) = match rows.next().await? {
+                Some(row) => {
+                    let j = row_to_json(&row)?;
+                    let prefix = j
+                        .get("prefix")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(default_prefix)
+                        .to_string();
+                    let number = j.get("number").and_then(|v| v.as_i64()).unwrap_or(1);
+                    (prefix, number)
+                }
+                None => return Err(AppError::NotFound),
+            };
+
+            let candidate = format!("{}{:04}", prefix, number);
+            let check_stmt = db
+                .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
+                .await?;
+            let mut check_rows = check_stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(kind.to_string()),
+                    LibsqlValue::Text(candidate.clone()),
+                ])
+                .await?;
+
+            if check_rows.next().await?.is_none() {
+                return Ok(candidate);
             }
-            None => return Err(AppError::NotFound),
-        };
+        }
+    } else {
+        for offset in 1..51 {
+            let stmt = db
+                .prepare(
+                    "SELECT COALESCE(MAX(id), 0) + ? AS next_num FROM documents WHERE org_id = ?",
+                )
+                .await?;
+            let mut rows = stmt
+                .query([LibsqlValue::Integer(offset), LibsqlValue::Integer(org_id)])
+                .await?;
+            let next_num = if let Some(row) = rows.next().await? {
+                let j = row_to_json(&row)?;
+                j.get("next_num").and_then(|v| v.as_i64()).unwrap_or(1)
+            } else {
+                1
+            };
+            let candidate = format!("{}{:04}", default_prefix, next_num);
+            let check_stmt = db
+                .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
+                .await?;
+            let mut check_rows = check_stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(kind.to_string()),
+                    LibsqlValue::Text(candidate.clone()),
+                ])
+                .await?;
 
-        let candidate = format!("{}{:04}", prefix, number);
-        let check_stmt = db
-            .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
-            .await?;
-        let mut check_rows = check_stmt
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(kind.to_string()),
-                LibsqlValue::Text(candidate.clone()),
-            ])
-            .await?;
-
-        if check_rows.next().await?.is_none() {
-            return Ok(candidate);
+            if check_rows.next().await?.is_none() {
+                return Ok(candidate);
+            }
         }
     }
 
@@ -524,6 +855,45 @@ pub async fn save_document_with_opts(
         ));
     }
 
+    let meta_obj = payload.meta_json.as_object();
+    let mode = meta_obj
+        .and_then(|m| m.get("quote_pricing_mode"))
+        .and_then(|v| v.as_str());
+    if let Some(m) = mode {
+        if m != "priced" && m != "rates_only" {
+            return Err(AppError::UnprocessableEntity(
+                "Unknown quote pricing mode".to_string(),
+            ));
+        }
+        if payload.kind != "quote" && m == "rates_only" {
+            return Err(AppError::UnprocessableEntity(
+                "Rates-only mode is available only for quotes".to_string(),
+            ));
+        }
+    }
+
+    let source_rates_id = meta_obj
+        .and_then(|m| m.get("source_rates_quote_id"))
+        .and_then(|v| v.as_i64());
+    if let Some(sid) = source_rates_id {
+        if payload.kind != "invoice" || sid <= 0 {
+            return Err(AppError::UnprocessableEntity(
+                "Source rates quote must be a valid quote ID".to_string(),
+            ));
+        }
+        let source = match find_by_id(db, org_id, sid).await? {
+            Some(s) => s,
+            None => return Err(AppError::ResourceNotFound),
+        };
+        let skind = source.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let sstatus = source.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if skind != "quote" || sstatus != "approved" {
+            return Err(AppError::UnprocessableEntity(
+                "Source quote must be approved before creating an invoice".to_string(),
+            ));
+        }
+    }
+
     if let Some(cid) = payload.client_id
         && crate::db::clients::find_by_id(db, org_id, cid)
             .await?
@@ -561,10 +931,11 @@ pub async fn save_document_with_opts(
         ));
     }
 
-    let meta_obj = payload.meta_json.as_object();
-    let expected_updated_at = meta_obj
-        .and_then(|m| m.get("expected_updated_at"))
-        .and_then(|v| v.as_str());
+    let expected_updated_at = payload.expected_updated_at.as_deref().or_else(|| {
+        meta_obj
+            .and_then(|m| m.get("expected_updated_at"))
+            .and_then(|v| v.as_str())
+    });
 
     if let Some(expected_ts) = expected_updated_at
         && let Some(prev) = &previous
@@ -595,38 +966,16 @@ pub async fn save_document_with_opts(
         )));
     }
 
-    let final_status = if let Some(prev) = &previous {
-        let prev_status = prev
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("draft");
-        if status != prev_status {
-            check_transition(&payload.kind, prev_status, &status, 0.0, may_manage)?;
-        }
-        status
-    } else {
-        if !PRE_ISSUE_STATUSES.contains(&status.as_str()) {
-            if status == "approved" {
-                if !may_manage {
-                    return Err(AppError::CustomForbidden(format!(
-                        "Only an owner or admin can create an approved {}",
-                        payload.kind
-                    )));
-                }
-            } else {
-                return Err(AppError::UnprocessableEntity(format!(
-                    "A new {} cannot start as {}",
-                    payload.kind, status
-                )));
-            }
-        }
-        status
-    };
-
-    let currency = meta_obj
-        .and_then(|m| m.get("currency"))
-        .and_then(|v| v.as_str())
+    let currency = payload
+        .currency
+        .as_deref()
         .and_then(|s| normalize_currency(Some(s)))
+        .or_else(|| {
+            meta_obj
+                .and_then(|m| m.get("currency"))
+                .and_then(|v| v.as_str())
+                .and_then(|s| normalize_currency(Some(s)))
+        })
         .or_else(|| {
             previous
                 .as_ref()
@@ -637,35 +986,56 @@ pub async fn save_document_with_opts(
         .unwrap_or_else(|| "INR".to_string());
     let exponent = currency_exponent(Some(&currency));
 
-    let discount_value = meta_obj
-        .and_then(|m| m.get("discount_value"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let discount_is_percent = meta_obj
-        .and_then(|m| m.get("discount_is_percent"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    let retention_percent = meta_obj
-        .and_then(|m| m.get("retention_percent"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let retention_status = meta_obj
-        .and_then(|m| m.get("retention_status"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("held")
-        .to_string();
-    let shipping_charges = meta_obj
-        .and_then(|m| m.get("shipping_charges"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let adjustment = meta_obj
-        .and_then(|m| m.get("adjustment"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
-    let round_off = meta_obj
-        .and_then(|m| m.get("round_off"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
+    let discount_value = if payload.discount_value != 0.0 {
+        payload.discount_value
+    } else {
+        meta_obj
+            .and_then(|m| m.get("discount_value"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let discount_is_percent = payload.discount_is_percent;
+    let retention_percent = if payload.retention_percent != 0.0 {
+        payload.retention_percent
+    } else {
+        meta_obj
+            .and_then(|m| m.get("retention_percent"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let retention_status = if !payload.retention_status.is_empty() {
+        payload.retention_status.clone()
+    } else {
+        meta_obj
+            .and_then(|m| m.get("retention_status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("held")
+            .to_string()
+    };
+    let shipping_charges = if payload.shipping_charges != 0.0 {
+        payload.shipping_charges
+    } else {
+        meta_obj
+            .and_then(|m| m.get("shipping_charges"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let adjustment = if payload.adjustment != 0.0 {
+        payload.adjustment
+    } else {
+        meta_obj
+            .and_then(|m| m.get("adjustment"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
+    let round_off = if payload.round_off != 0.0 {
+        payload.round_off
+    } else {
+        meta_obj
+            .and_then(|m| m.get("round_off"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+    };
 
     let (items_json_val, subtotal_minor) = if let Some(arr) = payload.items_json.as_array() {
         let mut subtotal = 0i64;
@@ -732,18 +1102,91 @@ pub async fn save_document_with_opts(
         retention_percent,
     );
 
+    if source_rates_id.is_some() && b.total <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Review billed quantities and amounts before saving this rates-only invoice"
+                .to_string(),
+        ));
+    }
+
+    let paid_minor = if let Some(id) = document_id {
+        if payload.kind == "invoice" {
+            get_paid_minor(db, org_id, id).await
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let paid_total = paid_minor as f64;
+
+    let (balance_minor, final_status) = if let Some(prev) = &previous {
+        let prev_status = prev
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft");
+        let requested = if PAYMENT_DRIVEN_STATUSES.contains(&prev_status) {
+            prev_status.to_string()
+        } else {
+            status.clone()
+        };
+
+        if requested != prev_status {
+            check_transition(
+                &payload.kind,
+                prev_status,
+                &requested,
+                paid_total,
+                may_manage,
+            )?;
+        }
+
+        if payload.kind == "invoice" {
+            if !PRE_ISSUE_STATUSES.contains(&prev_status) && INVOICE_STATUSES.contains(&prev_status)
+            {
+                let locked = issued_invoice_changes(prev, &payload, &items_json_val, &currency);
+                if !locked.is_empty() {
+                    return Err(AppError::UnprocessableEntity(format!(
+                        "An issued invoice cannot change {}. Void it and issue a new invoice instead.",
+                        locked.join(", ")
+                    )));
+                }
+            }
+            derive_invoice_state(b.total, b.retention, paid_minor, &requested)
+        } else {
+            (b.balance, requested)
+        }
+    } else {
+        if !PRE_ISSUE_STATUSES.contains(&status.as_str()) {
+            if status == "approved" {
+                if !may_manage {
+                    return Err(AppError::CustomForbidden(format!(
+                        "Only an owner or admin can create an approved {}",
+                        payload.kind
+                    )));
+                }
+            } else {
+                return Err(AppError::UnprocessableEntity(format!(
+                    "A new {} cannot start as {}",
+                    payload.kind, status
+                )));
+            }
+        }
+        (b.balance, status)
+    };
+
     let total = if payload.total > 0.0 && subtotal_minor == to_minor(payload.total, exponent) {
         payload.total
     } else {
         from_minor(b.total, exponent)
     };
     let retention_amount = from_minor(b.retention, exponent);
-    let balance_due =
-        if payload.balance_due > 0.0 && subtotal_minor == to_minor(payload.total, exponent) {
-            payload.balance_due
-        } else {
-            from_minor(b.balance, exponent)
-        };
+    let balance_due = from_minor(balance_minor, exponent);
+    let flat_discount = if discount_is_percent {
+        discount_value
+    } else {
+        from_minor(b.discount, exponent)
+    };
 
     let reference = if previous.is_none() {
         claim_reference(db, org_id, &payload.kind, payload.reference.as_deref()).await?
@@ -824,6 +1267,22 @@ pub async fn save_document_with_opts(
             LibsqlValue::Text(meta_json_str.clone()),
         ];
 
+        if existing_columns.contains("project") {
+            set_clauses.push("project=?".to_string());
+            args.push(LibsqlValue::Text(payload.project.clone()));
+        }
+        if existing_columns.contains("payment_terms") {
+            set_clauses.push("payment_terms=?".to_string());
+            args.push(LibsqlValue::Text(payload.payment_terms.clone()));
+        }
+        if existing_columns.contains("bank_details") {
+            set_clauses.push("bank_details=?".to_string());
+            args.push(LibsqlValue::Text(payload.bank_details.clone()));
+        }
+        if existing_columns.contains("pdf_layout") {
+            set_clauses.push("pdf_layout=?".to_string());
+            args.push(LibsqlValue::Text(payload.pdf_layout.clone()));
+        }
         if existing_columns.contains("retention_percent") {
             set_clauses.push("retention_percent=?".to_string());
             args.push(LibsqlValue::Real(retention_percent));
@@ -832,21 +1291,83 @@ pub async fn save_document_with_opts(
             set_clauses.push("retention_amount=?".to_string());
             args.push(LibsqlValue::Real(retention_amount));
         }
+        if existing_columns.contains("retention_release_date") {
+            set_clauses.push("retention_release_date=?".to_string());
+            args.push(
+                payload
+                    .retention_release_date
+                    .clone()
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
         if existing_columns.contains("retention_status") {
             set_clauses.push("retention_status=?".to_string());
             args.push(LibsqlValue::Text(retention_status.clone()));
+        }
+        if existing_columns.contains("discount_value") {
+            set_clauses.push("discount_value=?".to_string());
+            args.push(LibsqlValue::Real(flat_discount));
+        }
+        if existing_columns.contains("discount_is_percent") {
+            set_clauses.push("discount_is_percent=?".to_string());
+            args.push(LibsqlValue::Integer(if discount_is_percent {
+                1
+            } else {
+                0
+            }));
+        }
+        if existing_columns.contains("shipping_charges") {
+            set_clauses.push("shipping_charges=?".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.shipping, exponent)));
+        }
+        if existing_columns.contains("adjustment") {
+            set_clauses.push("adjustment=?".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.adjustment, exponent)));
+        }
+        if existing_columns.contains("round_off") {
+            set_clauses.push("round_off=?".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.round_off, exponent)));
         }
         if existing_columns.contains("currency") {
             set_clauses.push("currency=?".to_string());
             args.push(LibsqlValue::Text(currency.clone()));
         }
+        if existing_columns.contains("subtotal_minor") {
+            set_clauses.push("subtotal_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.subtotal));
+        }
+        if existing_columns.contains("discount_amount_minor") {
+            set_clauses.push("discount_amount_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.discount));
+        }
+        if existing_columns.contains("tax_amount_minor") {
+            set_clauses.push("tax_amount_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.tax));
+        }
+        if existing_columns.contains("shipping_charges_minor") {
+            set_clauses.push("shipping_charges_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.shipping));
+        }
+        if existing_columns.contains("adjustment_minor") {
+            set_clauses.push("adjustment_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.adjustment));
+        }
+        if existing_columns.contains("round_off_minor") {
+            set_clauses.push("round_off_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.round_off));
+        }
         if existing_columns.contains("total_minor") {
             set_clauses.push("total_minor=?".to_string());
             args.push(LibsqlValue::Integer(b.total));
         }
+        if existing_columns.contains("retention_amount_minor") {
+            set_clauses.push("retention_amount_minor=?".to_string());
+            args.push(LibsqlValue::Integer(b.retention));
+        }
         if existing_columns.contains("balance_due_minor") {
             set_clauses.push("balance_due_minor=?".to_string());
-            args.push(LibsqlValue::Integer(b.balance));
+            args.push(LibsqlValue::Integer(balance_minor));
         }
 
         let sql = format!(
@@ -925,6 +1446,22 @@ pub async fn save_document_with_opts(
             LibsqlValue::Text(meta_json_str.clone()),
         ];
 
+        if existing_columns.contains("project") {
+            cols.push("project".to_string());
+            args.push(LibsqlValue::Text(payload.project.clone()));
+        }
+        if existing_columns.contains("payment_terms") {
+            cols.push("payment_terms".to_string());
+            args.push(LibsqlValue::Text(payload.payment_terms.clone()));
+        }
+        if existing_columns.contains("bank_details") {
+            cols.push("bank_details".to_string());
+            args.push(LibsqlValue::Text(payload.bank_details.clone()));
+        }
+        if existing_columns.contains("pdf_layout") {
+            cols.push("pdf_layout".to_string());
+            args.push(LibsqlValue::Text(payload.pdf_layout.clone()));
+        }
         if existing_columns.contains("retention_percent") {
             cols.push("retention_percent".to_string());
             args.push(LibsqlValue::Real(retention_percent));
@@ -933,21 +1470,83 @@ pub async fn save_document_with_opts(
             cols.push("retention_amount".to_string());
             args.push(LibsqlValue::Real(retention_amount));
         }
+        if existing_columns.contains("retention_release_date") {
+            cols.push("retention_release_date".to_string());
+            args.push(
+                payload
+                    .retention_release_date
+                    .clone()
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
         if existing_columns.contains("retention_status") {
             cols.push("retention_status".to_string());
             args.push(LibsqlValue::Text(retention_status.clone()));
+        }
+        if existing_columns.contains("discount_value") {
+            cols.push("discount_value".to_string());
+            args.push(LibsqlValue::Real(flat_discount));
+        }
+        if existing_columns.contains("discount_is_percent") {
+            cols.push("discount_is_percent".to_string());
+            args.push(LibsqlValue::Integer(if discount_is_percent {
+                1
+            } else {
+                0
+            }));
+        }
+        if existing_columns.contains("shipping_charges") {
+            cols.push("shipping_charges".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.shipping, exponent)));
+        }
+        if existing_columns.contains("adjustment") {
+            cols.push("adjustment".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.adjustment, exponent)));
+        }
+        if existing_columns.contains("round_off") {
+            cols.push("round_off".to_string());
+            args.push(LibsqlValue::Real(from_minor(b.round_off, exponent)));
         }
         if existing_columns.contains("currency") {
             cols.push("currency".to_string());
             args.push(LibsqlValue::Text(currency.clone()));
         }
+        if existing_columns.contains("subtotal_minor") {
+            cols.push("subtotal_minor".to_string());
+            args.push(LibsqlValue::Integer(b.subtotal));
+        }
+        if existing_columns.contains("discount_amount_minor") {
+            cols.push("discount_amount_minor".to_string());
+            args.push(LibsqlValue::Integer(b.discount));
+        }
+        if existing_columns.contains("tax_amount_minor") {
+            cols.push("tax_amount_minor".to_string());
+            args.push(LibsqlValue::Integer(b.tax));
+        }
+        if existing_columns.contains("shipping_charges_minor") {
+            cols.push("shipping_charges_minor".to_string());
+            args.push(LibsqlValue::Integer(b.shipping));
+        }
+        if existing_columns.contains("adjustment_minor") {
+            cols.push("adjustment_minor".to_string());
+            args.push(LibsqlValue::Integer(b.adjustment));
+        }
+        if existing_columns.contains("round_off_minor") {
+            cols.push("round_off_minor".to_string());
+            args.push(LibsqlValue::Integer(b.round_off));
+        }
         if existing_columns.contains("total_minor") {
             cols.push("total_minor".to_string());
             args.push(LibsqlValue::Integer(b.total));
         }
+        if existing_columns.contains("retention_amount_minor") {
+            cols.push("retention_amount_minor".to_string());
+            args.push(LibsqlValue::Integer(b.retention));
+        }
         if existing_columns.contains("balance_due_minor") {
             cols.push("balance_due_minor".to_string());
-            args.push(LibsqlValue::Integer(b.balance));
+            args.push(LibsqlValue::Integer(balance_minor));
         }
 
         let placeholders = vec!["?"; cols.len()].join(", ");
@@ -1057,7 +1656,12 @@ pub async fn set_document_status(
         )));
     }
 
-    let paid_total = 0.0;
+    let paid_minor = if kind == "invoice" {
+        get_paid_minor(db, org_id, document_id).await
+    } else {
+        0
+    };
+    let paid_total = paid_minor as f64;
 
     check_transition(kind, current, &target, paid_total, may_manage)?;
 
@@ -1076,17 +1680,20 @@ pub async fn set_document_status(
         ])
         .await?;
 
-        let _ = db
+        if let Ok(m_stmt) = db
             .prepare(
                 "UPDATE project_milestones SET status='Pending', invoice_id=NULL WHERE invoice_id = ? \
                  AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
             )
-            .await?
-            .query([
-                LibsqlValue::Integer(document_id),
-                LibsqlValue::Integer(org_id),
-            ])
-            .await;
+            .await
+        {
+            let _ = m_stmt
+                .query([
+                    LibsqlValue::Integer(document_id),
+                    LibsqlValue::Integer(org_id),
+                ])
+                .await;
+        }
     } else {
         let stmt = db
             .prepare(
@@ -1157,7 +1764,12 @@ pub async fn document_transitions(
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
-    let paid_total = 0.0;
+    let paid_minor = if kind == "invoice" {
+        get_paid_minor(db, org_id, document_id).await
+    } else {
+        0
+    };
+    let paid_total = paid_minor as f64;
 
     let allowed = allowed_transitions(kind, current, paid_total, may_manage);
 
@@ -1199,6 +1811,28 @@ pub async fn convert_quote_to_invoice(
     if quote_status != "approved" {
         return Err(AppError::UnprocessableEntity(
             "Quote must be approved before creating an invoice".to_string(),
+        ));
+    }
+
+    let meta_json_val = quote.get("meta_json").unwrap_or(&Value::Null);
+    let pricing_mode: Option<String> = if let Some(m) = meta_json_val.as_object() {
+        m.get("quote_pricing_mode")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+    } else if let Some(s) = meta_json_val.as_str() {
+        serde_json::from_str::<Value>(s).ok().and_then(|parsed| {
+            parsed
+                .get("quote_pricing_mode")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string)
+        })
+    } else {
+        None
+    };
+
+    if pricing_mode.as_deref() == Some("rates_only") {
+        return Err(AppError::UnprocessableEntity(
+            "Rates-only quotes require reviewing billed quantities and amounts in the invoice editor".to_string(),
         ));
     }
 
