@@ -1,5 +1,5 @@
 import { beforeAll, afterAll, afterEach, describe, test, expect, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { render } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -139,6 +139,7 @@ export async function renderWithProviders(
       bank_details: "Org Default Wire: CityBank IBAN12345",
       default_payment_terms: "Org Default: 45 Days Net",
     } as unknown as Organization,
+    application = mockExistingApp as Record<string, unknown>,
   } = {},
 ) {
   server.use(
@@ -172,7 +173,7 @@ export async function renderWithProviders(
     ),
     http.get(
       `${base}/organizations/:id/payment-applications/99`,
-      () => HttpResponse.json(mockExistingApp),
+      () => HttpResponse.json(application),
     ),
   );
 
@@ -250,8 +251,8 @@ describe("PaymentApplicationFormPage", () => {
 
     // Client card should display client info
     expect(await screen.findByTestId("payment-apps-client-card")).toBeInTheDocument();
-    expect(screen.getByLabelText("Client Name")).toHaveValue("Legal Client");
-    expect(screen.getByLabelText("Client Address")).toHaveValue("Address");
+    expect(screen.getByLabelText(/^Client Name/i)).toHaveValue("Legal Client");
+    expect(screen.getByLabelText(/^Client Address/i)).toHaveValue("Address");
   });
 
   test("selecting contract fetches nextBaseline and updates form values and lines", async () => {
@@ -267,7 +268,7 @@ describe("PaymentApplicationFormPage", () => {
     });
 
     expect(screen.getByDisplayValue("Site Alpha")).toBeInTheDocument();
-    expect(screen.getByText("HVAC Ductwork")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("HVAC Ductwork")).toBeInTheDocument();
     expect(screen.getByDisplayValue("30 days net from baseline")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Wire to Bank Alpha, Account 987654321")).toBeInTheDocument();
   });
@@ -312,6 +313,9 @@ describe("PaymentApplicationFormPage", () => {
     const { user } = await renderWithProviders(<PaymentApplicationFormPage />);
     expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
 
+    await chooseOption(user, screen.getByLabelText(/^Client$/i), "Legal Client");
+    await chooseOption(user, screen.getByLabelText(/^Project$/i), "Site");
+
     const saveDraftBtn = screen.getByRole("button", { name: /Save as Draft/i });
     await user.click(saveDraftBtn);
 
@@ -321,6 +325,8 @@ describe("PaymentApplicationFormPage", () => {
 
     const payload = sentPayload as Record<string, unknown>;
     expect(payload.status).toBe("draft");
+    expect(payload.project_id).toBe(5);
+    expect(payload.client_name).toBe("Legal Client");
     expect(payload.reference).toBeDefined();
     expect(await screen.findByText("Payment Applications List")).toBeInTheDocument();
   });
@@ -340,6 +346,9 @@ describe("PaymentApplicationFormPage", () => {
 
     const { user } = await renderWithProviders(<PaymentApplicationFormPage />);
     expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
+
+    await chooseOption(user, screen.getByLabelText(/^Client$/i), "Legal Client");
+    await chooseOption(user, screen.getByLabelText(/^Project$/i), "Site");
 
     const submitBtn = screen.getByRole("button", { name: /Submit Claim/i });
     await user.click(submitBtn);
@@ -406,5 +415,65 @@ describe("PaymentApplicationFormPage", () => {
     expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
     expect(await screen.findByDisplayValue("APP-CTR-002")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Electrical Subcontract Package Claim 2")).toBeInTheDocument();
+  });
+
+  test("user edits survive a clients refetch after the baseline loaded", async () => {
+    const { user, queryClient } = await renderWithProviders(
+      <PaymentApplicationFormPage />,
+      { initialEntries: ["/payment-applications/new?contractId=1"] },
+    );
+    expect(await screen.findByDisplayValue("APP-CTR-002")).toBeInTheDocument();
+
+    // Type edits exactly like a user: clear the field, then type the new value.
+    const referenceInput = screen.getByLabelText(/Application Reference/i);
+    await user.clear(referenceInput);
+    await user.type(referenceInput, "APP-MANUAL-9");
+    const currPctInput = screen.getByLabelText(/Current work percent for line 1/i);
+    await user.clear(currPctInput);
+    await user.type(currPctInput, "55");
+
+    // The clients list refetches with genuinely changed data (structural sharing
+    // cannot absorb it). The baseline must not be re-applied.
+    server.use(
+      http.get(`${base}/organizations/:id/clients`, () =>
+        HttpResponse.json([
+          coreClient,
+          {
+            ...coreClient,
+            id: 40,
+            name: "Late Added Client",
+            updated_at: "2026-11-02T00:00:00Z",
+          },
+        ]),
+      ),
+    );
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    expect(screen.getByDisplayValue("APP-MANUAL-9")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Current work percent for line 1/i)).toHaveValue("55");
+    expect(screen.getByDisplayValue("Site Alpha")).toBeInTheDocument();
+  });
+
+  test("certified applications are locked from editing", async () => {
+    await renderWithProviders(<PaymentApplicationFormPage />, {
+      initialEntries: ["/payment-applications/99/edit"],
+      application: { ...mockExistingApp, status: "certified" },
+    });
+
+    expect(
+      await screen.findByText(/can no longer be edited/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Save as Draft/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Submit Claim/i }),
+    ).not.toBeInTheDocument();
+    // The schedule-of-values grid renders read-only (no editable cells).
+    expect(
+      screen.queryByLabelText(/Current work percent for line 1/i),
+    ).not.toBeInTheDocument();
   });
 });

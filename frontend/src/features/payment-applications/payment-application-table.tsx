@@ -1,9 +1,15 @@
-import { Plus, Trash2 } from "lucide-react";
-import { exponentForCurrency, fromMinor } from "../../domain/money";
+import { Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Button, IconButton, MoneyInput } from "../../design-system";
+import { formatMoney } from "../../domain/money";
 import {
   computeLineProgress,
+  newPaymentApplicationLine,
+  updateLinePreviousPercent,
+  updateLineQuantityPrice,
+  updateLineScheduledTotal,
   type PaymentApplicationLine,
 } from "../../domain/payment-application";
+import { CellNumberInput, CellTextInput } from "./cell-inputs";
 import "./payment-applications.css";
 
 export interface PaymentApplicationTableProps {
@@ -14,13 +20,18 @@ export interface PaymentApplicationTableProps {
   onAddLine?: () => void;
 }
 
-function formatAmount(minor: number, currency: string): string {
-  const exp = exponentForCurrency(currency);
-  const major = fromMinor(minor, exp);
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: exp,
-    maximumFractionDigits: exp,
-  }).format(major);
+/** 11 schedule-of-values columns plus the actions column in editable mode. */
+const BASE_COLUMNS = 11;
+
+function lineKey(line: PaymentApplicationLine): string {
+  return line.contract_item_id != null
+    ? `contract-${line.contract_item_id}`
+    : `item-${line.item_number}`;
+}
+
+function quantityAsNumber(line: PaymentApplicationLine): number {
+  const qty = Number(line.quantity);
+  return Number.isFinite(qty) ? qty : 0;
 }
 
 export function PaymentApplicationTable({
@@ -30,23 +41,17 @@ export function PaymentApplicationTable({
   readOnly = false,
   onAddLine,
 }: PaymentApplicationTableProps) {
-  const handleCurrentPctChange = (index: number, rawVal: string) => {
-    if (readOnly || !onChange) return;
-    const targetLine = lines[index];
-    if (!targetLine) return;
-    const numericVal = rawVal === "" ? 0 : parseFloat(rawVal);
-    const updatedLine = computeLineProgress(
-      targetLine,
-      Number.isNaN(numericVal) ? 0 : numericVal,
-    );
-    const newLines = lines.map((l, i) => (i === index ? updatedLine : l));
-    onChange(newLines);
+  const editable = !readOnly && Boolean(onChange);
+  const canAdd = !readOnly && Boolean(onChange || onAddLine);
+
+  const replaceLine = (index: number, next: PaymentApplicationLine) => {
+    if (!editable) return;
+    onChange?.(lines.map((l, i) => (i === index ? next : l)));
   };
 
   const handleRemoveLine = (index: number) => {
-    if (readOnly || !onChange) return;
-    const newLines = lines.filter((_, i) => i !== index);
-    onChange(newLines);
+    if (!editable) return;
+    onChange?.(lines.filter((_, i) => i !== index));
   };
 
   const handleAdd = () => {
@@ -55,22 +60,13 @@ export function PaymentApplicationTable({
       return;
     }
     if (onChange) {
-      const nextNum = String(lines.length + 1);
-      const newLine: PaymentApplicationLine = {
-        item_number: nextNum,
-        description: `New Scope Item #${nextNum}`,
-        quantity: 1,
-        unit_of_measure: "NOS",
-        unit_price_minor: 0,
-        total_amount_minor: 0,
-        previous_progress_percent: 0,
-        current_progress_percent: 0,
-        overall_progress_percent: 0,
-        previous_amount_minor: 0,
-        current_amount_minor: 0,
-        cumulative_amount_minor: 0,
-      };
-      onChange([...lines, newLine]);
+      const nextNumber = String(
+        lines.reduce((max, line) => {
+          const n = Number(line.item_number);
+          return Number.isFinite(n) && n > max ? n : max;
+        }, 0) + 1,
+      );
+      onChange([...lines, newPaymentApplicationLine(nextNumber)]);
     }
   };
 
@@ -84,23 +80,27 @@ export function PaymentApplicationTable({
     { contract: 0, prev: 0, curr: 0, cum: 0 },
   );
 
+  const columnCount = editable ? BASE_COLUMNS + 1 : BASE_COLUMNS;
+
   return (
     <div className="payment-apps-container">
       <div className="payment-apps-grid-wrapper">
         <table className="payment-apps-spreadsheet" data-testid="payment-application-table">
           <thead>
             <tr>
-              <th className="text-center" style={{ width: 45 }}>
+              <th className="text-center payment-apps-col-sn" style={{ width: 45 }}>
                 SN
               </th>
-              <th style={{ minWidth: 200 }}>DESCRIPTION</th>
-              <th className="text-center" style={{ width: 70 }}>
+              <th className="payment-apps-col-desc" style={{ minWidth: 200 }}>
+                DESCRIPTION
+              </th>
+              <th className="text-center" style={{ width: 96 }}>
                 QTY
               </th>
-              <th className="text-right" style={{ width: 95 }}>
+              <th className="text-right" style={{ width: 130 }}>
                 UNIT PRICE
               </th>
-              <th className="text-right" style={{ width: 110 }}>
+              <th className="text-right" style={{ width: 130 }}>
                 TOTAL ({currency})
               </th>
               <th className="text-right col-prev" style={{ width: 95 }}>
@@ -112,33 +112,31 @@ export function PaymentApplicationTable({
               <th className="text-right" style={{ width: 95 }}>
                 OVERALL %
               </th>
-              <th className="text-right col-prev" style={{ width: 110 }}>
+              <th className="text-right col-prev" style={{ width: 130 }}>
                 PREV ({currency})
               </th>
-              <th className="text-right col-curr" style={{ width: 110 }}>
+              <th className="text-right col-curr" style={{ width: 130 }}>
                 CURR ({currency})
               </th>
-              <th className="text-right col-cum" style={{ width: 120 }}>
+              <th className="text-right col-cum" style={{ width: 140 }}>
                 CUMULATIVE
               </th>
-              {!readOnly && onChange && (
-                <th className="text-center" style={{ width: 45 }} aria-label="Actions" />
+              {editable && (
+                <th className="text-center" style={{ width: 52 }} aria-label="Actions" />
               )}
             </tr>
           </thead>
           <tbody>
             {lines.length === 0 ? (
               <tr>
-                <td
-                  colSpan={!readOnly && onChange ? 12 : 11}
-                  className="payment-apps-empty-cell"
-                >
+                <td colSpan={columnCount} className="payment-apps-empty-cell">
                   No line items in this payment application.
                 </td>
               </tr>
             ) : (
               lines.map((line, idx) => {
                 const isOver = line.overall_progress_percent > 100;
+                const sn = line.item_number || String(idx + 1);
                 const qtyDisplay =
                   line.quantity !== undefined && line.quantity !== null && line.quantity !== ""
                     ? line.unit_of_measure && line.unit_of_measure !== "NOS"
@@ -147,74 +145,146 @@ export function PaymentApplicationTable({
                     : "-";
 
                 return (
-                  <tr
-                    key={line.item_number || idx}
-                    className={isOver ? "payment-apps-row-over" : undefined}
-                  >
-                    <td className="text-center" style={{ fontWeight: 500 }}>
-                      {line.item_number || idx + 1}
+                  <tr key={lineKey(line)} className={isOver ? "payment-apps-row-over" : undefined}>
+                    <td className="text-center payment-apps-col-sn" style={{ fontWeight: 500 }}>
+                      {sn}
                     </td>
-                    <td>
-                      <span style={{ fontWeight: 500 }}>{line.description}</span>
+                    <td className="payment-apps-col-desc">
+                      {editable ? (
+                        <CellTextInput
+                          aria-label={`Description for line ${sn}`}
+                          value={line.description}
+                          onCommit={(description) => replaceLine(idx, { ...line, description })}
+                        />
+                      ) : (
+                        <span style={{ fontWeight: 500 }}>{line.description}</span>
+                      )}
                     </td>
-                    <td className="text-center">{qtyDisplay}</td>
-                    <td className="text-right">{formatAmount(line.unit_price_minor, currency)}</td>
+                    <td className="text-center">
+                      {editable ? (
+                        <span className="payment-apps-qty-cell">
+                          <CellNumberInput
+                            aria-label={`Quantity for line ${sn}`}
+                            className="payment-apps-qty-input"
+                            value={quantityAsNumber(line)}
+                            onCommit={(quantity) =>
+                              replaceLine(
+                                idx,
+                                updateLineQuantityPrice(line, quantity, line.unit_price_minor),
+                              )
+                            }
+                          />
+                          <CellTextInput
+                            aria-label={`Unit of measure for line ${sn}`}
+                            className="payment-apps-uom-input"
+                            value={line.unit_of_measure}
+                            onCommit={(unit_of_measure) =>
+                              replaceLine(idx, { ...line, unit_of_measure })
+                            }
+                          />
+                        </span>
+                      ) : (
+                        qtyDisplay
+                      )}
+                    </td>
+                    <td className="text-right">
+                      {editable ? (
+                        <MoneyInput
+                          aria-label={`Unit price for line ${sn}`}
+                          className="payment-apps-money-cell"
+                          currency={currency}
+                          currencyPosition="suffix"
+                          value={line.unit_price_minor}
+                          onChange={(unitPriceMinor) =>
+                            replaceLine(
+                              idx,
+                              updateLineQuantityPrice(
+                                line,
+                                quantityAsNumber(line),
+                                unitPriceMinor ?? 0,
+                              ),
+                            )
+                          }
+                        />
+                      ) : (
+                        formatMoney(line.unit_price_minor, currency)
+                      )}
+                    </td>
                     <td className="text-right" style={{ fontWeight: 500 }}>
-                      {formatAmount(line.total_amount_minor, currency)}
+                      {editable ? (
+                        <MoneyInput
+                          aria-label={`Total amount for line ${sn}`}
+                          className="payment-apps-money-cell"
+                          currency={currency}
+                          currencyPosition="suffix"
+                          value={line.total_amount_minor}
+                          onChange={(totalMinor) =>
+                            replaceLine(idx, updateLineScheduledTotal(line, totalMinor ?? 0))
+                          }
+                        />
+                      ) : (
+                        formatMoney(line.total_amount_minor, currency)
+                      )}
                     </td>
                     <td className="text-right col-prev">
-                      <span className="payment-apps-badge-prev">
-                        {line.previous_progress_percent}%
-                      </span>
+                      {editable ? (
+                        <CellNumberInput
+                          aria-label={`Previous work percent for line ${sn}`}
+                          className="payment-apps-pct-input"
+                          value={line.previous_progress_percent}
+                          onCommit={(percent) =>
+                            replaceLine(idx, updateLinePreviousPercent(line, percent))
+                          }
+                        />
+                      ) : (
+                        <span className="payment-apps-badge-prev">
+                          {line.previous_progress_percent}%
+                        </span>
+                      )}
                     </td>
                     <td className="text-right col-curr">
-                      {readOnly ? (
-                        <span>{line.current_progress_percent}%</span>
-                      ) : (
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          max={100}
-                          className="payment-apps-input-compact"
-                          aria-label={`Current work percent for line ${line.item_number || idx + 1}`}
+                      {editable ? (
+                        <CellNumberInput
+                          aria-label={`Current work percent for line ${sn}`}
+                          className="payment-apps-pct-input"
                           value={line.current_progress_percent}
-                          onChange={(e) => handleCurrentPctChange(idx, e.target.value)}
+                          onCommit={(percent) =>
+                            replaceLine(idx, computeLineProgress(line, percent))
+                          }
                         />
+                      ) : (
+                        <span>{line.current_progress_percent}%</span>
                       )}
                     </td>
                     <td className="text-right">
                       {isOver ? (
-                        <span
-                          className="payment-apps-badge-over"
-                          data-testid="over-claim-badge"
-                        >
-                          {line.overall_progress_percent}% ⚠️
+                        <span className="payment-apps-badge-over" data-testid="over-claim-badge">
+                          <TriangleAlert size={12} aria-hidden="true" />
+                          {line.overall_progress_percent}%
                         </span>
                       ) : (
                         <span style={{ fontWeight: 600 }}>{line.overall_progress_percent}%</span>
                       )}
                     </td>
                     <td className="text-right col-prev">
-                      {formatAmount(line.previous_amount_minor, currency)}
+                      {formatMoney(line.previous_amount_minor, currency)}
                     </td>
                     <td className="text-right col-curr">
-                      {formatAmount(line.current_amount_minor, currency)}
+                      {formatMoney(line.current_amount_minor, currency)}
                     </td>
                     <td className="text-right col-cum">
-                      {formatAmount(line.cumulative_amount_minor, currency)}
+                      {formatMoney(line.cumulative_amount_minor, currency)}
                     </td>
-                    {!readOnly && onChange && (
+                    {editable && (
                       <td className="text-center">
-                        <button
-                          type="button"
-                          className="payment-apps-btn-remove payment-apps-text-danger"
+                        <IconButton
+                          label={`Remove line ${sn}`}
+                          variant="ghost"
+                          size="sm"
                           onClick={() => handleRemoveLine(idx)}
-                          aria-label={`Remove line ${line.item_number || idx + 1}`}
-                          title="Remove line"
                         >
-                          <Trash2 size={14} />
-                        </button>
+                          <Trash2 size={14} aria-hidden="true" />
+                        </IconButton>
                       </td>
                     )}
                   </tr>
@@ -229,37 +299,33 @@ export function PaymentApplicationTable({
                   TOTAL AMOUNT
                 </td>
                 <td className="text-right" style={{ padding: "8px 10px" }}>
-                  {formatAmount(totals.contract, currency)}
+                  {formatMoney(totals.contract, currency)}
                 </td>
                 <td className="col-prev" />
                 <td className="col-curr" />
                 <td />
                 <td className="text-right col-prev" style={{ padding: "8px 10px" }}>
-                  {formatAmount(totals.prev, currency)}
+                  {formatMoney(totals.prev, currency)}
                 </td>
                 <td className="text-right col-curr" style={{ padding: "8px 10px" }}>
-                  {formatAmount(totals.curr, currency)}
+                  {formatMoney(totals.curr, currency)}
                 </td>
                 <td className="text-right col-cum" style={{ padding: "8px 10px" }}>
-                  {formatAmount(totals.cum, currency)}
+                  {formatMoney(totals.cum, currency)}
                 </td>
-                {!readOnly && onChange && <td />}
+                {editable && <td />}
               </tr>
             </tfoot>
           )}
         </table>
       </div>
 
-      {!readOnly && (onChange || onAddLine) && (
-        <div style={{ display: "flex", justifyContent: "flex-start", marginTop: 4 }}>
-          <button
-            type="button"
-            onClick={handleAdd}
-            className="payment-apps-btn-add"
-          >
-            <Plus size={14} />
+      {canAdd && (
+        <div className="payment-apps-add-row">
+          <Button type="button" variant="secondary" size="sm" onClick={handleAdd}>
+            <Plus size={14} aria-hidden="true" />
             <span>Add Line Item</span>
-          </button>
+          </Button>
         </div>
       )}
     </div>

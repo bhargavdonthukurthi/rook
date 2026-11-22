@@ -16,7 +16,7 @@ import {
   DataTable,
   DateText,
   MoneyText,
-  Badge,
+  StatusBadge,
   SummaryStrip,
   SummaryTile,
   Tabs,
@@ -41,37 +41,6 @@ import { safeMessage } from "../../api/errors";
 import { normalizeCurrency } from "../../domain/money";
 import type { PdfDocumentSpec } from "../../document-engine";
 import "./payment-applications.css";
-
-export function StatusBadge({
-  status,
-  value,
-}: {
-  status?: string;
-  domain?: string;
-  value?: string;
-}) {
-  const raw = status ?? value ?? "";
-  const normalized = raw.toLowerCase();
-  const tone: "neutral" | "warning" | "success" | "info" =
-    normalized === "certified"
-      ? "success"
-      : normalized === "submitted"
-        ? "warning"
-        : normalized === "invoiced"
-          ? "info"
-          : "neutral";
-  const label =
-    normalized === "draft"
-      ? "Draft"
-      : normalized === "submitted"
-        ? "Submitted"
-        : normalized === "certified"
-          ? "Certified"
-          : normalized === "invoiced"
-            ? "Invoiced"
-            : raw;
-  return <Badge tone={tone}>{label}</Badge>;
-}
 
 export function PaymentApplicationsListPage() {
   const { store } = useAuth();
@@ -243,7 +212,7 @@ export function PaymentApplicationsListPage() {
         id: "status",
         accessorKey: "status",
         header: "Status",
-        cell: ({ row }) => <StatusBadge status={row.original.status} />,
+        cell: ({ row }) => <StatusBadge domain="payment_application" value={row.original.status} />,
       },
       {
         id: "actions",

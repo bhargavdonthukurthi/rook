@@ -7,6 +7,7 @@ coverage/
 *.tsbuildinfo
 .env.local
 dist-identity/
+
 .env
 .env.*
 !.env.example
@@ -19,3 +20,5 @@ dist-core/
 dist-integration/
 
 dist-retail/
+
+dist-payment-applications/

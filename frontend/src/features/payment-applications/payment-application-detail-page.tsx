@@ -9,6 +9,7 @@ import {
   ErrorState,
   InlineAlert,
   buttonVariants,
+  StatusBadge,
   useOptionalToast,
 } from "../../design-system";
 import { DetailPage } from "../../layouts";
@@ -22,7 +23,6 @@ import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
 import { ConvertInvoiceDialog } from "./convert-invoice-dialog";
-import { StatusBadge } from "./payment-applications-list-page";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { safeMessage } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
@@ -228,7 +228,7 @@ export function PaymentApplicationDetailPage() {
         {/* Badges bar */}
         <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
           <Badge tone="neutral">{app.reference}</Badge>
-          <StatusBadge status={app.status} />
+          <StatusBadge domain="payment_application" value={app.status} />
         </div>
 
         {/* Linked Tax Invoice Banner */}

@@ -1,0 +1,97 @@
+import { useState, type ComponentProps } from "react";
+import { cn } from "../../design-system/utils";
+
+export type CellNumberInputProps = Omit<
+  ComponentProps<"input">,
+  "value" | "onChange" | "type" | "defaultValue"
+> & {
+  /** Current committed value. */
+  value: number;
+  /** Called with the parsed number whenever the typed text is a finite number. */
+  onCommit: (next: number) => void;
+  invalid?: boolean;
+};
+
+/**
+ * Compact numeric cell for the schedule-of-values grid. Keeps the raw text while the
+ * cell is focused (so intermediate states such as "7." or "" are never rewritten),
+ * commits parsed numbers on change and restores the committed formatting on blur.
+ * Deliberately type="text" + inputMode: a type=number control round-tripping through a
+ * number state corrupts keystrokes (swallowed decimal points, snapped-back clears).
+ */
+export function CellNumberInput({
+  value,
+  onCommit,
+  invalid,
+  disabled,
+  className,
+  onFocus,
+  onBlur,
+  "aria-invalid": ariaInvalid,
+  ...inputProps
+}: CellNumberInputProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const isInvalid = invalid || ariaInvalid === true || ariaInvalid === "true";
+
+  const commit = (raw: string) => {
+    if (raw.trim() === "") return;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) onCommit(parsed);
+  };
+
+  const shown = draft ?? String(value);
+
+  return (
+    <input
+      {...inputProps}
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      spellCheck={false}
+      disabled={disabled}
+      className={cn("input payment-apps-cell-input", className)}
+      value={shown}
+      aria-invalid={isInvalid ? true : undefined}
+      onFocus={(event) => {
+        setDraft(String(value));
+        onFocus?.(event);
+      }}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        commit(event.target.value);
+      }}
+      onBlur={(event) => {
+        setDraft(null);
+        onBlur?.(event);
+      }}
+    />
+  );
+}
+
+export type CellTextInputProps = Omit<
+  ComponentProps<"input">,
+  "value" | "onChange" | "type" | "defaultValue"
+> & {
+  value: string;
+  onCommit: (next: string) => void;
+};
+
+/** Compact single-line text cell (description, unit of measure). */
+export function CellTextInput({
+  value,
+  onCommit,
+  disabled,
+  className,
+  ...inputProps
+}: CellTextInputProps) {
+  return (
+    <input
+      {...inputProps}
+      type="text"
+      disabled={disabled}
+      className={cn("input payment-apps-cell-input", className)}
+      value={value}
+      onChange={(event) => onCommit(event.target.value)}
+    />
+  );
+}
