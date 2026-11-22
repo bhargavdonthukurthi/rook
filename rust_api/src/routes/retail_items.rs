@@ -1,0 +1,209 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::OrgContext,
+    db::retail_items::{
+        ItemPayload, PAGE_DEFAULT, archive_item as db_archive_item, create_item as db_create_item,
+        delete_item as db_delete_item, get_item as db_get_item,
+        list_item_categories as db_list_categories, list_items as db_list_items,
+        restore_item as db_restore_item, suggest_item_sku as db_suggest_sku,
+        update_item as db_update_item,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Deserialize)]
+pub struct ItemListQuery {
+    pub q: Option<String>,
+    pub sku: Option<String>,
+    pub barcode: Option<String>,
+    pub category: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+    pub track_stock: Option<bool>,
+    pub stock: Option<String>,
+    #[serde(default = "default_page_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+fn default_page_limit() -> i64 {
+    PAGE_DEFAULT
+}
+
+#[derive(Deserialize)]
+pub struct SkuQuery {
+    pub category: Option<String>,
+}
+
+pub async fn list_items(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<ItemListQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+
+    let mut res = db_list_items(
+        &state.db,
+        ctx.org_id,
+        inventory_enabled,
+        query.q.as_deref(),
+        query.sku.as_deref(),
+        query.barcode.as_deref(),
+        query.category.as_deref(),
+        query.archived,
+        query.track_stock,
+        query.stock.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await?;
+
+    if !ctx.can_see_cost()
+        && let Some(arr) = res.get_mut("data").and_then(|v| v.as_array_mut())
+    {
+        for item in arr {
+            if let Value::Object(map) = item {
+                map.insert("cost_price_minor".to_string(), Value::Null);
+            }
+        }
+    }
+
+    Ok(Json(res))
+}
+
+pub async fn list_categories(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<String>>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    let cats = db_list_categories(&state.db, ctx.org_id).await?;
+    Ok(Json(cats))
+}
+
+pub async fn suggest_sku(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<SkuQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    let sku = db_suggest_sku(&state.db, ctx.org_id, query.category.as_deref()).await?;
+    Ok(Json(json!({ "sku": sku })))
+}
+
+pub async fn get_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let mut item = db_get_item(&state.db, ctx.org_id, item_id, inventory_enabled).await?;
+
+    if !ctx.can_see_cost()
+        && let Value::Object(ref mut map) = item
+    {
+        map.insert("cost_price_minor".to_string(), Value::Null);
+    }
+
+    Ok(Json(item))
+}
+
+pub async fn create_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<ItemPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    ctx.require_edit()?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let item = db_create_item(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        payload,
+        inventory_enabled,
+    )
+    .await?;
+    Ok(Json(item))
+}
+
+pub async fn update_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+    Json(payload): Json<ItemPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    ctx.require_edit()?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let item = db_update_item(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        item_id,
+        payload,
+        inventory_enabled,
+    )
+    .await?;
+    Ok(Json(item))
+}
+
+pub async fn archive_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    ctx.require_manage()?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let item = db_archive_item(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        item_id,
+        inventory_enabled,
+    )
+    .await?;
+    Ok(Json(item))
+}
+
+pub async fn restore_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    ctx.require_manage()?;
+    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let item = db_restore_item(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        item_id,
+        inventory_enabled,
+    )
+    .await?;
+    Ok(Json(item))
+}
+
+pub async fn delete_item(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_module(&state.db, "price_book").await?;
+    ctx.require_manage()?;
+    db_delete_item(&state.db, ctx.org_id, ctx.user_id, item_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}

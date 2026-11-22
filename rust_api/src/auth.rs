@@ -521,6 +521,37 @@ impl OrgContext {
         }
     }
 
+    pub fn can_retail_read(&self) -> bool {
+        matches!(
+            self.role.as_str(),
+            "owner" | "admin" | "member" | "viewer" | "cashier"
+        )
+    }
+
+    pub fn require_read(&self) -> Result<(), AppError> {
+        if self.can_retail_read() {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    pub fn require_admin(&self) -> Result<(), AppError> {
+        self.require_manage()
+    }
+
+    pub fn can_counter(&self) -> bool {
+        matches!(self.role.as_str(), "owner" | "admin" | "member" | "cashier")
+    }
+
+    pub fn require_counter(&self) -> Result<(), AppError> {
+        if self.can_counter() {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
     pub fn require_edit(&self) -> Result<(), AppError> {
         if self.can_edit() {
             Ok(())
@@ -648,10 +679,14 @@ impl OrgContext {
             let org_json = row_to_json(&row)?;
 
             // If enabled_modules column is present and not null
-            if let Some(val) = org_json.get("enabled_modules")
-                && let Some(modules) = val.as_array()
-            {
-                return Ok(modules.iter().any(|m| m.as_str() == Some(module_name)));
+            if let Some(val) = org_json.get("enabled_modules") {
+                if let Some(modules) = val.as_array() {
+                    return Ok(modules.iter().any(|m| m.as_str() == Some(module_name)));
+                } else if let Some(s) = val.as_str()
+                    && let Ok(modules) = serde_json::from_str::<Vec<String>>(s)
+                {
+                    return Ok(modules.iter().any(|m| m == module_name));
+                }
             }
 
             // Fallback to business_type preset

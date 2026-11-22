@@ -1,15 +1,21 @@
 pub mod clients;
 pub mod contracts;
+pub mod customer_accounts;
 pub mod documents;
 pub mod employees;
 pub mod events;
 pub mod expenses;
+pub mod goods_ledger;
 pub mod milestones;
 pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
+pub mod price_lists;
 pub mod projects;
+pub mod retail_items;
+pub mod retail_stock;
 pub mod row;
+pub mod sales;
 pub mod uow;
 pub mod workflows;
 
