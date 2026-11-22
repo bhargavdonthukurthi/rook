@@ -27,6 +27,8 @@ interface CardProps {
   /** The accent colour of the canvas; drawn only when it is a valid hex colour. */
   accent: string;
   isDefault?: boolean;
+  /** The badge text of a default: "Default", or "Default for Offer letter" for the default of one letter type. */
+  defaultLabel?: string;
   builtIn?: boolean;
   /** The stored template cannot be opened: it is badged and offers delete only. */
   needsRepair?: boolean;
@@ -88,6 +90,7 @@ function CardLayout({
   traits,
   accent,
   isDefault = false,
+  defaultLabel = "Default",
   builtIn = false,
   needsRepair = false,
   usage,
@@ -145,7 +148,7 @@ function CardLayout({
           {name}
         </h3>
         <span className="tpl-card-badges">
-          {isDefault && <Badge tone="brand">Default</Badge>}
+          {isDefault && <Badge tone="brand">{defaultLabel}</Badge>}
           {builtIn && <Badge tone="neutral">Starter</Badge>}
           {needsRepair && <Badge tone="warning">Needs repair</Badge>}
         </span>

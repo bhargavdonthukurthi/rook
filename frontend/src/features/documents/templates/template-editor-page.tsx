@@ -12,6 +12,7 @@ import {
   LoadingState,
   Input,
   InlineAlert,
+  Select,
   buttonVariants,
 } from "../../../design-system";
 import { FormPage, ListPage } from "../../../layouts";
@@ -26,6 +27,7 @@ import {
   PreviewDialog,
   useTemplatePreview,
 } from "./pdf-preview-frame";
+import { LETTER_TYPE_OPTIONS, letterTypeLabel } from "./letter-types";
 import { KIND_LABEL } from "./template-labels";
 import { TemplateProblemAlert } from "./template-problem-alert";
 import { TemplateSizeMeter } from "./template-size-meter";
@@ -35,8 +37,10 @@ import {
   TEMPLATE_KINDS,
   TEMPLATE_TEXT_LIMITS,
   addTemplate,
+  categoryOf,
   createTemplate,
   duplicateTemplate,
+  isDefaultTemplate,
   setDefault,
   starterById,
   updateTemplate,
@@ -331,11 +335,29 @@ function TemplateEditor({
 
   async function changeDefault(checked: boolean) {
     if (!item) return;
+    const category = categoryOf(item);
+    const typeName = category ? letterTypeLabel(category) : "";
     const error = await commit(
-      setDefault(library, kind, checked ? item.id : null),
+      setDefault(library, kind, checked ? item.id : null, category),
       checked
-        ? `${item.name} is now the default for new ${many}.`
-        : `New ${many} start from the plain design again.`,
+        ? typeName
+          ? `${item.name} is now the default for ${typeName}.`
+          : `${item.name} is now the default for new ${many}.`
+        : typeName
+          ? `${typeName} no longer has a default template.`
+          : `New ${many} start from the plain design again.`,
+    );
+    setProblem(error ?? "");
+  }
+
+  /** Files a letter template under a letter type (empty: none). It saves on its own, like the default switch; the design draft is untouched. */
+  async function changeLetterType(next: string) {
+    if (!item) return;
+    const error = await commit(
+      updateTemplate(library, item.id, { category: next || null }),
+      next
+        ? `${item.name} is now a ${letterTypeLabel(next).toLowerCase()} template.`
+        : `${item.name} no longer has a letter type.`,
     );
     setProblem(error ?? "");
   }
@@ -540,7 +562,8 @@ function TemplateEditor({
   const pageCount = schema ? pageCountOf(schema) : 1;
   const currentPage = schema ? pageOfRow(schema, live.rowId) : 1;
 
-  const isDefault = !!item && library.defaultByKind[kind] === item.id;
+  const isDefault = !!item && isDefaultTemplate(library, item);
+  const itemType = item ? categoryOf(item) : null;
   const status = dirty ? "Unsaved changes" : "All changes saved";
 
   const saveActions = readOnly ? (
@@ -564,7 +587,11 @@ function TemplateEditor({
             disabled={busy}
             onChange={(event) => void changeDefault(event.target.checked)}
           />
-          <span>{`Use as default for ${many}`}</span>
+          <span>
+            {itemType
+              ? `Use as default for ${letterTypeLabel(itemType)}`
+              : `Use as default for ${many}`}
+          </span>
         </label>
       </div>
       <Button
@@ -673,6 +700,28 @@ function TemplateEditor({
               }
             />
           </FormField>
+          {kind === "letter" && item && (
+            <FormField
+              label="Letter type"
+              hint="Each letter type can have its own default template."
+            >
+              <Select
+                value={itemType ?? ""}
+                disabled={readOnly || busy}
+                onChange={(event) => void changeLetterType(event.target.value)}
+              >
+                {LETTER_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+                {itemType &&
+                  !LETTER_TYPE_OPTIONS.some((option) => option.value === itemType) && (
+                    <option value={itemType}>{itemType}</option>
+                  )}
+              </Select>
+            </FormField>
+          )}
         </div>
         <div className="studio-topbar-actions">
           {!readOnly && (

@@ -55,18 +55,21 @@ import {
   templateFileName,
   type ParsedTemplateFile,
 } from "./template-import-export";
+import { letterTypeLabel } from "./letter-types";
 import { freeName, useOpenWhenListed } from "./template-names";
 import {
   MAX_TEMPLATES,
   TEMPLATE_KINDS,
   addTemplate,
   blankDesignForKind,
+  categoryOf,
   createTemplate,
   deleteTemplate,
   designById,
   designSchema,
   designsForKind,
   duplicateTemplate,
+  isDefaultTemplate,
   isTemplateKind,
   renameTemplate,
   setDefault,
@@ -109,14 +112,14 @@ const changedAt = (item: TemplateItem) => Date.parse(item.updatedAt) || 0;
 function sortTemplates(
   items: readonly TemplateItem[],
   sort: SortKey,
-  defaultId: string | null,
+  isDefault: (item: TemplateItem) => boolean,
 ): TemplateItem[] {
   const list = [...items];
   if (sort === "name") return list.sort(byName);
   if (sort === "recent")
     return list.sort((a, b) => changedAt(b) - changedAt(a) || byName(a, b));
   return list.sort(
-    (a, b) => Number(b.id === defaultId) - Number(a.id === defaultId),
+    (a, b) => Number(isDefault(b)) - Number(isDefault(a)),
   );
 }
 
@@ -150,6 +153,8 @@ export default function TemplateGalleryPage() {
   const usage = useTemplateUsage();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("default");
+  // The Letters tab can be narrowed to one letter type (a template category); "" is all of them.
+  const [letterType, setLetterType] = useState("");
   const [params] = useSearchParams();
   const base = `/org/${context.orgId}/documents/templates`;
 
@@ -207,16 +212,27 @@ export default function TemplateGalleryPage() {
       </ListPage>
     );
 
-  const defaultId = library.defaultByKind[kind] ?? null;
+  const isDefault = (item: TemplateItem) => isDefaultTemplate(library, item);
   // Search by name, ignoring case; it filters the templates and the starters, the sort only the templates.
   const needle = query.trim().toLowerCase();
   const matches = (name: string) =>
     needle === "" || name.toLowerCase().includes(needle);
   const allOwn = library.items.filter((item) => item.kind === kind);
+  // The letter types in use, for the filter; a chosen type nobody uses any more reads as "all".
+  const presentTypes = [
+    ...new Set(
+      allOwn.flatMap((item) => (categoryOf(item) ? [categoryOf(item)!] : [])),
+    ),
+  ].sort((a, b) => letterTypeLabel(a).localeCompare(letterTypeLabel(b)));
+  const activeType =
+    kind === "letter" && presentTypes.includes(letterType) ? letterType : "";
   const own = sortTemplates(
-    allOwn.filter((item) => matches(item.name)),
+    allOwn.filter(
+      (item) =>
+        matches(item.name) && (activeType === "" || categoryOf(item) === activeType),
+    ),
     sort,
-    defaultId,
+    isDefault,
   );
   // Templates the app cannot open sit under their own type; one with an unknown type is shown on the first tab.
   const allBroken = (library.broken ?? []).filter((row) =>
@@ -233,7 +249,7 @@ export default function TemplateGalleryPage() {
     </Button>
   );
 
-  function create(name: string, from: StartFrom) {
+  function create(name: string, from: StartFrom, category: string | null) {
     if (from.type === "template") {
       const source = library.items.find(
         (item) => item.id === from.id && item.kind === kind,
@@ -243,12 +259,17 @@ export default function TemplateGalleryPage() {
         createTemplate(name, kind, "", {
           layoutSchemaV2: source.layoutSchemaV2,
           pdfLayout: source.pdfLayout ?? null,
+          category: kind === "letter" ? category : null,
         }),
       );
     }
     if (!designById(from.id))
       return Promise.reject(new Error("That starter does not exist."));
-    return add(createTemplate(name, kind, from.id));
+    return add(
+      createTemplate(name, kind, from.id, {
+        category: kind === "letter" ? category : null,
+      }),
+    );
   }
   async function add(item: TemplateItem, message = "Template created.") {
     const error = await commit(addTemplate(library, item), message);
@@ -267,6 +288,8 @@ export default function TemplateGalleryPage() {
       createTemplate(importedName(file.name, file.kind, library), file.kind, "", {
         layoutSchemaV2: file.layoutSchemaV2,
         pdfLayout: file.pdfLayout,
+        // Only letters are filed under a type; the category of any other file is not kept.
+        category: file.kind === "letter" ? file.category : null,
       }),
       "Template imported.",
     );
@@ -349,6 +372,21 @@ export default function TemplateGalleryPage() {
               ))}
             </Select>
           </FilterField>
+          {kind === "letter" && presentTypes.length > 0 && (
+            <FilterField label="Letter type">
+              <Select
+                value={activeType}
+                onChange={(event) => setLetterType(event.target.value)}
+              >
+                <option value="">All letter types</option>
+                {presentTypes.map((id) => (
+                  <option key={id} value={id}>
+                    {letterTypeLabel(id)}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          )}
         </div>
       }
       metrics={
@@ -414,16 +452,22 @@ export default function TemplateGalleryPage() {
           <div className="tpl-grid">
             {own.map((item) => {
               const schema = item.layoutSchemaV2;
-              const isDefault = item.id === defaultId;
+              const isDefaultCard = isDefault(item);
+              const category = categoryOf(item);
+              const typeName = category ? letterTypeLabel(category) : "";
               const href = `${base}/${item.id}`;
               return (
                 <TemplateCard
                   key={item.id}
                   name={item.name}
                   description={`${KIND_TYPE_LABEL[item.kind]} template.`}
-                  traits={[`Contains: ${designSummary(schema).join(", ")}`]}
+                  traits={[
+                    ...(typeName ? [`Letter type: ${typeName}`] : []),
+                    `Contains: ${designSummary(schema).join(", ")}`,
+                  ]}
                   accent={schema.brandConfig.accentColor}
-                  isDefault={isDefault}
+                  isDefault={isDefaultCard}
+                  defaultLabel={typeName ? `Default for ${typeName}` : "Default"}
                   usage={
                     usage ? usageText(usage.get(item.id) ?? 0) : undefined
                   }
@@ -434,16 +478,22 @@ export default function TemplateGalleryPage() {
                   actions={
                     canEdit ? (
                       <>
-                        {!isDefault && (
+                        {!isDefaultCard && (
                           <Button
                             variant="secondary"
                             size="sm"
-                            aria-label={`Use ${item.name} as default`}
+                            aria-label={
+                              typeName
+                                ? `Use ${item.name} as default for ${typeName}`
+                                : `Use ${item.name} as default`
+                            }
                             disabled={busy}
                             onClick={() =>
                               void run(
                                 setDefault(library, kind, item.id),
-                                `${item.name} is now the default for new ${many}.`,
+                                typeName
+                                  ? `${item.name} is now the default for ${typeName}.`
+                                  : `${item.name} is now the default for new ${many}.`,
                               )
                             }
                           >
@@ -492,15 +542,17 @@ export default function TemplateGalleryPage() {
                               icon: <Download />,
                               onSelect: () => exportTemplate(item),
                             },
-                            ...(isDefault
+                            ...(isDefaultCard
                               ? [
                                   {
                                     label: "Stop using as default",
                                     icon: <StarOff />,
                                     onSelect: () =>
                                       void run(
-                                        setDefault(library, kind, null),
-                                        `New ${many} start from the built-in starter again.`,
+                                        setDefault(library, kind, null, category),
+                                        typeName
+                                          ? `${typeName} no longer has a default template.`
+                                          : `New ${many} start from the built-in starter again.`,
                                       ),
                                   },
                                 ]
@@ -669,8 +721,10 @@ export default function TemplateGalleryPage() {
           open
           title="Delete template"
           description={`Delete ${deleting.name}? ${deletedDocuments(usage?.get(deleting.id))}${
-            deleting.id === library.defaultByKind[deleting.kind]
-              ? ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in starter again.`
+            isDefaultTemplate(library, deleting)
+              ? categoryOf(deleting)
+                ? ` It is the default for ${letterTypeLabel(categoryOf(deleting)!)}, so that letter type will start from the built-in starter again.`
+                : ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in starter again.`
               : ""
           }`}
           confirmLabel="Delete template"

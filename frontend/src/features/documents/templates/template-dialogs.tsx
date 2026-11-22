@@ -8,6 +8,7 @@ import {
   RHFField,
   RHFSelect,
 } from "../../../design-system";
+import { LETTER_TYPE_OPTIONS } from "./letter-types";
 import { KIND_LABEL, KIND_TYPE_LABEL } from "./template-labels";
 import {
   MAX_TEMPLATE_FILE_BYTES,
@@ -66,7 +67,11 @@ export function NewTemplateDialog({
   library: TemplateLibrary;
   initialStart?: StartFrom;
   /** Resolves when the template was created; a rejection keeps the dialog open and shows its message. */
-  onCreate: (name: string, from: StartFrom) => Promise<void>;
+  onCreate: (
+    name: string,
+    from: StartFrom,
+    category: string | null,
+  ) => Promise<void>;
   close: () => void;
 }) {
   const schema = useMemo(
@@ -74,6 +79,7 @@ export function NewTemplateDialog({
       z.object({
         name: nameSchema(library, kind),
         start: z.string().min(1, "Choose where to start from."),
+        letterType: z.string(),
       }),
     [library, kind],
   );
@@ -97,6 +103,7 @@ export function NewTemplateDialog({
       start: startValue(
         initialStart ?? { type: "design", id: blankDesignForKind(kind).id },
       ),
+      letterType: "",
     },
   });
   const noun = KIND_LABEL[kind].one;
@@ -113,7 +120,7 @@ export function NewTemplateDialog({
       onSubmit={form.handleSubmit(async (values) => {
         const from = parseStart(values.start);
         if (!from) return;
-        await onCreate(values.name, from);
+        await onCreate(values.name, from, values.letterType || null);
         close();
       })}
     >
@@ -132,6 +139,15 @@ export function NewTemplateDialog({
           label="Start from"
           options={options}
         />
+        {kind === "letter" && (
+          <RHFSelect
+            control={form.control}
+            name="letterType"
+            label="Letter type"
+            options={LETTER_TYPE_OPTIONS}
+            hint="Each letter type can have its own default template."
+          />
+        )}
         <p className="text-secondary">
           This template is for {KIND_LABEL[kind].many}. The type cannot be
           changed later.
@@ -253,7 +269,7 @@ export function ImportTemplateDialog({
         />
         {ready && (
           <p className="text-secondary">
-            {`Ready to import "${ready.name}" as a ${KIND_TYPE_LABEL[ready.kind].toLowerCase()} template.`}
+            {`Ready to import "${ready.name}" as ${/^[aeiou]/i.test(KIND_TYPE_LABEL[ready.kind]) ? "an" : "a"} ${KIND_TYPE_LABEL[ready.kind].toLowerCase()} template.`}
           </p>
         )}
       </div>

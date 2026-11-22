@@ -4,6 +4,8 @@ const TEMPLATE_STALE_DETAIL =
 /** What a person reads for that 409; the template editor offers "Reload latest" and "Save my copy" for it. */
 export const TEMPLATE_CHANGED_MESSAGE =
   "This template was changed by someone else.";
+/** What the backend answers (422) when a default is set for a category the template is not in. */
+const TEMPLATE_CATEGORY_DETAIL = "This template is in another category";
 const messages: Record<number, string> = {
   0: "Unable to connect. Check your connection and try again.",
   400: "Check the entered information.",
@@ -101,10 +103,15 @@ const publicDetails = new Set([
   "A template with this id already exists",
   "Another template just became the default for this kind; reload and try again",
   "This template is for the other document type",
+  TEMPLATE_CATEGORY_DETAIL,
 ]);
 // A stale template (409) is worded for people instead of repeating the server's "reload it and try again".
 const rewrittenDetails = new Map<string, string>([
   [TEMPLATE_STALE_DETAIL, TEMPLATE_CHANGED_MESSAGE],
+  [
+    TEMPLATE_CATEGORY_DETAIL,
+    "This template is for a different letter type. Change its letter type first.",
+  ],
 ]);
 // A template that fails the backend's structure check answers 422 with `detail` as a plain list of at most 10 strings
 // ("rows[2].columns[0].widthPct must be a number from 5 to 100"; backend/app/template_validation.py). Each entry is a

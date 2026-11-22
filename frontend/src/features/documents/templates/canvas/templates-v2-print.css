@@ -5,7 +5,7 @@
   --doc-tint-color: #F8FAFC;
   --doc-border-color: #E2E8F0;
   --doc-text-color: #0F172A;
-  --doc-muted-color: #64748B;
+  --doc-muted-color: #5A6B80; /* 5.1:1 on the tint colour; #64748B measured 4.37:1 (axe color-contrast) */
 }
 
 /* A4 Sheet Container */

@@ -1,6 +1,9 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
+import { splitGstTax } from "../../../../domain/discount-math";
+import { exponentForCurrency } from "../../../../domain/money";
 import { formatNumber } from "../../../../domain/number-format";
+import { formatTaxRate } from "../../../../domain/sales-tax";
 import type { Organization } from "../../../../api/contracts";
 import type {
   BankDetailsBlock,
@@ -25,13 +28,13 @@ import type {
   WaterfallTotalsBlock,
 } from "../types/template-schema";
 import { Badge } from "../../../../design-system";
+import { amountInWords } from "../amount-in-words";
 import { resolveHeader } from "../header-model";
 import { sanitizeRichText } from "./sanitize-html";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
   calculateWaterfallTotals,
   evaluateTableFormula,
-  numberToWords,
 } from "../formula-engine";
 
 export interface BlockRenderContext {
@@ -301,6 +304,12 @@ export const PartyCardBlockView: FC<{
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const r = useResolver(context);
+  // The client's tax number prints on a client card only, when it is on and the document has one: the canvas shows the
+  // sample client's, labelled like the PDF does (the design's tax label). Never a made-up number on any other card.
+  const clientTaxId =
+    block.partyType === "client" && block.showTaxId !== false
+      ? r("{{client.tax_id}}").trim()
+      : "";
   return (
     <div className="party-card-container">
       <div className="party-card-title">{r(block.title) || "Billed To / Recipient"}</div>
@@ -317,9 +326,9 @@ export const PartyCardBlockView: FC<{
           sample.client@example.com
         </div>
       )}
-      {block.showTrn !== false && (
+      {clientTaxId && (
         <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
-          TRN: 100482910300003
+          {`${context.brand.trnLabel.replace(/:?\s*$/, "") || "Tax number"}: ${clientTaxId}`}
         </div>
       )}
     </div>
@@ -555,6 +564,9 @@ export const DynamicTableBlockView: FC<{
   );
 };
 
+/** The tax rate (percent) of the sample totals the canvas shows. */
+const SAMPLE_TAX_PERCENT = 5;
+
 /* 7. WaterfallTotalsBlockView */
 export const WaterfallTotalsBlockView: FC<{
   block: WaterfallTotalsBlock;
@@ -581,7 +593,7 @@ export const WaterfallTotalsBlockView: FC<{
       ? {
           subtotal: 713,
           discountPercent: 5,
-          taxPercent: 5,
+          taxPercent: SAMPLE_TAX_PERCENT,
           shippingCharges: 78,
           adjustment: 78,
           roundOff: 78,
@@ -593,16 +605,21 @@ export const WaterfallTotalsBlockView: FC<{
             previouslyCertified: 100000,
             advanceRecoveryPercent: 10,
             retentionPercent: 10,
-            vatPercent: 5,
+            vatPercent: SAMPLE_TAX_PERCENT,
             isProgressiveValuation: true,
           }
         : {
             subtotal: 10000,
-            vatPercent: 5,
+            vatPercent: SAMPLE_TAX_PERCENT,
           },
   );
 
   const curr = block.currency || "AED";
+  // The sample grand total in minor units (exact for the currency's decimal places), spelled out as the PDF spells a total.
+  const sampleWords = amountInWords(
+    Math.round(totals.grandTotal * 10 ** exponentForCurrency(curr)),
+    curr,
+  );
 
   const getAmount = (item: WaterfallItem): { val: number; isNegative: boolean } => {
     if (typeof item.customValue === "number") {
@@ -668,6 +685,31 @@ export const WaterfallTotalsBlockView: FC<{
             ? ` (Release: ${item.releaseDate})`
             : "";
 
+        // `taxDisplay: cgst_sgst` shows the tax as two lines at half the rate, split by the same function as the PDF
+        // (CGST takes the ceiling half), so the two always add up to the tax line.
+        if (
+          (item.kind === "tax" || item.kind === "vat") &&
+          block.taxDisplay === "cgst_sgst"
+        ) {
+          const scale = 10 ** exponentForCurrency(curr);
+          const split = splitGstTax(Math.round(Math.abs(val) * scale), false);
+          const half = formatTaxRate(SAMPLE_TAX_PERCENT / 2);
+          return [
+            ["cgst", `CGST (${half})`, split.cgstMinor],
+            ["sgst", `SGST (${half})`, split.sgstMinor],
+          ].map(([key, label, minor]) => (
+            <div key={`${item.id}-${key}`} className="waterfall-item-row">
+              <span className="waterfall-item-label">{label}</span>
+              <span className="waterfall-item-value">
+                {`${curr} ${formatNumber((minor as number) / scale, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}`}
+              </span>
+            </div>
+          ));
+        }
+
         return (
           <div
             key={item.id}
@@ -682,9 +724,10 @@ export const WaterfallTotalsBlockView: FC<{
         );
       })}
 
-      {block.showAmountInWords !== false && (
+      {/* Off unless exactly true, like the inspector toggle and the PDF; the sample total is spelled by the PDF's own module. */}
+      {block.showAmountInWords === true && sampleWords && (
         <div className="waterfall-amount-words">
-          Amount in words: {numberToWords(totals.grandTotal, curr)}
+          Amount in words: {sampleWords}
         </div>
       )}
     </div>

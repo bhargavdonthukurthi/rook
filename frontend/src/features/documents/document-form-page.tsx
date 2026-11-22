@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   useParams,
   useLocation,
@@ -7,7 +8,10 @@ import { FormPage } from "../../layouts";
 import { LoadingState, ErrorState } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useTaxes } from "../../api/resource-hooks";
-import { useDocumentTemplates } from "../../api/document-templates";
+import {
+  useClientTemplateDefaults,
+  useDocumentTemplates,
+} from "../../api/document-templates";
 import { useDocument } from "./hooks";
 import { newDocument, toDraft, duplicateDocument } from "./model";
 import { DocumentEditor } from "./document-editor";
@@ -18,7 +22,9 @@ import {
 import {
   TEMPLATE_REF_KEY,
   resolveInitialTemplate,
+  startFromTemplate,
 } from "./templates/template-model";
+import { clientDefaultItem } from "./templates/use-client-default-design";
 import { safeMessage } from "../../api/errors";
 export default function DocumentFormPage() {
   const { documentId } = useParams();
@@ -33,8 +39,28 @@ export default function DocumentFormPage() {
   // A new document starts from the organization's default template, so wait for the list. A list that fails to load
   // is not a reason to block the document: it then starts from the built-in design.
   const templates = useDocumentTemplates();
+  // A new document opened for a customer (`?clientId=`) starts from that customer's default template when it has one.
+  const duplicateRequested = search.get("duplicate") === "1";
+  const startClientId = Number(search.get("clientId")) || null;
+  const clientDefaults = useClientTemplateDefaults(
+    startClientId,
+    id === null && !duplicateRequested,
+  );
+  // Only the FIRST answer is waited for: a later refetch (an errored query starts over when the form asks again) must never
+  // swap the open form for the loading state.
+  const [clientWaitOver, setClientWaitOver] = useState(false);
+  if (!clientDefaults.isLoading && !clientWaitOver) setClientWaitOver(true);
   if (!valid) return <ErrorState description="Invalid document identifier." />;
-  if ((id !== null && query.isPending) || taxes.isPending || (id === null && templates.loading))
+  if (
+    (id !== null && query.isPending) ||
+    taxes.isPending ||
+    (id === null && templates.loading) ||
+    // Waits for the customer's defaults, but a request that fails never blocks the document.
+    (id === null &&
+      !duplicateRequested &&
+      clientDefaults.isLoading &&
+      !clientWaitOver)
+  )
     return (
       <FormPage
         title="Opening document"
@@ -58,6 +84,7 @@ export default function DocumentFormPage() {
     return (
       <ErrorState description="Document kind does not match this route." />
     );
+  let startedFromClient = false;
   let initial = query.data
     ? toDraft(query.data, organization.currency)
     : newDocument(organization, kind);
@@ -67,7 +94,16 @@ export default function DocumentFormPage() {
     initial.taxPercent = taxes.data?.find((t) => t.is_default)?.percent ?? 0;
     // A new document starts from a canvas design, copied (not linked): the organization's default template when it set
     // one, otherwise the built-in default design of the kind in its brand colour.
-    const start = resolveInitialTemplate(organization, kind, templates.library);
+    // Precedence: the customer's default template, then the organization's, then the built-in design.
+    const clientItem = clientDefaultItem(
+      templates.library,
+      kind,
+      clientDefaults.data?.[kind],
+    );
+    const start = clientItem
+      ? startFromTemplate(organization, clientItem)
+      : resolveInitialTemplate(organization, kind, templates.library);
+    startedFromClient = !!clientItem;
     const snapshot = layoutSnapshot(start.layoutSchemaV2);
     initial.metaJson = {
       ...initial.metaJson,
@@ -86,6 +122,9 @@ export default function DocumentFormPage() {
       current={duplicate ? undefined : query.data}
       taxes={taxes.data ?? []}
       initialClientId={Number(search.get("clientId")) || undefined}
+      clientDefaultDesign={
+        id === null && !duplicate ? { startedFromClient } : undefined
+      }
     />
   );
 }

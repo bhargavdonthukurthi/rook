@@ -11,6 +11,9 @@ import { orgPath } from "./organizations";
 import { useResourceAction } from "./resource-hooks";
 import {
   TOO_LARGE_MESSAGE,
+  categoryOf,
+  defaultIdFor,
+  defaultScopes,
   emptyLibrary,
   libraryFromRows,
   templateBody,
@@ -38,6 +41,11 @@ const rowSchema = z.object({
     .nullish()
     .transform((value) => value ?? null),
   pdf_layout: z
+    .string()
+    .nullish()
+    .transform((value) => value ?? null),
+  /** What the template is for inside its kind (a letter type); `null` when it has none or an older server omits it. */
+  category: z
     .string()
     .nullish()
     .transform((value) => value ?? null),
@@ -98,6 +106,20 @@ const versionDetailSchema = z.object({
 const usageSchema = z.object({
   data: z.record(z.string(), z.number().int().nonnegative()),
 });
+/**
+ * The template each document kind starts from for one customer: `{ defaults: { quote, invoice, letter } }`, each a template
+ * id or null. A missing kind reads as null, so an older or newer server still parses.
+ */
+const clientDefaultsSchema = z.object({
+  defaults: z.object({
+    quote: nullableText,
+    invoice: nullableText,
+    letter: nullableText,
+  }),
+});
+export type ClientTemplateDefaults = z.infer<
+  typeof clientDefaultsSchema
+>["defaults"];
 export type TemplateVersionSummary = z.infer<typeof versionSummarySchema>;
 export type TemplateVersionDetail = z.infer<typeof versionDetailSchema>;
 
@@ -125,6 +147,8 @@ export const documentTemplatesApi = {
       name: string;
       schema: unknown;
       pdf_layout: string | null;
+      /** Sent only when the template has one. */
+      category?: string;
     },
   ) =>
     api.request(root(context), {
@@ -142,6 +166,8 @@ export const documentTemplatesApi = {
       name?: string;
       schema?: unknown;
       pdf_layout?: string | null;
+      /** Sent only when it changed; `null` clears it. */
+      category?: string | null;
     },
   ) =>
     api.request(`${root(context)}/${encodeURIComponent(id)}`, {
@@ -168,11 +194,15 @@ export const documentTemplatesApi = {
     context: RequestContext,
     kind: TemplateKind,
     templateId: string | null,
+    /** The category the default is for (a letter type). Left out for an uncategorised template: the server then uses the template's own. */
+    category?: string | null,
   ) =>
     api.request(`${root(context)}/defaults/${kind}`, {
       context,
       method: "PUT",
-      body: { template_id: templateId },
+      body: category
+        ? { template_id: templateId, category }
+        : { template_id: templateId },
       schema: pageSchema,
     }),
   /** The saved versions of one template, newest first. */
@@ -212,6 +242,38 @@ export const documentTemplatesApi = {
         schema: usageSchema,
       })
     ).data,
+  /** The customer's default template per document kind (`GET /clients/{id}/template-defaults`). */
+  clientDefaults: async (
+    api: ApiClient,
+    context: RequestContext,
+    clientId: number,
+    signal?: AbortSignal,
+  ): Promise<ClientTemplateDefaults> =>
+    (
+      await api.request(
+        `${orgPath(context)}/clients/${clientId}/template-defaults`,
+        { context, signal, schema: clientDefaultsSchema },
+      )
+    ).defaults,
+  /** Sets (or, with `null`, clears) the customer's default template of one kind; answers the customer's defaults. */
+  setClientDefault: async (
+    api: ApiClient,
+    context: RequestContext,
+    clientId: number,
+    kind: TemplateKind,
+    templateId: string | null,
+  ): Promise<ClientTemplateDefaults> =>
+    (
+      await api.request(
+        `${orgPath(context)}/clients/${clientId}/template-defaults`,
+        {
+          context,
+          method: "PUT",
+          body: { kind, template_id: templateId },
+          schema: clientDefaultsSchema,
+        },
+      )
+    ).defaults,
   /** Makes an older version the current one by writing it as a NEW version; `current` is the version the screen holds (the lock). */
   restore: (
     api: ApiClient,
@@ -253,6 +315,8 @@ export type SaveOp =
       version: number;
       name: string;
       body: ReturnType<typeof templateBody>;
+      /** Present only when the category changed (`null` clears it). */
+      category?: string | null;
     }
   | {
       type: "create";
@@ -260,10 +324,16 @@ export type SaveOp =
       kind: TemplateKind;
       name: string;
       body: ReturnType<typeof templateBody>;
+      /** Present only when the template has one. */
+      category?: string;
     }
-  | { type: "default"; kind: TemplateKind; id: string | null };
-
-const KINDS: readonly TemplateKind[] = ["quote", "invoice", "letter"];
+  | {
+      type: "default";
+      kind: TemplateKind;
+      id: string | null;
+      /** The category the default is for; present only for a categorised one. */
+      category?: string;
+    };
 
 /**
  * What to send so the stored templates (`rows`) become `next`: deletes first (they free names, each with the version that
@@ -286,8 +356,10 @@ export function planSave(
     const previous = old.get(item.id);
     if (!previous) continue;
     const body = templateBody(item);
+    const categoryChanged = categoryOf(previous) !== categoryOf(item);
     if (
       previous.name !== item.name ||
+      categoryChanged ||
       JSON.stringify(body) !== JSON.stringify(templateBody(previous))
     )
       ops.push({
@@ -296,6 +368,7 @@ export function planSave(
         version: versions.get(item.id) ?? 1,
         name: item.name,
         body,
+        ...(categoryChanged ? { category: categoryOf(item) } : {}),
       });
   }
   for (const item of next.items)
@@ -306,11 +379,28 @@ export function planSave(
         kind: item.kind,
         name: item.name,
         body: templateBody(item),
+        ...(categoryOf(item) ? { category: categoryOf(item)! } : {}),
       });
-  for (const kind of KINDS) {
-    const wanted = next.defaultByKind[kind] ?? null;
-    if (wanted !== (before.defaultByKind[kind] ?? null))
-      ops.push({ type: "default", kind, id: wanted });
+  // One default per (kind, category): every scope that either library has is compared.
+  const scopes = new Map<string, { kind: TemplateKind; category: string | null }>();
+  for (const lib of [before, next])
+    for (const { kind, category } of defaultScopes(lib))
+      scopes.set(`${kind} ${category ?? ""}`, { kind, category });
+  for (const { kind, category } of scopes.values()) {
+    const wanted = defaultIdFor(next, kind, category);
+    const was = defaultIdFor(before, kind, category);
+    if (wanted === was) continue;
+    // A template moved out of its category already gave its default up on the server (the update does it).
+    const moved = wanted === null && was !== null
+      ? next.items.find((i) => i.id === was)
+      : undefined;
+    if (moved && categoryOf(moved) !== category) continue;
+    ops.push({
+      type: "default",
+      kind,
+      id: wanted,
+      ...(category ? { category } : {}),
+    });
   }
   return ops;
 }
@@ -330,6 +420,7 @@ export async function applySavePlan(
           version: op.version,
           name: op.name,
           ...op.body,
+          ...(op.category !== undefined ? { category: op.category } : {}),
         });
       else if (op.type === "create")
         await documentTemplatesApi.create(api, context, {
@@ -337,8 +428,16 @@ export async function applySavePlan(
           kind: op.kind,
           name: op.name,
           ...op.body,
+          ...(op.category ? { category: op.category } : {}),
         });
-      else await documentTemplatesApi.setDefault(api, context, op.kind, op.id);
+      else
+        await documentTemplatesApi.setDefault(
+          api,
+          context,
+          op.kind,
+          op.id,
+          op.category,
+        );
     }
   } catch (error) {
     throw mapTemplateSaveError(error);
@@ -403,6 +502,76 @@ export function useTemplateUsage(): ReadonlyMap<string, number> | null {
   return useMemo(
     () => (data ? new Map(Object.entries(data)) : null),
     [data],
+  );
+}
+
+/**
+ * The templates a customer's NEW documents start from (`null` while loading, without a customer, or when the request
+ * failed: nothing is then said and the organization's default applies). Cached under the template resource, so deleting a
+ * template (which clears the customers' defaults of it) refreshes it. `enabled` keeps the request back.
+ */
+export function useClientTemplateDefaults(
+  clientId: number | null | undefined,
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const valid =
+    typeof clientId === "number" && Number.isSafeInteger(clientId) && clientId > 0;
+  return useQuery({
+    queryKey: queryKey(context, TEMPLATES_RESOURCE, "client-defaults", clientId ?? null),
+    queryFn: ({ signal }) =>
+      documentTemplatesApi.clientDefaults(store.api, context, clientId as number, signal),
+    enabled: enabled && valid,
+    retry: false,
+  });
+}
+
+/**
+ * `set(clientId, kind, templateId | null)` changes one default of a customer, then refreshes the template data. Resolves
+ * `true` on success; owners and admins only (the server stays authoritative). The failure text is on `error`.
+ */
+export function useSetClientTemplateDefault(
+  onError?: (error: unknown) => void,
+) {
+  const { store } = useAuth();
+  const { context, role } = useWorkspace();
+  const canEdit = can(role, "editTemplates");
+  const action = useResourceAction(onError);
+  const { run } = action;
+  const set = useCallback(
+    (
+      clientId: number,
+      kind: TemplateKind,
+      templateId: string | null,
+      message = "Default design saved.",
+    ) =>
+      canEdit
+        ? run(
+            () =>
+              documentTemplatesApi.setClientDefault(
+                store.api,
+                context,
+                clientId,
+                kind,
+                templateId,
+              ),
+            [TEMPLATES_RESOURCE],
+            message,
+          )
+        : Promise.resolve(false),
+    [canEdit, run, store, context],
+  );
+  return useMemo(
+    () => ({
+      set,
+      pending: action.pending,
+      canEdit,
+      get error() {
+        return action.error;
+      },
+    }),
+    [set, action, canEdit],
   );
 }
 

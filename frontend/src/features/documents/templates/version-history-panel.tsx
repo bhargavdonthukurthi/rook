@@ -135,7 +135,8 @@ export function VersionHistoryPanel({
     failure.current = "";
     const ok = await restorer.restore(item.id, version, currentVersion);
     if (!ok) throw new Error(failure.current || "The version could not be restored. Try again.");
-    if (dirty) onDiscardEdits();
+    // Always reset: the edit steps survive a save, so even a "saved" editor would keep the pre-restore design on screen.
+    onDiscardEdits();
     setPreviewing(null);
     onOpenChange(false);
   }
