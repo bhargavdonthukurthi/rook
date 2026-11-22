@@ -225,6 +225,17 @@
   justify-content: flex-start;
 }
 
+/* Coarse pointers get the 48px minimum target, matching the design-system pattern;
+   desktop row density is unchanged. */
+@media (pointer: coarse) {
+  .payment-apps-spreadsheet .icon-button,
+  .payment-apps-add-row .button {
+    width: var(--touch-target, 48px);
+    min-height: var(--touch-target, 48px);
+    height: var(--touch-target, 48px);
+  }
+}
+
 /* Fieldset reset: disables every control uniformly when a claim is locked. */
 .payment-apps-fieldset {
   border: 0;
