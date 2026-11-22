@@ -1,0 +1,306 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::OrgContext,
+    db::payroll::{
+        approve_payroll_run, calculate_payroll_run, cancel_payroll_run, delete_pay_group,
+        delete_pay_rate_rule, delete_payroll_run, get_pay_group, get_payroll_run, get_payslip,
+        list_pay_groups, list_pay_rate_rules, list_payroll_runs, list_payslips, pay_payroll_run,
+        save_pay_group, save_pay_rate_rule, save_payroll_run, update_payslip,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct PayrollRunFilterQuery {
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PayslipFilterQuery {
+    pub run_id: Option<i64>,
+    pub employee_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PayRateRuleFilterQuery {
+    pub rule_type: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+// -------------------------------------------------------------------------
+// Payroll Capabilities
+// -------------------------------------------------------------------------
+
+pub async fn get_payroll_capabilities_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    Ok(Json(json!({ "employee_scope": true })))
+}
+
+// -------------------------------------------------------------------------
+// Payroll Runs
+// -------------------------------------------------------------------------
+
+pub async fn list_payroll_runs_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<PayrollRunFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let runs = list_payroll_runs(&state.db, ctx.org_id, query.status.as_deref()).await?;
+    Ok(Json(runs))
+}
+
+pub async fn create_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let run = save_payroll_run(&state.db, ctx.org_id, &payload, None, Some(ctx.user_id)).await?;
+    Ok(Json(run))
+}
+
+pub async fn get_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let run = get_payroll_run(&state.db, ctx.org_id, run_id).await?;
+    Ok(Json(run))
+}
+
+pub async fn update_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let run = save_payroll_run(
+        &state.db,
+        ctx.org_id,
+        &payload,
+        Some(run_id),
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(run))
+}
+
+pub async fn delete_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_payroll_run(&state.db, ctx.org_id, run_id, Some(ctx.user_id)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn calculate_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+    payload: Option<Json<Value>>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let p_ref = payload.as_ref().map(|p| &p.0);
+    let run =
+        calculate_payroll_run(&state.db, ctx.org_id, run_id, p_ref, Some(ctx.user_id)).await?;
+    Ok(Json(run))
+}
+
+pub async fn approve_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let run = approve_payroll_run(&state.db, ctx.org_id, run_id, Some(ctx.user_id)).await?;
+    Ok(Json(run))
+}
+
+pub async fn pay_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let run = pay_payroll_run(&state.db, ctx.org_id, run_id, &payload, Some(ctx.user_id)).await?;
+    Ok(Json(run))
+}
+
+pub async fn cancel_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let run = cancel_payroll_run(&state.db, ctx.org_id, run_id, Some(ctx.user_id)).await?;
+    Ok(Json(run))
+}
+
+// -------------------------------------------------------------------------
+// Payslips
+// -------------------------------------------------------------------------
+
+pub async fn list_payslips_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<PayslipFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let payslips = list_payslips(&state.db, ctx.org_id, query.run_id, query.employee_id).await?;
+    Ok(Json(payslips))
+}
+
+pub async fn get_payslip_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, payslip_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let payslip = get_payslip(&state.db, ctx.org_id, payslip_id).await?;
+    Ok(Json(payslip))
+}
+
+pub async fn update_payslip_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, payslip_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let payslip = update_payslip(
+        &state.db,
+        ctx.org_id,
+        payslip_id,
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(payslip))
+}
+
+// -------------------------------------------------------------------------
+// Pay Groups
+// -------------------------------------------------------------------------
+
+pub async fn list_pay_groups_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let groups = list_pay_groups(&state.db, ctx.org_id).await?;
+    Ok(Json(groups))
+}
+
+pub async fn create_pay_group_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let group = save_pay_group(&state.db, ctx.org_id, &payload, None).await?;
+    Ok(Json(group))
+}
+
+pub async fn get_pay_group_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, group_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let group = get_pay_group(&state.db, ctx.org_id, group_id).await?;
+    Ok(Json(group))
+}
+
+pub async fn update_pay_group_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, group_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let group = save_pay_group(&state.db, ctx.org_id, &payload, Some(group_id)).await?;
+    Ok(Json(group))
+}
+
+pub async fn delete_pay_group_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, group_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_pay_group(&state.db, ctx.org_id, group_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// -------------------------------------------------------------------------
+// Pay Rate Rules
+// -------------------------------------------------------------------------
+
+pub async fn list_pay_rate_rules_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<PayRateRuleFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let rules = list_pay_rate_rules(
+        &state.db,
+        ctx.org_id,
+        None,
+        None,
+        query.rule_type.as_deref(),
+        query.is_active,
+    )
+    .await?;
+    Ok(Json(rules))
+}
+
+pub async fn create_pay_rate_rule_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let rule = save_pay_rate_rule(&state.db, ctx.org_id, &payload, None).await?;
+    Ok(Json(rule))
+}
+
+pub async fn delete_pay_rate_rule_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, rule_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_pay_rate_rule(&state.db, ctx.org_id, rule_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}

@@ -2,6 +2,7 @@ pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
 pub mod documents;
+pub mod employee_financials;
 pub mod employees;
 pub mod events;
 pub mod expenses;
@@ -10,12 +11,15 @@ pub mod milestones;
 pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
+pub mod payroll;
+pub mod pii;
 pub mod price_lists;
 pub mod projects;
 pub mod retail_items;
 pub mod retail_stock;
 pub mod row;
 pub mod sales;
+pub mod timesheets;
 pub mod uow;
 pub mod workflows;
 
@@ -23,6 +27,79 @@ pub use events::emit_event;
 pub use row::row_to_json;
 #[allow(unused_imports)]
 pub use row::row_to_json_map;
+
+pub async fn verify_child(
+    db: &libsql::Connection,
+    org_id: i64,
+    table: &str,
+    entity_id: i64,
+) -> Result<serde_json::Value, crate::error::AppError> {
+    const ALLOWED_TABLES: &[&str] = &[
+        "employees",
+        "clients",
+        "projects",
+        "documents",
+        "letters",
+        "attachments",
+        "invoice_payments",
+        "project_milestones",
+        "project_expenses",
+        "tax_rates",
+        "employee_compensation",
+        "compensation_components",
+        "timesheets",
+        "contracts",
+        "contract_items",
+        "contract_change_orders",
+        "employee_advances",
+        "employee_loans",
+        "employee_reimbursements",
+        "employee_ledger",
+        "payroll_runs",
+        "payslips",
+        "employee_documents",
+        "employee_assignments",
+        "departments",
+        "pay_groups",
+        "pay_rate_rules",
+        "employee_leaves",
+        "price_lists",
+        "price_list_items",
+        "items",
+        "stock_movements",
+        "account_entries",
+        "goods_ledger_entries",
+        "payment_applications",
+    ];
+    if !ALLOWED_TABLES.contains(&table) {
+        return Err(crate::error::AppError::Internal(
+            "Invalid table".to_string(),
+        ));
+    }
+
+    let stmt = if table == "project_milestones" || table == "project_expenses" {
+        db.prepare(&format!(
+            "SELECT t.* FROM {} t JOIN projects p ON p.id = t.project_id WHERE t.id = ? AND p.org_id = ?",
+            table
+        ))
+        .await
+        ?
+    } else {
+        db.prepare(&format!(
+            "SELECT * FROM {} WHERE id = ? AND org_id = ?",
+            table
+        ))
+        .await?
+    };
+
+    let mut rows = stmt.query([entity_id, org_id]).await?;
+
+    if let Some(r) = rows.next().await? {
+        row_to_json(&r)
+    } else {
+        Err(crate::error::AppError::ResourceNotFound)
+    }
+}
 
 use std::sync::Arc;
 use tracing::{debug, error, info};

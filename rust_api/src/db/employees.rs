@@ -1,247 +1,1116 @@
+use crate::db::pii::{PII_FIELDS, PiiVault};
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
+use chrono::Utc;
 use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EmployeePayload {
+    #[serde(default)]
     pub name: String,
-    pub email: Option<String>,
+    #[serde(default)]
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: String,
+    #[serde(default)]
+    pub middle_name: String,
+    #[serde(default)]
+    pub preferred_name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub personal_email: String,
     #[serde(default)]
     pub phone: String,
-    pub role: Option<String>,
-    pub department: Option<String>,
+    #[serde(default)]
+    pub alternate_phone: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub department: String,
+    #[serde(default)]
     pub salary: Option<f64>,
-    pub joining_date: Option<String>,
-    #[serde(default = "default_status")]
+    #[serde(default)]
+    pub joining_date: String,
+    #[serde(default)]
+    pub probation_end_date: Option<String>,
+    #[serde(default)]
+    pub notice_start_date: Option<String>,
+    #[serde(default)]
+    pub leaving_date: Option<String>,
+    #[serde(default = "default_employee_status")]
+    pub status: String,
+    #[serde(default)]
+    pub date_of_birth: Option<String>,
+    #[serde(default)]
+    pub nationality: String,
+    #[serde(default)]
+    pub national_id: String,
+    #[serde(default)]
+    pub passport_number: String,
+    #[serde(default)]
+    pub passport_expiry: Option<String>,
+    #[serde(default)]
+    pub meta_json: Value,
+    #[serde(default = "default_worker_type")]
+    pub worker_type: String,
+    #[serde(default)]
+    pub employee_code: String,
+    #[serde(default = "default_employment_type")]
+    pub employment_type: String,
+    #[serde(default)]
+    pub manager_id: Option<i64>,
+    #[serde(default)]
+    pub work_location: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub contractor_type: String,
+    #[serde(default)]
+    pub termination_reason: String,
+}
+
+fn default_employee_status() -> String {
+    "Active".to_string()
+}
+fn default_worker_type() -> String {
+    "employee".to_string()
+}
+fn default_employment_type() -> String {
+    "FULL_TIME".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EmployeeTerminatePayload {
+    pub leaving_date: String,
+    #[serde(default)]
+    pub termination_reason: String,
+    #[serde(default)]
+    pub reassign_reports_to_manager_id: Option<i64>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EmployeeDocumentPayload {
+    pub document_type: String,
+    pub title: String,
+    #[serde(default)]
+    pub document_number: String,
+    #[serde(default)]
+    pub issue_date: Option<String>,
+    #[serde(default)]
+    pub expiry_date: Option<String>,
+    #[serde(default = "default_doc_status")]
+    pub status: String,
+    #[serde(default)]
+    pub file_url: String,
+    #[serde(default)]
+    pub attachment_id: Option<i64>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
+fn default_doc_status() -> String {
+    "VERIFIED".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CompensationComponentPayload {
+    pub component_type: String,
+    pub name: String,
+    #[serde(default)]
+    pub amount: Option<f64>,
+    #[serde(default)]
+    pub amount_minor: Option<i64>,
+    #[serde(default)]
+    pub percentage: Option<f64>,
+    #[serde(default = "default_comp_freq")]
+    pub frequency: String,
+    #[serde(default = "default_true")]
+    pub is_taxable: bool,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
+fn default_comp_freq() -> String {
+    "RECURRING".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CompensationPayload {
+    #[serde(default = "default_pay_type")]
+    pub pay_type: String,
+    #[serde(default)]
+    pub rate: Option<f64>,
+    #[serde(default)]
+    pub rate_minor: Option<i64>,
+    #[serde(default = "default_currency")]
+    pub currency: String,
+    #[serde(default)]
+    pub overtime_rate: Option<f64>,
+    #[serde(default)]
+    pub overtime_rate_minor: Option<i64>,
+    #[serde(default = "default_ot_mult")]
+    pub overtime_multiplier: f64,
+    pub effective_from: String,
+    #[serde(default)]
+    pub effective_to: Option<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub components: Vec<CompensationComponentPayload>,
+    #[serde(default = "default_std_hours_day")]
+    pub standard_hours_per_day: f64,
+    #[serde(default = "default_std_hours_week")]
+    pub standard_hours_per_week: f64,
+    #[serde(default)]
+    pub pay_group_id: Option<i64>,
+    #[serde(default = "default_comp_status")]
     pub status: String,
     #[serde(default)]
     pub meta_json: Value,
 }
 
-#[allow(dead_code)]
-fn default_status() -> String {
-    "Active".to_string()
+fn default_pay_type() -> String {
+    "monthly_salary".to_string()
+}
+fn default_currency() -> String {
+    "₹".to_string()
+}
+fn default_ot_mult() -> f64 {
+    1.5
+}
+fn default_std_hours_day() -> f64 {
+    8.0
+}
+fn default_std_hours_week() -> f64 {
+    40.0
+}
+fn default_comp_status() -> String {
+    "ACTIVE".to_string()
 }
 
-pub async fn list_by_org(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
-    let full_query = r#"
-        SELECT e.*,
-            mgr.name AS manager_name,
-            mgr.role AS manager_role,
-            (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
-            (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
-            (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
-        FROM employees e
-        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
-        WHERE e.org_id = ?
-        ORDER BY e.created_at DESC, e.id DESC
-    "#;
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EmployeeLeavePayload {
+    #[serde(default = "default_leave_type")]
+    pub leave_type: String,
+    pub start_date: String,
+    pub end_date: String,
+    #[serde(default = "default_one_f64")]
+    pub days_count: f64,
+    #[serde(default = "default_eight_f64")]
+    pub hours_count: f64,
+    #[serde(default = "default_approved")]
+    pub status: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub meta_json: Value,
+}
 
-    let fallback_query = r#"
-        SELECT e.*,
-            mgr.name AS manager_name,
-            mgr.role AS manager_role,
-            0 AS documents_count,
-            0 AS expiring_docs_count,
-            (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
-        FROM employees e
-        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
-        WHERE e.org_id = ?
-        ORDER BY e.created_at DESC, e.id DESC
-    "#;
+fn default_leave_type() -> String {
+    "UNPAID".to_string()
+}
+fn default_one_f64() -> f64 {
+    1.0
+}
+fn default_eight_f64() -> f64 {
+    8.0
+}
+fn default_approved() -> String {
+    "APPROVED".to_string()
+}
 
-    let mut rows = match db.prepare(full_query).await {
-        Ok(stmt) => match stmt.query([LibsqlValue::Integer(org_id)]).await {
-            Ok(r) => r,
-            Err(_) => {
-                let fallback_stmt = db.prepare(fallback_query).await?;
-                fallback_stmt.query([LibsqlValue::Integer(org_id)]).await?
-            }
-        },
-        Err(_) => {
-            let fallback_stmt = db.prepare(fallback_query).await?;
-            fallback_stmt.query([LibsqlValue::Integer(org_id)]).await?
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[allow(dead_code)]
+pub struct LeaveStatusPayload {
+    pub status: String,
+}
+
+// ----------------------------------------------------------------------------
+// Validation & Helpers
+// ----------------------------------------------------------------------------
+
+pub async fn generate_employee_code(db: &Connection, org_id: i64) -> Result<String, AppError> {
+    let stmt = db
+        .prepare("SELECT COUNT(*) AS cnt FROM employees WHERE org_id = ?")
+        .await?;
+    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+    let cnt = if let Some(r) = rows.next().await? {
+        row_to_json(&r)?
+            .get("cnt")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            + 1
+    } else {
+        1
+    };
+
+    let check = db
+        .prepare("SELECT id FROM employees WHERE org_id = ? AND employee_code = ?")
+        .await?;
+    for i in 0..100 {
+        let candidate = format!("EMP-{:04}", cnt + i);
+        let mut r = check
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(candidate.clone()),
+            ])
+            .await?;
+        if r.next().await?.is_none() {
+            return Ok(candidate);
+        }
+    }
+    Ok(format!("EMP-{:06X}", rand::random::<u32>() & 0xFFFFFF))
+}
+
+pub async fn validate_manager_hierarchy(
+    db: &Connection,
+    org_id: i64,
+    employee_id: Option<i64>,
+    manager_id: Option<i64>,
+) -> Result<(), AppError> {
+    let mgr_id = match manager_id {
+        Some(id) => id,
+        None => return Ok(()),
+    };
+
+    if let Some(emp_id) = employee_id {
+        if emp_id == mgr_id {
+            return Err(AppError::BadRequest(
+                "An employee cannot report to themselves.".to_string(),
+            ));
+        }
+    }
+
+    let mgr_stmt = db
+        .prepare("SELECT id, name, status, manager_id FROM employees WHERE id = ? AND org_id = ?")
+        .await?;
+    let mut rows = mgr_stmt
+        .query([LibsqlValue::Integer(mgr_id), LibsqlValue::Integer(org_id)])
+        .await?;
+    let mgr = match rows.next().await? {
+        Some(r) => row_to_json(&r)?,
+        None => {
+            return Err(AppError::BadRequest(
+                "Reporting manager does not exist in this organization.".to_string(),
+            ));
         }
     };
 
-    let mut employees = Vec::new();
-
-    while let Some(row) = rows.next().await? {
-        employees.push(row_to_json(&row)?);
+    let status = mgr.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "Terminated" || status == "Archived" {
+        return Err(AppError::BadRequest(
+            "Cannot assign a terminated or archived employee as manager.".to_string(),
+        ));
     }
 
-    Ok(employees)
+    if let Some(emp_id) = employee_id {
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(emp_id);
+        let mut curr_id = Some(mgr_id);
+        let mut depth = 0;
+
+        while let Some(cid) = curr_id {
+            depth += 1;
+            if depth > 50 {
+                return Err(AppError::BadRequest(
+                    "Reporting chain exceeds maximum allowed depth (50 levels) or contains an invalid loop.".to_string(),
+                ));
+            }
+            if visited.contains(&cid) {
+                return Err(AppError::BadRequest(
+                    "Circular reporting hierarchy detected. An employee cannot report to someone in their own direct reporting chain.".to_string(),
+                ));
+            }
+            visited.insert(cid);
+
+            let p_stmt = db
+                .prepare("SELECT id, name, status, manager_id FROM employees WHERE id = ? AND org_id = ?")
+                .await?;
+            let mut parent_rows = p_stmt
+                .query([LibsqlValue::Integer(cid), LibsqlValue::Integer(org_id)])
+                .await?;
+            if let Some(p_row) = parent_rows.next().await? {
+                let p_json = row_to_json(&p_row)?;
+                curr_id = p_json.get("manager_id").and_then(|v| v.as_i64());
+            } else {
+                curr_id = None;
+            }
+        }
+    }
+
+    Ok(())
 }
 
-#[allow(dead_code)]
-pub async fn find_by_id(
+pub async fn can_hard_delete_employee(
     db: &Connection,
     org_id: i64,
     employee_id: i64,
-) -> Result<Option<Value>, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM employees WHERE org_id = ? AND id = ?")
-        .await?;
+) -> Result<(bool, Vec<String>), AppError> {
+    let mut reasons = Vec::new();
+    let checks = [
+        (
+            "timesheets",
+            "SELECT COUNT(*) as c FROM timesheets WHERE org_id = ? AND employee_id = ?",
+            "timesheet entry",
+        ),
+        (
+            "employee_advances",
+            "SELECT COUNT(*) as c FROM employee_advances WHERE org_id = ? AND employee_id = ?",
+            "advance record",
+        ),
+        (
+            "employee_loans",
+            "SELECT COUNT(*) as c FROM employee_loans WHERE org_id = ? AND employee_id = ?",
+            "loan record",
+        ),
+        (
+            "employee_reimbursements",
+            "SELECT COUNT(*) as c FROM employee_reimbursements WHERE org_id = ? AND employee_id = ?",
+            "reimbursement claim",
+        ),
+        (
+            "employee_ledger",
+            "SELECT COUNT(*) as c FROM employee_ledger WHERE org_id = ? AND employee_id = ?",
+            "financial ledger entry",
+        ),
+        (
+            "payslips",
+            "SELECT COUNT(*) as c FROM payslips WHERE org_id = ? AND employee_id = ?",
+            "payslip",
+        ),
+        (
+            "letters",
+            "SELECT COUNT(*) as c FROM letters WHERE org_id = ? AND employee_id = ?",
+            "formal letter",
+        ),
+        (
+            "direct_reports",
+            "SELECT COUNT(*) as c FROM employees WHERE org_id = ? AND manager_id = ?",
+            "direct report",
+        ),
+    ];
+
+    for (_, sql, label) in checks {
+        if let Ok(stmt) = db.prepare(sql).await {
+            if let Ok(mut rows) = stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                ])
+                .await
+            {
+                if let Ok(Some(r)) = rows.next().await {
+                    if let Ok(json) = row_to_json(&r) {
+                        let cnt = json.get("c").and_then(|v| v.as_i64()).unwrap_or(0);
+                        if cnt > 0 {
+                            let plural = if cnt > 1 { "s" } else { "" };
+                            reasons.push(format!("{} {}{}", cnt, label, plural));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((reasons.is_empty(), reasons))
+}
+
+pub fn derive_document_expiry_status(
+    expiry_date: Option<&str>,
+    warning_days: i64,
+) -> (String, bool, bool, Option<i64>) {
+    let exp_str = match expiry_date {
+        Some(s) if !s.trim().is_empty() => s.trim(),
+        _ => return ("VALID".to_string(), false, false, None),
+    };
+
+    let date_part = if exp_str.len() >= 10 {
+        &exp_str[..10]
+    } else {
+        exp_str
+    };
+    if let Ok(exp) = chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
+        let today = Utc::now().date_naive();
+        let diff = (exp - today).num_days();
+        if diff < 0 {
+            ("EXPIRED".to_string(), false, true, Some(diff))
+        } else if diff <= warning_days {
+            ("EXPIRING_SOON".to_string(), true, false, Some(diff))
+        } else {
+            ("VALID".to_string(), false, false, Some(diff))
+        }
+    } else {
+        ("VALID".to_string(), false, false, None)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Employee CRUD
+// ----------------------------------------------------------------------------
+
+pub async fn list_employees(
+    db: &Connection,
+    org_id: i64,
+    status: Option<&str>,
+    can_view_compensation: bool,
+) -> Result<Vec<Value>, AppError> {
+    let mut where_clause = "WHERE e.org_id = ?".to_string();
+    let mut params = vec![LibsqlValue::Integer(org_id)];
+
+    if let Some(s) = status {
+        if s != "All" && !s.is_empty() {
+            where_clause.push_str(" AND e.status = ?");
+            params.push(LibsqlValue::Text(s.to_string()));
+        }
+    }
+
+    let sql = format!(
+        r#"
+        SELECT e.*,
+               mgr.name AS manager_name,
+               mgr.role AS manager_role,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+               (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
+        FROM employees e
+        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
+        {}
+        ORDER BY e.created_at DESC, e.id DESC
+        "#,
+        where_clause
+    );
+
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(params).await?;
+    let mut raw_rows = Vec::new();
+    while let Some(r) = rows.next().await? {
+        raw_rows.push(row_to_json(&r)?);
+    }
+
+    let vault = PiiVault::default();
+    let mut shaped_rows = Vec::new();
+
+    for r in raw_rows {
+        let emp_id = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let mut shaped = vault.shape_employee(r, false);
+
+        if can_view_compensation {
+            let active_comp = get_active_compensation(db, org_id, emp_id, None).await?;
+            if let Some(comp) = active_comp {
+                shaped["active_compensation"] = comp.clone();
+                let is_masked = shaped
+                    .get("pii_masked")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !is_masked {
+                    shaped["salary"] = comp["rate"].clone();
+                }
+                let pay_type = comp.get("pay_type").and_then(|v| v.as_str()).unwrap_or("");
+                let emp_type = shaped
+                    .get("employment_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if pay_type == "hourly" && (emp_type == "FULL_TIME" || emp_type == "PART_TIME") {
+                    shaped["employment_type"] = json!("HOURLY");
+                }
+            }
+        } else {
+            shaped["salary"] = Value::Null;
+        }
+
+        shaped_rows.push(shaped);
+    }
+
+    Ok(shaped_rows)
+}
+
+pub async fn get_employee(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    reveal: bool,
+    can_view_compensation: bool,
+) -> Result<Value, AppError> {
+    let sql = r#"
+        SELECT e.*,
+               mgr.name AS manager_name,
+               mgr.role AS manager_role,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+               (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
+        FROM employees e
+        LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
+        WHERE e.id = ? AND e.org_id = ?
+    "#;
+    let stmt = db.prepare(sql).await?;
     let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Integer(org_id),
+        ])
+        .await?;
+    let r = match rows.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => return Err(AppError::NotFound),
+    };
+
+    let vault = PiiVault::default();
+    let mut shaped = vault.shape_employee(r, reveal);
+
+    if can_view_compensation {
+        let active_comp = get_active_compensation(db, org_id, employee_id, None).await?;
+        if let Some(comp) = active_comp {
+            shaped["active_compensation"] = comp.clone();
+            let is_masked = shaped
+                .get("pii_masked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !is_masked {
+                shaped["salary"] = comp["rate"].clone();
+            }
+            let pay_type = comp.get("pay_type").and_then(|v| v.as_str()).unwrap_or("");
+            let emp_type = shaped
+                .get("employment_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if pay_type == "hourly" && (emp_type == "FULL_TIME" || emp_type == "PART_TIME") {
+                shaped["employment_type"] = json!("HOURLY");
+            }
+        }
+    } else {
+        shaped["salary"] = Value::Null;
+    }
+
+    Ok(shaped)
+}
+
+pub async fn get_employee_pii(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let emp = get_employee(db, org_id, employee_id, true, true).await?;
+
+    emit_event(
+        db,
+        org_id,
+        "employee.pii_viewed",
+        "employees",
+        employee_id,
+        Some(&json!({ "fields": PII_FIELDS })),
+        user_id,
+    )
+    .await?;
+
+    Ok(emp)
+}
+
+pub async fn save_employee(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: EmployeePayload,
+    employee_id: Option<i64>,
+) -> Result<Value, AppError> {
+    validate_manager_hierarchy(db, org_id, employee_id, payload.manager_id).await?;
+
+    let existing = if let Some(id) = employee_id {
+        let stmt = db
+            .prepare("SELECT * FROM employees WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut rows = stmt
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)])
+            .await?;
+        match rows.next().await? {
+            Some(r) => Some(row_to_json(&r)?),
+            None => return Err(AppError::NotFound),
+        }
+    } else {
+        None
+    };
+
+    let emp_code = if payload.employee_code.trim().is_empty() {
+        generate_employee_code(db, org_id).await?
+    } else {
+        payload.employee_code.trim().to_string()
+    };
+
+    let mut first_name = payload.first_name.trim().to_string();
+    let mut last_name = payload.last_name.trim().to_string();
+    let mut name = payload.name.trim().to_string();
+
+    if name.is_empty() {
+        name = format!("{} {}", first_name, last_name).trim().to_string();
+        if name.is_empty() {
+            name = "Employee".to_string();
+        }
+    }
+    if first_name.is_empty() {
+        let parts: Vec<&str> = name.split_whitespace().collect();
+        first_name = parts.first().copied().unwrap_or("Employee").to_string();
+        last_name = if parts.len() > 1 {
+            parts[1..].join(" ")
+        } else {
+            String::new()
+        };
+    }
+
+    let vault = PiiVault::default();
+    let mut current_pii = serde_json::Map::new();
+    if let Some(ref ex) = existing {
+        if let Some(token) = ex.get("pii_enc").and_then(|v| v.as_str()) {
+            if let Some(open_map) = vault.open(token) {
+                current_pii = open_map;
+            }
+        } else {
+            for &f in PII_FIELDS {
+                current_pii.insert(f.to_string(), ex.get(f).cloned().unwrap_or(Value::Null));
+            }
+        }
+    }
+
+    let mut pii_values = json!({
+        "salary": payload.salary,
+        "national_id": payload.national_id.trim(),
+        "passport_number": payload.passport_number.trim(),
+        "date_of_birth": payload.date_of_birth,
+    });
+
+    if vault.is_enabled() && existing.is_some() {
+        if let Value::Object(ref mut map) = pii_values {
+            for &field in PII_FIELDS {
+                let sent = map.get(field).and_then(|v| v.as_str()).unwrap_or("");
+                if sent.contains('•') || (sent.is_empty() && field != "salary") {
+                    if let Some(cur) = current_pii.get(field) {
+                        map.insert(field.to_string(), cur.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    let (plain_salary, plain_nat, plain_pass, plain_dob, pii_enc) = if !vault.is_enabled() {
+        (
+            payload.salary,
+            Some(payload.national_id.trim().to_string()),
+            Some(payload.passport_number.trim().to_string()),
+            payload.date_of_birth.clone(),
+            None,
+        )
+    } else {
+        let enc = vault.seal(&pii_values);
+        (None, Some(String::new()), Some(String::new()), None, enc)
+    };
+
+    let joining_date = if !payload.joining_date.trim().is_empty() {
+        payload.joining_date.trim().to_string()
+    } else if let Some(ref ex) = existing {
+        ex.get("joining_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        Utc::now().format("%Y-%m-%d").to_string()
+    };
+
+    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+    let target_id = if let Some(id) = employee_id {
+        let upd_sql = r#"
+            UPDATE employees SET
+                name=?, first_name=?, last_name=?, middle_name=?, preferred_name=?,
+                email=?, personal_email=?, phone=?, alternate_phone=?,
+                role=?, department=?, salary=?, joining_date=?,
+                probation_end_date=?, notice_start_date=?, leaving_date=?, status=?,
+                date_of_birth=?, nationality=?, national_id=?, passport_number=?, passport_expiry=?,
+                meta_json=?, pii_enc=?,
+                worker_type=?, employee_code=?, employment_type=?, manager_id=?,
+                work_location=?, address=?, contractor_type=?, termination_reason=?,
+                updated_at=datetime('now')
+            WHERE org_id = ? AND id = ?
+        "#;
+        let stmt = db.prepare(upd_sql).await?;
+        stmt.query([
+            LibsqlValue::Text(name),
+            LibsqlValue::Text(first_name),
+            LibsqlValue::Text(last_name),
+            LibsqlValue::Text(payload.middle_name.trim().to_string()),
+            LibsqlValue::Text(payload.preferred_name.trim().to_string()),
+            LibsqlValue::Text(payload.email.trim().to_string()),
+            LibsqlValue::Text(payload.personal_email.trim().to_string()),
+            LibsqlValue::Text(payload.phone.trim().to_string()),
+            LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
+            LibsqlValue::Text(payload.role.trim().to_string()),
+            LibsqlValue::Text(payload.department.trim().to_string()),
+            plain_salary
+                .map(LibsqlValue::Real)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(joining_date),
+            payload
+                .probation_end_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .notice_start_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .leaving_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.status),
+            plain_dob
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.nationality.trim().to_string()),
+            plain_nat
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            plain_pass
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .passport_expiry
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(meta_str),
+            pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.worker_type),
+            LibsqlValue::Text(emp_code),
+            LibsqlValue::Text(payload.employment_type),
+            payload
+                .manager_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.work_location.trim().to_string()),
+            LibsqlValue::Text(payload.address.trim().to_string()),
+            LibsqlValue::Text(payload.contractor_type.trim().to_string()),
+            LibsqlValue::Text(payload.termination_reason.trim().to_string()),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(id),
+        ])
+        .await?;
+
+        emit_event(
+            db,
+            org_id,
+            "employee.updated",
+            "employees",
+            id,
+            None,
+            user_id,
+        )
+        .await?;
+
+        if let Some(ref ex) = existing {
+            let old_mgr_id = ex.get("manager_id").and_then(|v| v.as_i64());
+            if old_mgr_id != payload.manager_id {
+                let mut old_name = "None".to_string();
+                if let Some(omid) = old_mgr_id {
+                    let st = db
+                        .prepare("SELECT name FROM employees WHERE id = ? AND org_id = ?")
+                        .await?;
+                    if let Ok(Some(r)) = st
+                        .query([LibsqlValue::Integer(omid), LibsqlValue::Integer(org_id)])
+                        .await?
+                        .next()
+                        .await
+                    {
+                        old_name = row_to_json(&r)?
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("None")
+                            .to_string();
+                    }
+                }
+                let mut new_name = "None".to_string();
+                if let Some(nmid) = payload.manager_id {
+                    let st = db
+                        .prepare("SELECT name FROM employees WHERE id = ? AND org_id = ?")
+                        .await?;
+                    if let Ok(Some(r)) = st
+                        .query([LibsqlValue::Integer(nmid), LibsqlValue::Integer(org_id)])
+                        .await?
+                        .next()
+                        .await
+                    {
+                        new_name = row_to_json(&r)?
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("None")
+                            .to_string();
+                    }
+                }
+
+                emit_event(
+                    db,
+                    org_id,
+                    "employee.manager_changed",
+                    "employees",
+                    id,
+                    Some(&json!({
+                        "old_manager_id": old_mgr_id,
+                        "old_manager_name": old_name,
+                        "new_manager_id": payload.manager_id,
+                        "new_manager_name": new_name,
+                        "effective_date": Utc::now().format("%Y-%m-%d").to_string(),
+                    })),
+                    user_id,
+                )
+                .await?;
+            }
+        }
+
+        id
+    } else {
+        let ins_sql = r#"
+            INSERT INTO employees (
+                org_id, name, first_name, last_name, middle_name, preferred_name,
+                email, personal_email, phone, alternate_phone,
+                role, department, salary, joining_date,
+                probation_end_date, notice_start_date, leaving_date, status,
+                date_of_birth, nationality, national_id, passport_number, passport_expiry,
+                meta_json, pii_enc,
+                worker_type, employee_code, employment_type, manager_id,
+                work_location, address, contractor_type, termination_reason, created_by_user_id
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
+        "#;
+        let stmt = db.prepare(ins_sql).await?;
+        stmt.query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(name),
+            LibsqlValue::Text(first_name),
+            LibsqlValue::Text(last_name),
+            LibsqlValue::Text(payload.middle_name.trim().to_string()),
+            LibsqlValue::Text(payload.preferred_name.trim().to_string()),
+            LibsqlValue::Text(payload.email.trim().to_string()),
+            LibsqlValue::Text(payload.personal_email.trim().to_string()),
+            LibsqlValue::Text(payload.phone.trim().to_string()),
+            LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
+            LibsqlValue::Text(payload.role.trim().to_string()),
+            LibsqlValue::Text(payload.department.trim().to_string()),
+            plain_salary
+                .map(LibsqlValue::Real)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(joining_date.clone()),
+            payload
+                .probation_end_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .notice_start_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .leaving_date
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.status),
+            plain_dob
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.nationality.trim().to_string()),
+            plain_nat
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            plain_pass
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .passport_expiry
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(meta_str),
+            pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.worker_type),
+            LibsqlValue::Text(emp_code),
+            LibsqlValue::Text(payload.employment_type.clone()),
+            payload
+                .manager_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.work_location.trim().to_string()),
+            LibsqlValue::Text(payload.address.trim().to_string()),
+            LibsqlValue::Text(payload.contractor_type.trim().to_string()),
+            LibsqlValue::Text(payload.termination_reason.trim().to_string()),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ])
+        .await?;
+
+        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
+        let mut id_rows = id_stmt.query(()).await?;
+        let new_id = id_rows
+            .next()
+            .await?
+            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
+            .get::<i64>(0)?;
+
+        emit_event(
+            db,
+            org_id,
+            "employee.created",
+            "employees",
+            new_id,
+            None,
+            user_id,
+        )
+        .await?;
+
+        let assign_sql = r#"
+            INSERT INTO employee_assignments (
+                org_id, employee_id, job_title, department, manager_id, location, employment_type, effective_from, created_by_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#;
+        if let Ok(astmt) = db.prepare(assign_sql).await {
+            let _ = astmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(new_id),
+                    LibsqlValue::Text(payload.role.trim().to_string()),
+                    LibsqlValue::Text(payload.department.trim().to_string()),
+                    payload
+                        .manager_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.work_location.trim().to_string()),
+                    LibsqlValue::Text(payload.employment_type),
+                    LibsqlValue::Text(joining_date),
+                    user_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                ])
+                .await;
+        }
+
+        new_id
+    };
+
+    get_employee(db, org_id, target_id, false, true).await
+}
+
+pub async fn terminate_employee(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+    payload: EmployeeTerminatePayload,
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let reports_stmt = db
+        .prepare("SELECT id FROM employees WHERE org_id = ? AND manager_id = ?")
+        .await?;
+    let mut r_rows = reports_stmt
         .query([
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(employee_id),
         ])
         .await?;
-
-    if let Some(row) = rows.next().await? {
-        Ok(Some(row_to_json(&row)?))
-    } else {
-        Ok(None)
-    }
-}
-
-#[allow(dead_code)]
-pub async fn save_employee(
-    db: &Connection,
-    org_id: i64,
-    payload: EmployeePayload,
-    employee_id: Option<i64>,
-    user_id: i64,
-) -> Result<Value, AppError> {
-    let meta_json_str =
-        serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
-    let email_val = match payload.email {
-        Some(e) => LibsqlValue::Text(e),
-        None => LibsqlValue::Null,
-    };
-    let role_val = match payload.role {
-        Some(r) => LibsqlValue::Text(r),
-        None => LibsqlValue::Null,
-    };
-    let dept_val = match payload.department {
-        Some(d) => LibsqlValue::Text(d),
-        None => LibsqlValue::Null,
-    };
-    let salary_val = match payload.salary {
-        Some(s) => LibsqlValue::Real(s),
-        None => LibsqlValue::Null,
-    };
-    let joining_val = match payload.joining_date {
-        Some(j) => LibsqlValue::Text(j),
-        None => LibsqlValue::Null,
-    };
-
-    let final_id;
-
-    if let Some(id) = employee_id {
-        if find_by_id(db, org_id, id).await?.is_none() {
-            return Err(AppError::ResourceNotFound);
-        }
-
-        let stmt = db
-            .prepare(
-                "UPDATE employees SET name=?, email=?, phone=?, role=?, department=?, salary=?, \
-                 joining_date=?, status=?, meta_json=?, updated_at=datetime('now') \
-                 WHERE org_id=? AND id=? RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
-                LibsqlValue::Text(payload.name.clone()),
-                email_val,
-                LibsqlValue::Text(payload.phone.clone()),
-                role_val,
-                dept_val,
-                salary_val,
-                joining_val,
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Text(meta_json_str),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(id),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json.get("id").and_then(|v| v.as_i64()).unwrap_or(id);
-        } else {
-            final_id = id;
-        }
-    } else {
-        let stmt = db
-            .prepare(
-                "INSERT INTO employees (org_id, name, email, phone, role, department, salary, joining_date, status, meta_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(payload.name.clone()),
-                email_val,
-                LibsqlValue::Text(payload.phone.clone()),
-                role_val,
-                dept_val,
-                salary_val,
-                joining_val,
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Text(meta_json_str),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
+    let mut direct_report_ids = Vec::new();
+    while let Some(r) = r_rows.next().await? {
+        if let Ok(id) = r.get::<i64>(0) {
+            direct_report_ids.push(id);
         }
     }
 
-    let event_type = if employee_id.is_none() {
-        "employee.created"
+    let reassigned_count = if !direct_report_ids.is_empty() {
+        if let Some(new_mgr) = payload.reassign_reports_to_manager_id {
+            validate_manager_hierarchy(db, org_id, None, Some(new_mgr)).await?;
+            let upd = db
+                .prepare("UPDATE employees SET manager_id = ?, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?")
+                .await?;
+            upd.query([
+                LibsqlValue::Integer(new_mgr),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ])
+            .await?;
+        } else {
+            let upd = db
+                .prepare("UPDATE employees SET manager_id = NULL, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?")
+                .await?;
+            upd.query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ])
+            .await?;
+        }
+        direct_report_ids.len()
     } else {
-        "employee.updated"
+        0
     };
 
-    let event_payload = serde_json::json!({
-        "name": payload.name,
-        "status": payload.status,
-    });
+    let term_sql = r#"
+        UPDATE employees SET
+            status = 'Terminated', leaving_date = ?, termination_reason = ?,
+            updated_at = datetime('now')
+        WHERE org_id = ? AND id = ?
+    "#;
+    let t_stmt = db.prepare(term_sql).await?;
+    t_stmt
+        .query([
+            LibsqlValue::Text(payload.leaving_date.clone()),
+            LibsqlValue::Text(payload.termination_reason.clone()),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ])
+        .await?;
+
+    let ass_stmt = db
+        .prepare("UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)")
+        .await?;
+    let _ = ass_stmt
+        .query([
+            LibsqlValue::Text(payload.leaving_date.clone()),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(payload.leaving_date.clone()),
+        ])
+        .await;
 
     emit_event(
         db,
         org_id,
-        event_type,
+        "employee.terminated",
         "employees",
-        final_id,
-        Some(&event_payload),
-        Some(user_id),
+        employee_id,
+        Some(&json!({
+            "leaving_date": payload.leaving_date,
+            "termination_reason": payload.termination_reason,
+            "reassigned_direct_reports_count": reassigned_count,
+            "notes": payload.notes,
+        })),
+        user_id,
     )
     .await?;
 
-    match find_by_id(db, org_id, final_id).await? {
-        Some(emp) => Ok(emp),
-        None => Err(AppError::Internal(
-            "Failed to read back saved employee".to_string(),
-        )),
-    }
+    get_employee(db, org_id, employee_id, false, true).await
 }
 
-#[allow(dead_code)]
-pub async fn delete_employee(
+pub async fn archive_employee(
     db: &Connection,
     org_id: i64,
+    user_id: Option<i64>,
     employee_id: i64,
-    user_id: i64,
-) -> Result<(), AppError> {
-    if find_by_id(db, org_id, employee_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
-    }
-
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
     let stmt = db
-        .prepare("DELETE FROM employees WHERE org_id = ? AND id = ?")
+        .prepare("UPDATE employees SET status = 'Archived', updated_at = datetime('now') WHERE org_id = ? AND id = ?")
         .await?;
     stmt.query([
         LibsqlValue::Integer(org_id),
@@ -252,13 +1121,988 @@ pub async fn delete_employee(
     emit_event(
         db,
         org_id,
+        "employee.archived",
+        "employees",
+        employee_id,
+        None,
+        user_id,
+    )
+    .await?;
+    get_employee(db, org_id, employee_id, false, true).await
+}
+
+pub async fn restore_employee(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let stmt = db
+        .prepare("UPDATE employees SET status = 'Active', updated_at = datetime('now') WHERE org_id = ? AND id = ?")
+        .await?;
+    stmt.query([
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(employee_id),
+    ])
+    .await?;
+
+    emit_event(
+        db,
+        org_id,
+        "employee.restored",
+        "employees",
+        employee_id,
+        None,
+        user_id,
+    )
+    .await?;
+    get_employee(db, org_id, employee_id, false, true).await
+}
+
+pub async fn delete_employee(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+) -> Result<(), AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let (can_del, reasons) = can_hard_delete_employee(db, org_id, employee_id).await?;
+    if !can_del {
+        return Err(AppError::BadRequest(format!(
+            "Cannot delete employee with operational or financial history ({}). Use Terminate or Archive instead.",
+            reasons.join(", ")
+        )));
+    }
+
+    let del_sqls = [
+        "DELETE FROM attachments WHERE org_id = ? AND owner_type = 'employee' AND owner_id = ?",
+        "DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ?",
+        "DELETE FROM employee_assignments WHERE org_id = ? AND employee_id = ?",
+        "DELETE FROM compensation_components WHERE org_id = ? AND compensation_id IN (SELECT id FROM employee_compensation WHERE employee_id = ?)",
+        "DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ?",
+        "DELETE FROM employees WHERE org_id = ? AND id = ?",
+    ];
+
+    for sql in del_sqls {
+        if let Ok(stmt) = db.prepare(sql).await {
+            let _ = stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                ])
+                .await;
+        }
+    }
+
+    emit_event(
+        db,
+        org_id,
         "employee.deleted",
         "employees",
         employee_id,
         None,
-        Some(user_id),
+        user_id,
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn list_departments(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
+    let stmt = db
+        .prepare("SELECT * FROM departments WHERE org_id = ? ORDER BY is_active DESC, name ASC")
+        .await?;
+    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+pub async fn list_employee_assignments(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let sql = r#"
+        SELECT a.*, mgr.name AS manager_name
+        FROM employee_assignments a
+        LEFT JOIN employees mgr ON mgr.id = a.manager_id AND mgr.org_id = a.org_id
+        WHERE a.org_id = ? AND a.employee_id = ?
+        ORDER BY a.effective_from DESC, a.id DESC
+    "#;
+    let stmt = db.prepare(sql).await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ])
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+// ----------------------------------------------------------------------------
+// Employee Documents & Unified Attachments
+// ----------------------------------------------------------------------------
+
+pub async fn list_employee_documents(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    warning_days: i64,
+) -> Result<Vec<Value>, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    // Synchronize any unlinked employee attachments into employee_documents
+    let sync_sql = r#"
+        SELECT a.* FROM attachments a
+        LEFT JOIN employee_documents ed ON ed.org_id = a.org_id AND ed.attachment_id = a.id
+        WHERE a.org_id = ? AND a.owner_type = 'employee' AND a.owner_id = ? AND ed.id IS NULL
+    "#;
+    if let Ok(sync_stmt) = db.prepare(sync_sql).await {
+        if let Ok(mut arows) = sync_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ])
+            .await
+        {
+            while let Ok(Some(r)) = arows.next().await {
+                if let Ok(att) = row_to_json(&r) {
+                    let aid = att.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let fname = att
+                        .get("filename")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Attachment");
+                    let file_url = format!(
+                        "/api/v1/organizations/{}/attachments/{}/content",
+                        org_id, aid
+                    );
+                    let size_bytes = att.get("size_bytes").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let notes = format!("Attachment ({} bytes)", size_bytes);
+                    let meta = json!({
+                        "source": "attachment",
+                        "filename": fname,
+                        "mime_type": att.get("mime_type"),
+                        "size_bytes": size_bytes,
+                    })
+                    .to_string();
+
+                    let ins = r#"
+                        INSERT INTO employee_documents (
+                            org_id, employee_id, document_type, title, document_number_masked,
+                            status, file_url, attachment_id, notes, meta_json, created_at, updated_at
+                        ) VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))
+                    "#;
+                    if let Ok(istmt) = db.prepare(ins).await {
+                        let _ = istmt
+                            .query([
+                                LibsqlValue::Integer(org_id),
+                                LibsqlValue::Integer(employee_id),
+                                LibsqlValue::Text(fname.to_string()),
+                                LibsqlValue::Text(file_url),
+                                LibsqlValue::Integer(aid),
+                                LibsqlValue::Text(notes),
+                                LibsqlValue::Text(meta),
+                            ])
+                            .await;
+                    }
+                }
+            }
+        }
+    }
+
+    let sql =
+        "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? ORDER BY id DESC";
+    let stmt = db.prepare(sql).await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ])
+        .await?;
+    let mut out = Vec::new();
+
+    while let Some(r) = rows.next().await? {
+        let mut d = row_to_json(&r)?;
+        let exp_opt = d.get("expiry_date").and_then(|v| v.as_str());
+        let (temp_status, is_soon, is_exp, days) =
+            derive_document_expiry_status(exp_opt, warning_days);
+
+        if let Value::Object(ref mut map) = d {
+            map.insert("temporal_status".to_string(), json!(temp_status));
+            map.insert("is_expiring_soon".to_string(), json!(is_soon));
+            map.insert("is_expired".to_string(), json!(is_exp));
+            map.insert(
+                "days_remaining".to_string(),
+                days.map(|n| json!(n)).unwrap_or(Value::Null),
+            );
+
+            if let Some(m_str) = map.get("meta_json").and_then(|v| v.as_str()) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
+                    map.insert("meta_json".to_string(), parsed);
+                }
+            }
+        }
+        out.push(d);
+    }
+
+    Ok(out)
+}
+
+pub async fn save_employee_document(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+    payload: EmployeeDocumentPayload,
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let doc_num = payload.document_number.trim();
+    let masked = if !doc_num.is_empty() && !doc_num.contains('•') {
+        if doc_num.len() >= 4 {
+            format!("•••• {}", &doc_num[doc_num.len() - 4..])
+        } else {
+            "••••".to_string()
+        }
+    } else {
+        doc_num.to_string()
+    };
+
+    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+    let ins_sql = r#"
+        INSERT INTO employee_documents (
+            org_id, employee_id, document_type, title, document_number_masked,
+            issue_date, expiry_date, status, file_url, attachment_id, notes, meta_json, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    "#;
+    let stmt = db.prepare(ins_sql).await?;
+    stmt.query([
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(employee_id),
+        LibsqlValue::Text(payload.document_type.to_uppercase().trim().to_string()),
+        LibsqlValue::Text(payload.title.trim().to_string()),
+        LibsqlValue::Text(masked.clone()),
+        payload
+            .issue_date
+            .clone()
+            .map(LibsqlValue::Text)
+            .unwrap_or(LibsqlValue::Null),
+        payload
+            .expiry_date
+            .clone()
+            .map(LibsqlValue::Text)
+            .unwrap_or(LibsqlValue::Null),
+        LibsqlValue::Text(payload.status.clone()),
+        LibsqlValue::Text(payload.file_url.trim().to_string()),
+        payload
+            .attachment_id
+            .map(LibsqlValue::Integer)
+            .unwrap_or(LibsqlValue::Null),
+        LibsqlValue::Text(payload.notes.trim().to_string()),
+        LibsqlValue::Text(meta_str),
+        user_id
+            .map(LibsqlValue::Integer)
+            .unwrap_or(LibsqlValue::Null),
+    ])
+    .await?;
+
+    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
+    let mut id_rows = id_stmt.query(()).await?;
+    let doc_id = id_rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
+        .get::<i64>(0)?;
+
+    emit_event(
+        db,
+        org_id,
+        "employee.document_added",
+        "employees",
+        employee_id,
+        Some(&json!({
+            "document_type": payload.document_type,
+            "title": payload.title,
+            "expiry_date": payload.expiry_date,
+        })),
+        user_id,
+    )
+    .await?;
+
+    let (temp_status, is_soon, is_exp, days) =
+        derive_document_expiry_status(payload.expiry_date.as_deref(), 30);
+    Ok(json!({
+        "id": doc_id,
+        "org_id": org_id,
+        "employee_id": employee_id,
+        "document_type": payload.document_type.to_uppercase().trim(),
+        "title": payload.title.trim(),
+        "document_number_masked": masked,
+        "issue_date": payload.issue_date,
+        "expiry_date": payload.expiry_date,
+        "status": payload.status,
+        "file_url": payload.file_url,
+        "attachment_id": payload.attachment_id,
+        "notes": payload.notes,
+        "temporal_status": temp_status,
+        "is_expiring_soon": is_soon,
+        "is_expired": is_exp,
+        "days_remaining": days,
+        "meta_json": payload.meta_json,
+    }))
+}
+
+pub async fn delete_employee_document(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+    doc_id: i64,
+) -> Result<(), AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let doc_check = db
+        .prepare("SELECT attachment_id FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?")
+        .await?;
+    let mut d_rows = doc_check
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Integer(doc_id),
+        ])
+        .await?;
+    let att_id = match d_rows.next().await? {
+        Some(r) => r.get::<Option<i64>>(0).ok().flatten(),
+        None => return Err(AppError::NotFound),
+    };
+
+    let del_doc = db
+        .prepare("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?")
+        .await?;
+    del_doc
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Integer(doc_id),
+        ])
+        .await?;
+
+    if let Some(aid) = att_id {
+        let del_att = db
+            .prepare("DELETE FROM attachments WHERE org_id = ? AND id = ?")
+            .await?;
+        let _ = del_att
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(aid)])
+            .await;
+    }
+
+    emit_event(
+        db,
+        org_id,
+        "employee.document_deleted",
+        "employees",
+        employee_id,
+        Some(&json!({
+            "document_id": doc_id,
+            "attachment_id": att_id,
+        })),
+        user_id,
     )
     .await?;
 
     Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// Compensations CRUD
+// ----------------------------------------------------------------------------
+
+async fn shape_compensation_row(
+    db: &Connection,
+    org_id: i64,
+    row: &Value,
+    components: Option<Vec<Value>>,
+) -> Result<Value, AppError> {
+    let mut out = row.clone();
+    let comp_id = out.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let rate_minor = out.get("rate_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+    let ot_minor = out
+        .get("overtime_rate_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+
+    let rate = (rate_minor as f64) / 100.0;
+    let ot_rate = (ot_minor as f64) / 100.0;
+
+    if let Value::Object(ref mut map) = out {
+        map.insert("rate".to_string(), json!(rate));
+        map.insert("overtime_rate".to_string(), json!(ot_rate));
+        if !map.contains_key("standard_hours_per_day") {
+            map.insert("standard_hours_per_day".to_string(), json!(8.0));
+        }
+        if !map.contains_key("standard_hours_per_week") {
+            map.insert("standard_hours_per_week".to_string(), json!(40.0));
+        }
+        if !map.contains_key("status") {
+            map.insert("status".to_string(), json!("ACTIVE"));
+        }
+
+        if let Some(m_str) = map.get("meta_json").and_then(|v| v.as_str()) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
+                map.insert("meta_json".to_string(), parsed);
+            }
+        }
+    }
+
+    let comp_items = if let Some(cs) = components {
+        cs
+    } else {
+        let c_stmt = db
+            .prepare("SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id = ? ORDER BY id ASC")
+            .await?;
+        let mut c_rows = c_stmt
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(comp_id)])
+            .await?;
+        let mut list = Vec::new();
+        while let Some(r) = c_rows.next().await? {
+            let mut c_json = row_to_json(&r)?;
+            let a_minor = c_json
+                .get("amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if let Value::Object(ref mut cmap) = c_json {
+                cmap.insert("amount".to_string(), json!((a_minor as f64) / 100.0));
+                let taxable = cmap.get("is_taxable").and_then(|v| v.as_i64()).unwrap_or(1) == 1;
+                cmap.insert("is_taxable".to_string(), json!(taxable));
+                if let Some(m_str) = cmap.get("meta_json").and_then(|v| v.as_str()) {
+                    if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
+                        cmap.insert("meta_json".to_string(), parsed);
+                    }
+                }
+            }
+            list.push(c_json);
+        }
+        list
+    };
+
+    if let Value::Object(ref mut map) = out {
+        map.insert("components".to_string(), json!(comp_items));
+    }
+
+    Ok(out)
+}
+
+pub async fn list_compensations(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let sql = "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? ORDER BY effective_from DESC, id DESC";
+    let stmt = db.prepare(sql).await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ])
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let r_json = row_to_json(&r)?;
+        out.push(shape_compensation_row(db, org_id, &r_json, None).await?);
+    }
+    Ok(out)
+}
+
+pub async fn get_active_compensation(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    target_date: Option<&str>,
+) -> Result<Option<Value>, AppError> {
+    let date_str = target_date
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
+
+    let sql = r#"
+        SELECT * FROM employee_compensation
+        WHERE org_id = ? AND employee_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY effective_from DESC, id DESC LIMIT 1
+    "#;
+    let stmt = db.prepare(sql).await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(date_str.clone()),
+            LibsqlValue::Text(date_str),
+        ])
+        .await?;
+
+    if let Some(r) = rows.next().await? {
+        let r_json = row_to_json(&r)?;
+        let shaped = shape_compensation_row(db, org_id, &r_json, None).await?;
+        Ok(Some(shaped))
+    } else {
+        Ok(None)
+    }
+}
+
+pub async fn save_compensation(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    payload: CompensationPayload,
+    comp_id: Option<i64>,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let rate_minor = if let Some(m) = payload.rate_minor {
+        m
+    } else if let Some(r) = payload.rate {
+        (r * 100.0).round() as i64
+    } else {
+        0
+    };
+
+    let ot_minor = if let Some(otm) = payload.overtime_rate_minor {
+        otm
+    } else if let Some(otr) = payload.overtime_rate {
+        (otr * 100.0).round() as i64
+    } else {
+        0
+    };
+
+    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+    let target_comp_id = if let Some(cid) = comp_id {
+        let chk = db
+            .prepare("SELECT employee_id FROM employee_compensation WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut crows = chk
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)])
+            .await?;
+        if let Some(r) = crows.next().await? {
+            let eid = r.get::<i64>(0).unwrap_or(0);
+            if eid != employee_id {
+                return Err(AppError::NotFound);
+            }
+        } else {
+            return Err(AppError::NotFound);
+        }
+
+        let upd = r#"
+            UPDATE employee_compensation SET
+                pay_type = ?, rate_minor = ?, currency = ?, overtime_rate_minor = ?,
+                overtime_multiplier = ?, effective_from = ?, effective_to = ?,
+                notes = ?, meta_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?,
+                pay_group_id = ?, status = ?, updated_at = datetime('now')
+            WHERE org_id = ? AND id = ?
+        "#;
+        let stmt = db.prepare(upd).await?;
+        stmt.query([
+            LibsqlValue::Text(payload.pay_type),
+            LibsqlValue::Integer(rate_minor),
+            LibsqlValue::Text(payload.currency),
+            LibsqlValue::Integer(ot_minor),
+            LibsqlValue::Real(payload.overtime_multiplier),
+            LibsqlValue::Text(payload.effective_from),
+            payload
+                .effective_to
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.notes),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Real(payload.standard_hours_per_day),
+            LibsqlValue::Real(payload.standard_hours_per_week),
+            payload
+                .pay_group_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.status),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(cid),
+        ])
+        .await?;
+
+        let del_comp = db
+            .prepare("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?")
+            .await?;
+        del_comp
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)])
+            .await?;
+
+        cid
+    } else {
+        let ins = r#"
+            INSERT INTO employee_compensation (
+                org_id, employee_id, pay_type, rate_minor, currency, overtime_rate_minor,
+                overtime_multiplier, effective_from, effective_to, notes, meta_json,
+                standard_hours_per_day, standard_hours_per_week, pay_group_id, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#;
+        let stmt = db.prepare(ins).await?;
+        stmt.query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(payload.pay_type),
+            LibsqlValue::Integer(rate_minor),
+            LibsqlValue::Text(payload.currency),
+            LibsqlValue::Integer(ot_minor),
+            LibsqlValue::Real(payload.overtime_multiplier),
+            LibsqlValue::Text(payload.effective_from),
+            payload
+                .effective_to
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.notes),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Real(payload.standard_hours_per_day),
+            LibsqlValue::Real(payload.standard_hours_per_week),
+            payload
+                .pay_group_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.status),
+        ])
+        .await?;
+
+        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
+        let mut id_rows = id_stmt.query(()).await?;
+        id_rows
+            .next()
+            .await?
+            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
+            .get::<i64>(0)?
+    };
+
+    // Insert compensation components
+    for comp in payload.components {
+        let amt_minor = if let Some(m) = comp.amount_minor {
+            m
+        } else if let Some(a) = comp.amount {
+            (a * 100.0).round() as i64
+        } else {
+            0
+        };
+        let c_meta = serde_json::to_string(&comp.meta_json).unwrap_or_else(|_| "{}".to_string());
+        let ins_c = r#"
+            INSERT INTO compensation_components (
+                org_id, compensation_id, component_type, name, amount_minor,
+                percentage, frequency, is_taxable, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#;
+        if let Ok(cstmt) = db.prepare(ins_c).await {
+            let _ = cstmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(target_comp_id),
+                    LibsqlValue::Text(comp.component_type.to_uppercase()),
+                    LibsqlValue::Text(comp.name),
+                    LibsqlValue::Integer(amt_minor),
+                    LibsqlValue::Real(comp.percentage.unwrap_or(0.0)),
+                    LibsqlValue::Text(comp.frequency),
+                    LibsqlValue::Integer(if comp.is_taxable { 1 } else { 0 }),
+                    LibsqlValue::Text(c_meta),
+                ])
+                .await;
+        }
+    }
+
+    emit_event(
+        db,
+        org_id,
+        "employee.compensation_updated",
+        "employee_compensation",
+        target_comp_id,
+        Some(&json!({ "employee_id": employee_id })),
+        user_id,
+    )
+    .await?;
+
+    let get_stmt = db
+        .prepare("SELECT * FROM employee_compensation WHERE org_id = ? AND id = ?")
+        .await?;
+    let mut get_rows = get_stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(target_comp_id),
+        ])
+        .await?;
+    let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
+    shape_compensation_row(db, org_id, &r_json, None).await
+}
+
+pub async fn delete_compensation(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+    comp_id: i64,
+) -> Result<(), AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    let del_comp = db
+        .prepare("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?")
+        .await?;
+    del_comp
+        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(comp_id)])
+        .await?;
+
+    let del = db
+        .prepare(
+            "DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id = ?",
+        )
+        .await?;
+    del.query([
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(employee_id),
+        LibsqlValue::Integer(comp_id),
+    ])
+    .await?;
+
+    emit_event(
+        db,
+        org_id,
+        "employee.compensation_deleted",
+        "employee_compensation",
+        comp_id,
+        Some(&json!({ "employee_id": employee_id })),
+        user_id,
+    )
+    .await?;
+
+    Ok(())
+}
+
+// ----------------------------------------------------------------------------
+// Leaves CRUD
+// ----------------------------------------------------------------------------
+
+fn shape_employee_leave(mut row: Value) -> Value {
+    if let Value::Object(ref mut map) = row {
+        if let Some(m_str) = map.get("meta_json").and_then(|v| v.as_str()) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
+                map.insert("meta_json".to_string(), parsed);
+            }
+        }
+    }
+    row
+}
+
+pub async fn list_employee_leaves(
+    db: &Connection,
+    org_id: i64,
+    employee_id: Option<i64>,
+    status: Option<&str>,
+    start_date: Option<&str>,
+    end_date: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
+    let mut where_clauses = vec!["org_id = ?".to_string()];
+    let mut params = vec![LibsqlValue::Integer(org_id)];
+
+    if let Some(eid) = employee_id {
+        where_clauses.push("employee_id = ?".to_string());
+        params.push(LibsqlValue::Integer(eid));
+    }
+    if let Some(s) = status {
+        where_clauses.push("status = ?".to_string());
+        params.push(LibsqlValue::Text(s.to_string()));
+    }
+    if let Some(sd) = start_date {
+        where_clauses.push("end_date >= ?".to_string());
+        params.push(LibsqlValue::Text(sd.to_string()));
+    }
+    if let Some(ed) = end_date {
+        where_clauses.push("start_date <= ?".to_string());
+        params.push(LibsqlValue::Text(ed.to_string()));
+    }
+
+    let sql = format!(
+        "SELECT * FROM employee_leaves WHERE {} ORDER BY start_date DESC",
+        where_clauses.join(" AND ")
+    );
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(params).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(shape_employee_leave(row_to_json(&r)?));
+    }
+    Ok(out)
+}
+
+pub async fn save_employee_leave(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    employee_id: i64,
+    payload: EmployeeLeavePayload,
+    leave_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+    let target_leave_id = if let Some(lid) = leave_id {
+        let upd = r#"
+            UPDATE employee_leaves SET
+                leave_type = ?, start_date = ?, end_date = ?, days_count = ?,
+                hours_count = ?, status = ?, reason = ?, meta_json = ?, updated_at = datetime('now')
+            WHERE id = ? AND org_id = ? AND employee_id = ?
+        "#;
+        let stmt = db.prepare(upd).await?;
+        stmt.query([
+            LibsqlValue::Text(payload.leave_type.clone()),
+            LibsqlValue::Text(payload.start_date),
+            LibsqlValue::Text(payload.end_date),
+            LibsqlValue::Real(payload.days_count),
+            LibsqlValue::Real(payload.hours_count),
+            LibsqlValue::Text(payload.status),
+            LibsqlValue::Text(payload.reason),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Integer(lid),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ])
+        .await?;
+
+        emit_event(
+            db,
+            org_id,
+            "leave.updated",
+            "employee_leaves",
+            lid,
+            Some(&json!({ "leave_type": payload.leave_type })),
+            user_id,
+        )
+        .await?;
+
+        lid
+    } else {
+        let ins = r#"
+            INSERT INTO employee_leaves (
+                org_id, employee_id, leave_type, start_date, end_date,
+                days_count, hours_count, status, reason, meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "#;
+        let stmt = db.prepare(ins).await?;
+        stmt.query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(payload.leave_type.clone()),
+            LibsqlValue::Text(payload.start_date),
+            LibsqlValue::Text(payload.end_date),
+            LibsqlValue::Real(payload.days_count),
+            LibsqlValue::Real(payload.hours_count),
+            LibsqlValue::Text(payload.status),
+            LibsqlValue::Text(payload.reason),
+            LibsqlValue::Text(meta_str),
+        ])
+        .await?;
+
+        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
+        let mut id_rows = id_stmt.query(()).await?;
+        let new_id = id_rows
+            .next()
+            .await?
+            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
+            .get::<i64>(0)?;
+
+        emit_event(
+            db,
+            org_id,
+            "leave.created",
+            "employee_leaves",
+            new_id,
+            Some(&json!({
+                "employee_id": employee_id,
+                "leave_type": payload.leave_type,
+                "days": payload.days_count,
+            })),
+            user_id,
+        )
+        .await?;
+
+        new_id
+    };
+
+    let get_stmt = db
+        .prepare("SELECT * FROM employee_leaves WHERE org_id = ? AND id = ?")
+        .await?;
+    let mut get_rows = get_stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(target_leave_id),
+        ])
+        .await?;
+    let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
+    Ok(shape_employee_leave(r_json))
+}
+
+pub async fn update_leave_status(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    leave_id: i64,
+    status: &str,
+) -> Result<Value, AppError> {
+    let check = db
+        .prepare("SELECT id FROM employee_leaves WHERE org_id = ? AND id = ?")
+        .await?;
+    let mut rows = check
+        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(leave_id)])
+        .await?;
+    if rows.next().await?.is_none() {
+        return Err(AppError::NotFound);
+    }
+
+    let upd = r#"
+        UPDATE employee_leaves SET
+            status = ?, approved_by_user_id = ?, approved_date = datetime('now'), updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?
+    "#;
+    let stmt = db.prepare(upd).await?;
+    stmt.query([
+        LibsqlValue::Text(status.to_string()),
+        if status == "APPROVED" {
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null)
+        } else {
+            LibsqlValue::Null
+        },
+        LibsqlValue::Integer(leave_id),
+        LibsqlValue::Integer(org_id),
+    ])
+    .await?;
+
+    emit_event(
+        db,
+        org_id,
+        "leave.status_changed",
+        "employee_leaves",
+        leave_id,
+        Some(&json!({ "status": status })),
+        user_id,
+    )
+    .await?;
+
+    let get_stmt = db
+        .prepare("SELECT * FROM employee_leaves WHERE org_id = ? AND id = ?")
+        .await?;
+    let mut get_rows = get_stmt
+        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(leave_id)])
+        .await?;
+    let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
+    Ok(shape_employee_leave(r_json))
 }

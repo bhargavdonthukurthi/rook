@@ -1,4 +1,7 @@
 #![recursion_limit = "256"]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::type_complexity)]
 
 pub mod auth;
 pub mod config;

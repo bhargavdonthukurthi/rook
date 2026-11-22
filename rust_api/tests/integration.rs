@@ -168,9 +168,43 @@ async fn setup_test_db() -> AppState {
         r#"CREATE TABLE employees (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT,
             phone TEXT NOT NULL DEFAULT '', role TEXT, department TEXT, salary REAL, joining_date TEXT,
-            status TEXT DEFAULT 'Active', meta_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT DEFAULT 'Active', date_of_birth TEXT, nationality TEXT, national_id TEXT,
+            passport_number TEXT, passport_expiry TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+            pii_enc TEXT, worker_type TEXT NOT NULL DEFAULT 'employee',
+            employee_code TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            manager_id INTEGER, work_location TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+            leaving_date TEXT, first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '',
+            middle_name TEXT NOT NULL DEFAULT '', preferred_name TEXT NOT NULL DEFAULT '',
+            personal_email TEXT NOT NULL DEFAULT '', alternate_phone TEXT NOT NULL DEFAULT '',
+            probation_end_date TEXT, notice_start_date TEXT, termination_date TEXT,
+            termination_reason TEXT NOT NULL DEFAULT '', contractor_type TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, updated_by_user_id INTEGER,
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            document_type TEXT NOT NULL, title TEXT NOT NULL, expiry_date TEXT, meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_compensation (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            pay_type TEXT NOT NULL DEFAULT 'monthly_salary', rate_minor INTEGER NOT NULL DEFAULT 0,
+            effective_from TEXT NOT NULL, effective_to TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE',
+            currency TEXT NOT NULL DEFAULT 'USD', overtime_rate_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_multiplier REAL NOT NULL DEFAULT 1.5, notes TEXT NOT NULL DEFAULT '',
+            meta_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
         (),
     )
@@ -1769,18 +1803,19 @@ async fn test_all_modules_write_operations_emit_domain_events() {
     let state = setup_test_db().await;
 
     // 1. Employee
-    let emp_payload = rust_api::db::employees::EmployeePayload {
-        name: "Jane Doe".to_string(),
-        email: Some("jane@example.com".to_string()),
-        phone: "+123456789".to_string(),
-        role: Some("Engineer".to_string()),
-        department: Some("Core".to_string()),
-        salary: Some(120000.0),
-        joining_date: Some("2026-01-01".to_string()),
-        status: "Active".to_string(),
-        meta_json: serde_json::json!({}),
-    };
-    let emp = rust_api::db::employees::save_employee(&state.db, 1, emp_payload, None, 1)
+    let emp_payload: rust_api::db::employees::EmployeePayload =
+        serde_json::from_value(serde_json::json!({
+            "name": "Jane Doe",
+            "email": "jane@example.com",
+            "phone": "+123456789",
+            "role": "Engineer",
+            "department": "Core",
+            "salary": 120000.0,
+            "joining_date": "2026-01-01",
+            "status": "Active"
+        }))
+        .unwrap();
+    let emp = rust_api::db::employees::save_employee(&state.db, 1, Some(1), emp_payload, None)
         .await
         .unwrap();
     let emp_id = emp["id"].as_i64().unwrap();
@@ -1845,7 +1880,7 @@ async fn test_all_modules_write_operations_emit_domain_events() {
     )));
 
     // 4. Test delete events
-    rust_api::db::employees::delete_employee(&state.db, 1, emp_id, 1)
+    rust_api::db::employees::delete_employee(&state.db, 1, Some(1), emp_id)
         .await
         .unwrap();
     rust_api::db::documents::delete_document(&state.db, 1, doc_id, 1)
@@ -1882,10 +1917,9 @@ async fn test_unit_of_work_emits_events_with_user_id_and_integer_id() {
     );
     uow.event(
         "client.created",
-        Some("clients"),
-        Some(rust_api::db::uow::EntityId::Latest("clients".to_string())),
-        Some(serde_json::json!({"action": "uow_test"})),
-        false,
+        "clients",
+        rust_api::db::uow::EntityId::Latest("clients"),
+        serde_json::json!({"action": "uow_test"}),
     );
     uow.commit().await.unwrap();
 

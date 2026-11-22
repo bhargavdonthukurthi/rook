@@ -1,0 +1,433 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{
+    auth::OrgContext,
+    db::employee_financials::{
+        approve_reimbursement, delete_advance, delete_loan, delete_reimbursement, disburse_advance,
+        disburse_loan, get_advance, get_employee_financial_summary, get_loan, get_reimbursement,
+        list_advances, list_employee_ledger, list_loans, list_reimbursements, pay_reimbursement,
+        reject_reimbursement, repay_advance, repay_loan, save_advance, save_loan,
+        save_reimbursement, submit_reimbursement,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct AdvanceFilterQuery {
+    pub employee_id: Option<i64>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoanFilterQuery {
+    pub employee_id: Option<i64>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReimbursementFilterQuery {
+    pub employee_id: Option<i64>,
+    pub status: Option<String>,
+    pub project_id: Option<i64>,
+}
+
+// -------------------------------------------------------------------------
+// Advances
+// -------------------------------------------------------------------------
+
+pub async fn list_advances_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<AdvanceFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let advances = list_advances(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.status.as_deref(),
+    )
+    .await?;
+    Ok(Json(advances))
+}
+
+pub async fn create_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let adv = save_advance(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        None,
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(adv))
+}
+
+pub async fn get_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, advance_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let adv = get_advance(&state.db, ctx.org_id, advance_id).await?;
+    Ok(Json(adv))
+}
+
+pub async fn update_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, advance_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let existing = get_advance(&state.db, ctx.org_id, advance_id).await?;
+    let employee_id = existing
+        .get("employee_id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let adv = save_advance(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        Some(advance_id),
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(adv))
+}
+
+pub async fn disburse_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, advance_id)): Path<(i64, i64)>,
+    payload: Option<Json<Value>>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let disbursed_date = payload
+        .as_ref()
+        .and_then(|p| p.get("disbursed_date"))
+        .and_then(|v| v.as_str());
+    let adv = disburse_advance(
+        &state.db,
+        ctx.org_id,
+        advance_id,
+        disbursed_date,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(adv))
+}
+
+pub async fn repay_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, advance_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let adv = repay_advance(
+        &state.db,
+        ctx.org_id,
+        advance_id,
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(adv))
+}
+
+pub async fn delete_advance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, advance_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_advance(&state.db, ctx.org_id, advance_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// -------------------------------------------------------------------------
+// Loans
+// -------------------------------------------------------------------------
+
+pub async fn list_loans_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<LoanFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let loans = list_loans(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.status.as_deref(),
+    )
+    .await?;
+    Ok(Json(loans))
+}
+
+pub async fn create_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let loan = save_loan(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        None,
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(loan))
+}
+
+pub async fn get_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, loan_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let loan = get_loan(&state.db, ctx.org_id, loan_id).await?;
+    Ok(Json(loan))
+}
+
+pub async fn update_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, loan_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let existing = get_loan(&state.db, ctx.org_id, loan_id).await?;
+    let employee_id = existing
+        .get("employee_id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let loan = save_loan(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        Some(loan_id),
+        &payload,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(loan))
+}
+
+pub async fn disburse_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, loan_id)): Path<(i64, i64)>,
+    payload: Option<Json<Value>>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let disbursed_date = payload
+        .as_ref()
+        .and_then(|p| p.get("disbursed_date"))
+        .and_then(|v| v.as_str());
+    let loan = disburse_loan(
+        &state.db,
+        ctx.org_id,
+        loan_id,
+        disbursed_date,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(loan))
+}
+
+pub async fn repay_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, loan_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let loan = repay_loan(&state.db, ctx.org_id, loan_id, &payload, Some(ctx.user_id)).await?;
+    Ok(Json(loan))
+}
+
+pub async fn delete_loan_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, loan_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_loan(&state.db, ctx.org_id, loan_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// -------------------------------------------------------------------------
+// Reimbursements
+// -------------------------------------------------------------------------
+
+pub async fn list_reimbursements_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<ReimbursementFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let reims = list_reimbursements(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.status.as_deref(),
+        query.project_id,
+    )
+    .await?;
+    Ok(Json(reims))
+}
+
+pub async fn create_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let claim = save_reimbursement(&state.db, ctx.org_id, employee_id, None, &payload).await?;
+    Ok(Json(claim))
+}
+
+pub async fn get_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let claim = get_reimbursement(&state.db, ctx.org_id, claim_id).await?;
+    Ok(Json(claim))
+}
+
+pub async fn update_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let existing = get_reimbursement(&state.db, ctx.org_id, claim_id).await?;
+    let employee_id = existing
+        .get("employee_id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let claim =
+        save_reimbursement(&state.db, ctx.org_id, employee_id, Some(claim_id), &payload).await?;
+    Ok(Json(claim))
+}
+
+pub async fn submit_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let claim = submit_reimbursement(&state.db, ctx.org_id, claim_id).await?;
+    Ok(Json(claim))
+}
+
+pub async fn approve_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let claim = approve_reimbursement(&state.db, ctx.org_id, claim_id, Some(ctx.user_id)).await?;
+    Ok(Json(claim))
+}
+
+pub async fn reject_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let reason = payload.get("reason").and_then(|v| v.as_str());
+    let claim = reject_reimbursement(&state.db, ctx.org_id, claim_id, reason).await?;
+    Ok(Json(claim))
+}
+
+pub async fn pay_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let claim =
+        pay_reimbursement(&state.db, ctx.org_id, claim_id, &payload, Some(ctx.user_id)).await?;
+    Ok(Json(claim))
+}
+
+pub async fn delete_reimbursement_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, claim_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_reimbursement(&state.db, ctx.org_id, claim_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// -------------------------------------------------------------------------
+// Ledger & Financial Summary
+// -------------------------------------------------------------------------
+
+pub async fn get_employee_financial_summary_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let summary = get_employee_financial_summary(&state.db, ctx.org_id, employee_id).await?;
+    Ok(Json(summary))
+}
+
+pub async fn get_employee_ledger_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let ledger = list_employee_ledger(&state.db, ctx.org_id, employee_id).await?;
+    Ok(Json(ledger))
+}

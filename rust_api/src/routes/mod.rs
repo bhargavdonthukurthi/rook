@@ -3,6 +3,7 @@ pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
 pub mod documents;
+pub mod employee_financials;
 pub mod employees;
 pub mod expenses;
 pub mod goods_ledger;
@@ -11,11 +12,13 @@ pub mod milestones;
 pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
+pub mod payroll;
 pub mod price_lists;
 pub mod projects;
 pub mod retail_items;
 pub mod retail_stock;
 pub mod sales;
+pub mod timesheets;
 pub mod workflows;
 
 use crate::state::AppState;
@@ -157,9 +160,235 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/invoices/summary",
             get(payments::invoice_summary),
         )
+        // Workforce & Payroll (Domain 5)
         .route(
             "/api/v1/organizations/{org_id}/employees",
-            get(employees::list_employees),
+            get(employees::list_employees).post(employees::create_employee),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}",
+            get(employees::get_employee_handler)
+                .put(employees::update_employee)
+                .delete(employees::delete_employee_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/pii",
+            get(employees::get_employee_pii_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/terminate",
+            post(employees::terminate_employee_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/archive",
+            post(employees::archive_employee_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/restore",
+            post(employees::restore_employee_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/departments",
+            get(employees::list_departments_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/assignments",
+            get(employees::list_employee_assignments_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/documents",
+            get(employees::list_employee_documents_handler).post(employees::create_employee_document_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/documents/{doc_id}",
+            delete(employees::delete_employee_document_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/compensations",
+            get(employees::list_compensations_handler).post(employees::create_compensation_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/active",
+            get(employees::get_active_compensation_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/{comp_id}",
+            put(employees::update_compensation_handler).delete(employees::delete_compensation_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/leaves",
+            get(employees::list_leaves_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/leaves",
+            post(employees::create_employee_leave_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/leaves/{leave_id}/status",
+            patch(employees::update_leave_status_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/attachments",
+            get(employees::get_employee_attachments_handler),
+        )
+        // Employee Financials
+        .route(
+            "/api/v1/organizations/{org_id}/advances",
+            get(employee_financials::list_advances_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/advances",
+            post(employee_financials::create_advance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/advances/{advance_id}",
+            get(employee_financials::get_advance_handler)
+                .put(employee_financials::update_advance_handler)
+                .delete(employee_financials::delete_advance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/advances/{advance_id}/disburse",
+            post(employee_financials::disburse_advance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/advances/{advance_id}/repay",
+            post(employee_financials::repay_advance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/loans",
+            get(employee_financials::list_loans_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/loans",
+            post(employee_financials::create_loan_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/loans/{loan_id}",
+            get(employee_financials::get_loan_handler)
+                .put(employee_financials::update_loan_handler)
+                .delete(employee_financials::delete_loan_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/loans/{loan_id}/disburse",
+            post(employee_financials::disburse_loan_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/loans/{loan_id}/repay",
+            post(employee_financials::repay_loan_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements",
+            get(employee_financials::list_reimbursements_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/reimbursements",
+            post(employee_financials::create_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements/{claim_id}",
+            get(employee_financials::get_reimbursement_handler)
+                .put(employee_financials::update_reimbursement_handler)
+                .delete(employee_financials::delete_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements/{claim_id}/submit",
+            post(employee_financials::submit_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements/{claim_id}/approve",
+            post(employee_financials::approve_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements/{claim_id}/reject",
+            post(employee_financials::reject_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reimbursements/{claim_id}/pay",
+            post(employee_financials::pay_reimbursement_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/financial-summary",
+            get(employee_financials::get_employee_financial_summary_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/ledger",
+            get(employee_financials::get_employee_ledger_handler),
+        )
+        // Timesheets
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets",
+            get(timesheets::list_timesheets_handler).post(timesheets::create_timesheet_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/summary",
+            get(timesheets::get_timesheets_summary_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/{timesheet_id}",
+            get(timesheets::get_timesheet_handler)
+                .put(timesheets::update_timesheet_handler)
+                .delete(timesheets::delete_timesheet_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/status",
+            post(timesheets::update_timesheet_status_handler),
+        )
+        // Payroll
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs",
+            get(payroll::list_payroll_runs_handler).post(payroll::create_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/capabilities",
+            get(payroll::get_payroll_capabilities_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}",
+            get(payroll::get_payroll_run_handler)
+                .put(payroll::update_payroll_run_handler)
+                .delete(payroll::delete_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/calculate",
+            post(payroll::calculate_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/approve",
+            post(payroll::approve_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/pay",
+            post(payroll::pay_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/cancel",
+            post(payroll::cancel_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payslips",
+            get(payroll::list_payslips_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payslips/{payslip_id}",
+            get(payroll::get_payslip_handler).put(payroll::update_payslip_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/pay-groups",
+            get(payroll::list_pay_groups_handler).post(payroll::create_pay_group_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/pay-groups/{group_id}",
+            get(payroll::get_pay_group_handler)
+                .put(payroll::update_pay_group_handler)
+                .delete(payroll::delete_pay_group_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/pay-rate-rules",
+            get(payroll::list_pay_rate_rules_handler).post(payroll::create_pay_rate_rule_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/pay-rate-rules/{rule_id}",
+            delete(payroll::delete_pay_rate_rule_handler),
         )
         // Retail Items
         .route(

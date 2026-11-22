@@ -1,0 +1,1401 @@
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use rust_api::{auth::Claims, config::Config, routes::create_router, state::AppState};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower::ServiceExt;
+
+async fn setup_domain5_test_db() -> AppState {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
+            is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE orgs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+            tagline TEXT, industry TEXT, address TEXT, phone TEXT, email TEXT, website TEXT, tax_id TEXT,
+            registration_number TEXT, founded_year TEXT, company_size TEXT, logo_url TEXT,
+            bank_details TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT 'USD', status TEXT NOT NULL DEFAULT 'active',
+            default_due_days INTEGER NOT NULL DEFAULT 30,
+            account_sale_prefix TEXT NOT NULL DEFAULT 'S-', account_receipt_prefix TEXT NOT NULL DEFAULT 'R-',
+            account_return_prefix TEXT NOT NULL DEFAULT 'RT-', credit_limit_policy TEXT NOT NULL DEFAULT 'off',
+            account_sales_tax_enabled INTEGER NOT NULL DEFAULT 0, account_sales_prices_include_tax INTEGER NOT NULL DEFAULT 0,
+            account_sales_tax_rate REAL, account_sales_tax_label TEXT NOT NULL DEFAULT 'Tax',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            timezone TEXT NOT NULL DEFAULT 'UTC',
+            meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'general',
+            enabled_modules TEXT NOT NULL DEFAULT '["employees", "payroll", "timesheets", "financials"]',
+            plan_id TEXT NOT NULL DEFAULT 'trial'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE org_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('owner','admin','member','cashier','viewer')), invited_by INTEGER,
+            joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, event_type TEXT NOT NULL,
+            entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT,
+            phone TEXT NOT NULL DEFAULT '', role TEXT, department TEXT, salary REAL, joining_date TEXT,
+            status TEXT DEFAULT 'Active', date_of_birth TEXT, nationality TEXT, national_id TEXT,
+            passport_number TEXT, passport_expiry TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+            pii_enc TEXT, worker_type TEXT NOT NULL DEFAULT 'employee',
+            employee_code TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            manager_id INTEGER, work_location TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+            leaving_date TEXT, first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '',
+            middle_name TEXT NOT NULL DEFAULT '', preferred_name TEXT NOT NULL DEFAULT '',
+            personal_email TEXT NOT NULL DEFAULT '', alternate_phone TEXT NOT NULL DEFAULT '',
+            probation_end_date TEXT, notice_start_date TEXT, termination_date TEXT,
+            termination_reason TEXT NOT NULL DEFAULT '', contractor_type TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, updated_by_user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE departments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            code TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, name COLLATE NOCASE)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            job_title TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '',
+            manager_id INTEGER, location TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            effective_from TEXT NOT NULL, effective_to TEXT, notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            document_type TEXT NOT NULL, title TEXT NOT NULL,
+            document_number_masked TEXT NOT NULL DEFAULT '', issue_date TEXT, expiry_date TEXT,
+            status TEXT NOT NULL DEFAULT 'VERIFIED', file_url TEXT NOT NULL DEFAULT '',
+            attachment_id INTEGER, notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_compensation (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            pay_type TEXT NOT NULL DEFAULT 'monthly_salary', rate_minor INTEGER NOT NULL DEFAULT 0,
+            currency TEXT NOT NULL DEFAULT 'USD', overtime_rate_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_multiplier REAL NOT NULL DEFAULT 1.5, effective_from TEXT NOT NULL, effective_to TEXT,
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+            standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+            pay_group_id INTEGER, status TEXT NOT NULL DEFAULT 'ACTIVE',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE compensation_components (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, compensation_id INTEGER NOT NULL,
+            component_type TEXT NOT NULL, name TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+            percentage REAL NOT NULL DEFAULT 0, frequency TEXT NOT NULL DEFAULT 'RECURRING',
+            is_taxable INTEGER NOT NULL DEFAULT 1, meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_leaves (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            leave_type TEXT NOT NULL DEFAULT 'UNPAID',
+            start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+            days_count REAL NOT NULL DEFAULT 1.0, hours_count REAL NOT NULL DEFAULT 8.0,
+            status TEXT NOT NULL DEFAULT 'APPROVED',
+            reason TEXT NOT NULL DEFAULT '', approved_by_user_id INTEGER, approved_date TEXT,
+            meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_advances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            advance_number TEXT NOT NULL, advance_type TEXT NOT NULL DEFAULT 'SALARY',
+            amount_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+            status TEXT NOT NULL DEFAULT 'REQUESTED', approved_by_user_id INTEGER,
+            approved_date TEXT, repaid_amount_minor INTEGER NOT NULL DEFAULT 0,
+            recovery_method TEXT NOT NULL DEFAULT 'NEXT_PAYROLL', notes TEXT NOT NULL DEFAULT '',
+            currency TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_loans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            loan_number TEXT NOT NULL, principal_minor INTEGER NOT NULL DEFAULT 0,
+            interest_rate REAL NOT NULL DEFAULT 0.0, term_months INTEGER NOT NULL DEFAULT 12,
+            monthly_installment_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+            status TEXT NOT NULL DEFAULT 'REQUESTED', total_repaid_minor INTEGER NOT NULL DEFAULT 0,
+            balance_minor INTEGER NOT NULL DEFAULT 0, approved_by_user_id INTEGER,
+            approved_date TEXT, notes TEXT NOT NULL DEFAULT '',
+            currency TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_reimbursements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            claim_number TEXT NOT NULL, expense_date TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'TRAVEL', amount_minor INTEGER NOT NULL DEFAULT 0,
+            description TEXT NOT NULL DEFAULT '', receipt_url TEXT NOT NULL DEFAULT '',
+            project_id INTEGER, contract_id INTEGER, is_billable INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'DRAFT', approved_by_user_id INTEGER,
+            approved_date TEXT, rejection_reason TEXT NOT NULL DEFAULT '',
+            payment_method TEXT NOT NULL DEFAULT 'PAYROLL', paid_date TEXT,
+            currency TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE employee_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            entry_date TEXT NOT NULL, entry_type TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+            direction TEXT NOT NULL, reference_type TEXT NOT NULL DEFAULT '',
+            reference_id INTEGER, notes TEXT NOT NULL DEFAULT '',
+            currency TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE pay_groups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            name TEXT NOT NULL, frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+            standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+            standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+            description TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE pay_rate_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            rule_type TEXT NOT NULL DEFAULT 'WORKER_PROJECT',
+            employee_id INTEGER, project_id INTEGER, location TEXT NOT NULL DEFAULT '',
+            role TEXT NOT NULL DEFAULT '', rate_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_rate_minor INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD',
+            effective_from TEXT NOT NULL, effective_to TEXT,
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE timesheets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            project_id INTEGER, contract_id INTEGER, invoice_id INTEGER, billed_at TEXT,
+            work_date TEXT NOT NULL, start_time TEXT, end_time TEXT,
+            break_minutes INTEGER NOT NULL DEFAULT 0, total_hours REAL NOT NULL DEFAULT 0,
+            regular_hours REAL NOT NULL DEFAULT 0, overtime_hours REAL NOT NULL DEFAULT 0,
+            is_billable INTEGER NOT NULL DEFAULT 1, billing_category TEXT NOT NULL DEFAULT 'standard',
+            cost_rate_minor INTEGER NOT NULL DEFAULT 0, cost_pay_type TEXT NOT NULL DEFAULT 'hourly',
+            cost_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, billing_rate_minor INTEGER NOT NULL DEFAULT 0,
+            billing_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, cost_amount_minor INTEGER NOT NULL DEFAULT 0,
+            billable_amount_minor INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+            location TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'DRAFT',
+            submitted_at TEXT, submitted_by_user_id INTEGER, approved_at TEXT, approved_by_user_id INTEGER,
+            rejection_reason TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE payroll_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            run_number TEXT NOT NULL, title TEXT NOT NULL,
+            period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'USD',
+            total_gross_minor INTEGER NOT NULL DEFAULT 0,
+            total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            total_reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+            total_net_minor INTEGER NOT NULL DEFAULT 0,
+            employees_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'DRAFT',
+            approved_by_user_id INTEGER, approved_date TEXT,
+            paid_date TEXT, payment_reference TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            employee_ids_json TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE payslips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+            payroll_run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            payslip_number TEXT NOT NULL,
+            period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'USD',
+            basic_salary_minor INTEGER NOT NULL DEFAULT 0,
+            allowances_minor INTEGER NOT NULL DEFAULT 0,
+            overtime_pay_minor INTEGER NOT NULL DEFAULT 0,
+            gross_pay_minor INTEGER NOT NULL DEFAULT 0,
+            statutory_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            advance_deduction_minor INTEGER NOT NULL DEFAULT 0,
+            loan_deduction_minor INTEGER NOT NULL DEFAULT 0,
+            other_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+            reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+            net_pay_minor INTEGER NOT NULL DEFAULT 0,
+            regular_hours REAL NOT NULL DEFAULT 0.0,
+            overtime_hours REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'DRAFT',
+            line_items_json TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            code TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Active',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER,
+            title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE attachments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER,
+            file_name TEXT NOT NULL, file_url TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed Orgs & Users
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'workforce-org', 'Workforce Corp', 'USD')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency) VALUES (2, 'other-org', 'Other Corp', 'EUR')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO users (id, username, email) VALUES (1, 'wf_owner', 'owner@workforce.com')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email) VALUES (2, 'wf_admin', 'admin@workforce.com')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email) VALUES (3, 'wf_member', 'member@workforce.com')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email) VALUES (4, 'org2_user', 'user@other.com')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 1, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 2, 'admin')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 3, 'member')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // User 4 only in org 2
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (2, 4, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let config = Config {
+        database_url: "libsql://default.turso.io".to_string(),
+        database_token: "test_token".to_string(),
+        local_db_path: None,
+        port: 8081,
+        rust_log: "info".to_string(),
+        jwt_secret: "test_jwt_secret_workforce_domain5".to_string(),
+    };
+
+    AppState {
+        db: Arc::new(conn),
+        config: Arc::new(config),
+    }
+}
+
+fn create_auth_token(user_id: i64, secret: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize;
+    let claims = Claims {
+        sub: user_id.to_string(),
+        r#type: "access".to_string(),
+        iat: now,
+        exp: now + 3600,
+    };
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn test_employee_crud_and_code_generation() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // 1. Create employee without code -> auto-generates EMP-0001
+    let create_payload = json!({
+        "name": "Alice Johnson",
+        "email": "alice@workforce.com",
+        "phone": "+1234567890",
+        "department": "Engineering",
+        "role": "Senior Engineer",
+        "joining_date": "2026-01-15",
+        "employment_type": "FULL_TIME",
+        "national_id": "NAT-987654",
+        "passport_number": "PASS-112233"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let emp: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(emp["name"], "Alice Johnson");
+    assert_eq!(emp["employee_code"], "EMP-0001");
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // 2. Get employee details
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/employees/{}", emp_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let fetched: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(fetched["name"], "Alice Johnson");
+
+    // 3. Reveal PII endpoint
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/employees/{}/pii", emp_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let pii_fetched: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(pii_fetched["name"], "Alice Johnson");
+
+    // 4. Update employee
+    let update_payload = json!({
+        "role": "Staff Engineer"
+    });
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/employees/{}", emp_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&update_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let updated: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(updated["role"], "Staff Engineer");
+
+    // 5. Terminate employee
+    let term_payload = json!({
+        "leaving_date": "2026-12-31",
+        "termination_reason": "Relocation"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/terminate",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&term_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let terminated: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(terminated["status"], "Terminated");
+    assert_eq!(terminated["leaving_date"], "2026-12-31");
+}
+
+#[tokio::test]
+async fn test_manager_hierarchy_cycle_prevention() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // Create Employee A (Bob)
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Bob"})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let emp_a: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let a_id = emp_a["id"].as_i64().unwrap();
+
+    // Create Employee B (Charlie)
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Charlie", "manager_id": a_id})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let emp_b: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let b_id = emp_b["id"].as_i64().unwrap();
+
+    // 1. Attempt self-reporting: Set Bob's manager to Bob
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/employees/{}", a_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"manager_id": a_id})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Attempt circular hierarchy: Set Bob's manager to Charlie (Charlie reports to Bob)
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/employees/{}", a_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"manager_id": b_id})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn test_departments_and_compliance_documents() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // 1. Seed department in database
+    state
+        .db
+        .execute(
+            "INSERT INTO departments (org_id, name, code) VALUES (1, 'Design & UX', 'DES')",
+            (),
+        )
+        .await
+        .unwrap();
+
+    // 2. List departments
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/departments")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let depts: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(depts.as_array().unwrap().len() >= 1);
+
+    // Create an employee for document attachment
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Dave"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // 3. Add employee document
+    let doc_payload = json!({
+        "document_type": "PASSPORT",
+        "title": "US Passport",
+        "expiry_date": "2030-05-15",
+        "document_number_masked": "••••1234"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/documents",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&doc_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let doc: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(doc["document_type"], "PASSPORT");
+
+    // 4. List employee documents
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/documents",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let docs: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(docs.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn test_compensation_and_components() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // Create employee
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Emily"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // 1. Create compensation record with embedded components
+    let comp_payload = json!({
+        "pay_type": "monthly_salary",
+        "rate_minor": 600000, // $6,000.00
+        "effective_from": "2026-01-01",
+        "currency": "USD",
+        "components": [
+            {
+                "component_type": "ALLOWANCE",
+                "name": "Travel Allowance",
+                "amount_minor": 50000
+            }
+        ]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/compensations",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&comp_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let comp: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(comp["rate_minor"], 600000);
+
+    // 2. List compensations and verify active compensation
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/compensations",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let comp_list: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let comps = comp_list.as_array().unwrap();
+    assert_eq!(comps.len(), 1);
+    assert_eq!(comps[0]["components"].as_array().unwrap().len(), 1);
+
+    // 3. Get active compensation
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/compensations/active",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let active_comp: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(active_comp["rate_minor"], 600000);
+}
+
+#[tokio::test]
+async fn test_employee_financials_lifecycle() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // Create employee
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Frank"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // 1. Request Advance ($500 = 50000 minor)
+    let adv_payload = json!({
+        "amount_minor": 50000,
+        "advance_type": "SALARY",
+        "notes": "Emergency medical"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/advances",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&adv_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let adv: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(adv["status"], "REQUESTED");
+    let adv_id = adv["id"].as_i64().unwrap();
+
+    // 2. Disburse Advance
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/advances/{}/disburse",
+            adv_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"disbursed_date": "2026-02-01"})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let disbursed_adv: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(disbursed_adv["status"], "DISBURSED");
+
+    // 3. Repay part of Advance ($200 = 20000 minor)
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/organizations/1/advances/{}/repay", adv_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"amount_minor": 20000})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let repaid_adv: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(repaid_adv["repaid_amount_minor"], 20000);
+    assert_eq!(repaid_adv["status"], "DISBURSED");
+
+    // 4. Request Loan ($1,200 = 120000 minor, 12 months term -> monthly 10000)
+    let loan_payload = json!({
+        "principal_minor": 120000,
+        "term_months": 12,
+        "notes": "Home repair loan"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/loans",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&loan_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let loan: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(loan["monthly_installment_minor"], 10000);
+    let loan_id = loan["id"].as_i64().unwrap();
+
+    // 5. Disburse Loan
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/loans/{}/disburse",
+            loan_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"disbursed_date": "2026-02-01"})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let disbursed_loan: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(disbursed_loan["status"], "ACTIVE");
+    assert_eq!(disbursed_loan["balance_minor"], 120000);
+
+    // 6. Submit Reimbursement Claim ($80 = 8000 minor)
+    let reim_payload = json!({
+        "category": "TRAVEL",
+        "amount_minor": 8000,
+        "expense_date": "2026-02-10",
+        "description": "Client travel taxi fare"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/reimbursements",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&reim_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let reim: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(reim["status"], "DRAFT");
+    let reim_id = reim["id"].as_i64().unwrap();
+
+    // Submit claim
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/reimbursements/{}/submit",
+            reim_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Approve claim
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/reimbursements/{}/approve",
+            reim_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 7. Verify Employee Ledger
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/ledger",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let ledger_res: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let entries = ledger_res.as_array().unwrap();
+    assert!(entries.len() >= 3); // Advance disbursement, Advance partial repayment, Loan disbursement
+
+    // 8. Financial Summary
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/financial-summary",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let summary: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(summary["total_advance_balance_minor"], 30000); // 50000 - 20000
+    assert_eq!(summary["total_loan_balance_minor"], 120000);
+}
+
+#[tokio::test]
+async fn test_timesheets_logging_and_approval() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // Create employee
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Grace"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // 1. Log Timesheet (8 total hours)
+    let ts_payload = json!({
+        "employee_id": emp_id,
+        "work_date": "2026-03-02", // Monday
+        "total_hours": 8.0,
+        "is_billable": true,
+        "notes": "Feature development"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/timesheets")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&ts_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let ts: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ts["status"], "DRAFT");
+    assert_eq!(ts["total_hours"], 8.0);
+    let ts_id = ts["id"].as_i64().unwrap();
+
+    // 2. Submit Timesheet via /timesheets/status
+    let status_payload = json!({
+        "status": "SUBMITTED",
+        "timesheet_ids": [ts_id]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/timesheets/status")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&status_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Verify status is SUBMITTED
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/timesheets/{}", ts_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let ts_get: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(ts_get["status"], "SUBMITTED");
+
+    // 3. Approve Timesheet via /timesheets/status
+    let approve_payload = json!({
+        "status": "APPROVED",
+        "timesheet_ids": [ts_id]
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/timesheets/status")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&approve_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 4. Non-admin cannot delete approved timesheet
+    let member_token = create_auth_token(3, &state.config.jwt_secret);
+    let req = Request::builder()
+        .method("DELETE")
+        .uri(format!("/api/v1/organizations/1/timesheets/{}", ts_id))
+        .header("Authorization", format!("Bearer {}", member_token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_payroll_run_calculation_and_settlement() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+
+    // 1. Create Employee with active compensation ($5,000.00 / month = 500000 minor)
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Hannah", "joining_date": "2026-01-01"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    let comp_payload = json!({
+        "pay_type": "monthly_salary",
+        "rate_minor": 500000,
+        "effective_from": "2026-01-01",
+        "currency": "USD"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/compensations",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&comp_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // 2. Disburse an advance ($300.00 = 30000 minor)
+    let adv_payload = json!({
+        "amount_minor": 30000,
+        "advance_type": "SALARY"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/advances",
+            emp_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&adv_payload).unwrap()))
+        .unwrap();
+    let adv: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let adv_id = adv["id"].as_i64().unwrap();
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/advances/{}/disburse",
+            adv_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"disbursed_date": "2026-03-01"})).unwrap(),
+        ))
+        .unwrap();
+    let _ = app.clone().oneshot(req).await.unwrap();
+
+    // 3. Create Draft Payroll Run for March 2026
+    let run_payload = json!({
+        "title": "March 2026 Payroll",
+        "period_start": "2026-03-01",
+        "period_end": "2026-03-31",
+        "pay_date": "2026-03-31"
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/payroll-runs")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&run_payload).unwrap()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let run: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(run["status"], "DRAFT");
+    let run_id = run["id"].as_i64().unwrap();
+
+    // 4. Calculate Payroll
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/calculate",
+            run_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let calc_run: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(calc_run["total_gross_minor"], 500000);
+    assert_eq!(calc_run["total_deductions_minor"], 30000); // 30000 advance deducted
+    assert_eq!(calc_run["total_net_minor"], 470000); // 500000 - 30000
+
+    // 5. Approve Payroll Run
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/approve",
+            run_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let approved_run: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(approved_run["status"], "APPROVED");
+
+    // 6. Pay / Disburse Payroll Run
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/pay",
+            run_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"payment_reference": "WIRE-2026-03"})).unwrap(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let paid_run: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(paid_run["status"], "PAID");
+
+    // 7. Verify Advance is now REPAID automatically
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/advances/{}", adv_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let check_adv: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(check_adv["status"], "REPAID");
+    assert_eq!(check_adv["repaid_amount_minor"], 30000);
+}
+
+#[tokio::test]
+async fn test_workforce_multitenant_isolation() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let org1_token = create_auth_token(1, &state.config.jwt_secret);
+
+    // Create Employee in Org 1
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/employees")
+        .header("Authorization", format!("Bearer {}", org1_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"name": "Org1 Emp"})).unwrap(),
+        ))
+        .unwrap();
+    let emp: Value = serde_json::from_slice(
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let emp_id = emp["id"].as_i64().unwrap();
+
+    // User 4 is only in Org 2
+    let org2_token = create_auth_token(4, &state.config.jwt_secret);
+
+    // User 4 attempts to fetch Org 1 employee via Org 2 path -> 404
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/2/employees/{}", emp_id))
+        .header("Authorization", format!("Bearer {}", org2_token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // User 4 attempts to fetch Org 1 employee via Org 1 path -> 404 (Organization not found because user 4 is not a member)
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/employees/{}", emp_id))
+        .header("Authorization", format!("Bearer {}", org2_token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

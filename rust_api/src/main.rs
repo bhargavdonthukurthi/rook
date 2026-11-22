@@ -1,3 +1,7 @@
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::type_complexity)]
+
 mod auth;
 mod config;
 mod db;
