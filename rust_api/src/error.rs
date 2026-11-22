@@ -7,12 +7,28 @@ use serde_json::json;
 use tracing::error;
 
 #[derive(thiserror::Error, Debug)]
+#[allow(dead_code)]
 pub enum AppError {
     #[error("Database error: {0}")]
     Database(#[from] libsql::Error),
 
     #[error("Organization not found")]
     NotFound,
+
+    #[error("Resource not found")]
+    ResourceNotFound,
+
+    #[error("Your organization role cannot perform this action")]
+    Forbidden,
+
+    #[error("Module '{0}' is not enabled")]
+    ModuleNotEnabled(String),
+
+    #[error("Validation error: {0}")]
+    UnprocessableEntity(String),
+
+    #[error("Authentication is required")]
+    Unauthorized(String),
 
     #[error("Internal server error")]
     Internal(String),
@@ -26,6 +42,23 @@ impl IntoResponse for AppError {
                 // Match exact Python FastAPI error shape
                 json!({ "detail": "Organization not found" }),
             ),
+            AppError::ResourceNotFound => (
+                StatusCode::NOT_FOUND,
+                // Match exact Python FastAPI verify_child error shape
+                json!({ "detail": "Resource not found" }),
+            ),
+            AppError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                json!({ "detail": "Your organization role cannot perform this action" }),
+            ),
+            AppError::ModuleNotEnabled(module) => (
+                StatusCode::FORBIDDEN,
+                json!({ "detail": format!("Module '{}' is not enabled", module) }),
+            ),
+            AppError::UnprocessableEntity(msg) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": msg }))
+            }
+            AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, json!({ "detail": msg })),
             AppError::Database(err) => {
                 // Log the real error internally, never leak it to client
                 error!("Database error: {}", err);

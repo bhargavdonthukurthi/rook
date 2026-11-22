@@ -1,7 +1,84 @@
 pub mod clients;
 pub mod documents;
 pub mod employees;
+pub mod events;
 pub mod expenses;
 pub mod milestones;
 pub mod organizations;
 pub mod projects;
+pub mod row;
+pub mod uow;
+
+pub use events::emit_event;
+pub use row::row_to_json;
+#[allow(unused_imports)]
+pub use row::row_to_json_map;
+
+use std::sync::Arc;
+use tracing::{debug, error, info};
+
+pub async fn init_db(
+    config: &crate::config::Config,
+) -> Result<libsql::Connection, Box<dyn std::error::Error>> {
+    if let Some(local_path) = &config.local_db_path {
+        if let Some(parent) = std::path::Path::new(local_path)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        info!(
+            "Initializing embedded replica with local path '{}' and remote url '{}'",
+            local_path, config.database_url
+        );
+
+        let db = libsql::Builder::new_remote_replica(
+            local_path.clone(),
+            config.database_url.clone(),
+            config.database_token.clone(),
+        )
+        .build()
+        .await?;
+
+        info!("Performing initial embedded replica sync on boot...");
+        let sync_result = db.sync().await?;
+        info!("Initial replica sync completed: {:?}", sync_result);
+
+        let db_arc = Arc::new(db);
+        let bg_db = Arc::clone(&db_arc);
+
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Consume the immediate first tick so the background loop waits 5 seconds
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                match bg_db.sync().await {
+                    Ok(replicated) => {
+                        debug!("Periodic replica sync completed: {:?}", replicated);
+                    }
+                    Err(e) => {
+                        error!("Periodic replica sync failed: {}", e);
+                    }
+                }
+            }
+        });
+
+        let conn = db_arc.connect()?;
+        Ok(conn)
+    } else {
+        info!(
+            "Connecting directly to remote Turso database at '{}'",
+            config.database_url
+        );
+        let db =
+            libsql::Builder::new_remote(config.database_url.clone(), config.database_token.clone())
+                .build()
+                .await?;
+
+        let conn = db.connect()?;
+        Ok(conn)
+    }
+}

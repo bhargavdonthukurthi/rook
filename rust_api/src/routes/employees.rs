@@ -1,16 +1,13 @@
-use axum::{
-    Json,
-    extract::{Path, State},
-};
+use axum::{Json, extract::State};
 use serde_json::Value;
 
-use crate::{auth::CurrentUser, db::employees::list_by_org, error::AppError, state::AppState};
+use crate::{auth::OrgContext, db::employees::list_by_org, error::AppError, state::AppState};
 
 pub async fn list_employees(
     State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(org_id): Path<i64>,
+    ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let employees = list_by_org(&state.db, org_id).await?;
+    ctx.require_module(&state.db, "employees").await?;
+    let employees = list_by_org(&state.db, ctx.org_id).await?;
     Ok(Json(employees))
 }

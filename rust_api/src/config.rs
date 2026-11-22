@@ -5,6 +5,7 @@ use std::env;
 pub struct Config {
     pub database_url: String,
     pub database_token: String,
+    pub local_db_path: Option<String>,
     pub port: u16,
     pub rust_log: String,
     pub jwt_secret: String, // Needed for porting JWT verification
@@ -14,9 +15,31 @@ impl Config {
     pub fn from_env() -> Self {
         // Load .env file if it exists, ignore errors if it doesn't
         let _ = dotenv();
+        Self::from_env_vars()
+    }
 
-        let database_url = env::var("TURSO_DATABASE_URL").expect("TURSO_DATABASE_URL must be set");
-        let database_token = env::var("TURSO_AUTH_TOKEN").expect("TURSO_AUTH_TOKEN must be set");
+    pub fn from_env_vars() -> Self {
+        let database_url = env::var("TURSO_URL")
+            .ok()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .or_else(|| {
+                env::var("TURSO_DATABASE_URL")
+                    .ok()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+            })
+            .expect("TURSO_URL or TURSO_DATABASE_URL must be set");
+
+        let database_token = env::var("TURSO_AUTH_TOKEN")
+            .ok()
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default();
+
+        let local_db_path = env::var("LOCAL_DB_PATH")
+            .ok()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
 
         let port = env::var("PORT")
             .unwrap_or_else(|_| "8081".to_string())
@@ -32,6 +55,7 @@ impl Config {
         Self {
             database_url,
             database_token,
+            local_db_path,
             port,
             rust_log,
             jwt_secret,

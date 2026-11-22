@@ -1,28 +1,46 @@
-use libsql::{Connection, Value as LibsqlValue, Builder};
-use serde_json::Value;
+use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
+use libsql::{Connection, Value as LibsqlValue};
+use serde_json::Value;
 
+#[allow(dead_code)]
 pub enum EntityId {
     Integer(i64),
     // Representing Python's `Latest("clients")` pattern
     Latest(String),
 }
 
+pub type UowEvent = (
+    String,
+    Option<String>,
+    Option<EntityId>,
+    Option<Value>,
+    bool,
+);
+
 pub struct UnitOfWork<'a> {
     db: &'a Connection,
     org_id: i64,
+    user_id: Option<i64>,
     steps: Vec<(String, Vec<LibsqlValue>)>,
-    events: Vec<(String, Option<String>, Option<EntityId>, Option<Value>, bool)>,
+    events: Vec<UowEvent>,
 }
 
+#[allow(dead_code)]
 impl<'a> UnitOfWork<'a> {
     pub fn new(db: &'a Connection, org_id: i64) -> Self {
         Self {
             db,
             org_id,
+            user_id: None,
             steps: Vec::new(),
             events: Vec::new(),
         }
+    }
+
+    pub fn with_user(mut self, user_id: i64) -> Self {
+        self.user_id = Some(user_id);
+        self
     }
 
     pub fn add(&mut self, sql: String, args: Vec<LibsqlValue>) {
@@ -47,22 +65,38 @@ impl<'a> UnitOfWork<'a> {
     }
 
     pub async fn commit(self) -> Result<(), AppError> {
-        // Since we are using libSQL, we should ideally use Batch Execution.
-        // For Phase 3 migrating a single mutating endpoint, we will execute them sequentially
-        // as a simplistic transaction replacement (if local dev), or sequentially.
-
-        let mut last_insert_id = None;
-        let mut last_changes = 0;
+        let mut last_insert_id: Option<i64> = None;
 
         for (sql, args) in self.steps {
-            let mut stmt = self.db.prepare(&sql).await?;
-            let res = stmt.query(args).await?;
-            // Unfortunately libsql API in Rust doesn't currently easily return `last_insert_rowid()`
-            // from the statement directly, but we can query it if needed or assume we're doing a RETURNING block.
-            // For now, let's keep it simple.
+            let stmt = self.db.prepare(&sql).await?;
+            let mut rows = stmt.query(args).await?;
+            if let Ok(Some(row)) = rows.next().await
+                && let Ok(json) = row_to_json(&row)
+                && let Some(id) = json.get("id").and_then(|v| v.as_i64())
+            {
+                last_insert_id = Some(id);
+            }
         }
 
-        // We would map and insert events here.
+        // Emit events with SQLite migration 6 schema via emit_event
+        for (event_type, entity_type, entity_id_opt, payload, _only_if_changed) in self.events {
+            let resolved_id = match entity_id_opt {
+                Some(EntityId::Integer(id)) => id,
+                Some(EntityId::Latest(_)) => last_insert_id.unwrap_or(0),
+                None => last_insert_id.unwrap_or(0),
+            };
+
+            emit_event(
+                self.db,
+                self.org_id,
+                &event_type,
+                entity_type.as_deref().unwrap_or(""),
+                resolved_id,
+                payload.as_ref(),
+                self.user_id,
+            )
+            .await?;
+        }
 
         Ok(())
     }
