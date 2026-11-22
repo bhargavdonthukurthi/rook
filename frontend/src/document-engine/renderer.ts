@@ -24,9 +24,11 @@ import {
   DocumentEngineError,
   type PdfDocumentSpec,
   type PdfBlock,
+  type PdfCellBlock,
   type PdfImage,
   type PdfInk,
   type PdfMoney,
+  type PdfRichText,
   type PdfTable,
   type PdfText,
 } from "./types";
@@ -38,6 +40,18 @@ import {
   type Measure,
 } from "./table-layout";
 import { requiresShaping } from "./text-shaping";
+import {
+  HEADING_SIZES,
+  HEADING_SPACE_AFTER,
+  HEADING_SPACE_BEFORE,
+  ITALIC_SKEW_DEGREES,
+  LIST_INDENT,
+  UNDERLINE_OFFSET,
+  UNDERLINE_THICKNESS,
+  layoutRuns,
+  type Piece,
+  type RichLine,
+} from "./rich-text";
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
@@ -342,6 +356,8 @@ export async function renderPdfBytes(
     size = 10,
     fontStyle: "regular" | "bold" = "regular",
     ink = black,
+    /** Italic draws the text skewed; shaped (Arabic) text is never skewed. */
+    italic = false,
   ) => {
     const safe = text(value);
     if (requiresShaping(safe)) {
@@ -372,6 +388,8 @@ export async function renderPdfBytes(
         size,
         font: face(safe, fontStyle === "bold"),
         color: ink,
+        // pdf-lib's ySkew tilts the vertical strokes to the right (its xSkew would tilt the baseline).
+        ...(italic ? { ySkew: degrees(ITALIC_SKEW_DEGREES) } : {}),
       });
   };
   /** Drawn before any content so it sits behind it. Centred on the page, rotated 45 degrees, scaled to fit. */
@@ -640,6 +658,201 @@ export async function renderPdfBytes(
     }
     y -= 8;
   };
+  /** Design size of a rich paragraph's text: its heading size, else the body size (both scaled by the base size). */
+  const richSize = (block: PdfRichText) =>
+    (block.heading && HEADING_SIZES[block.heading - 1]
+      ? HEADING_SIZES[block.heading - 1]!
+      : 10) * scale;
+  /** A rich paragraph wrapped inside a container `containerWidth` wide: lines, size, list marker and indent. */
+  const planRich = (
+    block: PdfRichText,
+    containerWidth: number,
+    breakLong: boolean,
+  ) => {
+    if (
+      block.heading !== undefined &&
+      ![1, 2, 3, 4].includes(block.heading as number)
+    )
+      throw new DocumentEngineError("invalid-layout", "Invalid heading level.");
+    const size = finite(richSize(block), "font size", 6.5, 100);
+    const pieces: Piece[] = [];
+    for (const run of block.runs) {
+      const value = text(run.text);
+      if (value)
+        pieces.push({
+          text: value,
+          bold: !!run.bold || !!block.heading,
+          italic: !!run.italic,
+          underline: !!run.underline,
+        });
+    }
+    // Nothing to print: an empty paragraph leaves no gap either.
+    if (!pieces.some((piece) => piece.text.trim())) return null;
+    const list = block.list;
+    let marker = "",
+      markerWidth = 0,
+      indent = 0;
+    if (list) {
+      const level = Number.isFinite(list.level)
+          ? Math.max(0, Math.floor(list.level))
+          : 0,
+        index = Number.isFinite(list.index)
+          ? Math.max(1, Math.floor(list.index!))
+          : 1;
+      marker = text(list.type === "number" ? `${index}. ` : "• ");
+      markerWidth = measure(marker, size, false);
+      indent = Math.max(
+        0,
+        Math.min(level * LIST_INDENT, containerWidth - markerWidth - 40),
+      );
+    }
+    const area = containerWidth - indent - markerWidth;
+    const lines = layoutRuns(
+      pieces,
+      area,
+      (value, isBold) => measure(value, size, isBold),
+      breakLong,
+    );
+    return {
+      size,
+      lines,
+      area,
+      indent,
+      markerWidth,
+      /** The marker is printed on the first line of an item only (a continued paragraph is just indented). */
+      marker: list && !list.continued ? marker : "",
+      lineHeight: size * 1.3,
+      align: block.align ?? "left",
+      heading: block.heading,
+    };
+  };
+  type RichPlan = NonNullable<ReturnType<typeof planRich>>;
+  /** Space below a rich paragraph: tight under a heading, none between list paragraphs, else the usual 8 pt. */
+  const richGapAfter = (block: PdfRichText, next: PdfBlock | undefined) => {
+    if (block.heading) return HEADING_SPACE_AFTER;
+    const a = block.list,
+      b = next?.type === "rich" ? next.list : undefined;
+    // The next paragraph belongs to the same list when it continues the item, moves a level, or carries on the numbering
+    // (a different kind of list, or numbering that restarts at 1, is a new list and gets the usual gap).
+    const sameList =
+      !!a &&
+      !!b &&
+      (!!b.continued ||
+        b.level !== a.level ||
+        (b.type === a.type && (b.type === "bullet" || (b.index ?? 1) > 1)));
+    return sameList ? 0 : 8;
+  };
+  /**
+   * Draws one wrapped line of a rich paragraph whose container spans [left, right]. The marker of a list item sits at
+   * its indent; wrapped lines align with the text, not the marker (hanging indent). A left aligned first line prints
+   * the marker and the text as one string when they share a style, so plain bullets draw exactly as "• text".
+   */
+  const drawRichLine = (
+    plan: RichPlan,
+    line: RichLine,
+    index: number,
+    left: number,
+    right: number,
+    baseline: number,
+  ) => {
+    const { size, align } = plan,
+      markerX = left + plan.indent,
+      textLeft = markerX + plan.markerWidth,
+      withMarker = index === 0 && plan.marker !== "";
+    let pieces = line.pieces,
+      x: number;
+    if (withMarker && align === "left") {
+      const first = pieces[0];
+      pieces =
+        first && !first.bold && !first.italic && !first.underline
+          ? [{ ...first, text: plan.marker + first.text }, ...pieces.slice(1)]
+          : [
+              { text: plan.marker, bold: false, italic: false, underline: false },
+              ...pieces,
+            ];
+      x = markerX;
+    } else {
+      if (withMarker) draw(plan.marker, markerX, baseline, size);
+      x =
+        align === "right"
+          ? right - line.width
+          : align === "center"
+            ? (textLeft + right - line.width) / 2
+            : textLeft;
+    }
+    const spaces = line.pieces.reduce(
+      (sum, piece) => sum + (piece.text.match(/ /g)?.length ?? 0),
+      0,
+    );
+    // Justified words are placed one by one, so the room left is measured the same way (no kerning across a space).
+    const natural = line.pieces.reduce((sum, piece) => {
+      const words = piece.text.split(" ");
+      return (
+        sum +
+        words.reduce((w, word) => w + measure(word, size, piece.bold), 0) +
+        (words.length - 1) * measure(" ", size, piece.bold)
+      );
+    }, 0);
+    const extra =
+      align === "justify" && line.stretch && spaces > 0
+        ? Math.max(0, right - textLeft - natural) / spaces
+        : 0;
+    const underline = (from: number, to: number) =>
+      page.drawLine({
+        start: { x: from, y: baseline - size * UNDERLINE_OFFSET },
+        end: { x: to, y: baseline - size * UNDERLINE_OFFSET },
+        thickness: Math.max(0.4, size * UNDERLINE_THICKNESS),
+        color: black,
+      });
+    for (const piece of pieces) {
+      const style = piece.bold ? "bold" : "regular",
+        start = x;
+      if (extra > 0) {
+        // Justified: every word is placed on its own so the spaces carry the extra width.
+        const words = piece.text.split(" ");
+        words.forEach((word, i) => {
+          if (word) draw(word, x, baseline, size, style, black, piece.italic);
+          x += measure(word, size, piece.bold);
+          if (i < words.length - 1) x += measure(" ", size, piece.bold) + extra;
+        });
+      } else {
+        draw(piece.text, x, baseline, size, style, black, piece.italic);
+        x += measure(piece.text, size, piece.bold);
+      }
+      if (piece.underline) underline(start, x);
+    }
+  };
+  const richParagraph = (
+    block: PdfRichText,
+    next: PdfBlock | undefined,
+    followingHeight = 0,
+  ) => {
+    const plan = planRich(block, available, true);
+    if (!plan) return;
+    const { lines, size, lineHeight } = plan,
+      gap = richGapAfter(block, next),
+      before = plan.heading ? HEADING_SPACE_BEFORE : 0;
+    if (block.keepWithNext)
+      ensure(
+        Math.min(
+          before + lines.length * lineHeight + gap + followingHeight,
+          capacity(),
+        ),
+      );
+    // Space above a heading is dropped at the top of a page.
+    if (before && y < bodyTop - 0.5) y -= before;
+    lines.forEach((line, i) => {
+      if (line.width > plan.area + 0.01)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "A text word cannot fit on the page.",
+        );
+      ensure(lineHeight);
+      drawRichLine(plan, line, i, margin, width - margin, y - size);
+      y -= lineHeight;
+    });
+    y -= gap;
+  };
   /**
    * `reserveAfter` is the height the blocks right after the table (the money summary) need on its last page: the last
    * row group moves to the next page with them rather than leaving them alone there.
@@ -874,7 +1087,9 @@ export async function renderPdfBytes(
       ? 0
       : next.type === "text"
         ? (next.size ?? 10 * scale) * 1.3
-        : next.type === "money"
+        : next.type === "rich"
+          ? richSize(next) * 1.3
+          : next.type === "money"
           ? 32
           : 60;
   /** Space a money summary row takes below its top (the box is 24 high, 8 below it). */
@@ -929,6 +1144,30 @@ export async function renderPdfBytes(
         );
     return { size, lines, height: lines.length * size * 1.3 + 8 };
   };
+  /** A rich paragraph inside a side-by-side cell; a word wider than the column throws so the cells stack instead. */
+  const richCell = (block: PdfRichText, cellWidth: number) => {
+    const plan = planRich(block, cellWidth, false);
+    if (plan)
+      for (const line of plan.lines)
+        if (line.width > plan.area + 0.01)
+          throw new DocumentEngineError(
+            "invalid-layout",
+            "A text word cannot fit its column.",
+          );
+    return plan;
+  };
+  const cellBlockHeight = (
+    b: PdfCellBlock,
+    next: PdfCellBlock | undefined,
+    cellWidth: number,
+  ) => {
+    if (b.type === "money") return moneyRowHeight;
+    if (b.type === "text") return cellText(b, cellWidth).height;
+    const plan = richCell(b, cellWidth);
+    return plan
+      ? plan.lines.length * plan.lineHeight + richGapAfter(b, next)
+      : 0;
+  };
   const renderColumns = (block: Extract<PdfBlock, { type: "columns" }>) => {
     const cells = block.cells.filter((c) => c.blocks.length > 0);
     if (cells.length === 0) return;
@@ -940,11 +1179,8 @@ export async function renderPdfBytes(
     try {
       const heights = cells.map((cell, i) =>
         cell.blocks.reduce(
-          (sum, b) =>
-            sum +
-            (b.type === "money"
-              ? moneyRowHeight
-              : cellText(b, widths[i]!).height),
+          (sum, b, at) =>
+            sum + cellBlockHeight(b, cell.blocks[at + 1], widths[i]!),
           0,
         ),
       );
@@ -956,8 +1192,10 @@ export async function renderPdfBytes(
     const tallest = measured ? Math.max(...measured.heights) : Infinity;
     if (!measured || tallest > capacity()) {
       for (const cell of cells)
-        for (const inner of cell.blocks) {
+        for (const [at, inner] of cell.blocks.entries()) {
           if (inner.type === "text") paragraph(inner);
+          else if (inner.type === "rich")
+            richParagraph(inner, cell.blocks[at + 1]);
           else {
             ensure(30);
             drawMoney(inner, margin, available);
@@ -972,11 +1210,21 @@ export async function renderPdfBytes(
     cells.forEach((cell, i) => {
       const w = measured!.widths[i]!;
       let cy = top;
-      for (const inner of cell.blocks) {
+      for (const [at, inner] of cell.blocks.entries()) {
         if (inner.type === "money") {
           y = cy;
           drawMoney(inner, x, w);
           cy -= moneyRowHeight;
+          continue;
+        }
+        if (inner.type === "rich") {
+          const plan = richCell(inner, w);
+          if (!plan) continue;
+          plan.lines.forEach((line, i) => {
+            drawRichLine(plan, line, i, x, x + w, cy - plan.size);
+            cy -= plan.lineHeight;
+          });
+          cy -= richGapAfter(inner, cell.blocks[at + 1]);
           continue;
         }
         const { size, lines } = cellText(inner, w);
@@ -1053,6 +1301,12 @@ export async function renderPdfBytes(
     }
     if (block.type === "text")
       paragraph(block, leadHeight(spec.blocks[index + 1]));
+    else if (block.type === "rich")
+      richParagraph(
+        block,
+        spec.blocks[index + 1],
+        leadHeight(spec.blocks[index + 1]),
+      );
     else if (block.type === "table")
       renderTable(
         block.table,

@@ -7,6 +7,8 @@ export type {
   PdfHeaderStyle,
   PdfImage,
   PdfOverlay,
+  PdfRichText,
+  PdfRun,
   PdfTextShaper,
 } from "./types";
 export { DocumentEngineError } from "./types";
