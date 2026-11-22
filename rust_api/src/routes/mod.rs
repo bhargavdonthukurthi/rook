@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod clients;
 pub mod documents;
 pub mod employees;
@@ -10,12 +11,16 @@ pub mod projects;
 use crate::state::AppState;
 use axum::{
     Router,
-    routing::{get, put},
+    routing::{get, patch, post, put},
 };
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::health_check))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/refresh", post(auth::refresh))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/me", get(auth::me))
         .route(
             "/api/v1/organizations/{org_id}",
             get(organizations::get_organization),
@@ -52,7 +57,27 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/documents",
-            get(documents::list_documents),
+            get(documents::list_documents).post(documents::create_document),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}",
+            get(documents::get_document).put(documents::update_document),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/status",
+            patch(documents::update_document_status).put(documents::update_document_status),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/transitions",
+            get(documents::get_document_transitions),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice",
+            post(documents::convert_quote_to_invoice),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{quote_id}/convert-to-invoice",
+            post(documents::convert_quote_to_invoice),
         )
         .route(
             "/api/v1/organizations/{org_id}/employees",

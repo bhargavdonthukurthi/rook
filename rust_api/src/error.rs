@@ -21,6 +21,12 @@ pub enum AppError {
     #[error("Your organization role cannot perform this action")]
     Forbidden,
 
+    #[error("Forbidden: {0}")]
+    CustomForbidden(String),
+
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
     #[error("Module '{0}' is not enabled")]
     ModuleNotEnabled(String),
 
@@ -51,6 +57,8 @@ impl IntoResponse for AppError {
                 StatusCode::FORBIDDEN,
                 json!({ "detail": "Your organization role cannot perform this action" }),
             ),
+            AppError::CustomForbidden(msg) => (StatusCode::FORBIDDEN, json!({ "detail": msg })),
+            AppError::Conflict(msg) => (StatusCode::CONFLICT, json!({ "detail": msg })),
             AppError::ModuleNotEnabled(module) => (
                 StatusCode::FORBIDDEN,
                 json!({ "detail": format!("Module '{}' is not enabled", module) }),

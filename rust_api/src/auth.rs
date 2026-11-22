@@ -21,6 +21,256 @@ pub struct Claims {
     pub iat: usize,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct TokenResponse {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub token_type: String,
+    pub expires_in: i64,
+    pub session_id: String,
+}
+
+pub fn hash_refresh_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+pub fn generate_token_urlsafe(byte_count: usize) -> String {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use rand::RngCore;
+
+    let mut bytes = vec![0u8; byte_count];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(&bytes)
+}
+
+pub fn make_access_token(
+    secret: &str,
+    user_id: i64,
+    access_token_minutes: i64,
+) -> Result<String, AppError> {
+    use jsonwebtoken::{EncodingKey, Header, encode};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .as_secs() as usize;
+    let exp = now + (access_token_minutes as usize * 60);
+    let claims = Claims {
+        sub: user_id.to_string(),
+        r#type: "access".to_string(),
+        exp,
+        iat: now,
+    };
+    let key = EncodingKey::from_secret(secret.as_bytes());
+    encode(&Header::default(), &claims, &key)
+        .map_err(|e| AppError::Internal(format!("Failed to sign JWT: {}", e)))
+}
+
+pub async fn issue_tokens(
+    config: &crate::config::Config,
+    db: &Connection,
+    user_id: i64,
+) -> Result<TokenResponse, AppError> {
+    let refresh = generate_token_urlsafe(48);
+    let session_id = generate_token_urlsafe(18);
+    let expires = chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
+    let expires_iso = expires.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+    let stmt = db
+        .prepare(
+            "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+        )
+        .await?;
+    stmt.query([
+        LibsqlValue::Text(session_id.clone()),
+        LibsqlValue::Integer(user_id),
+        LibsqlValue::Text(hash_refresh_token(&refresh)),
+        LibsqlValue::Text(expires_iso),
+    ])
+    .await?;
+
+    let access_token =
+        make_access_token(&config.jwt_secret, user_id, config.access_token_minutes())?;
+
+    Ok(TokenResponse {
+        access_token,
+        refresh_token: refresh,
+        token_type: "bearer".to_string(),
+        expires_in: config.access_token_minutes() * 60,
+        session_id,
+    })
+}
+
+pub async fn authenticate_password(
+    db: &Connection,
+    email: &str,
+    password: &str,
+) -> Result<Option<serde_json::Value>, AppError> {
+    let trimmed = email.trim();
+    if trimmed.is_empty() || password.is_empty() {
+        return Ok(None);
+    }
+    let stmt = db
+        .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
+        .await?;
+    let mut rows = stmt.query([LibsqlValue::Text(trimmed.to_string())]).await?;
+
+    let user = match rows.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => return Ok(None),
+    };
+
+    let status = user.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status != "active" {
+        return Ok(None);
+    }
+
+    let password_hash = match user.get("password_hash").and_then(|v| v.as_str()) {
+        Some(h) if !h.is_empty() => h,
+        _ => return Ok(None),
+    };
+
+    let valid = bcrypt::verify(password, password_hash).unwrap_or(false);
+    if !valid {
+        return Ok(None);
+    }
+
+    let user_id = user.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let update_stmt = db
+        .prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
+        .await?;
+    update_stmt.query([LibsqlValue::Integer(user_id)]).await?;
+
+    Ok(Some(user))
+}
+
+pub async fn rotate_refresh_token(
+    config: &crate::config::Config,
+    db: &Connection,
+    session_id: &str,
+    refresh_token: &str,
+) -> Result<TokenResponse, AppError> {
+    let stmt = db
+        .prepare("SELECT * FROM auth_sessions WHERE id = ?")
+        .await?;
+    let mut rows = stmt
+        .query([LibsqlValue::Text(session_id.to_string())])
+        .await?;
+
+    let session = match rows.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => return Err(AppError::Unauthorized("Invalid refresh token".to_string())),
+    };
+
+    if let Some(revoked) = session.get("revoked_at")
+        && !revoked.is_null()
+        && revoked.as_str().map(|s| !s.is_empty()).unwrap_or(false)
+    {
+        return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+    }
+
+    let token_hash = session
+        .get("token_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if token_hash != hash_refresh_token(refresh_token) {
+        return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+    }
+
+    let expires_at_str = session
+        .get("expires_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let expiry = chrono::DateTime::parse_from_rfc3339(expires_at_str)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(expires_at_str, "%Y-%m-%d %H:%M:%S")
+                .map(|ndt| ndt.and_utc())
+        });
+
+    let now = chrono::Utc::now();
+    match expiry {
+        Ok(exp) if exp <= now => {
+            let update_stmt = db
+                .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
+                .await?;
+            update_stmt
+                .query([LibsqlValue::Text(session_id.to_string())])
+                .await?;
+            return Err(AppError::Unauthorized("Refresh token expired".to_string()));
+        }
+        Err(_) => {
+            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        }
+        _ => {}
+    }
+
+    let revoke_stmt = db
+        .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
+        .await?;
+    revoke_stmt
+        .query([LibsqlValue::Text(session_id.to_string())])
+        .await?;
+
+    let user_id = session
+        .get("user_id")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| AppError::Internal("Missing user_id on session".to_string()))?;
+
+    issue_tokens(config, db, user_id).await
+}
+
+pub async fn revoke_session(db: &Connection, session_id: &str) -> Result<(), AppError> {
+    let stmt = db
+        .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
+        .await?;
+    stmt.query([LibsqlValue::Text(session_id.to_string())])
+        .await?;
+    Ok(())
+}
+
+pub async fn organizations_for_user(
+    db: &Connection,
+    user_id: i64,
+    is_super_admin: bool,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let (sql, args) = if is_super_admin {
+        (
+            "SELECT id, slug, name, 'owner' AS role FROM orgs WHERE status = 'active' ORDER BY name"
+                .to_string(),
+            vec![],
+        )
+    } else {
+        (
+            "SELECT o.id, o.slug, o.name, m.role FROM org_members m \
+             JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ? AND o.status = 'active' ORDER BY o.name"
+                .to_string(),
+            vec![LibsqlValue::Integer(user_id)],
+        )
+    };
+
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(args).await?;
+    let mut orgs = Vec::new();
+    while let Some(row) = rows.next().await? {
+        orgs.push(row_to_json(&row)?);
+    }
+    Ok(orgs)
+}
+
+pub fn serialize_user(user: &serde_json::Value) -> serde_json::Value {
+    json!({
+        "id": user.get("id"),
+        "username": user.get("username"),
+        "display_name": user.get("display_name"),
+        "email": user.get("email"),
+        "is_super_admin": user.get("is_super_admin"),
+    })
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct CurrentUser {

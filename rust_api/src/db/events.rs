@@ -19,9 +19,45 @@ pub async fn emit_event(
     payload_json: Option<&JsonValue>,
     created_by_user_id: Option<i64>,
 ) -> Result<(), AppError> {
+    emit_event_full(
+        db,
+        Some(org_id),
+        event_type,
+        Some(entity_type),
+        Some(entity_id),
+        payload_json,
+        created_by_user_id,
+    )
+    .await
+}
+
+pub async fn emit_event_full(
+    db: &Connection,
+    org_id: Option<i64>,
+    event_type: &str,
+    entity_type: Option<&str>,
+    entity_id: Option<i64>,
+    payload_json: Option<&JsonValue>,
+    created_by_user_id: Option<i64>,
+) -> Result<(), AppError> {
     let payload_str = match payload_json {
         Some(v) => serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string()),
         None => "{}".to_string(),
+    };
+
+    let org_id_val = match org_id {
+        Some(oid) => LibsqlValue::Integer(oid),
+        None => LibsqlValue::Null,
+    };
+
+    let entity_type_val = match entity_type {
+        Some(et) => LibsqlValue::Text(et.to_string()),
+        None => LibsqlValue::Null,
+    };
+
+    let entity_id_val = match entity_id {
+        Some(eid) => LibsqlValue::Integer(eid),
+        None => LibsqlValue::Null,
     };
 
     let user_id_val = match created_by_user_id {
@@ -37,10 +73,10 @@ pub async fn emit_event(
         .await?;
 
     stmt.query([
-        LibsqlValue::Integer(org_id),
+        org_id_val,
         LibsqlValue::Text(event_type.to_string()),
-        LibsqlValue::Text(entity_type.to_string()),
-        LibsqlValue::Integer(entity_id),
+        entity_type_val,
+        entity_id_val,
         LibsqlValue::Text(payload_str),
         user_id_val,
     ])

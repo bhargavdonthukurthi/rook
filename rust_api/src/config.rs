@@ -12,6 +12,20 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn access_token_minutes(&self) -> i64 {
+        env::var("ACCESS_TOKEN_MINUTES")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(15)
+    }
+
+    pub fn refresh_token_days(&self) -> i64 {
+        env::var("REFRESH_TOKEN_DAYS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(30)
+    }
+
     pub fn from_env() -> Self {
         // Load .env file if it exists, ignore errors if it doesn't
         let _ = dotenv();

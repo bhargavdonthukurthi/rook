@@ -1,0 +1,674 @@
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use rust_api::{auth::Claims, config::Config, routes::create_router, state::AppState};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower::ServiceExt;
+
+async fn setup_doc_test_db() -> AppState {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
+            is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE orgs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+            tagline TEXT, industry TEXT, address TEXT, phone TEXT, email TEXT, website TEXT, tax_id TEXT,
+            registration_number TEXT, founded_year TEXT, company_size TEXT, logo_url TEXT,
+            bank_details TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT '₹', status TEXT NOT NULL DEFAULT 'active',
+            quote_number_prefix TEXT NOT NULL DEFAULT 'QUO-', invoice_number_prefix TEXT NOT NULL DEFAULT 'INV-',
+            next_quote_number INTEGER NOT NULL DEFAULT 1, next_invoice_number INTEGER NOT NULL DEFAULT 1,
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'custom',
+            enabled_modules TEXT NOT NULL DEFAULT '["dashboard", "projects", "clients", "quotes", "invoices", "payments", "employees", "team", "letters", "doc_stamper"]',
+            plan_id TEXT NOT NULL DEFAULT 'trial'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE org_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('owner','admin','member','viewer')), invited_by INTEGER,
+            joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE clients (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+            contact_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '', industry TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Active',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER,
+            name TEXT NOT NULL, tagline TEXT, contract_value REAL, status TEXT NOT NULL DEFAULT 'active',
+            start_date TEXT, end_date TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE project_milestones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '',
+            billing_percentage REAL NOT NULL DEFAULT 0, amount REAL NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'Pending', invoice_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            amount_minor INTEGER NOT NULL DEFAULT 0, meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, project_id INTEGER,
+            kind TEXT NOT NULL CHECK(kind IN ('quote','invoice')), reference TEXT, recipient TEXT,
+            client_email TEXT NOT NULL DEFAULT '', client_address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
+            issue_date TEXT, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tax_percent REAL NOT NULL DEFAULT 0,
+            items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
+            storage_key TEXT, created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT, project TEXT NOT NULL DEFAULT '', payment_terms TEXT NOT NULL DEFAULT '',
+            bank_details TEXT NOT NULL DEFAULT '', pdf_layout TEXT NOT NULL DEFAULT 'letterhead',
+            retention_percent REAL NOT NULL DEFAULT 0, retention_amount REAL NOT NULL DEFAULT 0,
+            retention_release_date TEXT, retention_status TEXT NOT NULL DEFAULT 'held',
+            meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, event_type TEXT NOT NULL,
+            entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed users
+    // User 1: Owner of Org 1
+    conn.execute(
+        "INSERT INTO users (id, username, email, is_super_admin, status) VALUES (1, 'owner_u', 'owner@example.com', 0, 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // User 2: Viewer of Org 1
+    conn.execute(
+        "INSERT INTO users (id, username, email, is_super_admin, status) VALUES (2, 'viewer_u', 'viewer@example.com', 0, 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed Orgs
+    // Org 1: Active
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, plan_id) VALUES (1, 'org1', 'Org One', 'active', 'pro')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Org 2: Active
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, plan_id) VALUES (2, 'org2', 'Org Two', 'active', 'pro')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Memberships
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 1, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 2, 'viewer')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed Client in Org 1
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, contact_name, email, address) VALUES (10, 1, 'Acme Industries', 'Alice', 'alice@acme.com', '100 Acme Way')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed Client in Org 2 (cross-tenant)
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, contact_name, email, address) VALUES (20, 2, 'Foreign Client', 'Bob', 'bob@foreign.com', '200 Foreign Rd')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let config = Config {
+        database_url: "libsql://default.turso.io".to_string(),
+        database_token: "test_token".to_string(),
+        local_db_path: None,
+        port: 8081,
+        rust_log: "info".to_string(),
+        jwt_secret: "test_jwt_secret".to_string(),
+    };
+
+    AppState {
+        db: Arc::new(conn),
+        config: Arc::new(config),
+    }
+}
+
+fn create_token(user_id: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize;
+
+    let claims = Claims {
+        sub: user_id.to_string(),
+        r#type: "access".to_string(),
+        iat: now,
+        exp: now + 3600,
+    };
+
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret("test_jwt_secret".as_bytes()),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn test_document_create_detail_fetch_and_update() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create Invoice with line items
+    let create_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "items": [
+            {
+                "description": "Architectural Design",
+                "quantity": 10.0,
+                "unit_price": 100.0,
+                "type": "standard"
+            },
+            {
+                "description": "Permit Flat Fee",
+                "quantity": 1.0,
+                "unit_price": 250.0,
+                "type": "flatFee"
+            }
+        ],
+        "tax_percent": 10.0,
+        "notes": "Payment due in 30 days"
+    });
+
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+        .unwrap();
+
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+    assert_eq!(doc["kind"], "invoice");
+    assert_eq!(doc["status"], "draft");
+    // Reference should be auto-numbered: INV-0001
+    assert_eq!(doc["reference"], "INV-0001");
+
+    // Calculations:
+    // Subtotal: 10 * 100 + 250 = 1250.00
+    // Tax (10%): 125.00
+    // Total: 1375.00
+    assert_eq!(doc["total"], 1375.0);
+    assert_eq!(doc["balance_due"], 1375.0);
+
+    // 2. Fetch Document by ID (GET)
+    let get_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+
+    let get_resp = app.clone().oneshot(get_req).await.unwrap();
+    assert_eq!(get_resp.status(), StatusCode::OK);
+
+    let fetched: Value =
+        serde_json::from_slice(&get_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(fetched["id"], doc_id);
+    assert_eq!(fetched["total"], 1375.0);
+
+    // Verify lines_json is populated as parsed JSON array
+    assert!(fetched["lines_json"].is_array());
+    assert_eq!(fetched["lines_json"].as_array().unwrap().len(), 2);
+
+    // Verify client details attached
+    assert!(fetched["client"].is_object());
+    assert_eq!(fetched["client"]["name"], "Acme Industries");
+    assert_eq!(fetched["client"]["email"], "alice@acme.com");
+
+    // 3. Update Document (PUT)
+    let update_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "items": [
+            {
+                "description": "Architectural Design Extended",
+                "quantity": 20.0,
+                "unit_price": 100.0,
+                "type": "standard"
+            }
+        ],
+        "tax_percent": 10.0,
+        "notes": "Updated scope"
+    });
+
+    let update_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&update_payload).unwrap()))
+        .unwrap();
+
+    let update_resp = app.oneshot(update_req).await.unwrap();
+    assert_eq!(update_resp.status(), StatusCode::OK);
+
+    let updated: Value =
+        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    // Subtotal: 2000.00, Tax: 200.00, Total: 2200.00
+    assert_eq!(updated["total"], 2200.0);
+    assert_eq!(updated["notes"], "Updated scope");
+}
+
+#[tokio::test]
+async fn test_document_foreign_client_rejected() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Try creating document in Org 1 with client 20 (belongs to Org 2)
+    let payload = json!({
+        "kind": "invoice",
+        "client_id": 20,
+        "items": []
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn test_document_status_transitions_and_events() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create Draft Invoice
+    let create_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "total": 500.0
+    });
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+        .unwrap();
+
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+    assert_eq!(doc["status"], "draft");
+
+    // 2. Query transitions endpoint
+    let trans_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/transitions",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+
+    let trans_resp = app.clone().oneshot(trans_req).await.unwrap();
+    assert_eq!(trans_resp.status(), StatusCode::OK);
+    let trans_body: Value =
+        serde_json::from_slice(&trans_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let allowed = trans_body["allowed"].as_array().unwrap();
+    assert!(allowed.contains(&json!("open")));
+    assert!(allowed.contains(&json!("approved")));
+
+    // 3. Transition: draft -> open (PUT /status)
+    let open_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "open"})).unwrap(),
+        ))
+        .unwrap();
+
+    let open_resp = app.clone().oneshot(open_req).await.unwrap();
+    assert_eq!(open_resp.status(), StatusCode::OK);
+    let open_body: Value =
+        serde_json::from_slice(&open_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(open_body["status"], "open");
+
+    // 4. Transition: open -> approved (PATCH /status)
+    let approve_req = Request::builder()
+        .method("PATCH")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+        ))
+        .unwrap();
+
+    let approve_resp = app.clone().oneshot(approve_req).await.unwrap();
+    assert_eq!(approve_resp.status(), StatusCode::OK);
+    let approve_body: Value =
+        serde_json::from_slice(&approve_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(approve_body["status"], "approved");
+
+    // 5. Invalid transition: approved -> draft directly (returns 422)
+    let invalid_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "draft"})).unwrap(),
+        ))
+        .unwrap();
+
+    let invalid_resp = app.clone().oneshot(invalid_req).await.unwrap();
+    assert_eq!(invalid_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 6. Void invoice: approved -> void
+    let void_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "void"})).unwrap(),
+        ))
+        .unwrap();
+
+    let void_resp = app.clone().oneshot(void_req).await.unwrap();
+    assert_eq!(void_resp.status(), StatusCode::OK);
+    let void_body: Value =
+        serde_json::from_slice(&void_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(void_body["status"], "void");
+    assert_eq!(void_body["balance_due"], 0.0);
+
+    // 7. Verify events recorded in database
+    let mut rows = state
+        .db
+        .query(
+            "SELECT event_type, payload_json FROM events WHERE org_id = 1 AND entity_type = 'documents' ORDER BY id ASC",
+            (),
+        )
+        .await
+        .unwrap();
+
+    let mut events = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        let et: String = row.get(0).unwrap();
+        events.push(et);
+    }
+    assert!(events.contains(&"document.created".to_string()));
+    assert!(events.contains(&"document.status_changed".to_string()));
+    assert!(events.contains(&"document.voided".to_string()));
+}
+
+#[tokio::test]
+async fn test_document_status_viewer_forbidden() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let owner_token = create_token("1");
+    let viewer_token = create_token("2");
+
+    // Owner creates invoice
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", owner_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "kind": "invoice",
+                "client_id": 10
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Viewer tries to update status -> 403 Forbidden
+    let status_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            doc_id
+        ))
+        .header("Authorization", format!("Bearer {}", viewer_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "open"})).unwrap(),
+        ))
+        .unwrap();
+
+    let status_resp = app.oneshot(status_req).await.unwrap();
+    assert_eq!(status_resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_quote_conversion_to_invoice() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create Quote
+    let quote_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "kind": "quote",
+                "client_id": 10,
+                "items": [
+                    {
+                        "description": "Consulting Services",
+                        "quantity": 5.0,
+                        "unit_price": 200.0,
+                        "type": "standard"
+                    }
+                ],
+                "tax_percent": 5.0
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let quote_resp = app.clone().oneshot(quote_req).await.unwrap();
+    let quote_doc: Value =
+        serde_json::from_slice(&quote_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let quote_id = quote_doc["id"].as_i64().unwrap();
+    assert_eq!(quote_doc["kind"], "quote");
+    assert_eq!(quote_doc["status"], "draft");
+    assert_eq!(quote_doc["total"], 1050.0);
+
+    // 2. Approve Quote
+    let approve_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/status",
+            quote_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+        ))
+        .unwrap();
+
+    let approve_resp = app.clone().oneshot(approve_req).await.unwrap();
+    assert_eq!(approve_resp.status(), StatusCode::OK);
+
+    // 3. Convert Quote to Invoice
+    let convert_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "items": [
+            {
+                "description": "Consulting Services",
+                "quantity": 5.0,
+                "unit_price": 200.0,
+                "type": "standard"
+            }
+        ],
+        "tax_percent": 5.0
+    });
+
+    let convert_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/quotes/{}/convert-to-invoice",
+            quote_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&convert_payload).unwrap()))
+        .unwrap();
+
+    let convert_resp = app.clone().oneshot(convert_req).await.unwrap();
+    assert_eq!(convert_resp.status(), StatusCode::OK);
+
+    let convert_body: Value =
+        serde_json::from_slice(&convert_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+
+    assert_eq!(convert_body["invoice"]["kind"], "invoice");
+    assert_eq!(convert_body["invoice"]["total"], 1050.0);
+    assert_eq!(convert_body["quote"]["status"], "approved");
+
+    // Also test calling via /documents/{id}/convert-to-invoice
+    let convert2_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{}/convert-to-invoice",
+            quote_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&convert_payload).unwrap()))
+        .unwrap();
+
+    let convert2_resp = app.oneshot(convert2_req).await.unwrap();
+    assert_eq!(convert2_resp.status(), StatusCode::OK);
+}
