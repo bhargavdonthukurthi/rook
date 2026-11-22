@@ -20,6 +20,19 @@ use tracing::{debug, error, info};
 pub async fn init_db(
     config: &crate::config::Config,
 ) -> Result<libsql::Connection, Box<dyn std::error::Error>> {
+    if config.database_url.starts_with("file:") {
+        let file_path = config.database_url.trim_start_matches("file:");
+        if let Some(parent) = std::path::Path::new(file_path)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        info!("Initializing local SQLite database from '{}'", file_path);
+        let db = libsql::Builder::new_local(file_path).build().await?;
+        return Ok(db.connect()?);
+    }
+
     if let Some(local_path) = &config.local_db_path {
         if let Some(parent) = std::path::Path::new(local_path)
             .parent()
