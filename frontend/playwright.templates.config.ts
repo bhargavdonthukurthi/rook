@@ -7,7 +7,7 @@ const API_PORT = Number(process.env.TEMPLATES_SERVER_PORT ?? 4193);
 const WEB_PORT = 4180;
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "templates-*.spec.ts",
+  testMatch: ["templates-*.spec.ts", "letters-compose.spec.ts"],
   workers: 1,
   fullyParallel: false,
   // These specs were written without being able to run a browser; one retry keeps a first-run timing slip from hiding the rest.
@@ -38,6 +38,7 @@ export default defineConfig({
       env: {
         RETAIL_SERVER_PORT: String(API_PORT),
         RETAIL_DOCUMENT_MODULES: "1",
+        RETAIL_LETTER_MODULES: "1",
       },
       url: `http://127.0.0.1:${API_PORT}/health`,
       reuseExistingServer: !process.env.CI,

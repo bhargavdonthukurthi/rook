@@ -320,6 +320,29 @@ A line in your text that uses merge fields and whose fields are all empty is not
 - There is no setting for a footer note.
 - Starters cannot be edited or renamed. Customise one to make your own.
 
+### Letters
+
+Letters are written on the same templates. Open **Letters** and choose **Compose a letter**.
+
+**Write a letter.**
+- Choose a **Template**. Your own letter templates come first, grouped by letter type (offer, experience, warning and so on), then the built-in starters, including **Blank letter**. A template that is the default for its type is marked "(default)". To make a template for a type, open **Document templates**, choose **Letter** and set its **Letter type**.
+- Choose who it is for: **Employee**, **Customer** or **Someone else** (type a name). Picking an employee fills in the name, designation, department and joining date. Picking a customer fills in the name and address. You can change any of them.
+- Fill in the date, subject, reference (optional) and who signs. Some letter types ask for more: an offer asks for the role, salary, start date and currency, a promotion for the new role and effective date, a salary revision for the new salary and effective date, and an undertaking for the client, project and site.
+- Edit the **Salutation** and the **Letter text** like a word processor. **Insert variable** adds a field such as the employee's name that is filled in for you. **Fields not filled in** lists the fields the letter uses that are still empty, so you can fill them in before you send it.
+- Your changes belong to this letter only. The template itself is never changed.
+
+**Check it.** The PDF on the right is the real letter: your letterhead or company header, fonts and page count. It redraws about a second after you stop typing. On a phone, switch between **Compose** and **Preview**.
+
+**Download, share or save.**
+- **Download PDF** and **Share** are always there. **Share** uses your phone's share sheet, or downloads the PDF and offers WhatsApp when the browser cannot share files.
+- **Save to records** keeps the letter and its PDF in Rook. For an employee the PDF is also added to the employee's file. A customer or other recipient gets the letter in **Letters** only.
+- A saved letter is listed in **Letters**, **History** with its type, recipient, subject and date. **Open in composer** shows it again with the text you saved. If the template it was written on has since been deleted, Rook says "The template used was deleted; your saved text is shown with the default layout" and keeps your text.
+- If a save fails, your work stays on the screen so you can try again. Leaving the page with changes that are not saved asks first.
+
+**Who can do what.** Owners, admins and members can write and save letters. Viewers can write, download and share, but **Save to records** is off for them and says why. Only owners and admins can **Update saved letter** (it replaces the letter and its PDF) or delete a saved letter; a member can save a changed letter as a new one. A cashier cannot open Letters.
+
+**How long it is kept.** A saved letter stays until an owner or admin deletes it. Deleting a saved letter also deletes its PDF and cannot be undone.
+
 ## 9. Who can do what (roles)
 
 You choose a role for each person in **Team & Accounts**. The table is the one in the API contract (`docs/retail-api-contract.md`, "Roles and the cashier"). "Yes" means allowed.
@@ -355,6 +378,9 @@ You choose a role for each person in **Team & Accounts**. The table is the one i
 | Delete a goods holding | Yes | Yes | No | No | No |
 | Change organization settings, timezone, modules, tax option | Yes | Yes | No | No | No |
 | Create, edit or delete document templates (section 8) | Yes | Yes | No | No | No |
+| Write, download and share a letter (Letters, section 8) | Yes | Yes | Yes | No | Yes |
+| Save a letter to the records | Yes | Yes | Yes | No | No |
+| Update or delete a saved letter | Yes | Yes | No | No | No |
 | Add or remove team members | Yes | Yes (cashier, member and viewer only) | No | No | No |
 
 A cashier also cannot use Team & Accounts, Settings, Projects, Invoices, Employees and similar screens. If a screen gives the message "Your organization role cannot perform this action", that role is not allowed to do it.

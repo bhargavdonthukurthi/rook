@@ -1636,6 +1636,88 @@ function dayLockGate(entryDate) {
 // RETAIL_DOCUMENT_MODULES=1 also switches the quotes module on (invoices are on already), so the template gallery offers every kind.
 const DOCUMENT_MODULES = globalThis.process?.env?.RETAIL_DOCUMENT_MODULES === "1";
 if (DOCUMENT_MODULES && !modules.includes("quotes")) modules.push("quotes");
+// RETAIL_LETTER_MODULES=1 switches the letters and employees modules on and serves saved letters (ARCHITECTURE.md 10.9) from
+// memory: `GET/POST /letters` (multipart `metadata` + `file`), `GET/PUT/DELETE /letters/{id}` and `GET /employees`. Reads need a
+// READ role, POST owner / admin / member, PUT and DELETE owner / admin. POST /testing/retail-reset forgets every letter.
+const LETTER_MODULES = globalThis.process?.env?.RETAIL_LETTER_MODULES === "1";
+if (LETTER_MODULES)
+  for (const id of ["letters", "employees"]) if (!modules.includes(id)) modules.push(id);
+const savedLetters = [];
+let nextLetterId = 1;
+const letterEmployees = [
+  {
+    id: 1,
+    name: "Priya Nair",
+    role: "Store manager",
+    department: "Operations",
+    joining_date: "2024-04-01",
+    passport_number: "",
+    status: "Active",
+  },
+];
+const letterListRow = ({ body_html: body, ...row }) => ({ ...row, has_body: body ? 1 : 0 });
+function lettersRoute(method, sub, query, data) {
+  if (!LETTER_MODULES) return undefined;
+  const role = roleOf();
+  if (sub === "/employees" && method === "GET")
+    return ["owner", "admin", "member", "viewer"].includes(role) ? json(letterEmployees) : forbiddenRole();
+  const m = /^\/letters(?:\/(\d+))?$/.exec(sub);
+  if (!m) return undefined;
+  const id = m[1] ? Number(m[1]) : null;
+  const readOk = ["owner", "admin", "member", "viewer"].includes(role);
+  const writeOk = ["owner", "admin", "member"].includes(role);
+  const manageOk = ["owner", "admin"].includes(role);
+  const found = id === null ? null : savedLetters.find((row) => row.id === id);
+  if (method === "GET") {
+    if (!readOk) return forbiddenRole();
+    if (id === null) {
+      const q = String(query.get("q") ?? "").toLowerCase();
+      return json(
+        savedLetters
+          .filter((row) => !query.get("employee_id") || String(row.employee_id) === query.get("employee_id"))
+          .filter((row) => !query.get("client_id") || String(row.client_id) === query.get("client_id"))
+          .filter((row) => !query.get("letter_type") || row.letter_type === query.get("letter_type"))
+          .filter((row) => !q || `${row.subject} ${row.candidate_name}`.toLowerCase().includes(q))
+          .map(letterListRow)
+          .reverse(),
+      );
+    }
+    return found ? json(found) : json({ detail: "Resource not found" }, 404);
+  }
+  if (method === "POST" && id === null) {
+    if (!writeOk) return forbiddenRole();
+    if (!data.__file) return json({ detail: "Letter PDF is empty" }, 422);
+    const metadata = { ...data };
+    delete metadata.__file;
+    const row = {
+      id: nextLetterId++,
+      org_id: 21,
+      employee_id: null,
+      client_id: null,
+      storage_key: `letters/${nextLetterId}.pdf`,
+      created_at: new Date().toISOString(),
+      updated_at: null,
+      ...metadata,
+    };
+    savedLetters.push(row);
+    return json(row, 200);
+  }
+  if (method === "PUT" && id !== null) {
+    if (!manageOk) return forbiddenRole();
+    if (!found) return json({ detail: "Resource not found" }, 404);
+    const metadata = { ...data };
+    delete metadata.__file;
+    Object.assign(found, metadata, { updated_at: new Date().toISOString() });
+    return json(found);
+  }
+  if (method === "DELETE" && id !== null) {
+    if (!manageOk) return forbiddenRole();
+    if (!found) return json({ detail: "Resource not found" }, 404);
+    savedLetters.splice(savedLetters.indexOf(found), 1);
+    return { status: 204 };
+  }
+  return json({ detail: "Method Not Allowed" }, 405);
+}
 const DEFAULT_ROLE = identity.organizations[0].role;
 const TEMPLATE_KINDS = ["quote", "invoice", "letter"];
 const SCHEMA_KINDS = [
@@ -1904,6 +1986,7 @@ function route(method, path, query, data) {
   if (path.endsWith("/testing/retail-reset")) {
     resetState();
     templates.splice(0, templates.length);
+    savedLetters.splice(0, savedLetters.length);
     clientTemplateDefaults = new Map();
     identity.organizations[0].role = DEFAULT_ROLE;
     return json({ ok: true });
@@ -1929,6 +2012,8 @@ function route(method, path, query, data) {
   }
   const templated = templateDefaultRoute(method, sub, data) ?? templateRoute(method, sub, query, data);
   if (templated) return templated;
+  const lettered = lettersRoute(method, sub, query, data);
+  if (lettered) return lettered;
   if (sub === "" && method === "PUT" && data?.meta_json && typeof data.meta_json === "object" && !Array.isArray(data.meta_json)) {
     // The document template library lives in meta_json (Settings > Branding > Document templates); kept until the server restarts.
     organization.meta_json = data.meta_json;
@@ -2108,6 +2193,19 @@ createServer(async (req, res) => {
   if (req.headers["content-type"]?.includes("application/json") && body.length) {
     try {
       data = JSON.parse(body.toString());
+    } catch {
+      data = {};
+    }
+  } else if (req.headers["content-type"]?.includes("multipart/form-data") && body.length) {
+    // A letter upload: the `metadata` part is JSON; only the presence of the `file` part matters here.
+    const boundary = /boundary=([^;]+)/.exec(req.headers["content-type"])?.[1]?.replace(/^"|"$/g, "");
+    try {
+      const parts = body.toString("utf8").split(`--${boundary}`);
+      const metadata = parts.find((part) => /name="metadata"/.test(part));
+      data = {
+        ...JSON.parse(metadata.slice(metadata.indexOf("\r\n\r\n") + 4).replace(/\r\n$/, "")),
+        __file: parts.some((part) => /name="file"/.test(part)),
+      };
     } catch {
       data = {};
     }

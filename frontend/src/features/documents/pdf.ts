@@ -36,6 +36,8 @@ export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
   d: DocumentDraft,
   saved?: Partial<DocumentRow>,
+  /** Extra `{{key}}` values merged over the document's own (a composed letter's fields). Absent: nothing changes. */
+  extraContext?: Record<string, string>,
 ): PdfDocumentSpec {
   const ratesOnly = isRatesOnly(d.kind, d.metaJson);
   const b = breakdownWithSaved(d, saved),
@@ -48,7 +50,7 @@ export function documentPdfSpec(
   // A document created from a template with a canvas design prints that design; any other document, or one whose
   // stored design is not valid, prints the fixed sections below exactly as before.
   const schema = readLayoutSnapshot(d.metaJson);
-  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema);
+  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext);
   const tables = documentTables(d, ratesOnly);
   const layout = d.pdfLayout || "letterhead";
   const isCorporate = layout === "classic_corporate";
@@ -285,13 +287,15 @@ function schemaPdfSpec(
   saved: Partial<DocumentRow> | undefined,
   tmpl: DocumentTemplateConfig,
   schema: TemplateLayoutSchema,
+  extraContext?: Record<string, string>,
 ): PdfDocumentSpec {
+  const baseContext = buildVariableContext(org, d, saved);
   const printed = schemaToPdfBlocks({
     schema,
     draft: d,
     org,
     tmpl,
-    ctx: buildVariableContext(org, d, saved),
+    ctx: extraContext ? { ...baseContext, ...extraContext } : baseContext,
     saved,
   });
   return {
@@ -381,6 +385,7 @@ export async function createDocumentPdf(
   current: (c: RequestContext) => boolean,
   signal?: AbortSignal,
   saved?: DocumentRow,
+  extraContext?: Record<string, string>,
 ) {
   const orgSnapshot = structuredClone(org),
     d = structuredClone(draft);
@@ -390,7 +395,7 @@ export async function createDocumentPdf(
     !current(context)
   )
     throw Error("Document workspace changed.");
-  const spec = documentPdfSpec(orgSnapshot, d, saved);
+  const spec = documentPdfSpec(orgSnapshot, d, saved, extraContext);
   const asset = async (url: unknown) => {
     if (typeof url !== "string" || !url) return null;
     try {

@@ -54,6 +54,8 @@ const matrix: Record<Action, Record<Role, boolean>> = {
   closeDay: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   // Document template library: owner and admin save and delete templates; everyone else only uses them.
   editTemplates: { owner: true, admin: true, member: false, cashier: false, viewer: false },
+  // Saving a composed letter to the records: owner, admin and member (the server's edit roles).
+  saveLetters: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   // Manage: owner and admin only.
   refund: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   voidEntry: { owner: true, admin: true, member: false, cashier: false, viewer: false },
