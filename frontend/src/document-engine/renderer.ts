@@ -39,6 +39,7 @@ import {
   wrapText,
   type Measure,
 } from "./table-layout";
+import { canEncode, memoizeFont, metricStoreFor } from "./font-memo";
 import { bidiRuns, requiresShaping } from "./text-shaping";
 import {
   HEADING_SIZES,
@@ -165,6 +166,22 @@ export async function renderPdfBytes(
     : spec.fonts
       ? font
       : await doc.embedFont(StandardFonts.HelveticaBold);
+  // fontkit's layout is the dominant cost of a long document: repeat measurements and encodings are answered from memory.
+  const fontStore = spec.fonts ? metricStoreFor(spec.fonts.regular) : null;
+  if (spec.fonts && fontStore) {
+    memoizeFont(font, fontStore);
+    if (bold !== font) memoizeFont(bold, metricStoreFor(spec.fonts.bold!));
+  }
+  /** True when the document font can encode a string (a custom font remembers the answer across renders). */
+  const fontEncodes = (value: string) => {
+    if (fontStore) return canEncode(font, value);
+    try {
+      font.encodeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   /** Every size the engine chooses itself is scaled by the document's base size (10pt is the design size). */
   const scale = baseFontSizeScale(spec.baseFontSize);
   const boldGlyphs = new Set(bold === font ? [] : bold.getCharacterSet());
@@ -185,25 +202,14 @@ export async function renderPdfBytes(
     const value = spec.fonts
       ? raw.replaceAll("\u00a0", " ")
       : safeBaseText(raw);
-    try {
-      font.encodeText(value);
-      return value;
-    } catch {
-      throw new DocumentEngineError(
-        "unsupported-text",
-        "The document font cannot render a character. Supply an appropriate embedded font.",
-      );
-    }
+    if (fontEncodes(value)) return value;
+    throw new DocumentEngineError(
+      "unsupported-text",
+      "The document font cannot render a character. Supply an appropriate embedded font.",
+    );
   };
   /** True when the document font can draw a string as ordinary (searchable) text. */
-  const encodable = (value: string) => {
-    try {
-      font.encodeText(value);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const encodable = (value: string) => fontEncodes(value);
   /** A left-to-right stretch of a mixed line is drawn as vector text, unless the font lacks one of its glyphs. */
   const drawsAsVector = (run: { text: string; rtl: boolean }) =>
     !run.rtl && encodable(run.text.replaceAll("\u00a0", " "));
