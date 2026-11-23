@@ -522,7 +522,7 @@ describe("Document tab", () => {
       // Nothing is stored for the choice yet: the original behaviour (leave the space empty) is what it shows.
       expect(view.latest().pageConfig.headerOnLetterhead).toBeUndefined();
       expect(details()).toHaveValue(
-        "Leave the space empty (my letterhead already has them)",
+        "Leave empty (letterhead has them)",
       );
       expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
         "leaves the space for company details empty",
@@ -535,7 +535,7 @@ describe("Document tab", () => {
       await chooseOption(
         user,
         details()!,
-        "Leave the space empty (my letterhead already has them)",
+        "Leave empty (letterhead has them)",
       );
       expect(view.latest().pageConfig.headerOnLetterhead).toBe("hide");
     });
@@ -621,6 +621,24 @@ describe("Document tab", () => {
       text: "DRAFT",
       opacityPct: 20,
     });
+  });
+
+  it("accepts an Arabic watermark and refuses a script the PDF cannot draw, with a message", async () => {
+    const view = setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("checkbox", { name: "Show watermark" }));
+    const field = screen.getByRole("textbox", { name: "Watermark text" });
+    await user.type(field, "مسودة");
+    expect(view.latest().pageConfig.watermark?.text).toBe("مسودة");
+    expect(screen.queryByText(/English or Arabic letters/)).toBeNull();
+    await user.clear(field);
+    await user.type(field, "ЧЕРНОВИК");
+    // Nothing from the refused text was stored, and the reason is shown.
+    expect(view.latest().pageConfig.watermark?.text ?? "").toBe("");
+    expect(screen.getByText(/English or Arabic letters/)).toBeInTheDocument();
+    await user.type(field, "DRAFT 1");
+    expect(view.latest().pageConfig.watermark?.text).toBe("DRAFT 1");
+    expect(screen.queryByText(/English or Arabic letters/)).toBeNull();
   });
 
   it("disables every control for a viewer", () => {

@@ -134,7 +134,7 @@ function CardLayout({
             <img
               className="tpl-thumb-image"
               src={url}
-              alt={`Preview of ${name}`}
+              alt={`Preview of ${name}${builtIn ? " (starter)" : ""}`}
               decoding="async"
               draggable={false}
             />

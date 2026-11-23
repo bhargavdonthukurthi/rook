@@ -151,7 +151,9 @@ export function htmlToLines(html: string): HtmlLine[] {
  * ul, ol, li (nested), h1-h4, span (no meaning), and `style="text-align:left|center|right|justify"` on p, h1-h4 and li.
  * Nothing else has a meaning and nothing throws: unknown tags and other attributes are ignored, h5/h6 print as h4,
  * div/blockquote/tr only separate paragraphs, and unclosed or stray tags are tolerated. Text outside any tag is plain
- * text whose line breaks are kept. As before, `<br>` ends the paragraph (its lines are separate paragraphs).
+ * text whose line breaks are kept. `<br>` (Tiptap's Shift+Enter) is a tight line break: a new line in the SAME paragraph
+ * with no paragraph spacing, carried as a line feed inside a run; a `<br>` at either end of a paragraph is ignored.
+ * Only `<p>` and the other block tags start a new paragraph.
  * `{{key}}` merge fields are resolved from `ctx` across run boundaries; an unknown key stays as typed.
  */
 
@@ -171,6 +173,8 @@ type Entry = {
 };
 
 const RICH_BLOCK_TAGS = new Set(["p", "div", "blockquote", "tr"]);
+/** What a `<br>` leaves in a run: the engine breaks the line there without ending the paragraph. */
+const LINE_BREAK = "\n";
 
 const ALIGN_DECLARATION =
   /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\s*(?:;|$)/i;
@@ -238,9 +242,25 @@ function* scan(html: string): Generator<Token> {
 function toRuns(segs: Seg[]): PdfRun[] {
   const out: Seg[] = [];
   for (const seg of segs) {
+    // A `<br>` is the only segment that carries a line feed (source text is collapsed when it is read): it is a
+    // tight line break, so the spaces before it go, a break at the very start is dropped, and it stays in the run
+    // before it whatever that run's style.
+    if (seg.text === LINE_BREAK) {
+      while (out.length) {
+        const before = out.at(-1)!;
+        before.text = before.text.replace(/ +$/, "");
+        if (before.text) break;
+        out.pop();
+      }
+      if (out.length) out.at(-1)!.text += LINE_BREAK;
+      continue;
+    }
     let value = seg.text.replace(/\s+/g, " ");
     const last = out.at(-1);
-    if (value.startsWith(" ") && (!last || last.text.endsWith(" ")))
+    if (
+      value.startsWith(" ") &&
+      (!last || last.text.endsWith(" ") || last.text.endsWith(LINE_BREAK))
+    )
       value = value.slice(1);
     if (!value) continue;
     if (
@@ -378,7 +398,8 @@ export function htmlToRichBlocks(
     if (token.kind === "text") {
       if (!drop)
         segs.push({
-          text: decode(token.text),
+          // Line feeds in the source are white space; only a `<br>` breaks a line.
+          text: decode(token.text).replace(/\s+/g, " "),
           bold: bold > 0,
           italic: italic > 0,
           underline: underline > 0,
@@ -392,7 +413,13 @@ export function htmlToRichBlocks(
     }
     if (drop) continue;
     if (name === "br") {
-      flush();
+      if (!closing)
+        segs.push({
+          text: LINE_BREAK,
+          bold: false,
+          italic: false,
+          underline: false,
+        });
       continue;
     }
     const step = closing ? -1 : 1;

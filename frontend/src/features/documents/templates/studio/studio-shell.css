@@ -692,7 +692,7 @@
 /* Touch. The sheet is zoomed (--sheet-scale, set on its frame), so a 48px button inside it would be a fraction of that on
    screen. The row tools, the "+" handles and the block chip scale themselves back up so they stay finger-sized, and only
    the selected row shows its tools (there is no hover on a touch screen). */
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 639px) {
   .studio-row-toolbar {
     flex-wrap: wrap;
     width: calc(100% * var(--sheet-scale, 1));
@@ -722,6 +722,85 @@
   .doc-block-wrapper.is-selected > .studio-block-chip:not(:focus-visible) {
     opacity: 0;
   }
+}
+/* Phone. The sheet is shown at about a third of its size, so the editing chrome inside it must not pile up on the page:
+   only the selected row keeps its tools (a tap leaves "hover" behind on every row it passed), they are ONE compact line
+   of 44px targets, and the block name tags stay out of sight until the keyboard reaches them. Nothing is removed from
+   the accessibility tree: the row's name button and the block chips are still there for a keyboard or screen reader. */
+@media (max-width: 639px) {
+  .studio-row:hover:not([data-selected]):not(:focus-within) > .studio-row-toolbar {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .doc-block-wrapper > .studio-block-chip:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .studio-row-toolbar {
+    --tool-target: calc(var(--touch-target) - var(--space-4));
+    justify-content: flex-start;
+  }
+  .studio-row-toolbar .button {
+    min-width: var(--tool-target);
+    min-height: var(--tool-target);
+  }
+  /* The row's name is visually hidden here (the outline already marks the row); it stays a named button. */
+  .studio-row-toolbar .button.studio-row-tag {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    min-height: 0;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    clip-path: inset(50%);
+  }
+  .studio-row-toolbar .button.studio-row-tag:focus-visible {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: var(--tool-target);
+    margin: 0;
+    clip-path: none;
+  }
+  .studio-row-tools {
+    margin-inline-start: auto;
+  }
+  /* "Add block at the end" is scaled back up like the other tools and given the room it needs inside the zoomed sheet. */
+  .studio-end-drop {
+    min-height: calc(var(--space-64) / var(--sheet-scale, 1));
+    align-content: center;
+  }
+  .studio-end-drop .studio-add-end {
+    min-height: var(--tool-target, calc(var(--touch-target) - var(--space-4)));
+    transform: scale(calc(1 / var(--sheet-scale, 1)));
+    transform-origin: center;
+  }
+}
+/* Phone save bar: one row (status, More actions, Save), 16px gutters, 44px targets. */
+.form-actions:has(> .tpl-save-compact) {
+  padding: var(--space-8) var(--space-16);
+}
+.tpl-save-compact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  min-width: 0;
+}
+.tpl-save-compact .tpl-status {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tpl-save-compact .button {
+  min-height: calc(var(--touch-target) - var(--space-4));
+  min-width: calc(var(--touch-target) - var(--space-4));
+  flex-shrink: 0;
 }
 @media print {
   .studio-margin-guides,

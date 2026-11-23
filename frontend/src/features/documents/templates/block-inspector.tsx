@@ -29,7 +29,7 @@ import {
   type SettingsSection,
 } from "./template-controls";
 import { VariableField } from "./variable-field";
-import { TEMPLATE_VARIABLES } from "./variables";
+import { variablesForSchemaKind } from "./variables";
 import {
   BLOCK_COLORS,
   HEADER_ALIGNS,
@@ -333,7 +333,16 @@ function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patc
   );
 }
 
-function RichTextInspector({ block, set }: { block: RichTextSectionBlock; set: Patch<RichTextSectionBlock> }) {
+function RichTextInspector({
+  block,
+  set,
+  kind,
+}: {
+  block: RichTextSectionBlock;
+  set: Patch<RichTextSectionBlock>;
+  /** The canvas kind: letters also offer the letter variables. */
+  kind: string;
+}) {
   return (
     <>
       <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
@@ -345,7 +354,7 @@ function RichTextInspector({ block, set }: { block: RichTextSectionBlock; set: P
           ariaLabel="Content"
           value={block.contentHtml}
           onChange={(contentHtml) => set({ contentHtml })}
-          variables={TEMPLATE_VARIABLES}
+          variables={variablesForSchemaKind(kind)}
           minHeight="10rem"
         />
         <p className="field-hint">
@@ -928,7 +937,7 @@ export function BlockInspector({
       body = <KeyValueInspector block={block} set={set} />;
       break;
     case "rich_text_section":
-      body = <RichTextInspector block={block} set={set} />;
+      body = <RichTextInspector block={block} set={set} kind={schema.kind} />;
       break;
     case "dynamic_table":
       body = <TableInspector block={block} set={set} />;

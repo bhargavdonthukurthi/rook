@@ -115,8 +115,8 @@ test("cards on screen show the real page as a picture; the others keep a skeleto
   showCards("Standard quote", "Proposal");
   const picture = await within(card).findByRole("img", { name: "Preview of Standard quote" });
   expect(picture).toHaveAttribute("src", expect.stringMatching(/^blob:/));
-  // A starter gets its picture the same way; the card that is not on screen is not drawn.
-  expect(await within(screen.getByRole("article", { name: "Proposal" })).findByRole("img", { name: "Preview of Proposal" })).toBeVisible();
+  // A starter gets its picture the same way (its alt text says "(starter)" so it differs from a template of the same name); the card that is not on screen is not drawn.
+  expect(await within(screen.getByRole("article", { name: "Proposal" })).findByRole("img", { name: "Preview of Proposal (starter)" })).toBeVisible();
   expect(other.querySelector("img")).toBeNull();
   expect(other.querySelector(".tpl-thumb")).not.toBeNull();
   expect(vi.mocked(createDocumentPdf)).toHaveBeenCalledTimes(2);

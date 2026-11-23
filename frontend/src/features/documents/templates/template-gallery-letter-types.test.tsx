@@ -10,7 +10,8 @@ import {
 } from "../../../test/template-fixtures";
 import { chooseOption } from "../../../test/select";
 import { templateToFile } from "./template-import-export";
-import { designsForKind, type TemplateItem } from "./template-model";
+import { LETTER_TYPES } from "./letter-types";
+import { LETTER_STARTER_DESIGNS, designsForKind, type TemplateItem } from "./template-model";
 
 beforeAll(() => {
   server.listen({ onUnhandledFrame: "error" });
@@ -40,7 +41,11 @@ const ownTitles = () =>
   screen
     .getAllByRole("heading", { level: 3 })
     .map((heading) => heading.textContent)
-    .filter((title) => !designsForKind("letter").some((design) => design.name === title));
+    .filter(
+      (title) =>
+        !designsForKind("letter").some((design) => design.name === title) &&
+        !LETTER_STARTER_DESIGNS.some((design) => design.name === title),
+    );
 
 test("each letter type shows its own default badge, and the uncategorised default keeps the plain one", async () => {
   await setupTemplates(LETTERS, { world: world() });
@@ -60,12 +65,47 @@ test("the Letter type filter offers All and the types in use, and narrows the li
   const labels = within(await screen.findByRole("listbox"))
     .getAllByRole("option")
     .map((option) => option.textContent);
-  expect(labels).toEqual(["All letter types", "Experience letter", "Offer letter"]);
+  // The types in use plus every type a built-in starter exists for.
+  expect(labels).toEqual([
+    "All letter types",
+    "Appreciation letter",
+    "Experience letter",
+    "Offer letter",
+    "Other",
+    "Promotion letter",
+    "Recommendation letter",
+    "Relieving letter",
+    "Salary revision letter",
+    "Termination letter",
+    "Undertaking",
+    "Warning letter",
+  ]);
   await user.keyboard("{Escape}");
   await chooseOption(user, filter, "Offer letter");
   expect(ownTitles()).toEqual(["Offer A", "Offer B"]);
+  // The built-in starters narrow with it: only the offer starter is left, in its own group; other designs are hidden.
+  expect(screen.getByRole("group", { name: "Offer letter" })).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Experience letter" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Other designs" })).toBeNull();
   await chooseOption(user, filter, "All letter types");
   expect(ownTitles()).toHaveLength(4);
+});
+
+test("the Letters tab lists a starter per letter type in groups, and 'Use this starter' files the template under the type", async () => {
+  const { user, world: w } = await setupTemplates(LETTERS, { world: world() });
+  await screen.findByRole("article", { name: "Offer A" });
+  for (const type of LETTER_TYPES)
+    expect(screen.getByRole("group", { name: type.label })).toBeVisible();
+  expect(screen.getByRole("group", { name: "Other designs" })).toBeVisible();
+  const experience = screen.getByRole("group", { name: "Experience letter" });
+  expect(within(experience).getByRole("heading", { name: "Experience certificate" })).toBeVisible();
+  await user.click(within(experience).getByRole("button", { name: "Use the Experience certificate starter" }));
+  await waitFor(() => expect(w.puts.some((put) => put.method === "POST")).toBe(true));
+  expect(w.puts.find((put) => put.method === "POST")?.body).toMatchObject({
+    kind: "letter",
+    category: "experience",
+    name: "Experience certificate",
+  });
 });
 
 test("quotes have no Letter type filter", async () => {

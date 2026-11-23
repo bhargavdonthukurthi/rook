@@ -2,6 +2,11 @@ import type { DocumentDraft } from "../../../domain/document";
 import { documentBreakdown } from "../../../domain/document";
 import { decimalMoney, exponentForCurrency } from "../../../domain/money";
 import { extraFields, savedMinor, type DocumentRow } from "../model";
+import {
+  letterSampleValues,
+  LETTER_VARIABLES,
+  isLetterSchemaKind,
+} from "./letter-variables";
 
 /**
  * The `{{key}}` merge fields a template's text can use. The canvas shows sample values (`sampleVariableContext`), a
@@ -11,7 +16,18 @@ import { extraFields, savedMinor, type DocumentRow } from "../model";
 export interface TemplateVariable {
   key: string;
   label: string;
-  group: "Document" | "Client" | "Company" | "Project" | "Totals";
+  group:
+    | "Document"
+    | "Client"
+    | "Company"
+    | "Project"
+    | "Totals"
+    // Letters only (`LETTER_VARIABLES`): never part of `TEMPLATE_VARIABLES`, so quotes and invoices do not see them.
+    | "Person"
+    | "Letter"
+    | "Organization"
+    | "Pay and role"
+    | "Custom fields";
   /**
    * Still resolved (old templates use it) but left out of the "Insert variable" list: no editor field fills it, so it
    * would always print empty.
@@ -64,6 +80,18 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
 export const PICKER_VARIABLES: readonly TemplateVariable[] = TEMPLATE_VARIABLES.filter(
   (v) => !v.hidden,
 );
+
+/**
+ * The catalogue a design of this canvas kind offers ("Insert variable", the unknown-variable warning): the common list
+ * for quotes and invoices, and for the letter kinds the same list plus the letter variables (`letter-variables.ts`).
+ */
+export function variablesForSchemaKind(
+  kind: string | null | undefined,
+): readonly TemplateVariable[] {
+  return isLetterSchemaKind(kind)
+    ? [...TEMPLATE_VARIABLES, ...LETTER_VARIABLES]
+    : TEMPLATE_VARIABLES;
+}
 
 export type VariableContext = Record<string, string>;
 
@@ -216,6 +244,8 @@ export function sampleVariableContext(
     "totals.balance": "7,140.00",
     "totals.currency": "AED",
     "custom.field_name": "Sample detail",
+    // Letters also show sample people, pay and dates; every other kind is unchanged.
+    ...(isLetterSchemaKind(kind) ? letterSampleValues(real) : {}),
   };
 }
 

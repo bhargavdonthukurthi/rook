@@ -55,9 +55,10 @@ import {
   templateFileName,
   type ParsedTemplateFile,
 } from "./template-import-export";
-import { letterTypeLabel } from "./letter-types";
+import { LETTER_TYPES, letterTypeLabel } from "./letter-types";
 import { freeName, useOpenWhenListed } from "./template-names";
 import {
+  LETTER_STARTER_DESIGNS,
   MAX_TEMPLATES,
   TEMPLATE_KINDS,
   addTemplate,
@@ -218,11 +219,18 @@ export default function TemplateGalleryPage() {
   const matches = (name: string) =>
     needle === "" || name.toLowerCase().includes(needle);
   const allOwn = library.items.filter((item) => item.kind === kind);
-  // The letter types in use, for the filter; a chosen type nobody uses any more reads as "all".
+  // The built-in starters of each letter type (the Letters tab only), filed under the type they are for.
+  const typedStarterDesigns: readonly Design[] =
+    kind === "letter" ? LETTER_STARTER_DESIGNS : [];
+  // The letter types to filter by: those in use and those a built-in starter exists for; a chosen type that is no longer
+  // listed reads as "all".
   const presentTypes = [
-    ...new Set(
-      allOwn.flatMap((item) => (categoryOf(item) ? [categoryOf(item)!] : [])),
-    ),
+    ...new Set([
+      ...allOwn.flatMap((item) => (categoryOf(item) ? [categoryOf(item)!] : [])),
+      ...typedStarterDesigns.flatMap((design) =>
+        design.category ? [design.category] : [],
+      ),
+    ]),
   ].sort((a, b) => letterTypeLabel(a).localeCompare(letterTypeLabel(b)));
   const activeType =
     kind === "letter" && presentTypes.includes(letterType) ? letterType : "";
@@ -239,10 +247,19 @@ export default function TemplateGalleryPage() {
     isTemplateKind(row.kind) ? row.kind === kind : kind === kinds[0],
   );
   const broken = allBroken.filter((row) => matches(row.name || "Untitled template"));
+  // The canvas designs (letters: "Other designs", they have no letter type) hide while a letter type is chosen.
   const allStarters = designsForKind(kind);
-  const starters = allStarters.filter((design) => matches(design.name));
+  const starters = allStarters.filter(
+    (design) => matches(design.name) && activeType === "",
+  );
+  const typedStarters = typedStarterDesigns.filter(
+    (design) =>
+      matches(design.name) && (activeType === "" || design.category === activeType),
+  );
   const searching = needle !== "";
-  const nothingFound = searching && own.length + broken.length + starters.length === 0;
+  const nothingFound =
+    searching &&
+    own.length + broken.length + starters.length + typedStarters.length === 0;
   const clearSearch = (
     <Button variant="secondary" onClick={() => setQuery("")}>
       Clear search
@@ -309,6 +326,8 @@ export default function TemplateGalleryPage() {
       freeName(design.blank ? "Blank template" : design.name, kind, library),
       kind,
       design.id,
+      // A letter starter files the template under its letter type; every other design has no category.
+      design.category ? { category: design.category } : {},
     );
     const error = await commit(
       addTemplate(library, item),
@@ -320,6 +339,55 @@ export default function TemplateGalleryPage() {
       openEditor(item.id);
     }
   }
+
+  /** One built-in starter: its picture, what it holds, "Use this starter" (the new template keeps its letter type) and "View". */
+  const starterCard = (design: Design) => {
+    const schema = designSchema(design);
+    return (
+      <TemplateCard
+        key={design.id}
+        name={design.name}
+        description={design.description}
+        traits={[
+          `Document type: ${KIND_TYPE_LABEL[design.kind]}`,
+          ...(design.category
+            ? [`Letter type: ${letterTypeLabel(design.category)}`]
+            : []),
+          `Contains: ${designSummary(schema).join(", ")}`,
+        ]}
+        accent={schema.brandConfig.accentColor}
+        thumbnail={{ source: { type: "starter", design }, version: "starter" }}
+        builtIn
+        actions={
+          <>
+            {canEdit && (
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`Use the ${design.name} starter`}
+                disabled={busy}
+                onClick={() => void createFromDesign(design)}
+              >
+                <Pencil aria-hidden="true" />
+                Use this starter
+              </Button>
+            )}
+            <Link
+              to={`${base}/${design.id}?kind=${kind}`}
+              className={buttonVariants({
+                variant: "secondary",
+                size: "sm",
+              })}
+              aria-label={`View ${design.name}`}
+            >
+              <Eye aria-hidden="true" />
+              View
+            </Link>
+          </>
+        }
+      />
+    );
+  };
 
   const newButton = canEdit ? (
     <>
@@ -617,55 +685,38 @@ export default function TemplateGalleryPage() {
           Starters are built in and cannot be changed. Use one to make a
           template of your own.
         </p>
-        {starters.length === 0 && (
+        {starters.length + typedStarters.length === 0 && (
           <p className="text-secondary">No starters match this search.</p>
         )}
-        <div className="tpl-grid">
-          {starters.map((design) => {
-            const schema = designSchema(design);
-            return (
-              <TemplateCard
-                key={design.id}
-                name={design.name}
-                description={design.description}
-                traits={[
-                  `Document type: ${KIND_TYPE_LABEL[design.kind]}`,
-                  `Contains: ${designSummary(schema).join(", ")}`,
-                ]}
-                accent={schema.brandConfig.accentColor}
-                thumbnail={{ source: { type: "starter", design }, version: "starter" }}
-                builtIn
-                actions={
-                  <>
-                    {canEdit && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label={`Use the ${design.name} starter`}
-                        disabled={busy}
-                        onClick={() => void createFromDesign(design)}
-                      >
-                        <Pencil aria-hidden="true" />
-                        Use this starter
-                      </Button>
-                    )}
-                    <Link
-                      to={`${base}/${design.id}?kind=${kind}`}
-                      className={buttonVariants({
-                        variant: "secondary",
-                        size: "sm",
-                      })}
-                      aria-label={`View ${design.name}`}
-                    >
-                      <Eye aria-hidden="true" />
-                      View
-                    </Link>
-                  </>
-                }
-              />
-            );
-          })}
-        </div>
+        {/* Letters: one group per letter type (its built-in starter), then the other canvas designs. */}
+        {LETTER_TYPES.map((type) => {
+          const inType = typedStarters.filter(
+            (design) => design.category === type.id,
+          );
+          return inType.length === 0 ? null : (
+            <div
+              key={type.id}
+              role="group"
+              aria-label={type.label}
+              className="tpl-group"
+            >
+              <p className="tpl-group-title">{type.label}</p>
+              <div className="tpl-grid">{inType.map(starterCard)}</div>
+            </div>
+          );
+        })}
+        {starters.length > 0 && (
+          <div
+            role={typedStarters.length > 0 ? "group" : undefined}
+            aria-label={typedStarters.length > 0 ? "Other designs" : undefined}
+            className="tpl-group"
+          >
+            {typedStarters.length > 0 && (
+              <p className="tpl-group-title">Other designs</p>
+            )}
+            <div className="tpl-grid">{starters.map(starterCard)}</div>
+          </div>
+        )}
       </section>
       )}
 

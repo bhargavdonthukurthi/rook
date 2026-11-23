@@ -7,6 +7,7 @@ import {
 } from "../template-customization";
 import { withoutSampleRows } from "./design-compact";
 import { deriveLegacyConfig } from "./derive-legacy-config";
+import { LETTER_STARTERS } from "./letter-starters";
 import { isPdfLayoutId } from "./pdf-layouts";
 import {
   DEFAULT_DESIGN_FOR_KIND,
@@ -143,6 +144,8 @@ export interface Design {
   blank: boolean;
   /** Always `null`: a design never selects a page layout (letterhead is `pageConfig.isPreprintedLetterhead`). */
   pdfLayout: string | null;
+  /** Letter starters only: the letter type a template made from it is filed under (its category). */
+  category?: string;
 }
 
 export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
@@ -156,8 +159,29 @@ export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
   pdfLayout: null,
 }));
 
+/**
+ * The built-in letter starters, one per letter type (`letter-starters.ts`), as designs with a `category`. Kept apart from
+ * `DESIGNS` so the document design picker and `designsForKind` are unchanged; `designById` still finds them.
+ */
+export const LETTER_STARTER_DESIGNS: readonly Design[] = LETTER_STARTERS.map(
+  (starter) => ({
+    id: starter.id,
+    name: starter.name,
+    description: starter.description,
+    icon: starter.icon,
+    kind: "letter" as const,
+    readOnly: true as const,
+    blank: false,
+    pdfLayout: null,
+    category: starter.category,
+  }),
+);
+
 export function designById(id: string): Design | undefined {
-  return DESIGNS.find((d) => d.id === id);
+  return (
+    DESIGNS.find((d) => d.id === id) ??
+    LETTER_STARTER_DESIGNS.find((d) => d.id === id)
+  );
 }
 
 export function designsForKind(kind: TemplateKind): Design[] {
@@ -569,7 +593,10 @@ export function createTemplate(
     updatedAt: options.now ?? new Date().toISOString(),
   };
   if (isPdfLayoutId(options.pdfLayout)) item.pdfLayout = options.pdfLayout;
-  const category = readCategory(options.category);
+  // An explicit category (even `null`) wins; otherwise a letter starter files the template under its letter type.
+  const category = readCategory(
+    options.category !== undefined ? options.category : source.category,
+  );
   if (category) item.category = category;
   return item;
 }

@@ -67,12 +67,38 @@ describe("party card tax number", () => {
     expect(show(party({ partyType: "client", showTrn: false })).container.querySelector(".doc-trn-badge")).not.toBeNull();
   });
 
-  it("other party types show no tax badge at all", () => {
+  const org = { name: "Acme Trading LLC", tax_id: "100482910300003", address: "Dubai", email: "a@acme.test" };
+
+  it("other party types are the organization's own card: its name and tax number, never a sample client", () => {
     for (const partyType of ["contractor", "vendor", "custom"] as const) {
-      const { container, unmount } = show(party({ partyType, showTrn: true, showTaxId: true }));
-      expect(container.querySelector(".doc-trn-badge")).toBeNull();
+      const { container, unmount } = show(party({ partyType, showTrn: true }), ctx({}, org));
+      expect(container.querySelector(".party-card-name")?.textContent).toBe("Acme Trading LLC");
+      expect(container.querySelector(".doc-trn-badge")?.textContent).toBe("Tax no.: 100482910300003");
+      expect(text(container)).not.toContain("Sample Client");
+      expect(text(container)).not.toContain("100000000000003");
       unmount();
     }
+  });
+
+  it("an organization card uses the design's tax label and honours showTrn and a missing number", () => {
+    const labelled = ctx({ brand: { ...brand, trnLabel: "TRN:" } }, org);
+    expect(show(party({ partyType: "vendor" }), labelled).container.querySelector(".doc-trn-badge")?.textContent).toBe(
+      "TRN: 100482910300003",
+    );
+    expect(show(party({ partyType: "vendor", showTrn: false }), labelled).container.querySelector(".doc-trn-badge")).toBeNull();
+    expect(
+      show(party({ partyType: "vendor" }), ctx({}, { name: "No Tax Co" })).container.querySelector(".doc-trn-badge"),
+    ).toBeNull();
+  });
+
+  it("a custom name prints alone, as in the PDF, and the client card is unchanged", () => {
+    const { container } = show(party({ partyType: "custom", customPartyName: "Head Office" }), ctx({}, org));
+    expect(container.querySelector(".party-card-name")?.textContent).toBe("Head Office");
+    expect(container.querySelector(".doc-trn-badge")).toBeNull();
+    expect(text(container)).not.toContain("Dubai");
+    expect(show(party({ partyType: "client" }), ctx({}, org)).container.querySelector(".party-card-name")?.textContent).toBe(
+      "Sample Client",
+    );
   });
 });
 

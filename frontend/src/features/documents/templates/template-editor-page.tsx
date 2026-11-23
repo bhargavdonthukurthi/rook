@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Eye, Redo2, Undo2 } from "lucide-react";
+import { Ellipsis, Eye, Redo2, Undo2 } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
   Button,
   ButtonGroup,
   ConfirmDialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   ErrorState,
   FormField,
+  IconButton,
   LoadingState,
   Input,
   InlineAlert,
@@ -105,6 +110,9 @@ import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import "./templates.css";
 import "./studio/studio.css";
 import "./studio/studio-shell.css";
+
+/** Under this width the save bar is one compact row: the status, a "More actions" menu and Save (design standard: sm 640). */
+const PHONE_QUERY = "(max-width: 639px)";
 
 /**
  * `/org/:id/documents/templates/:templateId`: the template editor. `:templateId` is one of the organization's own
@@ -243,6 +251,7 @@ function TemplateEditor({
   const live = liveSelection(schema, selection);
 
   const wide = useMediaQuery(WIDE_QUERY);
+  const phone = useMediaQuery(PHONE_QUERY);
   // The live preview pane sits beside the sheet on wide screens; narrow ones keep the PDF Preview dialog.
   const showLive = wide && !!schema && livePreview;
   const preview = useTemplatePreview({
@@ -572,6 +581,47 @@ function TemplateEditor({
         Customise this starter
       </Button>
     ) : null
+  ) : phone ? (
+    // One compact row under 640px: status, a "More actions" menu (nothing is dropped) and Save.
+    <div className="tpl-save-compact">
+      <span role="status" className="tpl-status">
+        {status}
+      </span>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <IconButton type="button" variant="secondary" label="More save actions">
+            <Ellipsis aria-hidden="true" />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top">
+          <DropdownMenuItem
+            disabled={busy}
+            description={isDefault ? "On. Select to turn it off." : "Off. Select to turn it on."}
+            onSelect={() => void changeDefault(!isDefault)}
+          >
+            {itemType
+              ? `Use as default for ${letterTypeLabel(itemType)}`
+              : `Use as default for ${many}`}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!dirty || busy}
+            onSelect={() => setDiscarding(true)}
+          >
+            Discard
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={busy} onSelect={() => void saveAsNew()}>
+            Save as new
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Button
+        type="submit"
+        pending={saver.pending}
+        disabled={!dirty || !!nameError || opening}
+      >
+        Save
+      </Button>
+    </div>
   ) : (
     <>
       <span role="status" className="tpl-status">

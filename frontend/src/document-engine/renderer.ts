@@ -39,7 +39,7 @@ import {
   wrapText,
   type Measure,
 } from "./table-layout";
-import { requiresShaping } from "./text-shaping";
+import { bidiRuns, requiresShaping } from "./text-shaping";
 import {
   HEADING_SIZES,
   HEADING_SPACE_AFTER,
@@ -195,11 +195,33 @@ export async function renderPdfBytes(
       );
     }
   };
+  /** True when the document font can draw a string as ordinary (searchable) text. */
+  const encodable = (value: string) => {
+    try {
+      font.encodeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** A left-to-right stretch of a mixed line is drawn as vector text, unless the font lacks one of its glyphs. */
+  const drawsAsVector = (run: { text: string; rtl: boolean }) =>
+    !run.rtl && encodable(run.text.replaceAll("\u00a0", " "));
   const measure: Measure = (value, size, isBold) => {
     const safe = text(value);
-    return requiresShaping(safe)
-      ? spec.shaper!.measure(safe, size, !!isBold)
-      : face(safe, !!isBold).widthOfTextAtSize(safe, size);
+    if (!requiresShaping(safe))
+      return face(safe, !!isBold).widthOfTextAtSize(safe, size);
+    const runs = bidiRuns(safe);
+    if (runs.length === 1) return spec.shaper!.measure(safe, size, !!isBold);
+    return runs.reduce((sum, run) => {
+      const part = run.text.replaceAll("\u00a0", " ");
+      return (
+        sum +
+        (drawsAsVector(run)
+          ? face(part, !!isBold).widthOfTextAtSize(part, size)
+          : spec.shaper!.measure(run.text, size, !!isBold))
+      );
+    }, 0);
   };
   const primaryTable = spec.blocks.find((block) => block.type === "table");
   const landscape =
@@ -299,10 +321,12 @@ export async function renderPdfBytes(
   const inkOf = (name: PdfInk | undefined) =>
     name === "accent" ? color : inks[name ?? "default"];
   let background: PDFImage | PDFEmbeddedPage | null = null;
+  /** The size the letterhead shows at: a PDF page with a /Rotate of 90 or 270 shows with its sides swapped. */
+  let backgroundSize: { width: number; height: number } | null = null;
   if (spec.branding.letterhead) {
     const asset = spec.branding.letterhead;
     if (asset.format === "pdf") {
-      background = await decodeAsset(
+      const embedded = await decodeAsset(
         "invalid-branding",
         "The PDF letterhead could not be read. Supply a valid PDF.",
         async () => {
@@ -316,16 +340,52 @@ export async function renderPdfBytes(
               "invalid-branding",
               "Letterhead page is unavailable.",
             );
-          return (await doc.embedPages([source.getPage(asset.pageIndex)]))[0]!;
+          const sourcePage = source.getPage(asset.pageIndex);
+          // /Rotate turns the page clockwise when it is shown, but an embedded page keeps its unrotated content, so
+          // the quarter turns are put into the embedding matrix (pdf-lib's default is the identity). An angle that
+          // is not a multiple of 90 is ignored, as viewers do.
+          const angle = sourcePage.getRotation().angle;
+          const quarter =
+            angle % 90 === 0 ? (((angle / 90) % 4) + 4) % 4 : 0;
+          if (!quarter)
+            return { page: (await doc.embedPages([sourcePage]))[0]! };
+          const { x: mx, y: my, width: mw, height: mh } =
+            sourcePage.getMediaBox();
+          const matrix: [number, number, number, number, number, number] =
+            quarter === 1
+              ? [0, -1, 1, 0, -my, mw + mx]
+              : quarter === 2
+                ? [-1, 0, 0, -1, mw + mx, mh + my]
+                : [0, 1, -1, 0, mh + my, -mx];
+          const [page] = await doc.embedPages(
+            [sourcePage],
+            [{ left: mx, bottom: my, right: mx + mw, top: my + mh }],
+            [matrix],
+          );
+          return {
+            page: page!,
+            size:
+              quarter === 2
+                ? { width: mw, height: mh }
+                : { width: mh, height: mw },
+          };
         },
       );
-    } else background = await image(asset);
+      background = embedded.page;
+      backgroundSize = embedded.size ?? {
+        width: embedded.page.width,
+        height: embedded.page.height,
+      };
+    } else {
+      background = await image(asset);
+      backgroundSize = { width: background.width, height: background.height };
+    }
   }
   /**
    * Where the letterhead is drawn. A source whose aspect ratio matches the page (within 1%) fills it exactly as it always
    * did; any other source is scaled uniformly to fit inside the page (contain) and centred, never distorted.
    */
-  const letterheadBox = (source: PDFImage | PDFEmbeddedPage) => {
+  const letterheadBox = (source: { width: number; height: number }) => {
     const sw = source.width,
       sh = source.height;
     if (!(sw > 0 && sh > 0) || Math.abs(sw / sh / (width / height) - 1) <= 0.01)
@@ -335,7 +395,7 @@ export async function renderPdfBytes(
       h = sh * fit;
     return { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h };
   };
-  const backgroundBox = background ? letterheadBox(background) : null;
+  const backgroundBox = backgroundSize ? letterheadBox(backgroundSize) : null;
   const pages: PDFPage[] = [];
   let page!: PDFPage;
   let y = 0,
@@ -372,15 +432,35 @@ export async function renderPdfBytes(
               .padStart(2, "0"),
           )
           .join("");
-      shapedDraws.push({
-        page,
-        text: safe,
-        x,
-        y: baseline,
-        size,
-        bold: fontStyle === "bold",
-        color: hex,
-      });
+      // A line that starts left to right keeps its reading order: each Arabic stretch is shaped on its own and the
+      // rest (the English label, the blank line) is drawn beside it as ordinary text. Any other line is one picture.
+      const runs = bidiRuns(safe);
+      let cursor = x;
+      for (const run of runs) {
+        if (runs.length > 1 && drawsAsVector(run)) {
+          const part = run.text.replaceAll("\u00a0", " "),
+            runFace = face(part, fontStyle === "bold");
+          page.drawText(part, {
+            x: cursor,
+            y: baseline,
+            size,
+            font: runFace,
+            color: ink,
+          });
+          cursor += runFace.widthOfTextAtSize(part, size);
+          continue;
+        }
+        shapedDraws.push({
+          page,
+          text: run.text,
+          x: cursor,
+          y: baseline,
+          size,
+          bold: fontStyle === "bold",
+          color: hex,
+        });
+        cursor += spec.shaper!.measure(run.text, size, fontStyle === "bold");
+      }
     } else
       page.drawText(safe, {
         x,
@@ -392,10 +472,82 @@ export async function renderPdfBytes(
         ...(italic ? { ySkew: degrees(ITALIC_SKEW_DEGREES) } : {}),
       });
   };
+  /**
+   * An Arabic watermark is shaped like every other Arabic text: through the shaper, as pictures placed along the
+   * rotated baseline (a mixed "DRAFT مسودة" keeps its reading order, one picture per run). The pictures are made once
+   * here, before the first page, so the watermark can still be drawn behind the content of every page.
+   */
+  const shapedWatermark: {
+    image: PDFImage;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[] = [];
+  const shapedMark = spec.page?.watermark?.text.trim();
+  if (shapedMark && requiresShaping(shapedMark)) {
+    // Without a shaper this is the engine's usual recoverable error, not an empty page.
+    text(shapedMark);
+    const markAngle = Math.PI / 4,
+      markDiagonal = Math.hypot(width, height),
+      runs = bidiRuns(shapedMark),
+      widthAt = (at: number) =>
+        runs.reduce((sum, run) => sum + spec.shaper!.measure(run.text, at, true), 0);
+    let markSize = 90;
+    const naturalWidth = widthAt(markSize);
+    if (naturalWidth > markDiagonal * 0.7)
+      markSize = (markSize * markDiagonal * 0.7) / naturalWidth;
+    const total = widthAt(markSize),
+      cos = Math.cos(markAngle),
+      sin = Math.sin(markAngle),
+      // Baseline start: the text's visual centre (a third of the size above the baseline) lands on the page centre.
+      startX = width / 2 - (total / 2) * cos + (markSize / 3) * sin,
+      startY = height / 2 - (total / 2) * sin - (markSize / 3) * cos;
+    let cursor = 0;
+    for (const run of runs) {
+      const raster = await spec.shaper!.rasterize(
+        run.text,
+        markSize,
+        true,
+        "#000000",
+      );
+      for (const value of [raster.width, raster.height, raster.baselineFromTop])
+        finite(value, "shaped text dimensions", 0, 2000);
+      // The picture's bottom-left corner, in text space then rotated about the baseline start.
+      const localX = cursor + raster.offsetX,
+        localY = -(raster.height - raster.baselineFromTop);
+      shapedWatermark.push({
+        image: await image(raster.image, "unsupported-text"),
+        x: startX + localX * cos - localY * sin,
+        y: startY + localX * sin + localY * cos,
+        width: raster.width,
+        height: raster.height,
+      });
+      cursor += spec.shaper!.measure(run.text, markSize, true);
+    }
+  }
   /** Drawn before any content so it sits behind it. Centred on the page, rotated 45 degrees, scaled to fit. */
   const drawWatermark = () => {
     const mark = spec.page?.watermark?.text.trim();
-    if (!mark || requiresShaping(mark)) return;
+    if (!mark) return;
+    if (requiresShaping(mark)) {
+      const opacity = finite(
+        spec.page?.watermark?.opacity ?? 0.08,
+        "watermark",
+        0,
+        1,
+      );
+      for (const part of shapedWatermark)
+        page.drawImage(part.image, {
+          x: part.x,
+          y: part.y,
+          width: part.width,
+          height: part.height,
+          opacity,
+          rotate: degrees(45),
+        });
+      return;
+    }
     let safe: string;
     try {
       safe = safeBaseText(mark);
@@ -442,7 +594,14 @@ export async function renderPdfBytes(
       const box = backgroundBox!;
       if ("scaleToFit" in background)
         page.drawImage(background as PDFImage, box);
-      else page.drawPage(background as PDFEmbeddedPage, box);
+      else
+        page.drawPage(background as PDFEmbeddedPage, {
+          x: box.x,
+          y: box.y,
+          // Scaled against the size the page SHOWS at (swapped for a quarter turn), not the unrotated embedded size.
+          xScale: box.width / backgroundSize!.width,
+          yScale: box.height / backgroundSize!.height,
+        });
     }
     drawWatermark();
     y = height - top;
@@ -677,7 +836,8 @@ export async function renderPdfBytes(
     const size = finite(richSize(block), "font size", 6.5, 100);
     const pieces: Piece[] = [];
     for (const run of block.runs) {
-      const value = text(run.text);
+      // A line feed in a run is a tight line break (layoutRuns splits on it); the font never sees it.
+      const value = run.text.split("\n").map((part) => text(part)).join("\n");
       if (value)
         pieces.push({
           text: value,

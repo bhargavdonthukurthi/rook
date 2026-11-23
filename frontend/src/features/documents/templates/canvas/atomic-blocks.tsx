@@ -310,6 +310,44 @@ export const PartyCardBlockView: FC<{
     block.partyType === "client" && block.showTaxId !== false
       ? r("{{client.tax_id}}").trim()
       : "";
+  const taxLabel = context.brand.trnLabel.replace(/:?\s*$/, "") || "Tax number";
+  if (block.partyType !== "client") {
+    // Any other card is the organization's own, exactly as the PDF prints it (schema-to-pdf `partyBlocks`): a custom
+    // name alone, else the organization's name, address, email, phone and (when "show tax number" is on) its tax
+    // number. Only values the organization has are shown; nothing is invented and no sample client appears here.
+    const org = (context.organization ?? {}) as Record<string, unknown>;
+    const orgText = (key: string) => {
+      const value = org[key];
+      return typeof value === "string" ? value.trim() : "";
+    };
+    const custom = r(block.customPartyName).trim();
+    const name = custom || orgText("name");
+    const details = custom
+      ? []
+      : [
+          block.showAddress !== false && orgText("address"),
+          block.showEmail !== false && orgText("email"),
+          block.showPhone !== false && orgText("phone"),
+        ].filter((line): line is string => !!line);
+    const orgTaxId =
+      !custom && block.showTrn !== false ? orgText("tax_id") : "";
+    return (
+      <div className="party-card-container">
+        {r(block.title) && <div className="party-card-title">{r(block.title)}</div>}
+        <div className="party-card-name">{name || "Your company name"}</div>
+        {details.map((line) => (
+          <div key={line} style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
+            {line}
+          </div>
+        ))}
+        {orgTaxId && (
+          <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
+            {`${taxLabel}: ${orgTaxId}`}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="party-card-container">
       <div className="party-card-title">{r(block.title) || "Billed To / Recipient"}</div>
@@ -328,7 +366,7 @@ export const PartyCardBlockView: FC<{
       )}
       {clientTaxId && (
         <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
-          {`${context.brand.trnLabel.replace(/:?\s*$/, "") || "Tax number"}: ${clientTaxId}`}
+          {`${taxLabel}: ${clientTaxId}`}
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ColorField,
   FormField,
@@ -23,7 +23,7 @@ const LETTERHEAD_DETAILS: { value: HeaderOnLetterhead; label: string }[] = [
   { value: "print", label: "Print them" },
   {
     value: "hide",
-    label: "Leave the space empty (my letterhead already has them)",
+    label: "Leave empty (letterhead has them)",
   },
 ];
 
@@ -46,6 +46,19 @@ const MARGIN_SIDES = [
 
 const DEFAULT_MARGINS = { top: 15, right: 15, bottom: 15, left: 15 };
 export const WATERMARK_TEXT_LIMIT = 40;
+
+/**
+ * The PDF draws a watermark in English or Arabic (Arabic is shaped like every other Arabic text). Any other script
+ * (Cyrillic, Chinese, Devanagari, symbols) has no glyphs in the document fonts and would print nothing, so the
+ * input refuses it with this message instead of letting it save silently.
+ */
+export const WATERMARK_SCRIPT_MESSAGE =
+  "The watermark can use English or Arabic letters, numbers and punctuation only.";
+export function watermarkTextProblem(value: string): string | undefined {
+  return /^[\p{Script=Latin}\p{Script=Arabic}\p{N}\p{P}\p{Zs}\p{M}]*$/u.test(value)
+    ? undefined
+    : WATERMARK_SCRIPT_MESSAGE;
+}
 
 function orgHas(org: Organization, key: string): boolean {
   const field = (org as Record<string, unknown>)[key];
@@ -81,6 +94,7 @@ export function DocumentPanel({
   onBrandConfig: (patch: Partial<BrandConfig>, source?: string) => void;
 }) {
   const { pageConfig: page, brandConfig: brand } = schema;
+  const [watermarkProblem, setWatermarkProblem] = useState<string>();
   const margins = page.marginsMm ?? DEFAULT_MARGINS;
   const watermark = page.watermark ?? { enabled: false, opacityPct: 6 };
   const setWatermark = (
@@ -357,15 +371,19 @@ export function DocumentPanel({
         />
         {watermark.enabled && (
           <Revealed>
-            <FormField label="Watermark text">
+            <FormField label="Watermark text" error={watermarkProblem}>
               <Input
                 type="text"
                 value={watermark.text ?? ""}
                 maxLength={WATERMARK_TEXT_LIMIT}
                 placeholder="DRAFT"
-                onChange={(event) =>
-                  setWatermark({ text: event.target.value }, "watermark-text")
-                }
+                onChange={(event) => {
+                  const problem = watermarkTextProblem(event.target.value);
+                  setWatermarkProblem(problem);
+                  // Refused text is not stored: the field keeps what it had.
+                  if (!problem)
+                    setWatermark({ text: event.target.value }, "watermark-text");
+                }}
               />
             </FormField>
             <NumberField

@@ -16,6 +16,16 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-64) * 5)), 1fr));
   gap: var(--space-16);
 }
+/* A group of starters under one letter type (or "Other designs"). */
+.tpl-group {
+  display: grid;
+  gap: var(--space-8);
+}
+.tpl-group-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
 .tpl-card {
   display: grid;
   align-content: start;

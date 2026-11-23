@@ -81,11 +81,46 @@ describe("htmlToRichBlocks", () => {
     for (const [html, expected] of cases) expect(rich(html), html).toEqual(expected);
   });
 
-  it("ends the paragraph at a line break, as before", () => {
+  it("keeps a line break inside its paragraph as a tight line feed in the run", () => {
     expect(rich("<p>Dear Sir,<br>Fish &amp; chips</p>")).toEqual([
-      plain("Dear Sir,"),
-      plain("Fish & chips"),
+      plain("Dear Sir,\nFish & chips"),
     ]);
+    // Paragraphs are still separate blocks.
+    expect(rich("<p>a<br>b</p><p>c</p>")).toEqual([plain("a\nb"), plain("c")]);
+  });
+
+  it("trims spaces around a line break and ignores one at either end of the paragraph", () => {
+    expect(rich("<p>a <br> b</p>")).toEqual([plain("a\nb")]);
+    expect(rich('<p><br class="ProseMirror-trailingBreak">a<br></p>')).toEqual([
+      plain("a"),
+    ]);
+    // Tiptap's empty paragraph is still dropped.
+    expect(rich('<p><br class="ProseMirror-trailingBreak"></p>')).toEqual([]);
+  });
+
+  it("keeps the styles on both sides of a line break and a blank line from two of them", () => {
+    expect(rich("<p><b>a</b><br><i>b</i><br><br>c</p>")).toEqual([
+      {
+        type: "rich",
+        runs: [
+          { text: "a\n", bold: true },
+          { text: "b\n\n", italic: true },
+          { text: "c" },
+        ],
+      },
+    ]);
+  });
+
+  it("collapses a line feed in the source to a space; only <br> breaks a line", () => {
+    expect(rich("<p>a\nb</p>")).toEqual([plain("a b")]);
+  });
+
+  it("a line break inside a list item stays in the item", () => {
+    const [item] = rich("<ul><li>a<br>b</li></ul>");
+    expect(item).toMatchObject({
+      runs: [{ text: "a\nb" }],
+      list: { type: "bullet", level: 0 },
+    });
   });
 
   it("nests styles and carries them across the whole text", () => {
