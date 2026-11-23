@@ -189,16 +189,24 @@ async fn test_login_valid_credentials() {
     assert_eq!(s_id, session_id);
     assert_eq!(u_id, 1);
 
-    // Verify event recorded
-    let mut event_rows = state
-        .db
-        .query(
-            "SELECT event_type, created_by_user_id FROM events WHERE event_type = 'auth.login_success'",
-            (),
-        )
-        .await
-        .unwrap();
-    let e_row = event_rows.next().await.unwrap().unwrap();
+    // Verify event recorded (wait briefly for background task)
+    let mut e_row = None;
+    for _ in 0..20 {
+        let mut event_rows = state
+            .db
+            .query(
+                "SELECT event_type, created_by_user_id FROM events WHERE event_type = 'auth.login_success'",
+                (),
+            )
+            .await
+            .unwrap();
+        if let Some(row) = event_rows.next().await.unwrap() {
+            e_row = Some(row);
+            break;
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
+    }
+    let e_row = e_row.expect("Event 'auth.login_success' was not recorded");
     let event_type: String = e_row.get(0).unwrap();
     assert_eq!(event_type, "auth.login_success");
 }
