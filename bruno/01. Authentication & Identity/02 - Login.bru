@@ -25,9 +25,15 @@ body:json {
 script:post-response {
   if (res.getStatus() === 200) {
     const data = res.getBody();
-    if (data && data.access_token) {
-      bru.setEnvVar("token", data.access_token);
-      console.log("Updated Bruno environment variable 'token'");
+    const token = data?.tokens?.access_token || data?.access_token;
+    if (token) {
+      bru.setVar("token", token);
+      bru.setEnvVar("token", token);
+      console.log("Updated Bruno collection & environment variable 'token'");
+    }
+    if (data?.tokens?.session_id) {
+      bru.setVar("sessionId", data.tokens.session_id);
+      bru.setEnvVar("sessionId", data.tokens.session_id);
     }
   }
 }

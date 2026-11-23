@@ -21,6 +21,17 @@ body:json {
 }
 }
 
+script:post-response {
+  if (res.getStatus() === 200) {
+    const data = res.getBody();
+    const token = data?.tokens?.access_token || data?.access_token;
+    if (token) {
+      bru.setVar("token", token);
+      bru.setEnvVar("token", token);
+    }
+  }
+}
+
 docs {
 ### Firebase Exchange
 
