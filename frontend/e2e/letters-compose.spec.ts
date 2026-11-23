@@ -61,6 +61,7 @@ test("leaving the composer with unsaved changes asks first, and a viewer cannot 
   request,
 }) => {
   test.setTimeout(150_000);
+  page.on("dialog", (dialog) => void dialog.accept());
   await signInForTemplates(page, request);
   await page.goto("/org/21/letters/compose?template=offer");
   await page.getByLabel("Reference (optional)").fill("LTR-1");
@@ -69,11 +70,16 @@ test("leaving the composer with unsaved changes asks first, and a viewer cannot 
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Reference (optional)")).toHaveValue("LTR-1");
 
-  await signInForTemplates(page, request, "viewer");
+  await page.getByRole("link", { name: "Letters", exact: true }).first().click();
+  await expect(page.getByRole("alertdialog", { name: "Leave without saving?" })).toBeVisible();
+  await page.getByRole("button", { name: "Leave page" }).click();
+  await expect(page).toHaveURL(/\/letters$/);
+
+  await request.post(`${TEMPLATES_API}/testing/template-role`, { data: { role: "viewer" } });
   await page.goto("/org/21/letters/compose?template=offer");
   await expect(page.getByRole("button", { name: "Download PDF" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Save to records" })).toBeDisabled();
-  await expect(page.getByText(/not save them to the records/)).toBeVisible();
+  await expect(page.getByText(/not save it to the records/)).toBeVisible();
 });
 
 test("on a phone one pane shows at a time", async ({ page, request }) => {

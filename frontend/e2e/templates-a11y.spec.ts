@@ -24,7 +24,7 @@ test("the template gallery has no serious accessibility violations", async ({ pa
   for (const card of await page.getByRole("article").all()) {
     await card.scrollIntoViewIfNeeded();
     await expect(
-      card.getByRole("img", { name: /^Preview of / }).or(card.getByText(/^Contains: /)),
+      card.getByRole("img", { name: /^Preview of / }).or(card.getByText(/^Contains: /)).first(),
     ).toBeVisible({ timeout: 30_000 });
   }
   await page.waitForLoadState("networkidle");

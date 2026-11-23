@@ -67,12 +67,12 @@ test("search filters templates and starters, and sort changes the order of your 
 
   await page.getByRole("button", { name: "Use as default: Quotation", exact: true }).click();
   await expect(toastWithTitle(page, "Quotation is now the default for new quotes.")).toBeVisible();
-  await expect(names).toHaveText(["Quotation", "Blank"]);
+  await expect(names).toHaveText(["Quotation", "Blank template"]);
 
   await chooseOption(page.getByRole("combobox", { name: "Sort by" }), "Name A to Z");
-  await expect(names).toHaveText(["Blank", "Quotation"]);
+  await expect(names).toHaveText(["Blank template", "Quotation"]);
   await chooseOption(page.getByRole("combobox", { name: "Sort by" }), "Default first");
-  await expect(names).toHaveText(["Quotation", "Blank"]);
+  await expect(names).toHaveText(["Quotation", "Blank template"]);
 
   // Search looks at template and starter names, ignoring case.
   await page.getByLabel("Search templates by name").fill("QUOT");
@@ -109,7 +109,7 @@ test("every card shows its thumbnail or falls back to its text details, without 
   for (const card of cards) {
     await card.scrollIntoViewIfNeeded();
     await expect(
-      card.getByRole("img", { name: /^Preview of / }).or(card.getByText(/^Contains: /)),
+      card.getByRole("img", { name: /^Preview of / }).or(card.getByText(/^Contains: /)).first(),
     ).toBeVisible({ timeout: 30_000 });
   }
   expect(errors).toEqual([]);

@@ -257,7 +257,7 @@ test("a new query string starts the composer again, after asking when there are 
   // Clean: the address changes and the composer shows a new letter.
   await act(async () => void router.navigate("/org/21/letters/compose"));
   await waitFor(() => expect(screen.queryByLabelText("Offered role")).toBeNull(), { timeout: 15000 });
-  expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Blank letter");
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Blank letter"));
   expect(screen.queryByText(/Saved on the template/)).toBeNull();
   // Dirty: the guard asks first and the edits stay until the person agrees.
   await user.type(await screen.findByLabelText("Reference (optional)"), "LTR-1");
