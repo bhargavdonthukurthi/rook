@@ -12,6 +12,7 @@ import {
   layoutSnapshot,
   minimalLayout,
 } from "./document-design";
+import { sectionOfBlock } from "./section-order";
 import { DESIGN_DEFS } from "./template-designs";
 import {
   DESIGNS,
@@ -51,6 +52,16 @@ const org = {
 function blocksOf(schema: TemplateLayoutSchema): TemplateBlock[] {
   return schema.rows.flatMap((row) => row.columns.map((column) => column.block));
 }
+
+/** A notes section (free text named notes or remarks): it prints the document's own notes. */
+const hasNotesBlock = (schema: TemplateLayoutSchema) =>
+  blocksOf(schema).some((b) => b.type === "rich_text_section" && sectionOfBlock(b) === "notes");
+/** A terms block (payment terms, or free text named terms): it prints the document's payment terms. */
+const hasTermsBlock = (schema: TemplateLayoutSchema) =>
+  blocksOf(schema).some(
+    (b) =>
+      b.type === "payment_terms" || (b.type === "rich_text_section" && sectionOfBlock(b) === "terms"),
+  );
 
 function documentFor(design: Design, schema: TemplateLayoutSchema, currency = "AED") {
   const d = newDocument(org, design.kind === "invoice" ? "invoice" : "quote", "2026-10-10");
@@ -184,13 +195,33 @@ describe("the built-in designs", () => {
         // the currency of every money line is the document's own
         const moneys = spec.blocks.filter((b) => b.type === "money");
         for (const m of moneys) expect(m.currency).toBe("KWD");
-        // the document's own notes and terms are never lost
-        expect(lines.join("\n")).toContain("Note one");
+        // the document's notes and payment terms print only where the design has a notes or terms block
+        const printedText = lines.join("\n");
+        expect(printedText.includes("Note one"), "notes").toBe(hasNotesBlock(schema));
+        expect(printedText.includes("Net 30"), "terms").toBe(hasTermsBlock(schema));
         const bytes = await renderPdfBytes({ ...spec, fonts });
         expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
       }, 30_000);
     });
   }
+
+  it("only the designs that carry a terms block print payment terms: never a payment application, never a blank", () => {
+    const withTerms = DESIGN_DEFS.filter((d) => hasTermsBlock(d.build())).map((d) => d.id);
+    expect(withTerms).toEqual([
+      "quotation",
+      "proposal",
+      "boq_quote",
+      "purchase_order",
+      "tax_invoice",
+      "commercial_invoice",
+      "subcontract_agreement",
+      "offer_letter",
+    ]);
+    const withoutNotes = DESIGN_DEFS.filter((d) => !hasNotesBlock(d.build())).map((d) => d.id);
+    expect(withoutNotes).toEqual(["ipc_payment_application"]);
+    for (const blank of DESIGN_DEFS.filter((d) => d.blank))
+      expect(hasTermsBlock(blank.build()), blank.id).toBe(false);
+  });
 
   it("has a landscape payment application and distinct looks", () => {
     expect(designSchema("ipc_payment_application").pageConfig.orientation).toBe("landscape");

@@ -650,20 +650,16 @@ function ipcPaymentApplication(): TemplateLayoutSchema {
           { hasSectionHeaders: true, isProgressValuation: true },
         ),
       ),
-      row(
-        "row_totals",
-        col("col_terms", 55, terms("Valuation notes")),
-        col(
-          "col_totals",
-          45,
-          totals(
-            "boxed",
-            line("subtotal", "Gross valuation", "subtotal"),
-            line("retention", "Less: retention", "retention"),
-            line("tax", "Tax", "tax"),
-            line("total", "Net certified for payment", "grand_total"),
-            line("balance", "Balance due", "balance_due"),
-          ),
+      // No payment terms block: a payment application never prints the organization's payment terms.
+      full(
+        "totals",
+        totals(
+          "boxed",
+          line("subtotal", "Gross valuation", "subtotal"),
+          line("retention", "Less: retention", "retention"),
+          line("tax", "Tax", "tax"),
+          line("total", "Net certified for payment", "grand_total"),
+          line("balance", "Balance due", "balance_due"),
         ),
       ),
       signatures(

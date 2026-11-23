@@ -267,10 +267,7 @@ export function paymentApplicationSpec(
     formatNum(totalClaimMinor, currency),
   ]);
 
-  const defaultTerms =
-    app.payment_terms ||
-    `• 90% Payment is due within 30 days from payment Application.\n• 10% Retention upon final inspection & handover.`;
-
+  // A payment application never prints payment terms (owner decision): `app.payment_terms` is kept on the record only.
   const defaultBank =
     app.bank_details ||
     `Direct Transfer of funds can also be made to our account:\nAccount Name: ${org.name}\nBank Name: [Bank Name]\nAccount / IBAN No: [Account / IBAN Number]`;
@@ -319,12 +316,6 @@ export function paymentApplicationSpec(
         showTotal: false,
       }),
     },
-    { type: "text", text: "Payment Terms:", bold: true, size: 8 },
-    ...defaultTerms.split("\n").map((t) => ({
-      type: "text" as const,
-      text: t,
-      size: 7.5,
-    })),
     ...defaultBank.split("\n").map((b, i) => ({
       type: "text" as const,
       text: b,

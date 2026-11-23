@@ -676,28 +676,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     ];
     const at = detailsGridEnd ?? notesAt ?? signaturesAt ?? blocks.length;
     blocks.splice(at, 0, ...details);
-    if (signaturesAt !== null && at <= signaturesAt) signaturesAt += details.length;
   }
-  // What the document itself holds (its notes, its payment terms) must not vanish because the design has no block for
-  // it. It prints before the signatures. A design that has the block, even hidden, is left as the design says.
-  const designed = new Set(
-    schema.rows.flatMap((row) =>
-      row.columns.map((column) => sectionOfBlock(column.block)),
-    ),
-  );
-  const own: PdfBlock[] = [];
-  const listHidden = new Set(tmpl.hiddenBlocks ?? []);
-  if (!designed.has("notes") && !listHidden.has("notes") && d.notes.trim())
-    own.push(
-      text(tmpl.notesTitle, { bold: true, keepWithNext: true }),
-      text(d.notes),
-    );
-  if (!designed.has("terms") && !listHidden.has("terms") && d.paymentTerms.trim())
-    own.push(
-      text(tmpl.termsTitle, { bold: true, keepWithNext: true }),
-      text(d.paymentTerms),
-    );
-  if (own.length) blocks.splice(signaturesAt ?? blocks.length, 0, ...own);
+  // The document's own notes and payment terms print only where the design has a notes or terms block (see the
+  // `rich_text_section` and `payment_terms` cases above): a design without one prints neither, whatever the document holds.
   const headerBlock = header as CompanyHeaderBlock | null;
   const resolved = resolveHeader({
     organization: org,

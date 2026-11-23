@@ -22,6 +22,7 @@ import {
 } from "./document-design";
 import { schemaToPdfBlocks } from "./schema-to-pdf";
 import { migrateLegacyTemplateToV2 } from "./template-migration";
+import { designSchema } from "./template-model";
 import {
   DOCUMENT_KINDS,
   createCommercialTaxInvoiceSchema,
@@ -172,7 +173,7 @@ describe("schemaToPdfBlocks", () => {
     ...createDefaultTemplateSchema("quote"),
     rows,
   });
-  // No document notes or payment terms: those print on their own when the design has no block for them.
+  // No document notes or payment terms: none of these designs has a notes or terms block, so they would not print anyway.
   const run = (
     schema: TemplateLayoutSchema,
     d = { ...draft(schema), notes: "", paymentTerms: "" },
@@ -376,7 +377,7 @@ describe("the stored design", () => {
 });
 
 const inputs = (schema: TemplateLayoutSchema) => {
-  // No document notes or payment terms: those print on their own when the design has no block for them.
+  // No document notes or payment terms: none of these designs has a notes or terms block, so they would not print anyway.
   const d = { ...draft(schema), notes: "", paymentTerms: "" };
   return {
     draft: d,
@@ -536,4 +537,120 @@ describe("signature matrix", () => {
       for (const xs of rows) expect(xs).toEqual([...xs].sort((a, b) => a - b));
     });
   }
+});
+
+describe("payment terms and notes print only where the design has a terms or notes block", () => {
+  const headerRow = soloRow("h", { type: "company_header", id: "company_header_1" });
+  const grid = soloRow("g", {
+    type: "key_value_grid",
+    id: "g1",
+    pairs: [{ label: "Project", value: "{{project.name}}" }],
+  });
+  const termsBlock: TemplateBlock = {
+    type: "payment_terms",
+    id: "payment_terms_1",
+    title: "Terms",
+    terms: ["{{doc.payment_terms}}"],
+  };
+  const sectionBlock = (id: string, title: string): TemplateBlock => ({
+    type: "rich_text_section",
+    id,
+    title,
+    contentHtml: "",
+  });
+  const linesOf = (rows: LayoutGridRow[], kind: "tax_invoice" | "quote" = "tax_invoice") =>
+    printed(documentPdfSpec(org, draft(schemaWithRows(kind, rows))));
+
+  it("a design with no terms or notes block prints neither, whatever the document holds", () => {
+    const lines = linesOf([headerRow, grid]);
+    expect(at(lines, "Project: Tower")).toBeGreaterThan(-1);
+    for (const held of ["Net 30", "Note one", "Commercial & Payment Terms", "Notes & Remarks"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+  });
+
+  it("a design with a terms block prints the document's terms under the block's title", () => {
+    const lines = linesOf([headerRow, soloRow("t", termsBlock)]);
+    expect(lines).toEqual(expect.arrayContaining(["Terms", "Net 30"]));
+    // ... and still prints no notes, which the design has no block for
+    expect(lines.some((l) => l.includes("Note one"))).toBe(false);
+  });
+
+  it("a terms block prints its own text when the document holds none", () => {
+    const schema = schemaWithRows("tax_invoice", [
+      headerRow,
+      soloRow("t", { ...termsBlock, terms: ["Due on receipt"] } as TemplateBlock),
+    ]);
+    const d = { ...draft(schema), paymentTerms: "" };
+    expect(printed(documentPdfSpec(org, d))).toContain("Due on receipt");
+  });
+
+  it("an empty-body terms or notes section prints what the document holds for it", () => {
+    const lines = linesOf([
+      headerRow,
+      soloRow("n", sectionBlock("rich_text_notes", "Notes")),
+      soloRow("t", sectionBlock("rich_text_terms", "Terms of the offer")),
+    ]);
+    expect(lines).toEqual(expect.arrayContaining(["Notes", "Note one", "Terms of the offer", "Net 30"]));
+  });
+
+  it("an empty-body notes section does not print the terms, and the reverse", () => {
+    const notesOnly = linesOf([headerRow, soloRow("n", sectionBlock("rich_text_notes", "Notes"))]);
+    expect(notesOnly).toContain("Note one");
+    expect(notesOnly.some((l) => l.includes("Net 30"))).toBe(false);
+    const termsOnly = linesOf([headerRow, soloRow("t", sectionBlock("rich_text_terms", "Terms"))]);
+    expect(termsOnly).toContain("Net 30");
+    expect(termsOnly.some((l) => l.includes("Note one"))).toBe(false);
+  });
+
+  it("a hidden terms or notes block stays hidden", () => {
+    const lines = linesOf([
+      headerRow,
+      { ...soloRow("t", termsBlock), visible: false },
+      { ...soloRow("n", sectionBlock("rich_text_notes", "Notes")), visible: false },
+    ]);
+    for (const held of ["Net 30", "Note one", "Terms", "Notes"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+  });
+
+  it("the Blank invoice and quote starters print no terms; their notes block prints only the document's notes", () => {
+    for (const [id, kind] of [
+      ["blank_invoice", "invoice"],
+      ["blank_quote", "quote"],
+    ] as const) {
+      const d = draft(designSchema(id), kind);
+      const lines = printed(documentPdfSpec(org, d));
+      expect(lines.some((l) => l.includes("Net 30")), id).toBe(false);
+      expect(lines.some((l) => l.includes("Commercial & Payment Terms")), id).toBe(false);
+      expect(lines, id).toContain("Note one");
+      const bare = printed(documentPdfSpec(org, { ...d, notes: "" }));
+      expect(bare, id).toEqual([]);
+    }
+  });
+
+  it("the built-in invoice and quote designs with a terms block still print the document's terms", () => {
+    for (const [id, kind] of [
+      ["tax_invoice", "invoice"],
+      ["commercial_invoice", "invoice"],
+      ["quotation", "quote"],
+    ] as const) {
+      const lines = printed(documentPdfSpec(org, draft(designSchema(id), kind)));
+      expect(lines.some((l) => l.includes("Net 30")), id).toBe(true);
+    }
+  });
+
+  it("the interim payment application design has no terms block and never prints payment terms", () => {
+    const schema = designSchema("ipc_payment_application");
+    expect(schema.kind).toBe("ipc_payment_app");
+    expect(
+      schema.rows.flatMap((r) => r.columns).some((c) => c.block.type === "payment_terms"),
+    ).toBe(false);
+    const d = draft(schema);
+    expect(d.paymentTerms).toBe("Net 30");
+    const spec = documentPdfSpec(org, d);
+    const lines = printed(spec);
+    expect(at(lines, /^Net certified/)).toBeGreaterThan(-1);
+    for (const held of ["Net 30", "Commercial & Payment Terms", "Valuation notes", "Note one"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+    expect(JSON.stringify(spec.blocks)).not.toMatch(/Net 30|Payment Terms|Valuation notes/);
+  });
 });

@@ -270,6 +270,8 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - **Footer:** **Notes heading**, **Terms heading**, **Show bank details** (invoices only), **Signature line** (with **Signatory name** and **Signatory title**) and **Stamp box** (with **Stamp box label**).
 - **Page:** **Paper and margins** (**Organization default**, **Letterhead**, **Standard**, **Classic corporate**, **Construction**, **Creative studio**, **Compact**) and **Section order**: use the up and down arrows to move a section and the eye to hide or show it.
 
+Payment terms and notes print only where the template has a terms or notes block.
+
 **Your letterhead.** If you uploaded a letterhead in **Settings > Branding & Assets**, you can print on it. In the editor open the **Document** tab, find **Letterhead** and switch on **Print on my letterhead**.
 - Your letterhead now shows behind the page while you edit, exactly as it prints. It repeats on every page, and a faint dashed line marked "Page 2", "Page 3" shows where the pages break. If you have not uploaded one yet, the page says "No letterhead uploaded yet" with a link to **Settings > Branding & Assets**. If the file cannot be read it says "Could not show your letterhead."
 - **Company details on the letterhead page** decides what happens to your company name and details on that page. **Print them** prints them on top of the letterhead. **Leave the space empty (my letterhead already has them)** keeps that space free, so only your own letterhead shows. A line under the choice says in one sentence what the PDF will do.
