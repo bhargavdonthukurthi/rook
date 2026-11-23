@@ -84,7 +84,7 @@ pub async fn issue_tokens(
             "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
         )
         .await?;
-    stmt.query([
+    stmt.execute([
         LibsqlValue::Text(session_id.clone()),
         LibsqlValue::Integer(user_id),
         LibsqlValue::Text(hash_refresh_token(&refresh)),
@@ -137,12 +137,6 @@ pub async fn authenticate_password(
     if !valid {
         return Ok(None);
     }
-
-    let user_id = user.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-    let update_stmt = db
-        .prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
-        .await?;
-    update_stmt.query([LibsqlValue::Integer(user_id)]).await?;
 
     Ok(Some(user))
 }

@@ -62,16 +62,25 @@ pub async fn login(
         .map(|i| i == 1)
         .unwrap_or(false);
 
-    let _ = emit_event_full(
-        &state.db,
-        None,
-        "auth.login_success",
-        None,
-        None,
-        None,
-        Some(user_id),
-    )
-    .await;
+    let db_clone = std::sync::Arc::clone(&state.db);
+    tokio::spawn(async move {
+        let _ = db_clone
+            .execute(
+                "UPDATE users SET last_login_at = datetime('now') WHERE id = ?",
+                [libsql::Value::Integer(user_id)],
+            )
+            .await;
+        let _ = emit_event_full(
+            &db_clone,
+            None,
+            "auth.login_success",
+            None,
+            None,
+            None,
+            Some(user_id),
+        )
+        .await;
+    });
     let t2 = std::time::Instant::now();
 
     let tokens = issue_tokens(&state.config, &state.db, user_id).await?;
