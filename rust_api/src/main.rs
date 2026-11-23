@@ -1,14 +1,17 @@
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::type_complexity)]
+#![allow(dead_code)]
 
 mod auth;
 mod config;
 mod db;
 mod error;
 mod export;
+mod migrations;
 mod routes;
 mod state;
+mod worker;
 
 use axum::http::HeaderName;
 use std::net::SocketAddr;
@@ -39,6 +42,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Connect to Turso DB (embedded replica or direct remote)
     let conn = db::init_db(&config).await?;
+
+    // 3b. Run database migrations
+    info!("Running database schema migrations...");
+    migrations::migrate(&conn).await?;
+    info!("Database schema migrations applied successfully.");
 
     let port = config.port;
 

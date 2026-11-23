@@ -1,0 +1,1663 @@
+use libsql::{Connection, Value as LibsqlValue};
+use serde_json::json;
+
+use crate::error::AppError;
+
+pub fn is_duplicate_column(err: &libsql::Error) -> bool {
+    let msg = err.to_string().to_lowercase();
+    msg.contains("duplicate column") || msg.contains("already exists") || msg.contains("duplicate")
+}
+
+pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppError> {
+    if let Err(err) = conn.execute(sql, ()).await {
+        if !is_duplicate_column(&err) {
+            return Err(AppError::Database(err));
+        }
+    }
+    Ok(())
+}
+
+pub const CURRENT_MODULE_IDS: [&str; 15] = [
+    "dashboard",
+    "projects",
+    "clients",
+    "quotes",
+    "invoices",
+    "payments",
+    "employees",
+    "team",
+    "letters",
+    "doc_stamper",
+    "price_book",
+    "customer_accounts",
+    "inventory",
+    "goods_ledger",
+    "sales",
+];
+
+pub const RETAIL_MODULE_IDS: [&str; 5] = [
+    "price_book",
+    "customer_accounts",
+    "inventory",
+    "goods_ledger",
+    "sales",
+];
+
+pub const LEGACY_MODULE_IDS: [&str; 10] = [
+    "dashboard",
+    "projects",
+    "clients",
+    "quotes",
+    "invoices",
+    "payments",
+    "employees",
+    "team",
+    "letters",
+    "doc_stamper",
+];
+
+pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        (),
+    )
+    .await?;
+
+    let mut rows = conn
+        .query("SELECT version FROM schema_migrations", ())
+        .await?;
+    let mut versions = std::collections::HashSet::new();
+    while let Some(r) = rows.next().await? {
+        if let Ok(v) = r.get_value(0) {
+            if let Some(num) = v.as_integer() {
+                versions.insert(*num);
+            }
+        }
+    }
+
+    // Migration 1: Base Flutter-owned schema
+    if !versions.contains(&1) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
+                is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+                default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS orgs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+                tagline TEXT, industry TEXT, address TEXT, phone TEXT, email TEXT, website TEXT, tax_id TEXT,
+                registration_number TEXT, founded_year TEXT, company_size TEXT, logo_url TEXT,
+                bank_details TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT '₹', status TEXT NOT NULL DEFAULT 'active',
+                created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_members (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('owner','admin','member','viewer')), invited_by INTEGER,
+                joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employees (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL, email TEXT,
+                phone TEXT NOT NULL DEFAULT '', role TEXT, department TEXT, salary REAL, joining_date TEXT,
+                status TEXT DEFAULT 'Active', date_of_birth TEXT, nationality TEXT, national_id TEXT,
+                passport_number TEXT, passport_expiry TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS clients (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+                contact_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+                address TEXT NOT NULL DEFAULT '', industry TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Active',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS projects (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, name TEXT NOT NULL,
+                tagline TEXT NOT NULL DEFAULT '', contract_value REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'Active',
+                start_date TEXT NOT NULL, end_date TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_milestones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '',
+                billing_percentage REAL NOT NULL DEFAULT 0, amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'Pending', invoice_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, type TEXT NOT NULL DEFAULT 'Labor',
+                description TEXT NOT NULL DEFAULT '', amount REAL NOT NULL DEFAULT 0,
+                date_logged TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, project_id INTEGER,
+                kind TEXT NOT NULL CHECK(kind IN ('quote','invoice')), reference TEXT, recipient TEXT,
+                client_email TEXT NOT NULL DEFAULT '', client_address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
+                issue_date TEXT, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tax_percent REAL NOT NULL DEFAULT 0,
+                items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
+                storage_key TEXT, created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT, project TEXT NOT NULL DEFAULT '', payment_terms TEXT NOT NULL DEFAULT '',
+                bank_details TEXT NOT NULL DEFAULT '', pdf_layout TEXT NOT NULL DEFAULT 'letterhead',
+                retention_percent REAL NOT NULL DEFAULT 0, retention_amount REAL NOT NULL DEFAULT 0,
+                retention_release_date TEXT, retention_status TEXT NOT NULL DEFAULT 'held'
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS invoice_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL,
+                amount REAL NOT NULL, payment_date TEXT NOT NULL, method TEXT NOT NULL DEFAULT 'Bank Transfer',
+                notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS letters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER,
+                candidate_name TEXT NOT NULL DEFAULT '', letter_type TEXT NOT NULL, issue_date TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '', signatory_name TEXT NOT NULL DEFAULT '',
+                signatory_title TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, entity_type TEXT NOT NULL,
+                entity_id INTEGER NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL, data BLOB, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (1)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 2: Auth sessions
+    if !versions.contains(&2) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS auth_sessions (
+                id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (2)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 3: Org stamps and signatures
+    if !versions.contains(&3) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN stamp_url TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN signature_url TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (3)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 4: OAuth codes
+    if !versions.contains(&4) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS oauth_codes (
+                id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (4)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 5: Auth OTPs
+    if !versions.contains(&5) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS auth_otps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE, otp_code TEXT NOT NULL,
+                expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_auth_otps_email ON auth_otps(email)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (5)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 6: Org modules, Branding, Events, Tax Rates
+    if !versions.contains(&6) {
+        for stmt in [
+            "ALTER TABLE orgs ADD COLUMN letterhead_url TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN name_arabic TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN brand_color TEXT NOT NULL DEFAULT '0F3284'",
+            "ALTER TABLE orgs ADD COLUMN default_pdf_template TEXT NOT NULL DEFAULT 'letterhead'",
+            "ALTER TABLE orgs ADD COLUMN quote_number_prefix TEXT NOT NULL DEFAULT 'Q-'",
+            "ALTER TABLE orgs ADD COLUMN invoice_number_prefix TEXT NOT NULL DEFAULT 'INV-'",
+            "ALTER TABLE orgs ADD COLUMN next_quote_number INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE orgs ADD COLUMN next_invoice_number INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE orgs ADD COLUMN default_payment_terms TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE orgs ADD COLUMN default_due_days INTEGER NOT NULL DEFAULT 15",
+            "ALTER TABLE orgs ADD COLUMN fiscal_year_start_month INTEGER NOT NULL DEFAULT 1",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_modules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, module_id TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, module_id)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_modules_org ON org_modules(org_id)",
+            (),
+        )
+        .await?;
+
+        // Backfill legacy modules for existing orgs
+        let mut orgs_rows = conn.query("SELECT id FROM orgs", ()).await?;
+        let mut org_ids = Vec::new();
+        while let Some(r) = orgs_rows.next().await? {
+            if let Ok(v) = r.get_value(0) {
+                if let Some(id) = v.as_integer() {
+                    org_ids.push(*id);
+                }
+            }
+        }
+        for org_id in org_ids {
+            for m in LEGACY_MODULE_IDS {
+                conn.execute(
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 1)",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Text(m.to_string())],
+                )
+                .await?;
+            }
+        }
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, event_type TEXT NOT NULL,
+                entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
+                created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_org_created ON events(org_id, created_at)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS tax_rates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+                percent REAL NOT NULL DEFAULT 0, is_default INTEGER NOT NULL DEFAULT 0,
+                meta_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tax_rates_org ON tax_rates(org_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (6)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 7: Richer totals panel
+    if !versions.contains(&7) {
+        for stmt in [
+            "ALTER TABLE documents ADD COLUMN discount_value REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN discount_is_percent INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE documents ADD COLUMN shipping_charges REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN adjustment REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN round_off REAL NOT NULL DEFAULT 0",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (7)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 8: Attachment storage key
+    if !versions.contains(&8) {
+        execute_ignore_dup(conn, "ALTER TABLE attachments ADD COLUMN storage_key TEXT").await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (8)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 9: Presets and meta_json
+    if !versions.contains(&9) {
+        for stmt in [
+            "ALTER TABLE orgs ADD COLUMN business_type TEXT NOT NULL DEFAULT 'custom'",
+            "ALTER TABLE orgs ADD COLUMN plan_id TEXT NOT NULL DEFAULT 'trial'",
+            "ALTER TABLE orgs ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE clients ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE projects ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE documents ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE invoice_payments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (9)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 10: Employees meta_json
+    if !versions.contains(&10) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE employees ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (10)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 11: Milestones and expenses meta_json
+    if !versions.contains(&11) {
+        for stmt in [
+            "ALTER TABLE project_milestones ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE project_expenses ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE attachments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (11)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 12: Event envelope v2 & event consumers
+    if !versions.contains(&12) {
+        for stmt in [
+            "ALTER TABLE events ADD COLUMN event_version INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE events ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'user'",
+            "ALTER TABLE events ADD COLUMN actor_id INTEGER",
+            "ALTER TABLE events ADD COLUMN idempotency_key TEXT",
+            "ALTER TABLE events ADD COLUMN correlation_id TEXT",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "UPDATE events SET actor_id = created_by_user_id WHERE actor_id IS NULL AND created_by_user_id IS NOT NULL",
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS event_consumers (
+                consumer TEXT PRIMARY KEY, last_event_id INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_type_id ON events(event_type, id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_events_entity ON events(entity_type, entity_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (12)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 13: API keys & Idempotency store
+    if !versions.contains(&13) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS api_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+                key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, scopes_json TEXT NOT NULL DEFAULT '[]',
+                created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                last_used_at TEXT, expires_at TEXT, revoked_at TEXT
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_api_keys_org ON api_keys(org_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS idempotency_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, principal TEXT NOT NULL, idem_key TEXT NOT NULL,
+                method TEXT NOT NULL, path TEXT NOT NULL, request_hash TEXT NOT NULL, status_code INTEGER, response_json TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, principal, idem_key)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (13)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 14: Minor unit money on documents
+    if !versions.contains(&14) {
+        for stmt in [
+            "ALTER TABLE documents ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE documents ADD COLUMN subtotal_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN discount_amount_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN tax_amount_minor INTEGER",
+            "ALTER TABLE documents ADD COLUMN shipping_charges_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN adjustment_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN round_off_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN total_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN retention_amount_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE documents ADD COLUMN balance_due_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE invoice_payments ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_currency ON documents(org_id, currency)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (14)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 15: Worker leases and notification drafts
+    if !versions.contains(&15) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS worker_leases (
+                name TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS notification_drafts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, kind TEXT NOT NULL,
+                entity_type TEXT, entity_id INTEGER, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+                recipient TEXT NOT NULL DEFAULT '', channel TEXT NOT NULL DEFAULT 'email',
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','dismissed','expired')),
+                source_event_id INTEGER, dedupe_key TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), decided_by_user_id INTEGER, decided_at TEXT,
+                UNIQUE(org_id, dedupe_key)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_notification_drafts_org_status ON notification_drafts(org_id, status, id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_events_idempotency ON events(org_id, event_type, idempotency_key) WHERE idempotency_key IS NOT NULL",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (15)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 16: Employee PII, org soft deletion, backup runs
+    if !versions.contains(&16) {
+        execute_ignore_dup(conn, "ALTER TABLE employees ADD COLUMN pii_enc TEXT").await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN deletion_requested_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN deletion_requested_by INTEGER",
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS backup_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, object_key TEXT NOT NULL, size_bytes INTEGER NOT NULL DEFAULT 0,
+                row_counts_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'ok', error TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), deleted_at TEXT
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (16)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 17: Projects, milestones, expenses minor units
+    if !versions.contains(&17) {
+        for stmt in [
+            "ALTER TABLE projects ADD COLUMN contract_value_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_milestones ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE project_expenses ADD COLUMN amount_minor INTEGER NOT NULL DEFAULT 0",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (17)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 18: Employee compensation & components
+    if !versions.contains(&18) {
+        for stmt in [
+            "ALTER TABLE employees ADD COLUMN worker_type TEXT NOT NULL DEFAULT 'employee'",
+            "ALTER TABLE employees ADD COLUMN employee_code TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN employment_type TEXT NOT NULL DEFAULT 'FULL_TIME'",
+            "ALTER TABLE employees ADD COLUMN manager_id INTEGER",
+            "ALTER TABLE employees ADD COLUMN work_location TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN address TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN leaving_date TEXT",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_compensation (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                pay_type TEXT NOT NULL DEFAULT 'monthly_salary', rate_minor INTEGER NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT '₹', overtime_rate_minor INTEGER NOT NULL DEFAULT 0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5, effective_from TEXT NOT NULL, effective_to TEXT,
+                notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_employee_comp_lookup ON employee_compensation(org_id, employee_id, effective_from)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS compensation_components (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, compensation_id INTEGER NOT NULL,
+                component_type TEXT NOT NULL, name TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+                percentage REAL NOT NULL DEFAULT 0, frequency TEXT NOT NULL DEFAULT 'RECURRING',
+                is_taxable INTEGER NOT NULL DEFAULT 1, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_comp_components_comp ON compensation_components(org_id, compensation_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (18)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 19: Timesheets & work records
+    if !versions.contains(&19) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS timesheets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                project_id INTEGER, work_date TEXT NOT NULL, start_time TEXT, end_time TEXT,
+                break_minutes INTEGER NOT NULL DEFAULT 0, total_hours REAL NOT NULL DEFAULT 0,
+                regular_hours REAL NOT NULL DEFAULT 0, overtime_hours REAL NOT NULL DEFAULT 0,
+                is_billable INTEGER NOT NULL DEFAULT 1, billing_category TEXT NOT NULL DEFAULT 'standard',
+                cost_rate_minor INTEGER NOT NULL DEFAULT 0, cost_pay_type TEXT NOT NULL DEFAULT 'hourly',
+                cost_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, billing_rate_minor INTEGER NOT NULL DEFAULT 0,
+                billing_overtime_rate_minor INTEGER NOT NULL DEFAULT 0, cost_amount_minor INTEGER NOT NULL DEFAULT 0,
+                billable_amount_minor INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'DRAFT',
+                submitted_at TEXT, submitted_by_user_id INTEGER, approved_at TEXT, approved_by_user_id INTEGER,
+                rejection_reason TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_timesheets_org_date ON timesheets(org_id, work_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_timesheets_emp_date ON timesheets(org_id, employee_id, work_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_timesheets_proj_date ON timesheets(org_id, project_id, work_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_timesheets_status ON timesheets(org_id, status)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (19)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 20: Contracts, Schedule of values, Change orders
+    if !versions.contains(&20) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS contracts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER NOT NULL,
+                client_id INTEGER, contract_number TEXT NOT NULL, title TEXT NOT NULL,
+                contract_type TEXT NOT NULL DEFAULT 'CLIENT', billing_model TEXT NOT NULL DEFAULT 'FIXED_PRICE',
+                original_value_minor INTEGER NOT NULL DEFAULT 0, revised_value_minor INTEGER NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT '₹', retention_percent REAL NOT NULL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'ACTIVE', start_date TEXT NOT NULL, end_date TEXT,
+                payment_terms TEXT NOT NULL DEFAULT '', billing_frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+                notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contracts_org_proj ON contracts(org_id, project_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contracts_org_status ON contracts(org_id, status)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS contract_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, contract_id INTEGER NOT NULL,
+                item_number TEXT NOT NULL DEFAULT '', description TEXT NOT NULL,
+                item_type TEXT NOT NULL DEFAULT 'FIXED', unit_of_measure TEXT NOT NULL DEFAULT 'UNITS',
+                quantity REAL NOT NULL DEFAULT 1.0, unit_rate_minor INTEGER NOT NULL DEFAULT 0,
+                total_amount_minor INTEGER NOT NULL DEFAULT 0, progress_percent REAL NOT NULL DEFAULT 0.0,
+                billed_amount_minor INTEGER NOT NULL DEFAULT 0, retention_applicable INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'PENDING', sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contract_items_lookup ON contract_items(org_id, contract_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS contract_change_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, contract_id INTEGER NOT NULL,
+                change_order_number TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                amount_minor INTEGER NOT NULL DEFAULT 0, time_extension_days INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'DRAFT', requested_date TEXT, approved_date TEXT,
+                approved_by_user_id INTEGER, effective_date TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_change_orders_lookup ON contract_change_orders(org_id, contract_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS invoice_line_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL,
+                line_index INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL, source_id INTEGER NOT NULL,
+                amount_minor INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, source_type, source_id)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_line_sources_invoice ON invoice_line_sources(org_id, invoice_id)",
+            (),
+        )
+        .await?;
+
+        for stmt in [
+            "ALTER TABLE timesheets ADD COLUMN contract_id INTEGER",
+            "ALTER TABLE timesheets ADD COLUMN invoice_id INTEGER",
+            "ALTER TABLE timesheets ADD COLUMN billed_at TEXT",
+            "ALTER TABLE project_milestones ADD COLUMN contract_id INTEGER",
+            "ALTER TABLE documents ADD COLUMN contract_id INTEGER",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (20)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 21: Employee financial management (advances, loans, reimbursements, ledger)
+    if !versions.contains(&21) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_advances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                advance_number TEXT NOT NULL, advance_type TEXT NOT NULL DEFAULT 'SALARY',
+                amount_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+                status TEXT NOT NULL DEFAULT 'REQUESTED', approved_by_user_id INTEGER,
+                approved_date TEXT, repaid_amount_minor INTEGER NOT NULL DEFAULT 0,
+                recovery_method TEXT NOT NULL DEFAULT 'NEXT_PAYROLL', notes TEXT NOT NULL DEFAULT '',
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_advances_org_emp ON employee_advances(org_id, employee_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_loans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                loan_number TEXT NOT NULL, principal_minor INTEGER NOT NULL DEFAULT 0,
+                interest_rate REAL NOT NULL DEFAULT 0.0, term_months INTEGER NOT NULL DEFAULT 12,
+                monthly_installment_minor INTEGER NOT NULL DEFAULT 0, disbursed_date TEXT,
+                status TEXT NOT NULL DEFAULT 'REQUESTED', total_repaid_minor INTEGER NOT NULL DEFAULT 0,
+                balance_minor INTEGER NOT NULL DEFAULT 0, approved_by_user_id INTEGER,
+                approved_date TEXT, notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_loans_org_emp ON employee_loans(org_id, employee_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_reimbursements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                claim_number TEXT NOT NULL, expense_date TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'TRAVEL', amount_minor INTEGER NOT NULL DEFAULT 0,
+                description TEXT NOT NULL DEFAULT '', receipt_url TEXT NOT NULL DEFAULT '',
+                project_id INTEGER, contract_id INTEGER, is_billable INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'DRAFT', approved_by_user_id INTEGER,
+                approved_date TEXT, rejection_reason TEXT NOT NULL DEFAULT '',
+                payment_method TEXT NOT NULL DEFAULT 'PAYROLL', paid_date TEXT,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reimbursements_org_emp ON employee_reimbursements(org_id, employee_id, expense_date)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                entry_date TEXT NOT NULL, entry_type TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+                direction TEXT NOT NULL, reference_type TEXT NOT NULL DEFAULT '',
+                reference_id INTEGER, notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_emp_ledger_emp_date ON employee_ledger(org_id, employee_id, entry_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (21)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 22: Payroll engine (payroll_runs & payslips)
+    if !versions.contains(&22) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS payroll_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                run_number TEXT NOT NULL, title TEXT NOT NULL,
+                period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT '₹',
+                total_gross_minor INTEGER NOT NULL DEFAULT 0,
+                total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+                total_reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+                total_net_minor INTEGER NOT NULL DEFAULT 0,
+                employees_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'DRAFT',
+                approved_by_user_id INTEGER, approved_date TEXT,
+                paid_date TEXT, payment_reference TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_payroll_runs_org ON payroll_runs(org_id, status)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS payslips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                payroll_run_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                payslip_number TEXT NOT NULL,
+                period_start TEXT NOT NULL, period_end TEXT NOT NULL, pay_date TEXT NOT NULL,
+                currency TEXT NOT NULL DEFAULT '₹',
+                basic_salary_minor INTEGER NOT NULL DEFAULT 0,
+                allowances_minor INTEGER NOT NULL DEFAULT 0,
+                overtime_pay_minor INTEGER NOT NULL DEFAULT 0,
+                gross_pay_minor INTEGER NOT NULL DEFAULT 0,
+                statutory_deductions_minor INTEGER NOT NULL DEFAULT 0,
+                advance_deduction_minor INTEGER NOT NULL DEFAULT 0,
+                loan_deduction_minor INTEGER NOT NULL DEFAULT 0,
+                other_deductions_minor INTEGER NOT NULL DEFAULT 0,
+                total_deductions_minor INTEGER NOT NULL DEFAULT 0,
+                reimbursements_minor INTEGER NOT NULL DEFAULT 0,
+                net_pay_minor INTEGER NOT NULL DEFAULT 0,
+                regular_hours REAL NOT NULL DEFAULT 0.0,
+                overtime_hours REAL NOT NULL DEFAULT 0.0,
+                status TEXT NOT NULL DEFAULT 'DRAFT',
+                line_items_json TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_payslips_run ON payslips(org_id, payroll_run_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (22)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 23: Master data, hierarchy, documents, departments
+    if !versions.contains(&23) {
+        for stmt in [
+            "ALTER TABLE employees ADD COLUMN first_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN last_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN middle_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN preferred_name TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN personal_email TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN alternate_phone TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN probation_end_date TEXT",
+            "ALTER TABLE employees ADD COLUMN notice_start_date TEXT",
+            "ALTER TABLE employees ADD COLUMN termination_date TEXT",
+            "ALTER TABLE employees ADD COLUMN termination_reason TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN contractor_type TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employees ADD COLUMN created_by_user_id INTEGER",
+            "ALTER TABLE employees ADD COLUMN updated_by_user_id INTEGER",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                job_title TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '',
+                manager_id INTEGER, location TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+                effective_from TEXT NOT NULL, effective_to TEXT, notes TEXT NOT NULL DEFAULT '',
+                created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                document_type TEXT NOT NULL, title TEXT NOT NULL,
+                document_number_masked TEXT NOT NULL DEFAULT '', issue_date TEXT, expiry_date TEXT,
+                status TEXT NOT NULL DEFAULT 'VERIFIED', file_url TEXT NOT NULL DEFAULT '',
+                attachment_id INTEGER, notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS departments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
+                code TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, name COLLATE NOCASE)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (23)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 24: Pay groups, pay rate rules, leaves
+    if !versions.contains(&24) {
+        for stmt in [
+            "ALTER TABLE employee_compensation ADD COLUMN standard_hours_per_day REAL NOT NULL DEFAULT 8.0",
+            "ALTER TABLE employee_compensation ADD COLUMN standard_hours_per_week REAL NOT NULL DEFAULT 40.0",
+            "ALTER TABLE employee_compensation ADD COLUMN pay_group_id INTEGER",
+            "ALTER TABLE employee_compensation ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS pay_groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                name TEXT NOT NULL, frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                description TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS pay_rate_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                rule_type TEXT NOT NULL DEFAULT 'WORKER_PROJECT',
+                employee_id INTEGER, project_id INTEGER, location TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT '', rate_minor INTEGER NOT NULL DEFAULT 0,
+                overtime_rate_minor INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT '₹',
+                effective_from TEXT NOT NULL, effective_to TEXT,
+                notes TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_leaves (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                leave_type TEXT NOT NULL DEFAULT 'UNPAID',
+                start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+                days_count REAL NOT NULL DEFAULT 1.0, hours_count REAL NOT NULL DEFAULT 8.0,
+                status TEXT NOT NULL DEFAULT 'APPROVED',
+                reason TEXT NOT NULL DEFAULT '', approved_by_user_id INTEGER, approved_date TEXT,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (24)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 25: Guarantee stamp_url and signature_url exist
+    if !versions.contains(&25) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN stamp_url TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN signature_url TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (25)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 26: Multi-currency across employee financial tables
+    if !versions.contains(&26) {
+        for stmt in [
+            "ALTER TABLE employee_ledger ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_advances ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_loans ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE employee_reimbursements ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (26)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 27: Contractor type
+    if !versions.contains(&27) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE employees ADD COLUMN contractor_type TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (27)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 28: Payroll employee_ids_json
+    if !versions.contains(&28) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE payroll_runs ADD COLUMN employee_ids_json TEXT",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (28)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 29: Retail modules (items, stock_movements, account_entries, goods_ledger_entries)
+    if !versions.contains(&29) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                name TEXT NOT NULL, sku TEXT, barcode TEXT, unit TEXT NOT NULL DEFAULT 'each',
+                category TEXT NOT NULL DEFAULT '',
+                price_minor INTEGER NOT NULL DEFAULT 0, cost_price_minor INTEGER, tax_rate REAL,
+                track_stock INTEGER NOT NULL DEFAULT 0, reorder_level_milli INTEGER,
+                archived_at TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_items_org_name ON items(org_id, name COLLATE NOCASE)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS stock_movements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+                quantity_milli INTEGER NOT NULL, reason TEXT NOT NULL,
+                reference_type TEXT, reference_id INTEGER, unit_cost_minor INTEGER,
+                note TEXT NOT NULL DEFAULT '', movement_date TEXT NOT NULL,
+                created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_stock_movements_item ON stock_movements(org_id, item_id, id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS account_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER NOT NULL,
+                entry_type TEXT NOT NULL, direction TEXT NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT '', entry_date TEXT NOT NULL, due_date TEXT,
+                reference_no TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+                items_json TEXT NOT NULL DEFAULT '[]', related_entry_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'active', void_reason TEXT NOT NULL DEFAULT '', voided_at TEXT,
+                created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_client ON account_entries(org_id, client_id, entry_date, id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS goods_ledger_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER NOT NULL,
+                direction TEXT NOT NULL, parent_entry_id INTEGER, description TEXT NOT NULL DEFAULT '',
+                quantity_milli INTEGER NOT NULL, unit TEXT NOT NULL DEFAULT '', entry_date TEXT NOT NULL,
+                ticket_ref TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+                created_by_user_id INTEGER, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_goods_ledger_client ON goods_ledger_entries(org_id, client_id, entry_date)",
+            (),
+        )
+        .await?;
+
+        // Backfill retail modules as disabled (0) for existing orgs
+        let mut orgs_rows = conn.query("SELECT id FROM orgs", ()).await?;
+        let mut org_ids = Vec::new();
+        while let Some(r) = orgs_rows.next().await? {
+            if let Ok(v) = r.get_value(0) {
+                if let Some(id) = v.as_integer() {
+                    org_ids.push(*id);
+                }
+            }
+        }
+        for org_id in org_ids {
+            for m in RETAIL_MODULE_IDS {
+                conn.execute(
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, ?, 0)",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Text(m.to_string())],
+                )
+                .await?;
+            }
+        }
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (29)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 30: Unique reference numbers on account entries
+    if !versions.contains(&30) {
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_account_entries_ref ON account_entries(org_id, reference_no) WHERE reference_no <> ''",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (30)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 31: Subcontractor payment applications
+    if !versions.contains(&31) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS payment_applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                project_id INTEGER NOT NULL,
+                contract_id INTEGER,
+                application_number INTEGER NOT NULL,
+                reference TEXT NOT NULL,
+                issue_date TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                attention TEXT,
+                client_name TEXT NOT NULL,
+                client_address TEXT,
+                project_name TEXT NOT NULL,
+                retention_percent REAL NOT NULL DEFAULT 10.0,
+                tax_percent REAL NOT NULL DEFAULT 5.0,
+                contract_total_minor INTEGER NOT NULL DEFAULT 0,
+                previous_work_minor INTEGER NOT NULL DEFAULT 0,
+                current_work_minor INTEGER NOT NULL DEFAULT 0,
+                cumulative_work_minor INTEGER NOT NULL DEFAULT 0,
+                retention_amount_minor INTEGER NOT NULL DEFAULT 0,
+                overall_current_minor INTEGER NOT NULL DEFAULT 0,
+                tax_amount_minor INTEGER NOT NULL DEFAULT 0,
+                total_amount_minor INTEGER NOT NULL DEFAULT 0,
+                currency TEXT NOT NULL DEFAULT 'AED',
+                status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('draft', 'submitted', 'certified', 'invoiced', 'void')),
+                storage_key TEXT,
+                lines_json TEXT NOT NULL DEFAULT '[]',
+                payment_terms TEXT,
+                bank_details TEXT,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_payment_applications_org_proj ON payment_applications(org_id, project_id, application_number)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_type_date ON account_entries(org_id, entry_type, status, entry_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (31)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 32: Price lists and customer assignment
+    if !versions.contains(&32) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS price_lists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                archived_at TEXT, meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_price_lists_org_name ON price_lists(org_id, name COLLATE NOCASE) WHERE archived_at IS NULL",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS price_list_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, price_list_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+                price_minor INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_price_list_items_list_item ON price_list_items(org_id, price_list_id, item_id)",
+            (),
+        )
+        .await?;
+
+        execute_ignore_dup(conn, "ALTER TABLE clients ADD COLUMN price_list_id INTEGER").await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_clients_price_list ON clients(org_id, price_list_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (32)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 33: Sales module entitlement
+    if !versions.contains(&33) {
+        let mut orgs_rows = conn.query("SELECT id FROM orgs", ()).await?;
+        let mut org_ids = Vec::new();
+        while let Some(r) = orgs_rows.next().await? {
+            if let Ok(v) = r.get_value(0) {
+                if let Some(id) = v.as_integer() {
+                    org_ids.push(*id);
+                }
+            }
+        }
+        for org_id in org_ids {
+            conn.execute(
+                "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, 'sales', 0)",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (33)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 34: Org timezone and Cashier role
+    if !versions.contains(&34) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'",
+        )
+        .await?;
+
+        // Rebuild org_members table to allow 'cashier' role in check constraint
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_members_v34 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('owner','admin','member','cashier','viewer')), invited_by INTEGER,
+                joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+            )"#,
+            (),
+        )
+        .await?;
+
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO org_members_v34 (id, org_id, user_id, role, invited_by, joined_at) \
+             SELECT id, org_id, user_id, role, invited_by, joined_at FROM org_members",
+            (),
+        ).await;
+
+        let _ = conn.execute("DROP TABLE org_members", ()).await;
+        let _ = conn
+            .execute("ALTER TABLE org_members_v34 RENAME TO org_members", ())
+            .await;
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)",
+                (),
+            )
+            .await;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (34)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 35: Sales tax settings and tax_minor
+    if !versions.contains(&35) {
+        for stmt in [
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_enabled INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE orgs ADD COLUMN account_sales_prices_include_tax INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_rate REAL",
+            "ALTER TABLE orgs ADD COLUMN account_sales_tax_label TEXT NOT NULL DEFAULT 'Tax'",
+            "ALTER TABLE account_entries ADD COLUMN tax_minor INTEGER NOT NULL DEFAULT 0",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (35)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 36: Day closes (calendar lock)
+    if !versions.contains(&36) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS day_closes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, close_date TEXT NOT NULL,
+                expected_json TEXT NOT NULL DEFAULT '{}', counted_json TEXT NOT NULL DEFAULT '{}', variance_json TEXT NOT NULL DEFAULT '{}',
+                note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'closed' CHECK(status IN ('closed', 'reopened')),
+                closed_by_user_id INTEGER, closed_at TEXT NOT NULL DEFAULT (datetime('now')),
+                reopened_by_user_id INTEGER, reopened_at TEXT, reopen_reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_day_closes_org_date ON day_closes(org_id, close_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (36)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 37: Credit terms and bill prefixes
+    if !versions.contains(&37) {
+        for stmt in [
+            "ALTER TABLE clients ADD COLUMN credit_days INTEGER",
+            "ALTER TABLE clients ADD COLUMN credit_limit_minor INTEGER",
+            "ALTER TABLE orgs ADD COLUMN credit_limit_policy TEXT NOT NULL DEFAULT 'off'",
+            "ALTER TABLE orgs ADD COLUMN account_sale_prefix TEXT NOT NULL DEFAULT 'S-'",
+            "ALTER TABLE orgs ADD COLUMN account_receipt_prefix TEXT NOT NULL DEFAULT 'R-'",
+            "ALTER TABLE orgs ADD COLUMN account_return_prefix TEXT NOT NULL DEFAULT 'RT-'",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (37)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 38: Customer-account org-wide index
+    if !versions.contains(&38) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_type_date ON account_entries(org_id, entry_type, status, entry_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (38)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 39: Document templates canvas schema
+    if !versions.contains(&39) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS document_templates (
+                org_id INTEGER NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter')),
+                name TEXT NOT NULL, schema_json TEXT NOT NULL DEFAULT '{}', legacy_json TEXT, pdf_layout TEXT,
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)), version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (org_id, id)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_org_kind_name ON document_templates(org_id, kind, name COLLATE NOCASE)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default ON document_templates(org_id, kind) WHERE is_default = 1",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_templates_org_kind ON document_templates(org_id, kind, name)",
+            (),
+        )
+        .await?;
+
+        // Move meta_json templates if any org has them
+        let mut org_rows = conn
+            .query(
+                "SELECT id, meta_json FROM orgs WHERE meta_json LIKE '%document_templates%'",
+                (),
+            )
+            .await?;
+        while let Some(r) = org_rows.next().await? {
+            let oid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+            let meta_str = r
+                .get_value(1)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            if let Ok(meta_val) = serde_json::from_str::<serde_json::Value>(&meta_str) {
+                if let Some(items) = meta_val
+                    .get("document_templates")
+                    .and_then(|t| t.get("items"))
+                    .and_then(|a| a.as_array())
+                {
+                    for item in items {
+                        let id = item.get("id").and_then(|s| s.as_str()).unwrap_or("");
+                        let kind = item.get("kind").and_then(|s| s.as_str()).unwrap_or("");
+                        let name = item.get("name").and_then(|s| s.as_str()).unwrap_or("");
+                        if !id.is_empty()
+                            && !name.is_empty()
+                            && ["quote", "invoice", "letter"].contains(&kind)
+                        {
+                            let schema = item.get("layoutSchemaV2").cloned().unwrap_or(json!({}));
+                            let _ = conn.execute(
+                                "INSERT OR IGNORE INTO document_templates (org_id, id, kind, name, schema_json, is_default, version) \
+                                 VALUES (?, ?, ?, ?, ?, 0, 1)",
+                                [
+                                    LibsqlValue::Integer(oid),
+                                    LibsqlValue::Text(id.to_string()),
+                                    LibsqlValue::Text(kind.to_string()),
+                                    LibsqlValue::Text(name.to_string()),
+                                    LibsqlValue::Text(serde_json::to_string(&schema).unwrap_or_else(|_| "{}".to_string())),
+                                ],
+                            ).await;
+                        }
+                    }
+                }
+            }
+        }
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (39)",
+            (),
+        )
+        .await?;
+    }
+
+    Ok(())
+}

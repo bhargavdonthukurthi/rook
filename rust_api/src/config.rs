@@ -26,6 +26,20 @@ impl Config {
             .unwrap_or(30)
     }
 
+    pub fn worker_poll_seconds(&self) -> u64 {
+        env::var("WORKER_POLL_SECONDS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(300)
+    }
+
+    pub fn worker_lease_seconds(&self) -> i64 {
+        env::var("WORKER_LEASE_SECONDS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(900)
+    }
+
     pub fn from_env() -> Self {
         // Load .env file if it exists, ignore errors if it doesn't
         let _ = dotenv();

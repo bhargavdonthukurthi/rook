@@ -8,5 +8,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod export;
+pub mod migrations;
 pub mod routes;
 pub mod state;
+pub mod worker;

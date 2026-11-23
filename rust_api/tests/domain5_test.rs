@@ -679,7 +679,7 @@ async fn test_departments_and_compliance_documents() {
     assert_eq!(res.status(), StatusCode::OK);
     let depts: Value =
         serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert!(depts.as_array().unwrap().len() >= 1);
+    assert!(!depts.as_array().unwrap().is_empty());
 
     // Create an employee for document attachment
     let req = Request::builder()
