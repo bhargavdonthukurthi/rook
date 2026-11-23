@@ -1,11 +1,14 @@
+pub mod analytics;
 pub mod auth;
 pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
+pub mod document_templates;
 pub mod documents;
 pub mod employee_financials;
 pub mod employees;
 pub mod expenses;
+pub mod exports;
 pub mod goods_ledger;
 pub mod health;
 pub mod milestones;
@@ -15,9 +18,12 @@ pub mod payments;
 pub mod payroll;
 pub mod price_lists;
 pub mod projects;
+pub mod reports;
 pub mod retail_items;
 pub mod retail_stock;
 pub mod sales;
+pub mod tax_rates;
+pub mod tenant;
 pub mod timesheets;
 pub mod workflows;
 
@@ -555,6 +561,155 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/sales/{entry_id}",
             get(sales::get_sale),
+        )
+        // Tax rates
+        .route(
+            "/api/v1/organizations/{org_id}/tax-rates",
+            get(tax_rates::list_tax_rates).post(tax_rates::create_tax_rate),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}",
+            put(tax_rates::update_tax_rate).delete(tax_rates::delete_tax_rate),
+        )
+        // Document templates
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates",
+            get(document_templates::list_document_templates)
+                .post(document_templates::create_document_template),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates/defaults/{kind}",
+            put(document_templates::set_document_template_default),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates/{template_id}",
+            get(document_templates::get_document_template)
+                .put(document_templates::update_document_template)
+                .delete(document_templates::delete_document_template),
+        )
+        // Reports
+        .route(
+            "/api/v1/organizations/{org_id}/reports/aging",
+            get(reports::report_aging),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/sales-by",
+            get(reports::report_sales_by),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/stock-valuation",
+            get(reports::report_stock_valuation),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/tax-summary",
+            get(reports::report_tax_summary),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/daily-close/history",
+            get(reports::list_daily_closes),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/daily-close",
+            get(reports::get_daily_close).post(reports::post_daily_close),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/reports/daily-close/{close_date}/reopen",
+            post(reports::post_reopen_day),
+        )
+        // Exports
+        .route(
+            "/api/v1/organizations/{org_id}/customer-accounts/export",
+            get(exports::export_customers),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/customer-accounts/payments/export",
+            get(exports::export_account_payments),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/customer-accounts/{client_id}/statement/export",
+            get(exports::export_customer_statement),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/sales/export/daybook",
+            get(exports::export_sales_daybook),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/sales/export/tally",
+            get(exports::export_sales_tally),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/sales/export",
+            get(exports::export_sales),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/items/export",
+            get(exports::export_items),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/stock/export",
+            get(exports::export_stock),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/price-lists/{price_list_id}/export",
+            get(exports::export_price_list_prices),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/goods-ledger/export",
+            get(exports::export_goods_held),
+        )
+        // Analytics & Dashboard & Events
+        .route(
+            "/api/v1/organizations/{org_id}/dashboard",
+            get(analytics::get_dashboard),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/events",
+            get(analytics::list_events),
+        )
+        // Tenant & API Keys & Automation
+        .route(
+            "/api/v1/organizations/{org_id}/export",
+            get(tenant::export_organization),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}",
+            delete(tenant::delete_organization),
+        )
+        .route(
+            "/api/v1/deleted-organizations",
+            get(tenant::list_deleted_organizations),
+        )
+        .route(
+            "/api/v1/deleted-organizations/{deleted_org_id}/restore",
+            post(tenant::restore_deleted_organization),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/api-keys/scopes",
+            get(tenant::list_api_key_scopes),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/api-keys",
+            get(tenant::list_api_keys).post(tenant::create_api_key),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/api-keys/{key_id}",
+            delete(tenant::revoke_api_key),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/agent-tools",
+            get(tenant::agent_tools),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/notification-drafts",
+            get(tenant::list_notification_drafts),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/approve",
+            post(tenant::approve_notification_draft),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss",
+            post(tenant::dismiss_notification_draft),
         )
         .with_state(state)
 }

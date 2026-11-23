@@ -6,6 +6,7 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod export;
 mod routes;
 mod state;
 

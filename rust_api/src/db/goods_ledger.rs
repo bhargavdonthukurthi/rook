@@ -124,9 +124,18 @@ pub async fn list_goods_ledger(
     db: &Connection,
     org_id: i64,
     client_id: Option<i64>,
+    status: Option<&str>,
+    q: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<Value, AppError> {
+    let st = status.unwrap_or("held");
+    if !["held", "released", "all"].contains(&st) {
+        return Err(AppError::UnprocessableEntity(
+            "status must be one of held, released, all".to_string(),
+        ));
+    }
+
     let mut where_clauses = vec!["g.org_id = ?".to_string(), "g.direction = 'IN'".to_string()];
     let mut params = vec![LibsqlValue::Integer(org_id)];
 
@@ -135,9 +144,34 @@ pub async fn list_goods_ledger(
         params.push(LibsqlValue::Integer(cid));
     }
 
+    let released_subquery = "COALESCE((SELECT SUM(o.quantity_milli) FROM goods_ledger_entries o WHERE o.org_id = g.org_id AND o.parent_entry_id = g.id AND o.direction = 'OUT'), 0)";
+    if st == "held" {
+        where_clauses.push(format!("g.quantity_milli - {} > 0", released_subquery));
+    } else if st == "released" {
+        where_clauses.push(format!("g.quantity_milli - {} <= 0", released_subquery));
+    }
+
+    if let Some(term) = q {
+        let trimmed = term.trim();
+        if !trimmed.is_empty() {
+            let escaped = trimmed
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pat = format!("%{}%", escaped.to_lowercase());
+            where_clauses.push(
+                "(LOWER(g.description) LIKE ? ESCAPE '\\' OR LOWER(g.ticket_ref) LIKE ? ESCAPE '\\' OR LOWER(g.note) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.name, '')) LIKE ? ESCAPE '\\')".to_string()
+            );
+            params.push(LibsqlValue::Text(pat.clone()));
+            params.push(LibsqlValue::Text(pat.clone()));
+            params.push(LibsqlValue::Text(pat.clone()));
+            params.push(LibsqlValue::Text(pat));
+        }
+    }
+
     let condition = where_clauses.join(" AND ");
     let count_sql = format!(
-        "SELECT COUNT(*) AS n FROM goods_ledger_entries g WHERE {}",
+        "SELECT COUNT(*) AS n FROM goods_ledger_entries g LEFT JOIN clients c ON c.id = g.client_id AND c.org_id = g.org_id WHERE {}",
         condition
     );
     let count_stmt = db.prepare(&count_sql).await?;
@@ -153,6 +187,7 @@ pub async fn list_goods_ledger(
         r#"
         SELECT g.id
         FROM goods_ledger_entries g
+        LEFT JOIN clients c ON c.id = g.client_id AND c.org_id = g.org_id
         WHERE {}
         ORDER BY g.entry_date DESC, g.id DESC
         LIMIT ? OFFSET ?

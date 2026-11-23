@@ -711,6 +711,21 @@ impl OrgContext {
         }
     }
 
+    /// Enforces that all given modules are enabled.
+    pub async fn require_modules(&self, db: &Connection, modules: &[&str]) -> Result<(), AppError> {
+        for module in modules {
+            self.require_module(db, module).await?;
+        }
+        Ok(())
+    }
+
+    /// Checks if a module is enabled without returning an error.
+    pub async fn has_module(&self, db: &Connection, module_name: &str) -> bool {
+        self.is_module_enabled(db, module_name)
+            .await
+            .unwrap_or(false)
+    }
+
     /// Enforces that at least one of the given modules is enabled.
     pub async fn require_any_module(
         &self,

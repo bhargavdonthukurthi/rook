@@ -22,6 +22,8 @@ use crate::{
 #[derive(Deserialize)]
 pub struct GoodsQuery {
     pub client_id: Option<i64>,
+    pub status: Option<String>,
+    pub q: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -42,6 +44,8 @@ pub async fn list_goods_ledger(
         &state.db,
         ctx.org_id,
         query.client_id,
+        query.status.as_deref(),
+        query.q.as_deref(),
         query.limit,
         query.offset,
     )

@@ -172,6 +172,7 @@ pub async fn record_sale(
     Json(payload): Json<AccountSalePayload>,
 ) -> Result<Response, AppError> {
     ctx.require_counter()?;
+    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_sale(
         &state.db,
         ctx.org_id,
@@ -191,6 +192,7 @@ pub async fn record_customer_payment(
     Json(payload): Json<AccountPaymentPayload>,
 ) -> Result<Response, AppError> {
     ctx.require_counter()?;
+    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_payment(
         &state.db,
         ctx.org_id,
@@ -253,6 +255,7 @@ pub async fn record_return(
     Json(payload): Json<AccountReturnPayload>,
 ) -> Result<Response, AppError> {
     ctx.require_counter()?;
+    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_return(
         &state.db,
         ctx.org_id,
@@ -290,6 +293,7 @@ pub async fn record_account_adjustment(
     Json(payload): Json<AccountAdjustmentPayload>,
 ) -> Result<Response, AppError> {
     ctx.require_admin()?;
+    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_account_adjustment(
         &state.db,
         ctx.org_id,
@@ -308,6 +312,7 @@ pub async fn record_refund(
     Json(payload): Json<AccountRefundPayload>,
 ) -> Result<Response, AppError> {
     ctx.require_admin()?;
+    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_refund(
         &state.db,
         ctx.org_id,
@@ -326,6 +331,20 @@ pub async fn void_account_entry(
     Json(payload): Json<AccountVoidPayload>,
 ) -> Result<Response, AppError> {
     ctx.require_admin()?;
+    let mut rows = state
+        .db
+        .query(
+            "SELECT entry_date FROM account_entries WHERE org_id = ? AND id = ?",
+            [
+                libsql::Value::Integer(ctx.org_id),
+                libsql::Value::Integer(entry_id),
+            ],
+        )
+        .await?;
+    if let Some(r) = rows.next().await? {
+        let ed = r.get_value(0)?.as_text().map(|s| s.to_string());
+        crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, ed.as_deref()).await?;
+    }
     let res = customer_accounts::void_account_entry(
         &state.db,
         ctx.org_id,
