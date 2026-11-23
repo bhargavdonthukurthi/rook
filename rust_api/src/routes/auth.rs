@@ -34,6 +34,7 @@ pub async fn login(
     State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
+    let t0 = std::time::Instant::now();
     let user = match authenticate_password(&state.db, &payload.email, &payload.password).await? {
         Some(u) => u,
         None => {
@@ -52,6 +53,7 @@ pub async fn login(
             ));
         }
     };
+    let t1 = std::time::Instant::now();
 
     let user_id = user.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let is_super_admin = user
@@ -70,9 +72,21 @@ pub async fn login(
         Some(user_id),
     )
     .await;
+    let t2 = std::time::Instant::now();
 
     let tokens = issue_tokens(&state.config, &state.db, user_id).await?;
+    let t3 = std::time::Instant::now();
     let organizations = organizations_for_user(&state.db, user_id, is_super_admin).await?;
+    let t4 = std::time::Instant::now();
+
+    tracing::info!(
+        "LOGIN TIMING: auth={:?}, event={:?}, tokens={:?}, orgs={:?}, total={:?}",
+        t1 - t0,
+        t2 - t1,
+        t3 - t2,
+        t4 - t3,
+        t4 - t0
+    );
 
     Ok(Json(json!({
         "tokens": tokens,

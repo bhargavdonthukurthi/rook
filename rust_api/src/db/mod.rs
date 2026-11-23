@@ -158,9 +158,9 @@ pub async fn init_db(
         let bg_db = Arc::clone(&db_arc);
 
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Consume the immediate first tick so the background loop waits 5 seconds
+            // Consume the immediate first tick so the background loop waits 60 seconds
             interval.tick().await;
             loop {
                 interval.tick().await;
