@@ -94,6 +94,7 @@ export type ApplyPresetPayload = {
   enabled_modules?: string[] | null;
   dry_run?: boolean;
 };
+export type Body_update_letter = { metadata: string; file?: string | null };
 export type Body_upload_attachment = { file: string };
 export type Body_upload_branding_asset = { file: string };
 export type Body_upload_document_pdf = { file: string };

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
@@ -468,8 +469,15 @@ class PaymentPayload(MetaJsonMixin):
     notes: str = ""
 
 
+LETTER_BODY_MAX_BYTES = 64 * 1024  # the rich-text body of a composed letter; roughly 20 pages of ordinary text
+LETTER_TYPE_PATTERN = re.compile(r"^[A-Za-z_]{1,40}$")  # a template category id (salary_revision), 'custom', or a legacy id (salaryRevision)
+
+
 class LetterPayload(MetaJsonMixin):
+    # Who the letter is for: an employee, or a customer, or just a typed name (`candidate_name`, which is also the display name
+    # when an id is given and is filled in from the record when left empty).
     employee_id: int | None = None
+    client_id: int | None = None
     candidate_name: str = ""
     letter_type: str = Field(min_length=1)
     issue_date: str
@@ -477,6 +485,42 @@ class LetterPayload(MetaJsonMixin):
     signatory_name: str = ""
     signatory_title: str = ""
     details: str = ""
+    # The final rich-text body of a composed letter ('' = a letter generated from a form, which keeps its text in `details`), and a
+    # snapshot of the template it was written on (the design itself is in the template's version history).
+    body_html: str = ""
+    template_id: str | None = Field(default=None, max_length=64)
+    template_version: int | None = Field(default=None, ge=1)
+    template_name: str | None = Field(default=None, max_length=60)
+
+    @field_validator("letter_type")
+    @classmethod
+    def _letter_type_is_an_id(cls, value: str) -> str:
+        if not LETTER_TYPE_PATTERN.match(value):
+            raise ValueError("The letter type can only use letters and underscores, up to 40 characters")
+        return value
+
+    @field_validator("body_html")
+    @classmethod
+    def _cap_body_size(cls, value: str) -> str:
+        size = len(value.encode("utf-8"))
+        if size > LETTER_BODY_MAX_BYTES:
+            raise ValueError(f"The letter is too long: at most {LETTER_BODY_MAX_BYTES // 1024} KB of text and formatting (this one is {size // 1024 + 1} KB)")
+        return value
+
+    @field_validator("template_id", "template_name", mode="before")
+    @classmethod
+    def _blank_template_text_is_none(cls, value: Any) -> Any:
+        return value.strip() or None if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _one_recipient(self) -> "LetterPayload":
+        if self.employee_id is not None and self.client_id is not None:
+            raise ValueError("A letter is written to an employee or to a customer, not both")
+        if self.body_html.strip() and self.employee_id is None and self.client_id is None and not self.candidate_name.strip():
+            raise ValueError("Say who the letter is for: choose an employee or a customer, or type a name")
+        if self.template_id is None and (self.template_version is not None or self.template_name is not None):
+            raise ValueError("A template version or name needs the template it belongs to")
+        return self
 
 
 class MemberInvitePayload(APIModel):

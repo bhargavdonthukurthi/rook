@@ -2740,22 +2740,99 @@ async def list_payments(db: TursoPipelineClient, org_id: int, invoice_id: int | 
         WHERE p.org_id=? ORDER BY p.payment_date DESC, p.id DESC''', [org_id])
 
 
-async def list_letters(db: TursoPipelineClient, org_id: int) -> list[dict[str, Any]]:
-    return await db.query("SELECT * FROM letters WHERE org_id=? ORDER BY created_at DESC, id DESC", [org_id])
+# The list leaves out the body (up to 64 KB a row): `has_body` says whether there is one, and GET .../letters/{id} returns the whole row.
+LETTER_LIST_COLUMNS = (
+    "id, org_id, employee_id, client_id, candidate_name, letter_type, issue_date, subject, signatory_name, signatory_title, details, "
+    "meta_json, storage_key, created_by_user_id, created_at, updated_at, template_id, template_version, template_name, "
+    "(body_html <> '') AS has_body")
+
+
+def _letter_like(value: str) -> str:
+    escaped = value.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+async def list_letters(
+    db: TursoPipelineClient, org_id: int, *, employee_id: int | None = None, client_id: int | None = None,
+    letter_type: str | None = None, q: str | None = None, limit: int | None = None, offset: int = 0,
+) -> list[dict[str, Any]]:
+    """Newest first. Every filter is optional and they combine with AND; `q` matches the subject or the recipient's name, ignoring case.
+    A bare list (no total), as before: with `limit` set a page shorter than `limit` is the last one."""
+    sql, args = f"SELECT {LETTER_LIST_COLUMNS} FROM letters WHERE org_id = ?", [org_id]
+    if employee_id is not None:
+        sql += " AND employee_id = ?"
+        args.append(employee_id)
+    if client_id is not None:
+        sql += " AND client_id = ?"
+        args.append(client_id)
+    if letter_type:
+        sql += " AND letter_type = ?"
+        args.append(letter_type)
+    if q and q.strip():
+        pattern = _letter_like(q.strip())
+        sql += " AND (LOWER(subject) LIKE ? ESCAPE '\\' OR LOWER(candidate_name) LIKE ? ESCAPE '\\')"
+        args += [pattern, pattern]
+    sql += " ORDER BY created_at DESC, id DESC"
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        args += [limit, offset]
+    return await db.query(sql, args)
+
+
+async def _letter_recipient(db: TursoPipelineClient, org_id: int, payload: LetterPayload) -> str:
+    """Check the employee / customer belongs to this organization (404 otherwise) and return the name to store: the typed one, or the
+    record's own name when none was typed."""
+    name = payload.candidate_name
+    if payload.employee_id is not None:
+        record = await verify_child(db, org_id, "employees", payload.employee_id)
+    elif payload.client_id is not None:
+        record = await verify_child(db, org_id, "clients", payload.client_id)
+    else:
+        return name
+    return name if name.strip() else str(record.get("name") or "")
+
+
+def _letter_event_payload(payload: LetterPayload, **extra: Any) -> dict[str, Any]:
+    event: dict[str, Any] = {"letter_type": payload.letter_type, **extra}
+    if payload.template_id:
+        event["template_id"] = payload.template_id
+    return event
 
 
 async def create_letter(db: TursoPipelineClient, org_id: int, user_id: int, payload: LetterPayload, storage_key: str | None) -> dict[str, Any]:
-    if payload.employee_id is not None:
-        await verify_child(db, org_id, "employees", payload.employee_id)
+    candidate_name = await _letter_recipient(db, org_id, payload)
     uow = UnitOfWork(db, org_id)
-    uow.add('''INSERT INTO letters (org_id, employee_id, candidate_name, letter_type, issue_date, subject,
-        signatory_name, signatory_title, details, meta_json, storage_key, created_by_user_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, payload.employee_id, payload.candidate_name,
+    uow.add('''INSERT INTO letters (org_id, employee_id, client_id, candidate_name, letter_type, issue_date, subject,
+        signatory_name, signatory_title, details, meta_json, body_html, template_id, template_version, template_name,
+        storage_key, created_by_user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', [org_id, payload.employee_id, payload.client_id, candidate_name,
         payload.letter_type, payload.issue_date, payload.subject, payload.signatory_name, payload.signatory_title,
-        payload.details, json.dumps(payload.meta_json), storage_key, user_id])
-    uow.event("letter.created", entity_type="letters", entity_id=Latest("letters"), payload={"letter_type": payload.letter_type})
+        payload.details, json.dumps(payload.meta_json), payload.body_html, payload.template_id, payload.template_version,
+        payload.template_name, storage_key, user_id])
+    uow.event("letter.created", entity_type="letters", entity_id=Latest("letters"), payload=_letter_event_payload(payload))
     results = await uow.commit()
     return await verify_child(db, org_id, "letters", int(results[0].last_insert_id))
+
+
+async def update_letter(db: TursoPipelineClient, org_id: int, letter_id: int, payload: LetterPayload, storage_key: str | None) -> dict[str, Any]:
+    """Replace everything a person can edit on a saved letter (last write wins; the table has no version counter). `storage_key` is the
+    re-generated PDF's key, or None to keep the current one. The caller removes the replaced object once this has succeeded."""
+    await verify_child(db, org_id, "letters", letter_id)
+    candidate_name = await _letter_recipient(db, org_id, payload)
+    uow = UnitOfWork(db, org_id)
+    uow.add('''UPDATE letters SET employee_id = ?, client_id = ?, candidate_name = ?, letter_type = ?, issue_date = ?, subject = ?,
+        signatory_name = ?, signatory_title = ?, details = ?, meta_json = ?, body_html = ?, template_id = ?, template_version = ?,
+        template_name = ?, storage_key = COALESCE(?, storage_key), updated_at = datetime('now') WHERE id = ? AND org_id = ?''',
+        [payload.employee_id, payload.client_id, candidate_name, payload.letter_type, payload.issue_date, payload.subject,
+         payload.signatory_name, payload.signatory_title, payload.details, json.dumps(payload.meta_json), payload.body_html,
+         payload.template_id, payload.template_version, payload.template_name, storage_key, letter_id, org_id])
+    # Guarded: a letter deleted since the check above leaves no event behind.
+    uow.event("letter.updated", entity_type="letters", entity_id=letter_id, only_if_last_step_changed=True,
+              payload=_letter_event_payload(payload, pdf_replaced=storage_key is not None))
+    results = await uow.commit()
+    if results[0].affected_rows == 0:
+        raise HTTPException(status_code=404, detail="Letter not found")
+    return await verify_child(db, org_id, "letters", letter_id)
 
 
 async def delete_letter(db: TursoPipelineClient, org_id: int, letter_id: int) -> dict[str, Any]:

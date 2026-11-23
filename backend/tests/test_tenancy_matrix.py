@@ -260,6 +260,8 @@ _ROUTES: list[R] = [
     # ---- letters & analytics ----
     R("GET", "/letters", "viewer", ("letters",)),
     R("POST", "/letters", "member", ("letters",), files="letter"),
+    R("GET", "/letters/{letter_id}", "viewer", ("letters",)),
+    R("PUT", "/letters/{letter_id}", "admin", ("letters",), files="letter"),
     R("GET", "/letters/{letter_id}/pdf", "viewer", ("letters",), not_found_ok=True),
     R("DELETE", "/letters/{letter_id}", "admin", ("letters",)),
     R("GET", "/dashboard", "viewer", ("dashboard",)),
@@ -426,6 +428,7 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/invoices/{invoice_id}/payments"): ("payment.recorded",),
     ("DELETE", "/payments/{payment_id}"): ("payment.deleted",),
     ("POST", "/letters"): ("letter.created",),
+    ("PUT", "/letters/{letter_id}"): ("letter.updated",),
     ("DELETE", "/letters/{letter_id}"): ("letter.deleted",),
     ("POST", "/goods-ledger/receipts"): ("goods.received",),
     ("POST", "/goods-ledger/{goods_entry_id}/releases"): ("goods.released",),

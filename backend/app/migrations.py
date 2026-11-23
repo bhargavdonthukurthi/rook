@@ -1337,6 +1337,32 @@ async def migrate(db: TursoPipelineClient) -> None:
                 raise
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (42)")
 
+    if 43 not in versions:
+        # Composed letters. A saved letter keeps the final rich-text body (`body_html`, '' = a letter generated the old way, which
+        # keeps its text in `details` / the PDF only), the customer it was written to (`client_id`, next to the existing
+        # `employee_id`), a snapshot of the template it used (`template_id`, `template_version`, `template_name`; the design itself lives in
+        # document_template_versions, or in meta_json when it fits) and `updated_at` (NULL = never edited). Plain columns, not keys in
+        # `meta_json`: the body alone can pass its 16 KB cap, and the filters below need indexes. Every column is nullable or defaulted,
+        # so every existing letter reads exactly as before. ADD COLUMN has no IF NOT EXISTS: an already-added column is fine, anything
+        # else is a real failure. The indexes are org-first (every letter query is scoped by org_id).
+        for statement in (
+            "ALTER TABLE letters ADD COLUMN client_id INTEGER",
+            "ALTER TABLE letters ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE letters ADD COLUMN template_id TEXT",
+            "ALTER TABLE letters ADD COLUMN template_version INTEGER",
+            "ALTER TABLE letters ADD COLUMN template_name TEXT",
+            "ALTER TABLE letters ADD COLUMN updated_at TEXT",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_created ON letters(org_id, created_at, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_employee ON letters(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_client ON letters(org_id, client_id)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (43)")
+
 
 
 _TEMPLATE_KINDS = ("quote", "invoice", "letter")
