@@ -15,6 +15,7 @@ pub mod goods_ledger;
 pub mod health;
 pub mod letters;
 pub mod milestones;
+pub mod observability;
 pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
@@ -38,11 +39,25 @@ use axum::{
 
 pub fn create_router(state: AppState) -> Router {
     Router::new()
+        .route("/health", get(health::health_check))
         .route("/healthz", get(health::health_check))
+        .route("/ready", get(health::readiness_check))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/refresh", post(auth::refresh))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
+        .route(
+            "/api/v1/auth/firebase/exchange",
+            post(auth::firebase_exchange),
+        )
+        .route(
+            "/api/v1/observability/test-event",
+            post(observability::test_observability_event),
+        )
+        .route(
+            "/api/v1/observability/test-error",
+            get(observability::test_observability_error),
+        )
         .route(
             "/api/v1/organizations",
             get(organizations::list_organizations).post(organizations::create_organization),

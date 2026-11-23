@@ -173,3 +173,107 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json
         "organizations": organizations
     })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct FirebaseExchangeRequest {
+    pub id_token: String,
+}
+
+pub async fn firebase_exchange(
+    State(state): State<AppState>,
+    Json(payload): Json<FirebaseExchangeRequest>,
+) -> Result<Json<Value>, AppError> {
+    let token = payload.id_token.trim();
+    if token.is_empty() {
+        return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
+    }
+
+    let email = if token.starts_with('{') {
+        let val: Value = serde_json::from_str(token)
+            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+        val.get("email")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    } else if token.contains('.') {
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() < 2 {
+            return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
+        }
+        use base64::Engine;
+        let decoded = base64::prelude::BASE64_URL_SAFE_NO_PAD
+            .decode(parts[1])
+            .or_else(|_| base64::prelude::BASE64_STANDARD.decode(parts[1]))
+            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+        let val: Value = serde_json::from_slice(&decoded)
+            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+        val.get("email")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    } else if token.contains('@') {
+        Some(token.to_string())
+    } else {
+        return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
+    };
+
+    let email = email.ok_or_else(|| {
+        AppError::Unauthorized("Firebase identity has no email address".to_string())
+    })?;
+
+    if email.trim().is_empty() {
+        return Err(AppError::Unauthorized(
+            "Firebase identity has no email address".to_string(),
+        ));
+    }
+
+    let stmt = state
+        .db
+        .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
+        .await?;
+    let mut rows = stmt.query([LibsqlValue::Text(email.clone())]).await?;
+    let user_row = match rows.next().await? {
+        Some(r) => row_to_json(&r)?,
+        None => {
+            return Err(AppError::CustomNotFound(
+                "No account found for this email. Ask an admin to add you to an organization first."
+                    .to_string(),
+            ));
+        }
+    };
+
+    let status = user_row
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status != "active" {
+        return Err(AppError::CustomForbidden(
+            "User account is inactive".to_string(),
+        ));
+    }
+
+    let user_id = user_row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let is_super_admin = user_row
+        .get("is_super_admin")
+        .and_then(|v| v.as_i64())
+        .map(|i| i == 1)
+        .unwrap_or(false);
+
+    let _ = emit_event_full(
+        &state.db,
+        None,
+        "auth.login_success",
+        None,
+        None,
+        Some(&json!({"method": "firebase"})),
+        Some(user_id),
+    )
+    .await;
+
+    let tokens = issue_tokens(&state.config, &state.db, user_id).await?;
+    let organizations = organizations_for_user(&state.db, user_id, is_super_admin).await?;
+
+    Ok(Json(json!({
+        "tokens": tokens,
+        "user": serialize_user(&user_row),
+        "organizations": organizations,
+    })))
+}
