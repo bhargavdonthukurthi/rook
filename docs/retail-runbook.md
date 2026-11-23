@@ -19,7 +19,7 @@ Do these in order. Stop at the first failure.
 
 1. **Take a recovery marker on production.** Note the time (UTC) just before the deploy and write it in the release ticket: this is the point-in-time-recovery target if the deploy must be undone (`docs/OPERATIONS.md` section 2). Also take one fresh logical backup if backups are enabled: `python scripts/run_backup.py`, then confirm the new row with `SELECT object_key, status FROM backup_runs ORDER BY id DESC LIMIT 1`. If backups are not enabled yet, say so in the ticket: PITR is then the only way back. Check the retention window on your Turso plan covers the time you need.
 2. **Check production for duplicate reference numbers** before migration 30 renumbers them (section 3, M30). Save the result.
-3. **Rehearse on a staging copy of production.** Migration 34 rebuilds `org_members` and has so far been tested only against the sqlite fake. Create a branch of production (`turso db create rook-staging --from-db <production>`, as in `docs/OPERATIONS.md` section 1), point staging at it (`STAGING_BACKEND_ENV`) and deploy `develop`. Migrations run at API start, so the staging API logs are the rehearsal. Watch them until the API reports ready. Then check section 4 on that copy.
+3. **Rehearse on a staging copy of production.** Migration 34 rebuilds `org_members` and has so far been tested only against the sqlite fake. Create a branch of production (`turso db create rook-staging --from-db <production>`, as in `docs/OPERATIONS.md` section 1), point staging at it (`STAGING_BACKEND_ENV`) and deploy `develop`. Migrations run at API start, so the staging API logs are the rehearsal. Watch them until the API reports ready. Then check section 4 on that copy. The full rehearsal for migrations 30 to 43, with the SQL checks, smoke calls and sign-off list, is section 14.
 4. **Run the backend tests** (`python -m pytest tests/ -q`, also run by CI before deploy).
 5. **Promote to `main`** only when the staging logs are clean and the staging smoke test (section 6) passes.
 6. **Deploy one API instance at a time.** Migrations 29 to 37 all end with `INSERT OR IGNORE INTO schema_migrations`, so two instances that start together on a database that has not been migrated do not fail on the primary key. They would still both run the same steps (migration 34 rebuilds a table), so start one instance, wait until it is ready, and only then start another. The compose files run one API.
@@ -326,3 +326,161 @@ The figures in `expected_json` are fixed when the day is closed. To compare them
 - *"A cashier cannot see who closed the day or the counted amounts."* By design: for the cashier `close` is always `null` and only today is readable.
 - *"Aging for an earlier date does not match today's balance."* `as_of` is a true as-of: only entries dated on or before it are settled, so a customer's total equals the statement's balance due with `to=as_of`. Without `as_of` it is today's figure.
 - *"Aging total differs from the overdue figure on the statement."* The statement flags overdue only for entries with a due date; aging ages an entry without one (an adjustment) from its entry date. Aging total equals the statement's balance due.
+
+## 14. Rehearsing migrations 30-43 before production
+
+Section 2 step 3 says to rehearse on a staging copy; this section is that rehearsal, written out for the whole range 30 to 43 (the retail migrations 30 to 37 plus the document-template and letter migrations 38 to 43). Source of truth: `backend/app/migrations.py`. Nothing here has been run against a real Turso database yet: do it once, record the result in the release ticket, and fix this section where reality differs. Every command below is a placeholder to be checked against the Turso CLI version in use (`turso --version`, `turso db create --help`): flags change between releases.
+
+### 14.1 What each migration does
+
+All of them run inside `migrate(db)` at API start, in order, each guarded by `if N not in versions` and ending with `INSERT OR IGNORE INTO schema_migrations (version) VALUES (N)`. The version row is written **last**, so a step that fails halfway has no version row and runs again, in full, at the next start. There is no down-migration for any of them.
+
+| # | Change | Additive? | Idempotent (safe to run again)? | If it fails halfway |
+| :--- | :--- | :--- | :--- | :--- |
+| 30 | `_renumber_duplicate_account_references` then `CREATE UNIQUE INDEX IF NOT EXISTS uq_account_entries_ref ON account_entries(org_id, reference_no) WHERE reference_no <> ''`. | No: it **rewrites `account_entries.reference_no`** for later duplicates (lowest id keeps the number). | Yes. With no duplicates left the renumber does nothing and the index uses `IF NOT EXISTS`. A renumber that stopped midway is finished by the next run (it re-reads the remaining duplicates). | Re-run. Renumbered entries keep their new number; printed receipts keep the old one (section 3, M30). The unique index is what a leftover duplicate would break, so a failure here is the index build, not the renumber. |
+| 31 | Creates `payment_applications` and its two indexes, and `idx_account_entries_type_date`. | Yes (a new table and indexes). | Yes (`IF NOT EXISTS`). | Re-run. |
+| 32, 33 | Price lists tables, `clients.price_list_id`, and the `sales` module row (enabled = 0) for every org. | Yes. | Yes (`IF NOT EXISTS`, duplicate-column errors ignored, `INSERT OR IGNORE`). | Re-run. |
+| 34 | `ALTER TABLE orgs ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'`, then **rebuilds `org_members`** so its role CHECK allows `cashier` (`_allow_cashier_role`): in one `atomic_batch` it drops any leftover `org_members_v34`, creates it from the live DDL with the relaxed CHECK, copies every row with `INSERT INTO org_members_v34 SELECT * FROM org_members`, drops `org_members`, renames the new table, and recreates `idx_org_members_user`. | No: it replaces a table. Everything else is additive. | Yes. A table whose DDL already contains `cashier` (or has no CHECK) is left alone. The `ALTER` ignores an existing column. | The rebuild is one transaction (`atomic_batch` ignores `TURSO_TRANSACTIONAL_BATCHES`), so on an error the original `org_members` should stay as it was, but that is **not yet verified on real Turso**. It raises (and the API will not start) if the CHECK text is not the expected `IN ('owner','admin','member','viewer')`. After any failure check the table before restarting: section 14.4 (c). |
+| 35 | Four organization sales-tax columns and `account_entries.tax_minor`. | Yes (defaults reproduce today). | Yes (duplicate-column errors ignored). | Re-run. |
+| 36 | Creates `day_closes` and `uq_day_closes_org_date`. | Yes. | Yes. | Re-run. |
+| 37 | Six columns: `clients.credit_days`, `clients.credit_limit_minor`, `orgs.credit_limit_policy`, `account_sale_prefix`, `account_receipt_prefix`, `account_return_prefix`. | Yes (nullable or defaulted). | Yes (each `ALTER` ignores a duplicate column, so a step that added three columns and stopped adds the other three next time). | Re-run. |
+| 38 | `CREATE INDEX IF NOT EXISTS idx_account_entries_type_date` again (covers a database that skipped it). | Yes. | Yes. | Re-run. |
+| 39 | Creates `document_templates` (primary key `(org_id, id)`; unique name per kind, one default per kind) and three indexes, then `_move_meta_json_templates` **copies** each organization's `orgs.meta_json.document_templates` items into it. | Yes. The old `meta_json` key is left in place. | Yes. `INSERT OR IGNORE`; a taken name gets a numeric suffix, so a re-run does not duplicate a row it already copied. | Re-run. Rows already copied stay. |
+| 40 | Creates `document_template_versions` and its index, and writes one baseline row per existing template (`INSERT OR IGNORE ... SELECT` from `document_templates`). | Yes. | Yes. | Re-run. |
+| 41 | `ALTER TABLE document_templates ADD COLUMN category`, **drops** `uq_document_templates_default`, creates `uq_document_templates_default_category` on `(org_id, kind, COALESCE(category, '')) WHERE is_default = 1`, and creates `client_template_defaults` and its index. | Mostly. It drops one index and replaces it with an equivalent for uncategorised rows. | Yes (`DROP INDEX IF EXISTS`, `IF NOT EXISTS`, duplicate column ignored). | Re-run. Between the drop and the create the one-default-per-kind rule is not enforced; the API is not serving traffic at that moment (migrations run before it starts), and a re-run recreates the new index. The expression index has only been run on SQLite, not on real Turso. |
+| 42 | `ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''`. | Yes. | Yes (duplicate column ignored). | Re-run. |
+| 43 | Six `ALTER TABLE letters ADD COLUMN` (`client_id`, `body_html`, `template_id`, `template_version`, `template_name`, `updated_at`) and three indexes (`idx_letters_org_created`, `idx_letters_org_employee`, `idx_letters_org_client`). | Yes (nullable or defaulted; existing letters read as before). | Yes (duplicate column ignored, `IF NOT EXISTS`). | Re-run. |
+
+**Rollback story.** There is no down-migration. A failed step is fixed forward: correct the cause and restart, and the step runs again from its first statement. The only ways back to the old schema are the Turso point-in-time recovery to the marker taken in section 2 step 1, or restoring the snapshot or branch of 14.2. An older API build keeps working on the new schema (new columns are nullable or defaulted), apart from the cautions in section 2.
+
+### 14.2 Take a copy of production
+
+Use a copy, never production, for the rehearsal. The commands below are the Turso CLI as understood when this was written; confirm every flag with `turso db create --help` first.
+
+```bash
+# a staging copy of production (a new, independent database; production is only read)
+turso db create rook-rehearsal --from-db <production-db>
+# or, to rehearse against the data as of a past moment (needs PITR on your plan; the flag name varies by CLI version)
+turso db create rook-rehearsal --from-db <production-db> --timestamp <RFC3339-time>
+
+turso db show rook-rehearsal --url                 # the libsql URL for TURSO_URL
+turso db tokens create rook-rehearsal              # the auth token for TURSO_AUTH_TOKEN
+```
+
+Also take (and keep) a snapshot of production itself before the real deploy: the recovery marker and the logical backup of section 2 step 1. Write the production `schema_migrations` high-water mark in the ticket (`SELECT MAX(version) FROM schema_migrations`): the rehearsal only exercises the migrations the copy has not yet applied. If production is already at 29 or below, the whole range 30 to 43 runs in one start; if it is higher, only the rest runs, so say which in the ticket.
+
+### 14.3 Point a staging backend at the copy and start it
+
+1. Take the **before** counts first, in the Turso shell against the copy (`turso db shell rook-rehearsal`), before any backend touches it:
+
+   ```sql
+   SELECT MAX(version) AS high_water FROM schema_migrations;
+   SELECT 'org_members' AS t, COUNT(*) AS n FROM org_members
+   UNION ALL SELECT 'documents', COUNT(*) FROM documents
+   UNION ALL SELECT 'letters', COUNT(*) FROM letters
+   UNION ALL SELECT 'clients', COUNT(*) FROM clients
+   UNION ALL SELECT 'account_entries', COUNT(*) FROM account_entries;
+   -- migration 30: expect to know in advance whether this returns rows (rows = visible numbers will change)
+   SELECT org_id, reference_no, COUNT(*) FROM account_entries WHERE reference_no <> '' GROUP BY org_id, reference_no HAVING COUNT(*) > 1;
+   SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'org_members';   -- migration 34: save this text
+   ```
+
+2. Set the staging environment (`backend/.env.staging`, or the shell for a local run), with **different** `JWT_SECRET`, `PII_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY` from production (`docs/OPERATIONS.md` section 1):
+
+   ```bash
+   TURSO_URL=<libsql url of the copy>
+   TURSO_AUTH_TOKEN=<token of the copy>
+   TURSO_TRANSACTIONAL_BATCHES=false     # the default; leave it off: migration 34 uses an atomic batch whatever this says
+   ENVIRONMENT=staging
+   ```
+
+   Leave object-storage and backup settings unset, or pointed at a staging bucket, so the rehearsal cannot write to production storage. Do not reuse production's `OCI_PAR_URL`.
+3. Start the API from the branch being released (`uvicorn app.main:app --port 8000` from `backend/`, or the staging compose project). `migrate(db)` runs in the application start-up, before the first request, so the **start-up log is the rehearsal**: watch it until the server reports it is ready. A migration error means the API does not come up; read the traceback, note which migration it was in, and go to 14.6.
+4. Start it a **second time** without changing anything and confirm it starts cleanly and the `schema_migrations` high-water mark does not move: that proves the re-run path (every step above is guarded by its version row, and the steps themselves are idempotent).
+
+### 14.4 Checks after the migrations (run in the Turso shell against the copy)
+
+(a) Versions applied, every one present once:
+
+```sql
+SELECT version FROM schema_migrations WHERE version >= 30 ORDER BY version;   -- expect 30 .. 43, no gaps
+```
+
+(b) Row counts: re-run the counts of 14.3 step 1. `org_members`, `documents`, `letters`, `clients` and `account_entries` must equal the "before" figures exactly (none of these migrations adds or removes rows in them). `document_templates` is new: its count should equal the number of templates in the organizations' old `meta_json.document_templates` libraries (spot check two organizations; a name clash adds a numeric suffix, it does not drop a row). `document_template_versions` should have one row per template.
+
+(c) Migration 34, the table rebuild:
+
+```sql
+SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'org_members';   -- CHECK lists 'cashier'; same columns and UNIQUE(org_id, user_id) as the text you saved, otherwise unchanged
+SELECT name FROM sqlite_master WHERE name = 'org_members_v34';                 -- expect no row (no leftover table)
+SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'org_members';   -- idx_org_members_user and the UNIQUE autoindex
+SELECT role, COUNT(*) FROM org_members GROUP BY role;                         -- same split as before the migration
+PRAGMA table_info(org_members);                                               -- same columns, same order as before (the copy uses SELECT *)
+```
+
+If the table is missing or `org_members_v34` is still there, stop: do not start another API against this copy. See 14.6.
+
+(d) Indexes (`.indexes <table>` also works in the Turso shell, but the query is the same everywhere):
+
+```sql
+SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name IN (
+  'uq_account_entries_ref', 'idx_account_entries_type_date', 'uq_day_closes_org_date', 'idx_org_members_user',
+  'uq_document_templates_org_kind_name', 'uq_document_templates_default_category', 'idx_document_templates_org_kind',
+  'idx_document_template_versions_lookup', 'idx_client_template_defaults_template',
+  'idx_letters_org_created', 'idx_letters_org_employee', 'idx_letters_org_client') ORDER BY name;   -- expect 12 rows
+SELECT name FROM sqlite_master WHERE name = 'uq_document_templates_default';   -- expect no row: migration 41 replaced it
+```
+
+(e) Columns added by 35, 37, 41, 42 and 43:
+
+```sql
+PRAGMA table_info(letters);          -- adds client_id, body_html (NOT NULL DEFAULT ''), template_id, template_version, template_name, updated_at
+PRAGMA table_info(clients);          -- adds credit_days, credit_limit_minor, tax_id (NOT NULL DEFAULT '')
+PRAGMA table_info(document_templates);   -- adds category
+PRAGMA table_info(orgs);             -- adds timezone, the four account_sales_tax_*, credit_limit_policy, three account_*_prefix
+SELECT COUNT(*) FROM letters WHERE body_html <> '' OR client_id IS NOT NULL OR template_id IS NOT NULL OR updated_at IS NOT NULL;   -- expect 0: every existing letter reads as before
+SELECT COUNT(*) FROM clients WHERE tax_id <> '' OR credit_limit_minor IS NOT NULL;   -- expect 0
+```
+
+(f) Migration 30: if 14.3 step 1 returned duplicates, `SELECT COUNT(*) FROM (SELECT 1 FROM account_entries WHERE reference_no <> '' GROUP BY org_id, reference_no HAVING COUNT(*) > 1)` must now be 0, and the renumbered entries are the ones with the higher ids of each pair. List them in the ticket so support can answer "my receipt number changed" (section 9.4).
+
+### 14.5 Smoke calls against the staging API
+
+Replace the placeholders. Use a test organization on the copy or a throwaway one, never a customer's. `$BASE` is the staging API address, `$TOKEN` a staging access token from `POST $BASE/api/v1/auth/login`, `$ORG` the organization id.
+
+```bash
+curl -s  "$BASE/health"                                                       # {"status":"ok"}
+curl -s  "$BASE/ready"                                                        # {"status":"ready"}: runs SELECT 1 against the copy
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/organizations/$ORG/document-templates"   # 200, the templates moved by migration 39
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/organizations/$ORG/letters"              # 200, a list; old letters have has_body = 0
+
+# create a letter (multipart: metadata JSON + a PDF), note the id, then delete it
+curl -s -H "Authorization: Bearer $TOKEN" -X POST "$BASE/api/v1/organizations/$ORG/letters" \
+  --form-string 'metadata={"letter_type":"offer","issue_date":"2026-01-01","candidate_name":"Rehearsal Test","body_html":"<p>Rehearsal</p>"}' \
+  -F "file=@sample.pdf;type=application/pdf"                                  # 200, the row with its id and storage_key
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/organizations/$ORG/letters/<letter-id>"  # 200, body_html present
+curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $TOKEN" -X DELETE "$BASE/api/v1/organizations/$ORG/letters/<letter-id>"   # 204
+curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/organizations/$ORG/letters/<letter-id>"             # 404
+```
+
+Also repeat one letter for an **employee** (add `"employee_id": <id>` to the metadata): the PDF is also attached to the employee's file. Delete the letter and confirm `GET .../attachments/<attachment-id>/content` still returns the PDF (the letter delete keeps an object that an attachment of the same organization still points at). Add a `cashier` member and confirm it is listed (section 4). Then walk the section 7 smoke test.
+
+### 14.6 Sign-off checklist and what to do on failure
+
+Sign off in the release ticket only when every line is true on the copy:
+
+- [ ] The copy was made from production no more than a day before, and the high-water mark it started from is written down.
+- [ ] The staging API started with no error and reported ready; a second start changed nothing.
+- [ ] `schema_migrations` lists 30 to 43 with no gaps (14.4 a).
+- [ ] Row counts of `org_members`, `documents`, `letters`, `clients` and `account_entries` are the same before and after (14.4 b).
+- [ ] The `org_members` rebuild checks of 14.4 (c) all pass, and a `cashier` member can be added and listed.
+- [ ] All 12 indexes of 14.4 (d) exist and `uq_document_templates_default` is gone.
+- [ ] The new columns exist and old letters and clients read as before (14.4 e); migration 30 duplicates, if any, are listed in the ticket.
+- [ ] The smoke calls of 14.5 and the section 7 smoke test pass.
+- [ ] The section 2 deploy steps are ready: recovery marker taken, one API instance at a time.
+
+**If a migration fails on the copy.** Read the first error in the log and note the migration number. Because the version row is written last, the failed step has no row: fix the cause and restart. If the fix is a code change, make it on the branch (it needs its own review), then repeat the whole rehearsal on a **fresh** copy so the next run starts from production's real state. If a copy is damaged beyond reading (for example `org_members` missing), delete it with `turso db destroy rook-rehearsal` and make a new one; the rehearsal is disposable.
+
+**If a migration fails in production.** Do not retry in a loop. The API will not start while a step raises, so there is no half-served traffic. In order: (1) stop the container so nothing restarts it repeatedly; (2) read the log for the migration number and the error; (3) check `schema_migrations` and, for 34, the state of `org_members` (14.4 c); (4) because every step is re-runnable, a transient error (network, timeout) is fixed by one clean restart; (5) an error that repeats is fixed forward on a branch and rehearsed again; (6) if data is damaged or the table cannot be repaired, restore: Turso point-in-time recovery to the marker of section 2 step 1 (every write after that moment is lost, so it is a last resort), or restore the logical backup into a new database as in `docs/OPERATIONS.md` section 2 and point the API at it. Say in the incident notes which one was used.
+
+**Not verified yet.** Migrations 30, 34, 41 and 43 have been run only against the sqlite fake in `backend/tests/` (`test_migrations.py`, `test_letters.py`). The atomic-batch behaviour of migration 34, the wording of a duplicate-column error from real Turso (`_is_duplicate_column`), and the expression index of migration 41 on real Turso are exactly what this rehearsal exists to confirm.

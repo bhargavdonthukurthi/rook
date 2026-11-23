@@ -1027,7 +1027,8 @@ async def delete_attachment(org_id: int, attachment_id: int, request: Request, u
     db, storage = db_for(request), storage_for(request)
     row = await domain.delete_attachment(db, org_id, attachment_id)
     storage_key = row.get("storage_key")
-    if storage_key and storage.configured:
+    # The object stays while a saved letter of this organization still points at it (the original letter save attaches the same PDF).
+    if storage_key and storage.configured and not await db.one("SELECT 1 AS x FROM letters WHERE org_id = ? AND storage_key = ? LIMIT 1", [org_id, storage_key]):
         try:
             await storage.delete(str(storage_key))
         except Exception:
@@ -1818,8 +1819,10 @@ async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[s
 async def delete_letter(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('letters',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
     letter = await domain.delete_letter(db, org_id, letter_id)
-    if letter.get("storage_key"):
-        await storage.delete(str(letter["storage_key"]))
+    key = letter.get("storage_key")
+    # The PDF goes, unless it is also the copy kept on an employee's file (the original save attaches it there).
+    if key and not await db.one("SELECT 1 AS x FROM attachments WHERE org_id = ? AND storage_key = ? LIMIT 1", [org_id, key]):
+        await storage.delete(str(key))
     return Response(status_code=204)
 
 

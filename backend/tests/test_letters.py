@@ -384,6 +384,94 @@ async def test_only_an_owner_or_admin_can_delete_a_letter_and_it_takes_the_pdf_w
     assert bool(deleted) is allowed
 
 
+async def delete_events_since(world, before: int) -> list[tuple[str, int]]:
+    rows = await world.db.query("SELECT event_type, entity_id FROM events WHERE id > ? ORDER BY id", [before])
+    return [(r["event_type"], r["entity_id"]) for r in rows]
+
+
+async def last_event_id(world) -> int:
+    return (await world.db.one("SELECT COALESCE(MAX(id), 0) AS n FROM events"))["n"]
+
+
+async def test_deleting_a_letter_keeps_the_pdf_while_the_employees_file_still_points_at_it(world):
+    row = (await save(world, {**COMPOSED, "employee_id": world.a.employee_id, "candidate_name": "Asha"})).json()
+    key = row["storage_key"]
+    attachment = await world.db.one("SELECT id FROM attachments WHERE org_id = ? AND storage_key = ?", [world.a.org_id, key])
+    assert attachment and key in world.storage.objects
+    before = await last_event_id(world)
+    response = await world.request("DELETE", url(world.a, f"/{row['id']}"), world.a.admin_id)
+    assert response.status_code == 204, response.text
+    assert (await world.request("GET", url(world.a, f"/{row['id']}"), world.a.owner_id)).status_code == 404
+    assert key in world.storage.objects                          # the employee's copy still opens it
+    opened = await world.request("GET", f"/api/v1/organizations/{world.a.org_id}/attachments/{attachment['id']}/content", world.a.viewer_id)
+    assert opened.status_code == 200 and opened.content == PDF
+    assert await delete_events_since(world, before) == [("letter.deleted", row["id"])]
+
+
+async def test_deleting_a_letter_without_an_attachment_removes_the_pdf(world):
+    row = (await save(world, {**COMPOSED, "client_id": world.a.client_id})).json()
+    key = row["storage_key"]
+    assert key in world.storage.objects
+    assert await world.db.query("SELECT 1 FROM attachments WHERE org_id = ? AND storage_key = ?", [world.a.org_id, key]) == []
+    before = await last_event_id(world)
+    assert (await world.request("DELETE", url(world.a, f"/{row['id']}"), world.a.owner_id)).status_code == 204
+    assert key not in world.storage.objects
+    assert await delete_events_since(world, before) == [("letter.deleted", row["id"])]
+
+
+async def test_another_organizations_attachment_with_the_same_key_does_not_keep_the_pdf(world):
+    row = (await save(world, {**COMPOSED, "client_id": world.a.client_id})).json()
+    key = row["storage_key"]
+    await world.db.execute(
+        "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, storage_key) VALUES (?, 'employee', ?, 'x.pdf', 'application/pdf', 1, ?)",
+        [world.b.org_id, world.b.employee_id, key])
+    before = await last_event_id(world)
+    assert (await world.request("DELETE", url(world.a, f"/{row['id']}"), world.a.owner_id)).status_code == 204
+    assert key not in world.storage.objects                      # the guard is org-scoped: B's row is not A's reference
+    assert await delete_events_since(world, before) == [("letter.deleted", row["id"])]
+
+
+async def attachment_url(world, attachment_id: int, suffix: str = "") -> str:
+    return f"/api/v1/organizations/{world.a.org_id}/attachments/{attachment_id}{suffix}"
+
+
+async def test_deleting_the_employees_copy_keeps_the_pdf_a_saved_letter_still_points_at(world):
+    row = (await save(world, {**COMPOSED, "employee_id": world.a.employee_id, "candidate_name": "Asha"})).json()
+    key = row["storage_key"]
+    attachment = await world.db.one("SELECT id FROM attachments WHERE org_id = ? AND storage_key = ?", [world.a.org_id, key])
+    response = await world.request("DELETE", await attachment_url(world, attachment["id"]), world.a.admin_id)
+    assert response.status_code == 204, response.text
+    assert await world.db.query("SELECT 1 FROM attachments WHERE id = ?", [attachment["id"]]) == []   # the attachment row is gone
+    assert key in world.storage.objects
+    pdf = await world.request("GET", url(world.a, f"/{row['id']}/pdf"), world.a.viewer_id)
+    assert pdf.status_code == 200 and pdf.content == PDF
+
+
+async def test_deleting_an_unrelated_attachment_still_removes_its_object(world):
+    key = f"{world.a.org_id}/files/unrelated.pdf"
+    await world.storage.upload(key, b"%PDF-1.4 other", "application/pdf")
+    await world.db.execute(
+        "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, storage_key) VALUES (?, 'employee', ?, 'o.pdf', 'application/pdf', 1, ?)",
+        [world.a.org_id, world.a.employee_id, key])
+    attachment = await world.db.one("SELECT id FROM attachments WHERE org_id = ? AND storage_key = ?", [world.a.org_id, key])
+    assert (await world.request("DELETE", await attachment_url(world, attachment["id"]), world.a.admin_id)).status_code == 204
+    assert key not in world.storage.objects
+
+
+async def test_another_organizations_letter_with_the_same_key_does_not_keep_the_object(world):
+    key = f"{world.a.org_id}/files/shared_key.pdf"
+    await world.storage.upload(key, b"%PDF-1.4 other", "application/pdf")
+    await world.db.execute(
+        "INSERT INTO attachments (org_id, owner_type, owner_id, filename, mime_type, size_bytes, storage_key) VALUES (?, 'employee', ?, 'o.pdf', 'application/pdf', 1, ?)",
+        [world.a.org_id, world.a.employee_id, key])
+    await world.db.execute(
+        "INSERT INTO letters (org_id, candidate_name, letter_type, issue_date, subject, storage_key) VALUES (?, 'B Letter', 'offer', '2026-01-01', 's', ?)",
+        [world.b.org_id, key])
+    attachment = await world.db.one("SELECT id FROM attachments WHERE org_id = ? AND storage_key = ?", [world.a.org_id, key])
+    assert (await world.request("DELETE", await attachment_url(world, attachment["id"]), world.a.admin_id)).status_code == 204
+    assert key not in world.storage.objects              # the guard is org-scoped: B's letter is not A's reference
+
+
 async def test_a_saved_letter_has_no_expiry_it_stays_until_deleted(world):
     row = (await save(world, COMPOSED)).json()
     await world.db.execute("UPDATE letters SET created_at = '2000-01-01 00:00:00' WHERE id = ?", [row["id"]])
