@@ -63,6 +63,7 @@ data/
 *.db-journal
 *.db-wal
 *.db-shm
+*.db-info
 
 
 # Dependencies are installed per package (frontend/), never tracked

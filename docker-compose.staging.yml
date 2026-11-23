@@ -37,6 +37,38 @@ services:
       start_period: 120s
       retries: 3
 
+  rust_api:
+    build:
+      context: ./rust_api
+      dockerfile: Dockerfile
+    env_file: ./backend/.env.staging
+    environment:
+      - ENVIRONMENT=staging
+      - LOCAL_DB_PATH=/app/data/rook_replica_staging.db
+      - PORT=8081
+      - RUST_LOG=info,rust_api=debug,tower_http=debug
+    volumes:
+      - ./data/rust_api_staging:/app/data
+    restart: unless-stopped
+    expose:
+      - "8081"
+
+  rust_worker:
+    build:
+      context: ./rust_api
+      dockerfile: Dockerfile
+    command: ["/app/worker"]
+    env_file: ./backend/.env.staging
+    environment:
+      - ENVIRONMENT=staging
+      - LOCAL_DB_PATH=/app/data/rook_replica_worker_staging.db
+      - RUST_LOG=info,rust_api=debug
+    volumes:
+      - ./data/rust_worker_staging:/app/data
+    restart: unless-stopped
+    depends_on:
+      - rust_api
+
   web:
     image: nginx:alpine
     restart: unless-stopped
@@ -45,7 +77,6 @@ services:
       - "8443:443"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro,z
+      - ./backend-upstream.staging.conf:/etc/nginx/conf.d/00-backend-upstream.conf:ro,z
       - ./cloudflare-real-ip.conf:/etc/nginx/conf.d/cloudflare-real-ip.conf:ro,z
       - ./certs:/etc/nginx/certs:ro,z
-    depends_on:
-      - api

@@ -60,7 +60,7 @@ describe('Version Parser & Semver Comparison', () => {
 });
 
 describe('Component Code File Detection', () => {
-  const [frontend, backend, flutter] = COMPONENTS;
+  const [frontend, backend, flutter, rust_api] = COMPONENTS;
 
   it('detects frontend code changes and ignores non-code files', () => {
     assert.equal(frontend.isCodeFile('frontend/src/features/settings/page.tsx'), true);
@@ -101,6 +101,19 @@ describe('Component Code File Detection', () => {
     assert.equal(flutter.isCodeFile('pubspec.lock'), false);
     assert.equal(flutter.isCodeFile('README.md'), false);
     assert.equal(flutter.isCodeFile('frontend/src/main.tsx'), false);
+  });
+
+  it('detects rust_api code changes and ignores non-code files', () => {
+    assert.equal(rust_api.isCodeFile('rust_api/src/main.rs'), true);
+    assert.equal(rust_api.isCodeFile('rust_api/src/routes/auth.rs'), true);
+    assert.equal(rust_api.isCodeFile('rust_api/tests/auth_test.rs'), true);
+    assert.equal(rust_api.isCodeFile('rust_api/Dockerfile'), true);
+
+    // Ignored files
+    assert.equal(rust_api.isCodeFile('rust_api/README.md'), false);
+    assert.equal(rust_api.isCodeFile('rust_api/.env.example'), false);
+    assert.equal(rust_api.isCodeFile('rust_api/target/debug/rust_api'), false);
+    assert.equal(rust_api.isCodeFile('rust_api/data/rook_replica.db'), false);
   });
 });
 
