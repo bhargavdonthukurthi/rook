@@ -6,6 +6,10 @@ const { URL } = await import("node:url");
 
 const API_PORT = Number(globalThis.process?.env?.PA_SERVER_PORT ?? 4193);
 const WEB_PORT = 4180;
+// Local review harnesses may serve the app on neighbouring loopback ports.
+const isLoopback = (origin) =>
+  /^https?:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin ?? "");
+const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${WEB_PORT}`, "http://127.0.0.1:4181"]);
 const ORIGIN = `http://127.0.0.1:${WEB_PORT}`;
 const base = "/api/v1";
 
@@ -213,7 +217,7 @@ const routes = [
   [
     "GET",
     `${base}/organizations/21/modules`,
-    () => ({ status: 200, body: ["team", "projects", "clients", "billing", "payment-applications"] }),
+    () => ({ status: 200, body: ["team", "projects", "clients", "billing", "payment-applications", "doc_stamper", "letters"] }),
   ],
   [
     "GET",
@@ -272,7 +276,13 @@ const routes = [
 ];
 
 const server = createServer(async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", ORIGIN);
+  const reqOrigin = req.headers.origin;
+  res.setHeader(
+    "Access-Control-Allow-Origin",
+    reqOrigin && (ALLOWED_ORIGINS.has(reqOrigin) || isLoopback(reqOrigin))
+      ? reqOrigin
+      : ORIGIN,
+  );
   res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
