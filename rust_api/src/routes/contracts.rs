@@ -8,10 +8,15 @@ use serde_json::{Value, json};
 use crate::{
     auth::OrgContext,
     db::contracts::{
-        ContractItemPayload, ContractPayload, delete_contract as db_delete_contract,
-        delete_contract_item as db_delete_contract_item, get_contract as db_get_contract,
+        ChangeOrderPayload, ChangeOrderStatusPayload, ContractItemPayload, ContractPayload,
+        GenerateContractInvoicePayload, delete_change_order as db_delete_change_order,
+        delete_contract as db_delete_contract, delete_contract_item as db_delete_contract_item,
+        generate_contract_invoice as db_generate_contract_invoice, get_contract as db_get_contract,
+        get_unbilled_work as db_get_unbilled_work, list_change_orders as db_list_change_orders,
         list_contract_items as db_list_contract_items, list_contracts as db_list_contracts,
-        save_contract as db_save_contract, save_contract_item as db_save_contract_item,
+        save_change_order as db_save_change_order, save_contract as db_save_contract,
+        save_contract_item as db_save_contract_item,
+        update_change_order_status as db_update_change_order_status,
     },
     error::AppError,
     state::AppState,
@@ -152,4 +157,108 @@ pub async fn delete_contract_item(
     ctx.require_manage()?;
     db_delete_contract_item(&state.db, ctx.org_id, ctx.user_id, item_id).await?;
     Ok(Json(json!({ "status": "ok" })))
+}
+
+pub async fn list_change_orders(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    let orders = db_list_change_orders(&state.db, ctx.org_id, contract_id).await?;
+    Ok(Json(orders))
+}
+
+pub async fn create_change_order(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+    Json(payload): Json<ChangeOrderPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_edit()?;
+    let order = db_save_change_order(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        contract_id,
+        payload,
+        None,
+    )
+    .await?;
+    Ok(Json(order))
+}
+
+pub async fn update_change_order(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id, change_order_id)): Path<(i64, i64, i64)>,
+    Json(payload): Json<ChangeOrderPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_edit()?;
+    let order = db_save_change_order(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        contract_id,
+        payload,
+        Some(change_order_id),
+    )
+    .await?;
+    Ok(Json(order))
+}
+
+pub async fn update_change_order_status(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, _contract_id, change_order_id)): Path<(i64, i64, i64)>,
+    Json(payload): Json<ChangeOrderStatusPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_manage()?;
+    let order = db_update_change_order_status(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        change_order_id,
+        &payload.status,
+    )
+    .await?;
+    Ok(Json(order))
+}
+
+pub async fn delete_change_order(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, _contract_id, change_order_id)): Path<(i64, i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_manage()?;
+    db_delete_change_order(&state.db, ctx.org_id, ctx.user_id, change_order_id).await?;
+    Ok(Json(json!({ "status": "ok" })))
+}
+
+pub async fn get_contract_unbilled_work(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    let unbilled = db_get_unbilled_work(&state.db, ctx.org_id, contract_id).await?;
+    Ok(Json(unbilled))
+}
+
+pub async fn generate_contract_invoice(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+    Json(mut payload): Json<GenerateContractInvoicePayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_module(&state.db, "invoices").await?;
+    ctx.require_edit()?;
+    payload.contract_id = Some(contract_id);
+    let invoice = db_generate_contract_invoice(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    Ok(Json(invoice))
 }

@@ -125,6 +125,26 @@ pub fn create_router(state: AppState) -> Router {
             put(contracts::update_contract_item).delete(contracts::delete_contract_item),
         )
         .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders",
+            get(contracts::list_change_orders).post(contracts::create_change_order),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}",
+            put(contracts::update_change_order).delete(contracts::delete_change_order),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}/status",
+            post(contracts::update_change_order_status),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/unbilled-work",
+            get(contracts::get_contract_unbilled_work),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/generate-invoice",
+            post(contracts::generate_contract_invoice),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline",
             get(payment_applications::get_payment_application_baseline),
         )
