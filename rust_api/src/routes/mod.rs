@@ -43,8 +43,38 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route(
+            "/api/v1/organizations",
+            get(organizations::list_organizations).post(organizations::create_organization),
+        )
+        .route(
             "/api/v1/organizations/{org_id}",
-            get(organizations::get_organization),
+            get(organizations::get_organization)
+                .put(organizations::update_organization)
+                .delete(tenant::delete_organization),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/members",
+            get(organizations::list_members).post(organizations::add_member),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/members/{user_id}/role",
+            put(organizations::update_member_role),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/members/{user_id}/password",
+            put(organizations::reset_member_password),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/members/{user_id}",
+            delete(organizations::remove_member),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/modules",
+            get(organizations::get_org_modules).put(organizations::update_org_modules),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/apply-preset",
+            post(organizations::apply_preset),
         )
         .route(
             "/api/v1/organizations/{org_id}/clients",
@@ -692,10 +722,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/export",
             get(tenant::export_organization),
-        )
-        .route(
-            "/api/v1/organizations/{org_id}",
-            delete(tenant::delete_organization),
         )
         .route(
             "/api/v1/deleted-organizations",

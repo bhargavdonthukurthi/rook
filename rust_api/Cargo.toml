@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 async-trait = "0.1.92"
-axum = { version = "0.8.9", features = ["multipart"] }
+axum = { version = "0.8.9", features = ["multipart", "macros"] }
 base64 = "0.22"
 bcrypt = "0.17"
 chrono = { version = "0.4.45", features = ["serde"] }
