@@ -26,7 +26,7 @@ import {
 import { ButtonGroup } from "./button-group";
 import { IconButton } from "./controls";
 import { Select } from "./select";
-import { sanitizeRichText } from "./rich-text-sanitize";
+import { flattenPastedTables, sanitizeRichText } from "./rich-text-sanitize";
 import {
   AutoDirection,
   EmptyPlaceholder,
@@ -277,6 +277,7 @@ export default function RichTextEditorImpl({
   value,
   onChange,
   variables,
+  knownVariables,
   readOnly = false,
   placeholder,
   ariaLabel,
@@ -329,7 +330,7 @@ export default function RichTextEditorImpl({
     ],
     content: value,
     editable: !readOnly,
-    editorProps: { attributes: surface() },
+    editorProps: { attributes: surface(), transformPastedHTML: flattenPastedTables },
     onCreate: ({ editor: created }) => {
       setText(created.state.doc.textBetween(0, created.state.doc.content.size, "\n"));
       setSize(outputHtml(created).length);
@@ -345,7 +346,9 @@ export default function RichTextEditorImpl({
 
   useEffect(() => {
     editor?.setEditable(!readOnly, false);
-    editor?.setOptions({ editorProps: { attributes: surface() } });
+    editor?.setOptions({
+      editorProps: { attributes: surface(), transformPastedHTML: flattenPastedTables },
+    });
   }, [editor, readOnly, surface]);
 
   // A different `value` from outside (another block selected, an undo in the parent) replaces the content.
@@ -358,7 +361,9 @@ export default function RichTextEditorImpl({
     setSize(outputHtml(editor).length);
   }, [editor, value]);
 
-  const unknown = variables ? unknownVariables(text, variables) : [];
+  const unknown = variables
+    ? unknownVariables(text, knownVariables ? [...variables, ...knownVariables] : variables)
+    : [];
   const tooLong = size > warnAtChars;
 
   return (

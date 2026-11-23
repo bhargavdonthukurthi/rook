@@ -68,7 +68,7 @@ function orgHas(org: Organization, key: string): boolean {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="studio-section" aria-label={title}>
-      <h3 className="studio-section-title">{title}</h3>
+      <h2 className="studio-section-title">{title}</h2>
       <div className="studio-fields">{children}</div>
     </section>
   );

@@ -32,6 +32,10 @@ export const server = setupServer(
   http.get(`${base}/organizations/:id/document-templates`, () =>
     HttpResponse.json({ data: [], total: 0, limit: 100, offset: 0 }),
   ),
+  // A customer with no default template (the document form asks once a customer is picked).
+  http.get(`${base}/organizations/:id/clients/:cid/template-defaults`, () =>
+    HttpResponse.json({ defaults: { quote: null, invoice: null, letter: null } }),
+  ),
   http.get(`${base}/organizations/:id/contracts`, () => HttpResponse.json([])),
   http.get(
     `${base}/organizations/:id/projects/:projectId/profitability`,

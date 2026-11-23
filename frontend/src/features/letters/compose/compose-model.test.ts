@@ -105,3 +105,37 @@ test("extra fields appear for their own letter type only", () => {
   expect(groupsOf("undertaking")).toMatchObject({ custom: true, offer: false });
   expect(groupsOf("experience")).toMatchObject({ exitDate: true, custom: false });
 });
+
+test.each(["s:starter-letter-other", "s:starter-letter-offer", "s:starter-letter-experience"])(
+  "a letter on %s prints none of the invoice defaults of the organization",
+  (key) => {
+    const rich = {
+      ...org,
+      default_payment_terms: "Net 30 NETTERMS",
+      default_due_days: 30,
+      bank_details: "IBAN AE00 BANKDETAILS",
+      meta_json: { default_retention_percent: 5 },
+    } as unknown as Organization;
+    const template = resolveTemplate(key, emptyLibrary())!;
+    const form = {
+      ...emptyForm(template.key, template, rich),
+      recipientName: "Ada Lovelace",
+      subject: "A subject",
+    };
+    const draft = letterDraft(rich, form, template, effectiveSchema(template, form));
+    expect(draft.paymentTerms).toBe("");
+    expect(draft.bankDetails).toBe("");
+    expect(draft.notes).toBe("");
+    expect(draft.dueDate).toBeNull();
+    expect(draft.retentionReleaseDate).toBeNull();
+    const text = JSON.stringify(
+      documentPdfSpec(rich, draft, undefined, resolveLetterVariables(toLetterValues(form, rich))),
+    );
+    expect(text).not.toContain("NETTERMS");
+    expect(text).not.toContain("BANKDETAILS");
+    expect(text).not.toMatch(/Payment Terms/i);
+    expect(text).not.toMatch(/Commercial/i);
+    expect(text).not.toMatch(/Bank Details/i);
+    expect(text).not.toMatch(/Due date|Valid until/i);
+  },
+);

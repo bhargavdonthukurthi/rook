@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { Editor } from "@tiptap/react";
 import { base, server } from "../../../test/identity-fixtures";
@@ -217,4 +217,78 @@ test("leaving with unsaved edits asks first", async () => {
   await user.type(await screen.findByLabelText("Reference (optional)"), "LTR-9");
   await act(async () => void router.navigate("/org/21/letters"));
   expect(await screen.findByRole("alertdialog")).toHaveAccessibleName("Leave without saving?");
+});
+
+test("Download PDF confirms with a toast, like Share does", async () => {
+  const { user } = await open("/org/21/letters/compose?template=offer");
+  await user.click(await screen.findByRole("button", { name: "Download PDF" }));
+  expect(await screen.findByText("PDF downloaded")).toBeVisible();
+});
+
+test("the preview object carries an accessible name", async () => {
+  await open("/org/21/letters/compose?template=offer");
+  await waitFor(() => expect(document.querySelector('object[type="application/pdf"]')).not.toBeNull());
+  expect(document.querySelector('object[type="application/pdf"]')).toHaveAttribute("aria-label", "Letter preview");
+});
+
+test("the browser leave warning is on only while the form has unsaved edits", async () => {
+  const archive = vi.spyOn(lettersApi, "archive").mockResolvedValue({ ...savedRow, id: 9 } as never);
+  const { user } = await open("/org/21/letters/compose?template=offer");
+  const leave = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await screen.findByLabelText("Reference (optional)");
+  expect(leave()).toBe(false);
+  await user.type(screen.getByLabelText("Reference (optional)"), "LTR-9");
+  await waitFor(() => expect(leave()).toBe(true));
+  await user.click(await screen.findByRole("button", { name: "Someone else" }));
+  await user.type(await screen.findByLabelText(/^Recipient name/), "Grace");
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
+  await screen.findByRole("button", { name: "Update saved letter" });
+  expect(leave()).toBe(false);
+});
+
+test("a new query string starts the composer again, after asking when there are unsaved edits", async () => {
+  const { user, router } = await open("/org/21/letters/compose?letter=5", { saved: savedRow });
+  await waitFor(() => expect(screen.getByLabelText("Offered role")).toHaveValue("Engineer"));
+  // Clean: the address changes and the composer shows a new letter.
+  await act(async () => void router.navigate("/org/21/letters/compose"));
+  await waitFor(() => expect(screen.queryByLabelText("Offered role")).toBeNull(), { timeout: 15000 });
+  expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Blank letter");
+  expect(screen.queryByText(/Saved on the template/)).toBeNull();
+  // Dirty: the guard asks first and the edits stay until the person agrees.
+  await user.type(await screen.findByLabelText("Reference (optional)"), "LTR-1");
+  await act(async () => void router.navigate("/org/21/letters/compose?template=offer"));
+  expect(await screen.findByRole("alertdialog")).toHaveAccessibleName("Leave without saving?");
+  expect(screen.getByLabelText("Reference (optional)")).toHaveValue("LTR-1");
+  await user.click(screen.getByRole("button", { name: "Leave page" }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Offer letter"));
+  expect(screen.getByLabelText("Reference (optional)")).toHaveValue("");
+});
+
+test("Insert variable offers only letter fields with no label twice, and a saved letter's older invoice variable is not flagged", async () => {
+  const old = { ...savedRow, body_html: "<p>Due {{doc.due_date}} total {{totals.total}} {{nonsense.key}}</p>" };
+  const { user } = await open("/org/21/letters/compose?letter=5", { saved: old });
+  await bodyEditor();
+  const picker = (await screen.findAllByRole("combobox", { name: "Insert variable" }))[1]!;
+  await user.click(picker);
+  // The option text is the label followed by its group heading.
+  const entries = within(await screen.findByRole("listbox"))
+    .getAllByRole("option")
+    .map((option) => option.textContent ?? "")
+    .filter((text) => !text.startsWith("Insert variable"));
+  await user.keyboard("{Escape}");
+  const labels = entries.map((text) => text.replace(/(Person|Letter|Organization|Pay and role|Custom fields)$/, ""));
+  expect(entries.every((text) => /(Person|Letter|Organization|Pay and role|Custom fields)$/.test(text))).toBe(true);
+  for (const gone of ["Subtotal", "Tax", "Total", "Retention", "Balance due", "Payment terms", "Bank details", "Client tax number", "Due / valid until date"])
+    expect(labels, gone).not.toContain(gone);
+  expect(labels).toEqual(expect.arrayContaining(["Letter subject", "Letter reference", "Offer currency", "Employee name"]));
+  expect(new Set(labels).size).toBe(labels.length);
+  // Old text that used an invoice field is still valid; a real typo is still reported.
+  await waitFor(() => expect(screen.getByText(/Unknown variable: \{\{nonsense\.key\}\}/)).toBeVisible());
+  expect(screen.queryByText(/Unknown variable: \{\{doc\.due_date\}\}/)).toBeNull();
+  expect(screen.queryByText(/Unknown variable: \{\{totals\.total\}\}/)).toBeNull();
 });

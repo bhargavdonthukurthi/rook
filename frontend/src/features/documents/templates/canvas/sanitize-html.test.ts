@@ -8,6 +8,12 @@ describe("sanitizeRichText", () => {
     expect(sanitizeRichText(html)).toBe(html);
   });
 
+  it("flattens a table: cells of a row separated by one space, each row a paragraph", () => {
+    const html =
+      "<table>\n <thead><tr><th>Item</th><th> Qty </th></tr></thead>\n <tbody>\n  <tr><td>Desk</td><td></td><td>2\n pcs</td></tr>\n  <tr><td> </td></tr>\n </tbody></table><p>After</p>";
+    expect(sanitizeRichText(html)).toBe("<p>Item Qty</p><p>Desk 2 pcs</p><p>After</p>");
+  });
+
   it("returns an empty string for empty input", () => {
     expect(sanitizeRichText("")).toBe("");
   });

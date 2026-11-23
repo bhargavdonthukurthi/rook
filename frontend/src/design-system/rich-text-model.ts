@@ -10,6 +10,8 @@ export type RichTextEditorProps = {
   onChange: (html: string) => void;
   /** The merge fields to offer and to check `{{key}}` against. Without it there is no picker and no unknown-variable check. */
   variables?: readonly RichTextVariable[];
+  /** Extra keys the unknown-variable check accepts without offering them in the picker (older text may still use them). */
+  knownVariables?: readonly RichTextVariable[];
   readOnly?: boolean;
   placeholder?: string;
   /** The accessible name of the editing surface (there is no visible label of its own). */

@@ -80,8 +80,8 @@ export async function createFromStarter(
 ): Promise<string> {
   await openGallery(page, kind);
   const button = options.starter
-    ? page.getByRole("button", { name: `Use the ${options.starter} starter`, exact: true })
-    : page.getByRole("button", { name: /^Use the .+ starter$/ }).nth(options.nth ?? 0);
+    ? page.getByRole("button", { name: `Use this starter: ${options.starter}`, exact: true })
+    : page.getByRole("button", { name: /^Use this starter: / }).nth(options.nth ?? 0);
   await expect(button).toBeVisible();
   await button.click();
   await expectEditor(page);

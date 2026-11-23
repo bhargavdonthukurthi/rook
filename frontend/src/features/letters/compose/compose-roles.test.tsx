@@ -78,7 +78,7 @@ test.each(["owner", "admin", "member"] as const)("%s can download, share and sav
   expect(await button("Download PDF")).toBeEnabled();
   expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Save to records" })).toBeEnabled();
-  expect(screen.queryByText(/not save them to the records/)).toBeNull();
+  expect(screen.queryByText(/cannot save it to the records/)).toBeNull();
 });
 
 test("a viewer can download and share but sees save disabled, with the reason", async () => {
@@ -87,8 +87,12 @@ test("a viewer can download and share but sees save disabled, with the reason", 
   expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Save to records" })).toBeDisabled();
   expect(
-    screen.getByText(/Your role can write, download and share letters but not save them/),
+    screen.getByText(/Your role can download and share this letter but cannot save it to the records/),
   ).toBeVisible();
+  // The reason is tied to the disabled button.
+  expect(screen.getByRole("button", { name: "Save to records" })).toHaveAccessibleDescription(
+    "Your role can download and share this letter but cannot save it to the records.",
+  );
 });
 
 test.each(["owner", "admin"] as const)("%s updates a saved letter with a regenerated PDF", async (role) => {

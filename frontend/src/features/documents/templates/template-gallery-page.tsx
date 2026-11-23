@@ -154,9 +154,20 @@ export default function TemplateGalleryPage() {
   const usage = useTemplateUsage();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("default");
-  // The Letters tab can be narrowed to one letter type (a template category); "" is all of them.
-  const [letterType, setLetterType] = useState("");
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  // The Letters tab can be narrowed to one letter type (a template category); "" is all of them. It lives in the URL
+  // (`letterType`) so a reload or a shared link keeps it.
+  const letterType = params.get("letterType") ?? "";
+  const setLetterType = (id: string) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (id) next.set("letterType", id);
+        else next.delete("letterType");
+        return next;
+      },
+      { replace: true },
+    );
   const base = `/org/${context.orgId}/documents/templates`;
 
   // A kind is offered only while its document module is on (the route needs at least one of them).
@@ -364,7 +375,7 @@ export default function TemplateGalleryPage() {
               <Button
                 variant="secondary"
                 size="sm"
-                aria-label={`Use the ${design.name} starter`}
+                aria-label={`Use this starter: ${design.name}`}
                 disabled={busy}
                 onClick={() => void createFromDesign(design)}
               >
@@ -552,8 +563,8 @@ export default function TemplateGalleryPage() {
                             size="sm"
                             aria-label={
                               typeName
-                                ? `Use ${item.name} as default for ${typeName}`
-                                : `Use ${item.name} as default`
+                                ? `Use as default: ${item.name} for ${typeName}`
+                                : `Use as default: ${item.name}`
                             }
                             disabled={busy}
                             onClick={() =>

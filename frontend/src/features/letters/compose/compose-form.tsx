@@ -16,7 +16,10 @@ import {
 } from "../../../design-system";
 import { safeMessage } from "../../../api/errors";
 import type { Client } from "../../../api/resource-schemas";
-import { variablesForSchemaKind } from "../../documents/templates/variables";
+import {
+  knownVariablesForSchemaKind,
+  variablesForSchemaKind,
+} from "../../documents/templates/variables";
 import type { Employee } from "../../employees/model";
 import {
   customLabels,
@@ -58,6 +61,7 @@ export function ComposeFormPane(props: ComposeFormProps) {
   const { form, patch, template } = props;
   const groups = fieldGroups(template.type, template.schema);
   const variables = variablesForSchemaKind(template.schema.kind);
+  const knownVariables = knownVariablesForSchemaKind(template.schema.kind);
   const labels = customLabels(template.type);
   const employeeOptions: ComboboxOption[] = (props.employees.data ?? []).map(
     (e) => ({
@@ -340,6 +344,7 @@ export function ComposeFormPane(props: ComposeFormProps) {
             value={form.salutationHtml}
             onChange={(salutationHtml) => patch({ salutationHtml })}
             variables={variables}
+            knownVariables={knownVariables}
             minHeight="3rem"
           />
         </div>
@@ -351,6 +356,7 @@ export function ComposeFormPane(props: ComposeFormProps) {
             value={form.bodyHtml}
             onChange={(bodyHtml) => patch({ bodyHtml })}
             variables={variables}
+            knownVariables={knownVariables}
             minHeight="14rem"
           />
           <p className="field-hint">

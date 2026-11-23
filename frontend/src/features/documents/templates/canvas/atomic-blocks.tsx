@@ -1,7 +1,11 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
 import { splitGstTax } from "../../../../domain/discount-math";
-import { exponentForCurrency } from "../../../../domain/money";
+import {
+  exponentForCurrency,
+  formatMoney,
+  toMinor,
+} from "../../../../domain/money";
 import { formatNumber } from "../../../../domain/number-format";
 import { formatTaxRate } from "../../../../domain/sales-tax";
 import type { Organization } from "../../../../api/contracts";
@@ -605,6 +609,22 @@ export const DynamicTableBlockView: FC<{
 /** The tax rate (percent) of the sample totals the canvas shows. */
 const SAMPLE_TAX_PERCENT = 5;
 
+/**
+ * A sample money line spelled as the PDF spells one (`formatMoney` in en-US, with the currency's own number of decimals:
+ * KWD 3, JPY 0). Text that is not a currency keeps the plain two-decimal form.
+ */
+function sampleMoneyMinor(minor: number, currency: string): string {
+  try {
+    return formatMoney(minor, currency, "en-US").replaceAll(" ", " ");
+  } catch {
+    const scale = 10 ** exponentForCurrency(currency);
+    return `${minor < 0 ? "-" : ""}${currency} ${formatNumber(Math.abs(minor) / scale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+}
+
 /* 7. WaterfallTotalsBlockView */
 export const WaterfallTotalsBlockView: FC<{
   block: WaterfallTotalsBlock;
@@ -713,10 +733,11 @@ export const WaterfallTotalsBlockView: FC<{
           item.kind === "balance_due" ||
           item.label.toLowerCase().includes("balance due");
 
-        const formattedAmt = `${isNegative ? "-" : ""}${curr} ${formatNumber(Math.abs(val), {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`;
+        const formattedAmt = sampleMoneyMinor(
+          (isNegative ? -1 : 1) *
+            toMinor(Math.abs(val), exponentForCurrency(curr)),
+          curr,
+        );
 
         const releaseText =
           item.releaseDate && !item.label.includes(item.releaseDate)
@@ -739,10 +760,7 @@ export const WaterfallTotalsBlockView: FC<{
             <div key={`${item.id}-${key}`} className="waterfall-item-row">
               <span className="waterfall-item-label">{label}</span>
               <span className="waterfall-item-value">
-                {`${curr} ${formatNumber((minor as number) / scale, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}`}
+                {sampleMoneyMinor(minor as number, curr)}
               </span>
             </div>
           ));

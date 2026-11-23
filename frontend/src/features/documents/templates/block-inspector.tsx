@@ -29,7 +29,7 @@ import {
   type SettingsSection,
 } from "./template-controls";
 import { VariableField } from "./variable-field";
-import { variablesForSchemaKind } from "./variables";
+import { knownVariablesForSchemaKind, variablesForSchemaKind } from "./variables";
 import {
   BLOCK_COLORS,
   HEADER_ALIGNS,
@@ -355,6 +355,7 @@ function RichTextInspector({
           value={block.contentHtml}
           onChange={(contentHtml) => set({ contentHtml })}
           variables={variablesForSchemaKind(kind)}
+          knownVariables={knownVariablesForSchemaKind(kind)}
           minHeight="10rem"
         />
         <p className="field-hint">

@@ -65,7 +65,7 @@ test("search filters templates and starters, and sort changes the order of your 
   const names = own.getByRole("heading", { level: 3 });
   await expect(names).toHaveCount(2);
 
-  await page.getByRole("button", { name: "Use Quotation as default", exact: true }).click();
+  await page.getByRole("button", { name: "Use as default: Quotation", exact: true }).click();
   await expect(toastWithTitle(page, "Quotation is now the default for new quotes.")).toBeVisible();
   await expect(names).toHaveText(["Quotation", "Blank"]);
 

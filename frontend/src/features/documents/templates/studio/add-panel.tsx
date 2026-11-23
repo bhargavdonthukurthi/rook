@@ -139,7 +139,7 @@ export function AddPanel({
           className="studio-section"
           aria-label={section.group}
         >
-          <h3 className="studio-section-title">{section.group}</h3>
+          <h2 className="studio-section-title">{section.group}</h2>
           <div className="studio-palette-grid">
             {section.entries.map((entry) => (
               <PaletteButton
@@ -157,7 +157,7 @@ export function AddPanel({
       ))}
       {showLayoutItems && (
         <section className="studio-section" aria-label="Page structure">
-          <h3 className="studio-section-title">Page structure</h3>
+          <h2 className="studio-section-title">Page structure</h2>
           <div className="studio-palette-grid">
             <PaletteButton
               item={TWO_COLUMN_ITEM}

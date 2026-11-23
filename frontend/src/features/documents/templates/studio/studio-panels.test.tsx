@@ -221,6 +221,17 @@ describe("Add tab", () => {
     expect(screen.getByRole("button", { name: /^2-column row/ })).toBeVisible();
   });
 
+  it("its group headings are level 2 (no level is skipped under the page's h1), named for their group", () => {
+    renderPanel();
+    const headings = screen.getAllByRole("heading");
+    expect(headings.length).toBeGreaterThan(1);
+    for (const heading of headings) expect(heading.tagName).toBe("H2");
+    expect(screen.getByRole("heading", { name: "Document", level: 2 })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Page structure", level: 2 })).toBeVisible();
+    // Each group is still a region named after it.
+    expect(screen.getByRole("region", { name: "Document" })).toBeVisible();
+  });
+
   it("clicking a block adds it", async () => {
     const { onAdd } = renderPanel();
     await userEvent.click(screen.getByRole("button", { name: /^Item table/ }));
@@ -412,6 +423,13 @@ describe("Document tab", () => {
     render(<Harness onState={(next) => (latest = next)} />);
     return { latest: () => latest };
   };
+
+  it("its group headings are level 2, like the Add tab's", () => {
+    setup();
+    const headings = screen.getAllByRole("heading");
+    expect(headings.length).toBeGreaterThan(0);
+    for (const heading of headings) expect(heading.tagName).toBe("H2");
+  });
 
   it("writes brand colours and header settings to brandConfig", async () => {
     const view = setup();

@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Organization } from "../../../../api/contracts";
 import { splitGstTax } from "../../../../domain/discount-math";
+import { exponentForCurrency, formatMoney, toMinor } from "../../../../domain/money";
 import { amountInWords } from "../amount-in-words";
 import { calculateWaterfallTotals } from "../formula-engine";
 import { newBlock } from "../layout-ops";
@@ -186,5 +187,43 @@ describe("waterfall totals", () => {
       .filter((row) => /^[CS]GST/.test(row.querySelector(".waterfall-item-label")?.textContent ?? ""))
       .map((row) => row.querySelector(".waterfall-item-value")?.textContent);
     expect(values).toEqual(["AED 0.13", "AED 0.12"]);
+  });
+});
+
+describe("waterfall totals number format", () => {
+  const waterfall = (currency: string, items: WaterfallTotalsBlock["items"]): WaterfallTotalsBlock => ({
+    ...(newBlock("waterfall_totals") as WaterfallTotalsBlock),
+    id: "w",
+    currency,
+    items,
+  });
+  const lines = (block: WaterfallTotalsBlock) =>
+    [...show(block).container.querySelectorAll(".waterfall-item-row")].map(
+      (row) => row.querySelector(".waterfall-item-value")?.textContent,
+    );
+  const custom = (kind: "subtotal" | "discount", customValue: number) => ({
+    id: kind,
+    kind,
+    label: kind,
+    visible: true,
+    customValue,
+  });
+
+  it.each(["AED", "KWD", "JPY", "USD"])("%s: a total is spelled exactly as the PDF spells a money line", (currency) => {
+    const exponent = exponentForCurrency(currency);
+    const minor = toMinor(1234567.891, exponent);
+    const pdf = formatMoney(minor, currency, "en-US").replaceAll(" ", " ");
+    expect(lines(waterfall(currency, [custom("subtotal", 1234567.891)]))).toEqual([pdf]);
+    const negative = formatMoney(-minor, currency, "en-US").replaceAll(" ", " ");
+    expect(lines(waterfall(currency, [custom("discount", 1234567.891)]))).toEqual([negative]);
+  });
+
+  it("uses the currency's own decimals: KWD three, JPY none", () => {
+    expect(lines(waterfall("KWD", [custom("subtotal", 12.5)]))).toEqual(["KWD 12.500"]);
+    expect(lines(waterfall("JPY", [custom("subtotal", 1500)]))).toEqual(["¥1,500"]);
+  });
+
+  it("text that is not a currency keeps two decimals", () => {
+    expect(lines(waterfall("not-a-currency", [custom("subtotal", 12.5)]))).toEqual(["not-a-currency 12.50"]);
   });
 });

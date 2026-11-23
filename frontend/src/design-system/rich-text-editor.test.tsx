@@ -405,6 +405,25 @@ describe("RichTextEditor output is sanitised", () => {
     expect(out).not.toMatch(/<img|<a |href|class=|color|margin|<script|<style|<table|alert/);
   });
 
+  it("pastes a table as one paragraph per row, cells separated by a space", async () => {
+    const { element } = await ready("<p></p>");
+    const html =
+      "<table><tbody><tr><td>Name</td><td>Role</td></tr><tr><td>Ada</td><td>Engineer</td></tr></tbody></table>";
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        types: ["text/html", "text/plain"],
+        getData: (type: string) => (type === "text/html" ? html : "Name Role Ada Engineer"),
+        files: [],
+        items: [],
+      },
+    });
+    element.focus();
+    act(() => void element.dispatchEvent(paste));
+    await waitFor(() => expect(stored()).not.toBe(""));
+    expect(stored()).toBe("<p>Name Role</p><p>Ada Engineer</p>");
+  });
+
   it("emits only HTML the sanitiser leaves unchanged", async () => {
     const user = userEvent.setup();
     const { editor } = await ready("<p>Hello</p>");

@@ -1,5 +1,5 @@
-import { useMemo, useState, useEffect } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, MessageCircle, Share2 } from "lucide-react";
 import {
@@ -11,6 +11,7 @@ import {
   InlineAlert,
   SkeletonCard,
   buttonVariants,
+  useOptionalToast,
 } from "../../../design-system";
 import { FormPage, ListPage } from "../../../layouts";
 import { useAuth } from "../../../auth/provider";
@@ -76,12 +77,34 @@ type Frozen = {
   letter: string | null;
 };
 
+/** The query values that decide what the composer starts from. */
+const startOf = (params: URLSearchParams) =>
+  JSON.stringify([
+    params.get("template"),
+    params.get("employeeId"),
+    params.get("clientId"),
+    params.get("letter"),
+  ]);
+
 /** `/org/:id/letters/compose`: write one letter on a template, preview the real PDF, download, share or save it. */
 export default function ComposePage() {
   const { context } = useWorkspace();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  // A new `template`, `employeeId`, `clientId` or `letter` in the address starts the composer again (the unsaved-changes
+  // guard has already asked before any edits were left behind). The address the composer writes itself after a save
+  // (`letter=<id>`, marked in the location state) does not: it keeps the work on screen.
+  const start = startOf(params);
+  const [seen, setSeen] = useState({ start, restarts: 0 });
+  if (seen.start !== start) {
+    const own =
+      (location.state as { composeSaved?: string } | null)?.composeSaved ===
+      params.get("letter");
+    setSeen({ start, restarts: seen.restarts + (own ? 0 : 1) });
+  }
   return (
     <ComposeOwner
-      key={`${context.sessionKey}:${context.generation}:${context.orgId}`}
+      key={`${context.sessionKey}:${context.generation}:${context.orgId}:${seen.restarts}`}
     />
   );
 }
@@ -245,7 +268,7 @@ function Composer({
 }) {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
-  const [, setSearchParams] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
   const narrow = useMediaQuery(PHONE_QUERY);
   const [pane, setPane] = useState<"compose" | "preview">("compose");
 
@@ -287,6 +310,8 @@ function Composer({
   const [savedRow, setSavedRow] = useState<LetterRow | null>(row);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [busy, setBusy] = useState<"download" | "share" | "save" | null>(null);
+  const toast = useOptionalToast();
+  const reasonId = useId();
   const [actionError, setActionError] = useState("");
   const [shared, setShared] = useState<ShareOutcome | null>(null);
   const create = useResourceAction();
@@ -328,9 +353,12 @@ function Composer({
 
   // Saving rewrites the address to the saved letter, after the guard has seen the clean state.
   useEffect(() => {
-    if (savedId !== null && frozen.letter !== String(savedId))
-      setSearchParams({ letter: String(savedId) }, { replace: true });
-  }, [savedId, frozen.letter, setSearchParams]);
+    if (savedId !== null && params.get("letter") !== String(savedId))
+      setSearchParams(
+        { letter: String(savedId) },
+        { replace: true, state: { composeSaved: String(savedId) } },
+      );
+  }, [savedId, params, setSearchParams]);
 
   const pickTemplate = (key: string) => {
     if (key === form.templateKey) return;
@@ -394,6 +422,7 @@ function Composer({
     setActionError("");
     try {
       downloadBlob(await draw(), filename);
+      toast?.notify({ tone: "success", title: "PDF downloaded" });
     } catch (error) {
       setActionError(`The PDF could not be made. ${safeMessage(error)}`);
     } finally {
@@ -479,7 +508,7 @@ function Composer({
       }.`
     : "";
   const reason = !canSave
-    ? "Your role can write, download and share letters but not save them to the records."
+    ? "Your role can download and share this letter but cannot save it to the records."
     : savedId !== null && !manage
       ? "Only an owner or admin can update a saved letter; you can save this as a new letter."
       : "";
@@ -526,10 +555,15 @@ function Composer({
         type="submit"
         pending={busy === "save"}
         disabled={!canSave || (busy !== null && busy !== "save")}
+        aria-describedby={reason ? reasonId : undefined}
       >
         {saveLabel}
       </Button>
-      {reason && <p className="compose-reason">{reason}</p>}
+      {reason && (
+        <p id={reasonId} className="compose-reason">
+          {reason}
+        </p>
+      )}
     </>
   );
 
@@ -565,6 +599,7 @@ function Composer({
         <object
           data={preview.url}
           type="application/pdf"
+          aria-label="Letter preview"
           className="compose-frame"
           data-updating={preview.rendering ? "true" : undefined}
         >

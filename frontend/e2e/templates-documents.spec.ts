@@ -23,7 +23,7 @@ test("a new invoice starts from the library's default invoice template", async (
   const design = page.getByRole("combobox", { name: "Document design" });
   for (const chosen of [second, first]) {
     await openGallery(page, "invoice");
-    await page.getByRole("button", { name: `Use ${chosen} as default`, exact: true }).click();
+    await page.getByRole("button", { name: `Use as default: ${chosen}`, exact: true }).click();
     await expect(toastWithTitle(page, `${chosen} is now the default for new invoices.`)).toBeVisible();
     await expect(
       page
@@ -70,7 +70,7 @@ test("a viewer can look at templates but cannot create, import, change or delete
   for (const prefix of ["Duplicate", "Use", "Actions for", "Delete"])
     await expect(own.getByRole("button", { name: new RegExp(`^${prefix} `) })).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "Starters" }).getByRole("button", { name: /^Use the / }),
+    page.getByRole("region", { name: "Starters" }).getByRole("button", { name: /^Use this starter: / }),
   ).toHaveCount(0);
 
   // The editor is the read-only view: no Save, no renaming.

@@ -571,6 +571,11 @@ export function letterDraft(
     clientAddress: form.recipientAddress,
     subject: form.subject,
     notes: "",
+    // The organization's invoice defaults (terms, bank details, due and retention dates) are not part of a letter.
+    paymentTerms: "",
+    bankDetails: "",
+    dueDate: null,
+    retentionReleaseDate: null,
     taxPercent: 0,
     retentionPercent: 0,
     items: [],

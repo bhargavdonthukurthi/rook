@@ -88,7 +88,7 @@ test("only the kinds whose module is on are offered", async () => {
 test("Use as default moves the default badge and saves it in the library", async () => {
   const { user, world } = await setupTemplates(GALLERY, { world: worldWith() });
   await screen.findByText("Site quote");
-  await user.click(screen.getByRole("button", { name: "Use Site quote as default" }));
+  await user.click(screen.getByRole("button", { name: "Use as default: Site quote" }));
   await waitFor(() => expect(savedLibrary(world).defaultByKind.quote).toBe("q2"));
   const card = await screen.findByRole("article", { name: "Site quote" });
   expect(await within(card).findByText("Default")).toBeVisible();
@@ -98,7 +98,7 @@ test("Use as default moves the default badge and saves it in the library", async
   // The other keys of meta_json travel with the library.
   expect(world.meta.unknown).toEqual({ keep: 1 });
   // The default has no "Use as default" button, and can be released from its menu.
-  expect(screen.queryByRole("button", { name: "Use Site quote as default" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Use as default: Site quote" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Actions for Site quote" }));
   await user.click(await screen.findByRole("menuitem", { name: "Stop using as default" }));
   await waitFor(() => expect(savedLibrary(world).defaultByKind.quote).toBeUndefined());
@@ -219,7 +219,7 @@ test("a server refusal for size reads as a plain size message", async () => {
   world.putStatus = 413;
   const { user } = await setupTemplates(GALLERY, { world });
   await screen.findByText("Standard quote");
-  await user.click(screen.getByRole("button", { name: "Use Site quote as default" }));
+  await user.click(screen.getByRole("button", { name: "Use as default: Site quote" }));
   expect(await screen.findByText(TOO_LARGE_MESSAGE)).toBeVisible();
   expect(
     within(screen.getByRole("article", { name: "Site quote" })).queryByText("Default"),
@@ -250,7 +250,7 @@ test("with no templates of its own the page explains, and a design becomes a tem
   expect(await screen.findByText("No quote templates of your own yet")).toBeVisible();
   expect(screen.getByText(`0 of ${MAX_TEMPLATES} templates`)).toBeVisible();
   // One step from a design: named like the design, saved as its canvas.
-  await user.click(screen.getByRole("button", { name: "Use the Proposal starter" }));
+  await user.click(screen.getByRole("button", { name: "Use this starter: Proposal" }));
   await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
   expect(savedLibrary(world).items[0]).toMatchObject({ name: "Proposal", kind: "quote" });
   expect(savedLibrary(world).items[0]!.layoutSchemaV2.rows.length).toBeGreaterThan(3);
@@ -272,10 +272,10 @@ test("a viewer sees everything and can change nothing", async () => {
     screen.getByText("You can look at templates here. Only owners and admins can create or change them."),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "New template" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /Use .* as default/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use as default/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Duplicate/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Use the .* starter/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Use this starter/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Start from blank" })).toBeNull();
   expect(screen.getByRole("link", { name: "View Standard quote" })).toHaveAttribute(
     "href",
@@ -404,4 +404,25 @@ test("a stale delete of a template that needs repair says someone else changed i
   await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
   expect(await within(confirm).findByText("This template was changed by someone else.")).toBeVisible();
   expect(screen.getByRole("article", { name: "Old quote", hidden: true })).toBeInTheDocument();
+});
+
+test("every card button's accessible name starts with its visible text (WCAG 2.5.3)", async () => {
+  await setupTemplates(GALLERY, { world: worldWith() });
+  await screen.findByText("Site quote");
+  for (const card of screen.getAllByRole("article")) {
+    for (const button of within(card).queryAllByRole("button")) {
+      const visible = (button.textContent ?? "").trim();
+      const name = button.getAttribute("aria-label");
+      if (!visible || !name) continue;
+      expect(name.toLowerCase().startsWith(visible.toLowerCase()), `${name} / ${visible}`).toBe(true);
+    }
+    for (const link of within(card).queryAllByRole("link")) {
+      const visible = (link.textContent ?? "").trim();
+      const name = link.getAttribute("aria-label");
+      if (!visible || !name) continue;
+      expect(name.toLowerCase().startsWith(visible.toLowerCase()), `${name} / ${visible}`).toBe(true);
+    }
+  }
+  expect(screen.getAllByRole("button", { name: /^Use this starter: / }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: /^Use as default: / }).length).toBeGreaterThan(0);
 });

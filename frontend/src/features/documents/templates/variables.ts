@@ -82,10 +82,22 @@ export const PICKER_VARIABLES: readonly TemplateVariable[] = TEMPLATE_VARIABLES.
 );
 
 /**
- * The catalogue a design of this canvas kind offers ("Insert variable", the unknown-variable warning): the common list
- * for quotes and invoices, and for the letter kinds the same list plus the letter variables (`letter-variables.ts`).
+ * The catalogue a design of this canvas kind offers in "Insert variable": the common list for quotes and invoices, and
+ * for the letter kinds only the letter variables (`letter-variables.ts`): a letter has no totals, tax, payment terms or
+ * due date. Labels are unique within the list.
  */
 export function variablesForSchemaKind(
+  kind: string | null | undefined,
+): readonly TemplateVariable[] {
+  return isLetterSchemaKind(kind) ? LETTER_VARIABLES : TEMPLATE_VARIABLES;
+}
+
+/**
+ * Every key a design of this canvas kind may use without the unknown-variable warning: the picker list and, for the
+ * letter kinds, the common document keys too, so a saved letter that used one of them stays valid though the picker no
+ * longer offers it.
+ */
+export function knownVariablesForSchemaKind(
   kind: string | null | undefined,
 ): readonly TemplateVariable[] {
   return isLetterSchemaKind(kind)

@@ -142,6 +142,8 @@ export function documentPdfSpec(
       ...[
         tmpl.showClientAddress && d.clientAddress,
         tmpl.showClientEmail && d.clientEmail,
+        // The client's tax number, labelled like the organization's own ("TRN: ..."); nothing when the document has none.
+        d.clientTaxId.trim() && `TRN: ${d.clientTaxId.trim()}`,
         d.salutation,
       ]
         .filter((v): v is string => typeof v === "string" && Boolean(v))

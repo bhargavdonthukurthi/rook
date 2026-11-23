@@ -99,7 +99,7 @@ test("the Letters tab lists a starter per letter type in groups, and 'Use this s
   expect(screen.getByRole("group", { name: "Other designs" })).toBeVisible();
   const experience = screen.getByRole("group", { name: "Experience letter" });
   expect(within(experience).getByRole("heading", { name: "Experience certificate" })).toBeVisible();
-  await user.click(within(experience).getByRole("button", { name: "Use the Experience certificate starter" }));
+  await user.click(within(experience).getByRole("button", { name: "Use this starter: Experience certificate" }));
   await waitFor(() => expect(w.puts.some((put) => put.method === "POST")).toBe(true));
   expect(w.puts.find((put) => put.method === "POST")?.body).toMatchObject({
     kind: "letter",
@@ -117,7 +117,7 @@ test("quotes have no Letter type filter", async () => {
 test("Use as default for a letter type replaces only that type's default", async () => {
   const { user, world: w } = await setupTemplates(LETTERS, { world: world() });
   await screen.findByRole("article", { name: "Offer B" });
-  await user.click(screen.getByRole("button", { name: "Use Offer B as default for Offer letter" }));
+  await user.click(screen.getByRole("button", { name: "Use as default: Offer B for Offer letter" }));
   await waitFor(() => expect(w.rows.find((row) => row.id === "o2")?.is_default).toBe(true));
   expect(w.rows.find((row) => row.id === "o1")?.is_default).toBe(false);
   expect(w.rows.find((row) => row.id === "p1")?.is_default).toBe(true);
@@ -186,4 +186,29 @@ test("exporting and importing a letter keeps its type", async () => {
   await waitFor(() => expect(w.rows.some((row) => row.name === "Offer A (imported)")).toBe(true));
   expect(w.rows.find((row) => row.name === "Offer A (imported)")).toMatchObject({ kind: "letter", category: "offer" });
   expect(w.puts.find((put) => put.method === "POST")?.body).toMatchObject({ category: "offer" });
+});
+
+test("the Letter type filter is kept in the letterType search param: read on load, written on change", async () => {
+  const { user, router } = await setupTemplates(`${LETTERS}&letterType=offer`, { world: world() });
+  await screen.findByRole("article", { name: "Offer A" });
+  // read on load
+  expect(ownTitles()).toEqual(["Offer A", "Offer B"]);
+  const filter = screen.getByRole("combobox", { name: /Letter type/ });
+  // written on change, the kind stays
+  await chooseOption(user, filter, "Experience letter");
+  expect(ownTitles()).toEqual(["Experience A"]);
+  const search = new URLSearchParams(router.state.location.search);
+  expect(search.get("letterType")).toBe("experience");
+  expect(search.get("kind")).toBe("letter");
+  await chooseOption(user, filter, "All letter types");
+  const cleared = new URLSearchParams(router.state.location.search);
+  expect(cleared.has("letterType")).toBe(false);
+  expect(cleared.get("kind")).toBe("letter");
+  expect(ownTitles()).toHaveLength(4);
+});
+
+test("an unknown letterType in the URL reads as all letter types", async () => {
+  await setupTemplates(`${LETTERS}&letterType=nonsense`, { world: world() });
+  await screen.findByRole("article", { name: "Offer A" });
+  expect(ownTitles()).toHaveLength(4);
 });

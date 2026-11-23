@@ -44,6 +44,7 @@ import {
   TEMPLATE_VARIABLES,
   buildVariableContext,
   sampleVariableContext,
+  knownVariablesForSchemaKind,
   variablesForSchemaKind,
 } from "./variables";
 
@@ -226,7 +227,7 @@ describe("the letter starters", () => {
       });
 
       it("uses only variables the letter catalogue knows", () => {
-        const known = new Set(variablesForSchemaKind(schema.kind).map((v) => v.key));
+        const known = new Set(knownVariablesForSchemaKind(schema.kind).map((v) => v.key));
         const used = [...JSON.stringify(schema).matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map((m) => m[1]!);
         expect(used.length).toBeGreaterThan(0);
         for (const key of used) expect(known.has(key), key).toBe(true);
@@ -406,7 +407,17 @@ describe("letter variables", () => {
     expect(new Set(keys).size).toBe(keys.length);
     expect(variablesForSchemaKind("quote")).toBe(TEMPLATE_VARIABLES);
     expect(variablesForSchemaKind("tax_invoice")).toBe(TEMPLATE_VARIABLES);
-    expect(variablesForSchemaKind("offer_letter").length).toBe(TEMPLATE_VARIABLES.length + LETTER_VARIABLES.length);
+    // the picker of a letter offers only the letter groups, with no label twice
+    const offered = variablesForSchemaKind("offer_letter");
+    expect(offered).toBe(LETTER_VARIABLES);
+    expect([...new Set(offered.map((v) => v.group))]).toEqual(["Person", "Letter", "Organization", "Pay and role", "Custom fields"]);
+    expect(new Set(offered.map((v) => v.label)).size).toBe(offered.length);
+    for (const hidden of ["totals.total", "doc.payment_terms", "doc.bank_details", "doc.due_date", "client.tax_id"])
+      expect(offered.some((v) => v.key === hidden), hidden).toBe(false);
+    // ...but a saved letter that used one of those keys stays valid for the unknown-variable warning
+    const known = new Set(knownVariablesForSchemaKind("letter").map((v) => v.key));
+    for (const v of [...TEMPLATE_VARIABLES, ...LETTER_VARIABLES]) expect(known.has(v.key), v.key).toBe(true);
+    expect(knownVariablesForSchemaKind("quote")).toBe(TEMPLATE_VARIABLES);
     expect(TEMPLATE_VARIABLES.some((v) => v.key.startsWith("employee."))).toBe(false);
     expect(Object.keys(sampleVariableContext("quote")).some((k) => k.startsWith("employee."))).toBe(false);
     expect(Object.keys(sampleVariableContext("invoice")).some((k) => k.startsWith("org."))).toBe(false);
