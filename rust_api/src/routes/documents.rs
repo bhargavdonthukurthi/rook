@@ -1,19 +1,27 @@
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    body::Body,
+    extract::{Multipart, Path, Query, State},
+    http::{HeaderValue, StatusCode, header},
+    response::Response,
 };
+use libsql::Value as LibsqlValue;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     auth::OrgContext,
-    db::documents::{
-        DocumentPayload, convert_quote_to_invoice as db_convert_quote,
-        document_transitions as db_document_transitions, find_by_id, find_by_id_with_client,
-        list_by_org_and_kind, save_document_with_opts, set_document_status,
+    db::{
+        documents::{
+            DocumentPayload, convert_quote_to_invoice as db_convert_quote,
+            document_transitions as db_document_transitions, find_by_id, find_by_id_with_client,
+            list_by_org_and_kind, save_document_with_opts, set_document_status,
+        },
+        uow::UnitOfWork,
     },
     error::AppError,
     state::AppState,
+    storage::{delete_replaced_object, object_key},
 };
 
 #[derive(Deserialize)]
@@ -278,4 +286,162 @@ pub async fn convert_quote_to_invoice(
     let res = db_convert_quote(&state.db, ctx.org_id, ctx.user_id, quote_id, payload).await?;
 
     Ok(Json(res))
+}
+
+pub async fn upload_document_pdf(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+    mut multipart: Multipart,
+) -> Result<Json<Value>, AppError> {
+    if !ctx.can_edit() {
+        return Err(AppError::Forbidden);
+    }
+
+    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+        Some(doc) => doc,
+        None => return Err(AppError::ResourceNotFound),
+    };
+
+    let kind = document
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("invoice");
+    ctx.require_module(&state.db, document_module(kind)).await?;
+
+    let mut file_data: Option<Vec<u8>> = None;
+    let mut content_type = "application/pdf".to_string();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?
+    {
+        if let Some(ct) = field.content_type() {
+            content_type = ct.to_string();
+        }
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|e| AppError::BadRequest(e.to_string()))?;
+        if !bytes.is_empty() {
+            file_data = Some(bytes.to_vec());
+            break;
+        }
+    }
+
+    let content = match file_data {
+        Some(c) if !c.is_empty() => c,
+        _ => {
+            return Err(AppError::UnprocessableEntity(
+                "PDF upload is empty".to_string(),
+            ));
+        }
+    };
+
+    let previous_key = document
+        .get("storage_key")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let reference = document
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let ref_str = if reference.is_empty() {
+        document_id.to_string()
+    } else {
+        reference.to_string()
+    };
+
+    let key = if state.storage.configured() {
+        let k = object_key(ctx.org_id, kind, &ref_str, "pdf");
+        state.storage.upload(&k, content, &content_type).await?;
+        Some(k)
+    } else {
+        None
+    };
+
+    let mut uow = UnitOfWork::new(&state.db, ctx.org_id);
+    uow.add(
+        "UPDATE documents SET storage_key = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        vec![
+            key.as_ref()
+                .map(|k| LibsqlValue::Text(k.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(document_id),
+            LibsqlValue::Integer(ctx.org_id),
+        ],
+    );
+    if key.is_some() {
+        uow.event(
+            "document.pdf_generated",
+            "documents",
+            document_id,
+            serde_json::json!({}),
+        );
+    }
+    uow.commit().await?;
+
+    if let Some(ref old) = previous_key {
+        delete_replaced_object(&state.storage, Some(old), key.as_deref()).await;
+    }
+
+    let updated = find_by_id(&state.db, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    Ok(Json(updated))
+}
+
+pub async fn get_document_pdf(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    if !ctx.can_read() {
+        return Err(AppError::Forbidden);
+    }
+
+    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+        Some(doc) => doc,
+        None => return Err(AppError::ResourceNotFound),
+    };
+
+    let kind = document
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("invoice");
+    ctx.require_module(&state.db, document_module(kind)).await?;
+
+    let storage_key = match document.get("storage_key").and_then(|v| v.as_str()) {
+        Some(k) if !k.is_empty() => k,
+        _ => {
+            return Err(AppError::CustomNotFound(
+                "Document PDF not found".to_string(),
+            ));
+        }
+    };
+
+    let (bytes, content_type) = state.storage.download(storage_key).await?;
+
+    let reference = document
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("document");
+
+    let filename = format!("{}.pdf", reference);
+
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename))
+                .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+        )
+        .body(Body::from(bytes))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+
+    Ok(response)
 }

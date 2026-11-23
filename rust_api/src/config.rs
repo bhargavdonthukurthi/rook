@@ -9,6 +9,8 @@ pub struct Config {
     pub port: u16,
     pub rust_log: String,
     pub jwt_secret: String, // Needed for porting JWT verification
+    pub oci_par_url: Option<String>,
+    pub backup_encryption_key: Option<String>,
 }
 
 impl Config {
@@ -38,6 +40,20 @@ impl Config {
             .ok()
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(900)
+    }
+
+    pub fn backup_interval_hours(&self) -> i64 {
+        env::var("BACKUP_INTERVAL_HOURS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(24)
+    }
+
+    pub fn backup_retention_days(&self) -> i64 {
+        env::var("BACKUP_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(30)
     }
 
     pub fn from_env() -> Self {
@@ -80,6 +96,22 @@ impl Config {
         let jwt_secret =
             env::var("JWT_SECRET").unwrap_or_else(|_| "development_secret".to_string());
 
+        let oci_par_url = env::var("OCI_PAR_URL")
+            .ok()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .or_else(|| {
+                env::var("ROOK_OCI_PAR_URL")
+                    .ok()
+                    .map(|u| u.trim().to_string())
+                    .filter(|u| !u.is_empty())
+            });
+
+        let backup_encryption_key = env::var("BACKUP_ENCRYPTION_KEY")
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+
         Self {
             database_url,
             database_token,
@@ -87,6 +119,8 @@ impl Config {
             port,
             rust_log,
             jwt_secret,
+            oci_par_url,
+            backup_encryption_key,
         }
     }
 }

@@ -810,8 +810,9 @@ pub async fn expire_stale_drafts(conn: &Connection, now: DateTime<Utc>) -> Resul
     Ok(res as usize)
 }
 
-pub async fn purge_expired_orgs(
+pub async fn purge_expired_orgs_with_storage(
     conn: &Connection,
+    storage: Option<&crate::storage::ObjectStorage>,
     now: DateTime<Utc>,
     grace_days: i64,
 ) -> Result<usize, AppError> {
@@ -837,6 +838,84 @@ pub async fn purge_expired_orgs(
 
     let count = org_ids.len();
     for org_id in org_ids {
+        if let Some(s) = storage {
+            if s.configured() {
+                let mut object_keys = Vec::new();
+
+                if let Ok(mut doc_rows) = conn
+                    .query(
+                        "SELECT storage_key FROM documents WHERE org_id = ? AND storage_key IS NOT NULL",
+                        [LibsqlValue::Integer(org_id)],
+                    )
+                    .await
+                {
+                    while let Ok(Some(r)) = doc_rows.next().await {
+                        if let Ok(val) = r.get_value(0) {
+                            if let Some(k) = val.as_text() {
+                                object_keys.push(k.to_string());
+                            }
+                        }
+                    }
+                }
+
+                if let Ok(mut att_rows) = conn
+                    .query(
+                        "SELECT storage_key FROM attachments WHERE org_id = ? AND storage_key IS NOT NULL",
+                        [LibsqlValue::Integer(org_id)],
+                    )
+                    .await
+                {
+                    while let Ok(Some(r)) = att_rows.next().await {
+                        if let Ok(val) = r.get_value(0) {
+                            if let Some(k) = val.as_text() {
+                                object_keys.push(k.to_string());
+                            }
+                        }
+                    }
+                }
+
+                if let Ok(mut let_rows) = conn
+                    .query(
+                        "SELECT storage_key FROM letters WHERE org_id = ? AND storage_key IS NOT NULL",
+                        [LibsqlValue::Integer(org_id)],
+                    )
+                    .await
+                {
+                    while let Ok(Some(r)) = let_rows.next().await {
+                        if let Ok(val) = r.get_value(0) {
+                            if let Some(k) = val.as_text() {
+                                object_keys.push(k.to_string());
+                            }
+                        }
+                    }
+                }
+
+                if let Ok(mut brand_rows) = conn
+                    .query(
+                        "SELECT logo_url, stamp_url, signature_url, letterhead_url FROM orgs WHERE id = ?",
+                        [LibsqlValue::Integer(org_id)],
+                    )
+                    .await
+                {
+                    if let Ok(Some(r)) = brand_rows.next().await {
+                        for idx in 0..4 {
+                            if let Ok(val) = r.get_value(idx) {
+                                if let Some(url) = val.as_text() {
+                                    if let Some(k) = s.key_from_url(url) {
+                                        object_keys.push(k);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for k in object_keys {
+                    let _ = s.delete(&k).await;
+                }
+            }
+        }
+
         // Hard delete all associated tables
         let tables = [
             "org_modules",
@@ -896,9 +975,21 @@ pub async fn purge_expired_orgs(
     Ok(count)
 }
 
-// ---------------------------------------------------------------------- Runner
-pub async fn run_once(
+pub async fn purge_expired_orgs(
     conn: &Connection,
+    now: DateTime<Utc>,
+    grace_days: i64,
+) -> Result<usize, AppError> {
+    purge_expired_orgs_with_storage(conn, None, now, grace_days).await
+}
+
+// ---------------------------------------------------------------------- Runner
+pub async fn run_once_with_storage(
+    conn: &Connection,
+    storage: Option<&crate::storage::ObjectStorage>,
+    backup_key: Option<&str>,
+    backup_interval_hours: i64,
+    backup_retention_days: i64,
     holder: &str,
     now: DateTime<Utc>,
     lease_ttl_seconds: i64,
@@ -913,7 +1004,23 @@ pub async fn run_once(
     let budget_count = detect_budget_thresholds(conn, &DEFAULT_BUDGET_THRESHOLDS).await?;
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
-    let orgs_purged = purge_expired_orgs(conn, now, 30).await?;
+    let orgs_purged = purge_expired_orgs_with_storage(conn, storage, now, 30).await?;
+
+    let backup_run = if let (Some(s), Some(k)) = (storage, backup_key) {
+        if s.configured() && crate::backup::backup_due(conn, now, backup_interval_hours).await? {
+            match crate::backup::run_backup(conn, s, k, now, backup_retention_days).await {
+                Ok(b) => Some(b),
+                Err(err) => {
+                    tracing::warn!("Automatic backup failed: {:?}", err);
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     touch_heartbeat(None).ok();
 
@@ -924,12 +1031,47 @@ pub async fn run_once(
         "budget": budget_count,
         "drafts_created": drafts_created,
         "drafts_expired": drafts_expired,
-        "orgs_purged": orgs_purged
+        "orgs_purged": orgs_purged,
+        "backup": backup_run
     }))
+}
+
+pub async fn run_once(
+    conn: &Connection,
+    holder: &str,
+    now: DateTime<Utc>,
+    lease_ttl_seconds: i64,
+) -> Result<JsonValue, AppError> {
+    run_once_with_storage(conn, None, None, 24, 30, holder, now, lease_ttl_seconds).await
 }
 
 pub async fn run_forever(
     conn: &Connection,
+    holder: &str,
+    poll_interval: std::time::Duration,
+    lease_ttl_seconds: i64,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), AppError> {
+    run_forever_with_storage(
+        conn,
+        None,
+        None,
+        24,
+        30,
+        holder,
+        poll_interval,
+        lease_ttl_seconds,
+        stop_rx,
+    )
+    .await
+}
+
+pub async fn run_forever_with_storage(
+    conn: &Connection,
+    storage: Option<&crate::storage::ObjectStorage>,
+    backup_key: Option<&str>,
+    backup_interval_hours: i64,
+    backup_retention_days: i64,
     holder: &str,
     poll_interval: std::time::Duration,
     lease_ttl_seconds: i64,
@@ -939,7 +1081,18 @@ pub async fn run_forever(
 
     while !*stop_rx.borrow() {
         let now = Utc::now();
-        match run_once(conn, holder, now, lease_ttl_seconds).await {
+        match run_once_with_storage(
+            conn,
+            storage,
+            backup_key,
+            backup_interval_hours,
+            backup_retention_days,
+            holder,
+            now,
+            lease_ttl_seconds,
+        )
+        .await
+        {
             Ok(summary) => {
                 info!("Worker pass completed: {}", summary);
             }

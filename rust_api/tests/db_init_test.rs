@@ -41,6 +41,8 @@ async fn test_init_db_creates_parent_directory_for_replica() {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "secret".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
     };
 
     // Attempting init_db will create the parent directory even if sync/connection to remote fails
@@ -67,6 +69,8 @@ async fn test_init_db_remote_mode_when_local_path_none() {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "secret".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
     };
 
     // In remote mode without local path, build() succeeds because new_remote doesn't immediately ping during build
@@ -87,6 +91,8 @@ async fn test_init_db_local_path_without_parent_does_not_panic() {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "secret".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
     };
 
     let result = init_db(&config).await;

@@ -204,6 +204,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
                 candidate_name TEXT NOT NULL DEFAULT '', letter_type TEXT NOT NULL, issue_date TEXT NOT NULL,
                 subject TEXT NOT NULL DEFAULT '', signatory_name TEXT NOT NULL DEFAULT '',
                 signatory_title TEXT NOT NULL DEFAULT '', details TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
+                storage_key TEXT, created_by_user_id INTEGER,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             )"#,
             (),
@@ -416,9 +417,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
-    // Migration 8: Attachment storage key
+    // Migration 8: Attachment and Letter storage key
     if !versions.contains(&8) {
         execute_ignore_dup(conn, "ALTER TABLE attachments ADD COLUMN storage_key TEXT").await?;
+        execute_ignore_dup(conn, "ALTER TABLE letters ADD COLUMN storage_key TEXT").await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE letters ADD COLUMN created_by_user_id INTEGER",
+        )
+        .await?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (8)",
             (),

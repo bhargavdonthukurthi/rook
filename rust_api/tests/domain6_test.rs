@@ -381,11 +381,14 @@ async fn setup_domain6_test_db() -> AppState {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "domain6-test-secret-at-least-32-chars-long!".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
     };
 
     AppState {
         db: Arc::new(conn),
         config: Arc::new(config),
+        storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
 }
 

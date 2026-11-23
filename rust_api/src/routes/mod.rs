@@ -1,5 +1,6 @@
 pub mod analytics;
 pub mod auth;
+pub mod branding;
 pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
@@ -11,6 +12,7 @@ pub mod expenses;
 pub mod exports;
 pub mod goods_ledger;
 pub mod health;
+pub mod letters;
 pub mod milestones;
 pub mod organizations;
 pub mod payment_applications;
@@ -129,6 +131,26 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}/transitions",
             get(documents::get_document_transitions),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/pdf",
+            post(documents::upload_document_pdf).get(documents::get_document_pdf),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/branding/{asset_type}",
+            post(branding::upload_branding_asset),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/letters",
+            get(letters::list_letters).post(letters::create_letter_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/letters/{letter_id}/pdf",
+            get(letters::get_letter_pdf),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/letters/{letter_id}",
+            delete(letters::delete_letter),
         )
         .route(
             "/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice",

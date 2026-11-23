@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod auth;
+mod backup;
 mod config;
 mod db;
 mod error;
@@ -11,6 +12,7 @@ mod export;
 mod migrations;
 mod routes;
 mod state;
+mod storage;
 mod worker;
 
 use axum::http::HeaderName;
@@ -50,9 +52,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let port = config.port;
 
+    let storage = Arc::new(storage::ObjectStorage::new(config.oci_par_url.clone()));
     let state = state::AppState {
         db: Arc::new(conn),
         config: Arc::new(config),
+        storage,
     };
 
     // 4. Build router

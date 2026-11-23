@@ -44,6 +44,9 @@ pub enum AppError {
 
     #[error("Internal server error")]
     Internal(String),
+
+    #[error("Service unavailable: {0}")]
+    ServiceUnavailable(String),
 }
 
 impl IntoResponse for AppError {
@@ -73,6 +76,9 @@ impl IntoResponse for AppError {
             ),
             AppError::UnprocessableEntity(msg) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": msg }))
+            }
+            AppError::ServiceUnavailable(msg) => {
+                (StatusCode::SERVICE_UNAVAILABLE, json!({ "detail": msg }))
             }
             AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, json!({ "detail": msg })),
             AppError::Database(err) => {

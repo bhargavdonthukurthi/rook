@@ -5,6 +5,7 @@ use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitEx
 
 use rust_api::config::Config;
 use rust_api::db;
+use rust_api::storage::ObjectStorage;
 use rust_api::worker;
 
 #[tokio::main]
@@ -24,6 +25,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = db::init_db(&config).await?;
     let conn = Arc::new(conn);
 
+    let storage = ObjectStorage::new(config.oci_par_url.clone());
+    let backup_key = config.backup_encryption_key.as_deref();
+    let backup_interval_hours = config.backup_interval_hours();
+    let backup_retention_days = config.backup_retention_days();
+
     let holder = worker::holder_id();
     let poll_interval = std::time::Duration::from_secs(config.worker_poll_seconds());
     let lease_ttl = config.worker_lease_seconds();
@@ -42,7 +48,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    worker::run_forever(&conn, &holder, poll_interval, lease_ttl, stop_rx).await?;
+    worker::run_forever_with_storage(
+        &conn,
+        Some(&storage),
+        backup_key,
+        backup_interval_hours,
+        backup_retention_days,
+        &holder,
+        poll_interval,
+        lease_ttl,
+        stop_rx,
+    )
+    .await?;
 
     Ok(())
 }
