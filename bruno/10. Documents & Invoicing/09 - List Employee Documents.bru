@@ -1,0 +1,31 @@
+meta {
+  name: List Employee Documents
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/documents
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Employee Documents
+
+**Summary**: List Employee Documents
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/documents`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

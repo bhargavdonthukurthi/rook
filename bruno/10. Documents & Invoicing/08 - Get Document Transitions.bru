@@ -1,0 +1,31 @@
+meta {
+  name: Get Document Transitions
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/documents/:document_id/transitions
+  body: none
+  auth: inherit
+}
+
+params:path {
+  document_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Document Transitions
+
+**Summary**: Get Document Transitions
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/documents/{document_id}/transitions`
+
+#### Path Variables:
+- `document_id`: Identifier for document id
+}

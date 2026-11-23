@@ -1,0 +1,40 @@
+meta {
+  name: Pay Payroll Run
+  type: http
+  seq: 41
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/:run_id/pay
+  body: json
+  auth: inherit
+}
+
+params:path {
+  run_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "payment_reference": "",
+  "paid_date": {},
+  "notes": ""
+}
+}
+
+docs {
+### Pay Payroll Run
+
+**Summary**: Pay Payroll Run
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/{run_id}/pay`
+
+#### Path Variables:
+- `run_id`: Identifier for run id
+}

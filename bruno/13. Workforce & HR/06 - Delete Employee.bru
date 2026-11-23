@@ -1,0 +1,31 @@
+meta {
+  name: Delete Employee
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Employee
+
+**Summary**: Delete Employee
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

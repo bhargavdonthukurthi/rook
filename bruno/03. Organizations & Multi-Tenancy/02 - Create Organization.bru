@@ -1,0 +1,37 @@
+meta {
+  name: Create Organization
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "name": "Acme Construction Ltd",
+  "business_type": "subcontracting",
+  "currency": "\u20b9",
+  "timezone": "Asia/Kolkata",
+  "email": "contact@acme.com",
+  "phone": "+91 9876543210",
+  "tax_id": "GSTIN-29AAAAA0000A1Z5"
+}
+}
+
+docs {
+### Create Organization
+
+**Summary**: Create Organization
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations`
+}

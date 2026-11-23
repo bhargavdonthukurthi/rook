@@ -1,0 +1,31 @@
+meta {
+  name: Get Payment Application
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payment-applications/:app_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  app_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Payment Application
+
+**Summary**: Get Payment Application
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payment-applications/{app_id}`
+
+#### Path Variables:
+- `app_id`: Identifier for app id
+}

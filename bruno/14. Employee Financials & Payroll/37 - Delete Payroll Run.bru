@@ -1,0 +1,31 @@
+meta {
+  name: Delete Payroll Run
+  type: http
+  seq: 37
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/:run_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  run_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Payroll Run
+
+**Summary**: Delete Payroll Run
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/{run_id}`
+
+#### Path Variables:
+- `run_id`: Identifier for run id
+}

@@ -1,0 +1,31 @@
+meta {
+  name: Get Employee Ledger
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/ledger
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Employee Ledger
+
+**Summary**: Get Employee Ledger
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/ledger`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

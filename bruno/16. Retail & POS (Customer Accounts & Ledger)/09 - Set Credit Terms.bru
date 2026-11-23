@@ -1,0 +1,39 @@
+meta {
+  name: Set Credit Terms
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/credit-terms
+  body: json
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "credit_days": {},
+  "credit_limit_minor": {}
+}
+}
+
+docs {
+### Set Credit Terms
+
+**Summary**: Set Credit Terms
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/credit-terms`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

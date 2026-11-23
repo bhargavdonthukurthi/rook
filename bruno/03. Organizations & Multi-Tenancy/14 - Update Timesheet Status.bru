@@ -1,0 +1,35 @@
+meta {
+  name: Update Timesheet Status
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/timesheets/status
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "timesheet_ids": [
+    1
+  ],
+  "status": "Status",
+  "rejection_reason": ""
+}
+}
+
+docs {
+### Update Timesheet Status
+
+**Summary**: Update Timesheet Status
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/timesheets/status`
+}

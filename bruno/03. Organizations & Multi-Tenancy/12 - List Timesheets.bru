@@ -1,0 +1,39 @@
+meta {
+  name: List Timesheets
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/timesheets
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~employee_id: 
+  ~project_id: 
+  ~start_date: 
+  ~end_date: 
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Timesheets
+
+**Summary**: List Timesheets
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/timesheets`
+
+#### Query Parameters:
+- `employee_id`: 
+- `project_id`: 
+- `start_date`: 
+- `end_date`: 
+- `status`:
+}

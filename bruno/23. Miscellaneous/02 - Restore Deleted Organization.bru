@@ -1,0 +1,31 @@
+meta {
+  name: Restore Deleted Organization
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/deleted-organizations/:deleted_org_id/restore
+  body: none
+  auth: inherit
+}
+
+params:path {
+  deleted_org_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Restore Deleted Organization
+
+**Summary**: Restore Deleted Organization
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/deleted-organizations/{deleted_org_id}/restore`
+
+#### Path Variables:
+- `deleted_org_id`: Identifier for deleted org id
+}

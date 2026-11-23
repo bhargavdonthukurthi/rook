@@ -1,0 +1,36 @@
+meta {
+  name: Disburse Advance
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances/:advance_id/disburse
+  body: json
+  auth: inherit
+}
+
+params:path {
+  advance_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{}
+}
+
+docs {
+### Disburse Advance
+
+**Summary**: Disburse Advance
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances/{advance_id}/disburse`
+
+#### Path Variables:
+- `advance_id`: Identifier for advance id
+}

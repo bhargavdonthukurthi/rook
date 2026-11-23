@@ -1,0 +1,32 @@
+meta {
+  name: Refresh
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/refresh
+  body: json
+  auth: none
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "session_id": "sess_123456",
+  "refresh_token": "refr_123456"
+}
+}
+
+docs {
+### Refresh
+
+**Summary**: Refresh
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/auth/refresh`
+}

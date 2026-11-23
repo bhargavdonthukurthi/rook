@@ -1,0 +1,33 @@
+meta {
+  name: List Payment Applications
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payment-applications
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~project_id: 
+  ~contract_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Payment Applications
+
+**Summary**: List Payment Applications
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payment-applications`
+
+#### Query Parameters:
+- `project_id`: 
+- `contract_id`:
+}

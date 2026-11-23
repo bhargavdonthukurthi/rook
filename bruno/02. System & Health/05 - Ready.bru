@@ -1,0 +1,24 @@
+meta {
+  name: Ready
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/ready
+  body: none
+  auth: none
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Ready
+
+**Summary**: Ready
+
+- **Method**: `GET`
+- **Endpoint**: `/ready`
+}

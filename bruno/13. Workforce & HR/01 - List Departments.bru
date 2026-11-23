@@ -1,0 +1,24 @@
+meta {
+  name: List Departments
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/departments
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Departments
+
+**Summary**: List Departments
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/departments`
+}

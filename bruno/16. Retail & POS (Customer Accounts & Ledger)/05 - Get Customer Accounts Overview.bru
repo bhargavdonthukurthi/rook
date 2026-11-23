@@ -1,0 +1,31 @@
+meta {
+  name: Get Customer Accounts Overview
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/overview
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~days: 30
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Customer Accounts Overview
+
+**Summary**: Get Customer Accounts Overview
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/overview`
+
+#### Query Parameters:
+- `days`:
+}

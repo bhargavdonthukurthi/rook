@@ -1,0 +1,66 @@
+meta {
+  name: Update Compensation
+  type: http
+  seq: 11
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/compensations/:comp_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+  comp_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "pay_type": "monthly_salary",
+  "rate": 0,
+  "rate_minor": {},
+  "currency": "",
+  "overtime_rate": 0,
+  "overtime_rate_minor": {},
+  "overtime_multiplier": 1.5,
+  "standard_hours_per_day": 8.0,
+  "standard_hours_per_week": 40.0,
+  "pay_group_id": {},
+  "status": "ACTIVE",
+  "effective_from": "Effective From",
+  "effective_to": {},
+  "notes": "",
+  "components": [
+    {
+      "meta_json": {},
+      "component_type": {},
+      "name": {},
+      "amount": {},
+      "amount_minor": {},
+      "percentage": {},
+      "frequency": {},
+      "is_taxable": {}
+    }
+  ]
+}
+}
+
+docs {
+### Update Compensation
+
+**Summary**: Update Compensation
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/{comp_id}`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+- `comp_id`: Identifier for comp id
+}

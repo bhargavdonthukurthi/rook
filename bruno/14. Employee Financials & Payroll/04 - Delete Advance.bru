@@ -1,0 +1,31 @@
+meta {
+  name: Delete Advance
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances/:advance_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  advance_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Advance
+
+**Summary**: Delete Advance
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances/{advance_id}`
+
+#### Path Variables:
+- `advance_id`: Identifier for advance id
+}

@@ -1,0 +1,31 @@
+meta {
+  name: Get Client Overview
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/clients/:client_id/overview
+  body: none
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Client Overview
+
+**Summary**: Get Client Overview
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/clients/{client_id}/overview`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

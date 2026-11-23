@@ -1,0 +1,33 @@
+meta {
+  name: Get Employee Pii
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/pii
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Employee Pii
+
+**Summary**: Get Employee Pii
+
+The unmasked record (salary, national id, passport number, date of birth). Owner/admin only; audited.
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/pii`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

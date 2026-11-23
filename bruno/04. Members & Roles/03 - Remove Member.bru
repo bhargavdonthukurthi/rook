@@ -1,0 +1,31 @@
+meta {
+  name: Remove Member
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/members/:user_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  user_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Remove Member
+
+**Summary**: Remove Member
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/members/{user_id}`
+
+#### Path Variables:
+- `user_id`: Identifier for user id
+}

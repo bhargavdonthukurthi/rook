@@ -1,0 +1,33 @@
+meta {
+  name: Export Organization
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~include_files: False
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Organization
+
+**Summary**: Export Organization
+
+Everything the organization owns, as one JSON document (owner only; audited).
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/export`
+
+#### Query Parameters:
+- `include_files`:
+}

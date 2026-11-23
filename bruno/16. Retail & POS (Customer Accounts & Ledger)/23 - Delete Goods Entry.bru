@@ -1,0 +1,31 @@
+meta {
+  name: Delete Goods Entry
+  type: http
+  seq: 23
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger/:goods_entry_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  goods_entry_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Goods Entry
+
+**Summary**: Delete Goods Entry
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger/{goods_entry_id}`
+
+#### Path Variables:
+- `goods_entry_id`: Identifier for goods entry id
+}

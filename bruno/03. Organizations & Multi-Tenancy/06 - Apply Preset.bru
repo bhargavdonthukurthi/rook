@@ -1,0 +1,32 @@
+meta {
+  name: Apply Preset
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/apply-preset
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "business_type": "subcontracting",
+  "dry_run": false
+}
+}
+
+docs {
+### Apply Preset
+
+**Summary**: Apply Preset
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/apply-preset`
+}

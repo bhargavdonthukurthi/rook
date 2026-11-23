@@ -1,0 +1,24 @@
+meta {
+  name: List Document Templates
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/document-templates
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Document Templates
+
+**Summary**: List Document Templates
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/document-templates`
+}

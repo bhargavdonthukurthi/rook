@@ -1,0 +1,31 @@
+meta {
+  name: Get Payroll Run
+  type: http
+  seq: 35
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/:run_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  run_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Payroll Run
+
+**Summary**: Get Payroll Run
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/{run_id}`
+
+#### Path Variables:
+- `run_id`: Identifier for run id
+}

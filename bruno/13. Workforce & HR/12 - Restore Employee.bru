@@ -1,0 +1,31 @@
+meta {
+  name: Restore Employee
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/restore
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Restore Employee
+
+**Summary**: Restore Employee
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/restore`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

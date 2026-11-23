@@ -1,0 +1,24 @@
+meta {
+  name: List Api Key Scopes
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/api-keys/scopes
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Api Key Scopes
+
+**Summary**: List Api Key Scopes
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/api-keys/scopes`
+}

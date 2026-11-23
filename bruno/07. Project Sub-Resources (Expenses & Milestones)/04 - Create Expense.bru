@@ -1,0 +1,41 @@
+meta {
+  name: Create Expense
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/expenses
+  body: json
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "category": "materials",
+  "amount": 350000.0,
+  "description": "Ready-mix concrete delivery",
+  "date": "2026-11-23"
+}
+}
+
+docs {
+### Create Expense
+
+**Summary**: Create Expense
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/expenses`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+}

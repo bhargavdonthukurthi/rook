@@ -1,0 +1,38 @@
+meta {
+  name: Post Daily Close
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/daily-close
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "date": "Date",
+  "counted": {
+    "cash": {},
+    "upi": {},
+    "card": {},
+    "bank": {}
+  },
+  "note": ""
+}
+}
+
+docs {
+### Post Daily Close
+
+**Summary**: Post Daily Close
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/daily-close`
+}

@@ -1,0 +1,39 @@
+meta {
+  name: Create Payment Application
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payment-applications
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "contract_id": 1,
+  "period_end": "2026-11-30",
+  "items": [
+    {
+      "contract_item_id": 1,
+      "work_completed": 400000.0,
+      "materials_stored": 50000.0
+    }
+  ]
+}
+}
+
+docs {
+### Create Payment Application
+
+**Summary**: Create Payment Application
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payment-applications`
+}

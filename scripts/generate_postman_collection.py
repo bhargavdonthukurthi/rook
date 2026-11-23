@@ -288,24 +288,23 @@ def build_postman_item(method, path, op, components):
     description = op.get("description", "")
     op_id = op.get("operationId", "")
     
-    # Path processing: replace {org_id} with {{orgId}}
-    norm_path = path.replace("{org_id}", "{{orgId}}")
-    
-    # Identify path variables e.g. {client_id} -> :client_id
-    path_vars = re.findall(r'\{([^}]+)\}', norm_path)
+    # Identify path variables e.g. {org_id}, {client_id}
+    all_vars = re.findall(r'\{([^}]+)\}', path)
     url_vars = []
-    
-    raw_path = norm_path
-    for pv in path_vars:
-        raw_path = raw_path.replace(f"{{{pv}}}", f":{pv}")
-        url_vars.append({
-            "key": pv,
-            "value": "1",
-            "description": f"Identifier for {pv.replace('_', ' ')}"
-        })
-        
+    raw_path = path
+
+    for pv in all_vars:
+        if pv == "org_id":
+            raw_path = raw_path.replace("{org_id}", "{{orgId}}")
+        else:
+            raw_path = raw_path.replace(f"{{{pv}}}", f":{pv}")
+            url_vars.append({
+                "key": pv,
+                "value": "1",
+                "description": f"Identifier for {pv.replace('_', ' ')}"
+            })
+
     # Split path segments for Postman
-    # Remove leading slash
     segments = [s for s in raw_path.strip("/").split("/") if s]
     
     url_obj = {

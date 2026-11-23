@@ -1,0 +1,39 @@
+meta {
+  name: Events
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/events
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~event_type: 
+  ~created_by_user_id: 
+  ~since: 
+  ~until: 
+  ~limit: 200
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Events
+
+**Summary**: Events
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/events`
+
+#### Query Parameters:
+- `event_type`: 
+- `created_by_user_id`: 
+- `since`: 
+- `until`: 
+- `limit`:
+}

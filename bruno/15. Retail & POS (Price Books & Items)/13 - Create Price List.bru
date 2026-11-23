@@ -1,0 +1,33 @@
+meta {
+  name: Create Price List
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "description": ""
+}
+}
+
+docs {
+### Create Price List
+
+**Summary**: Create Price List
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists`
+}

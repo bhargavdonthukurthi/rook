@@ -1,0 +1,44 @@
+meta {
+  name: Update Expense
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/expenses/:expense_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+  expense_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "type": "Labor",
+  "description": "",
+  "amount": 0,
+  "date_logged": "Date Logged"
+}
+}
+
+docs {
+### Update Expense
+
+**Summary**: Update Expense
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/expenses/{expense_id}`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+- `expense_id`: Identifier for expense id
+}

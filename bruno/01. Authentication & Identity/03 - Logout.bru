@@ -1,0 +1,31 @@
+meta {
+  name: Logout
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/logout
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "session_id": "sess_123456"
+}
+}
+
+docs {
+### Logout
+
+**Summary**: Logout
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/auth/logout`
+}

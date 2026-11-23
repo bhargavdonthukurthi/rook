@@ -1,0 +1,31 @@
+meta {
+  name: List Projects
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~client_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Projects
+
+**Summary**: List Projects
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects`
+
+#### Query Parameters:
+- `client_id`:
+}

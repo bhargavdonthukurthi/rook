@@ -1,0 +1,35 @@
+meta {
+  name: Report Tax Summary
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/tax-summary
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~format: json
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Report Tax Summary
+
+**Summary**: Report Tax Summary
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/tax-summary`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `format`:
+}

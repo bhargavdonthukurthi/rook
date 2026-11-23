@@ -1,0 +1,39 @@
+meta {
+  name: List Price List Assignments
+  type: http
+  seq: 14
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/assignments
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~client_id: 
+  ~price_list_id: 
+  ~q: 
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Price List Assignments
+
+**Summary**: List Price List Assignments
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/assignments`
+
+#### Query Parameters:
+- `client_id`: 
+- `price_list_id`: 
+- `q`: 
+- `limit`: 
+- `offset`:
+}

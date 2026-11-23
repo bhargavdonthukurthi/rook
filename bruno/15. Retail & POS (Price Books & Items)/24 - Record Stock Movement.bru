@@ -1,0 +1,36 @@
+meta {
+  name: Record Stock Movement
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/stock-movements
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "item_id": 1,
+  "quantity_milli": 1,
+  "reason": "Reason",
+  "unit_cost_minor": {},
+  "note": "",
+  "movement_date": {}
+}
+}
+
+docs {
+### Record Stock Movement
+
+**Summary**: Record Stock Movement
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/stock-movements`
+}

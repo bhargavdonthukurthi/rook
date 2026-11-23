@@ -1,0 +1,33 @@
+meta {
+  name: Update Org Modules
+  type: http
+  seq: 10
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/modules
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "enabled_modules": [
+    "string"
+  ]
+}
+}
+
+docs {
+### Update Org Modules
+
+**Summary**: Update Org Modules
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/modules`
+}

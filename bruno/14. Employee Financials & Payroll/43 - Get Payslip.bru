@@ -1,0 +1,31 @@
+meta {
+  name: Get Payslip
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payslips/:payslip_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  payslip_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Payslip
+
+**Summary**: Get Payslip
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payslips/{payslip_id}`
+
+#### Path Variables:
+- `payslip_id`: Identifier for payslip id
+}

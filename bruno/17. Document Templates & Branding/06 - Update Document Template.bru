@@ -1,0 +1,41 @@
+meta {
+  name: Update Document Template
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/document-templates/:template_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  template_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "version": 1,
+  "name": {},
+  "schema": {},
+  "pdf_layout": {}
+}
+}
+
+docs {
+### Update Document Template
+
+**Summary**: Update Document Template
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/document-templates/{template_id}`
+
+#### Path Variables:
+- `template_id`: Identifier for template id
+}

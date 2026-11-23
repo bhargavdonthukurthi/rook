@@ -1,0 +1,31 @@
+meta {
+  name: Get Reimbursement
+  type: http
+  seq: 46
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reimbursements/:claim_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  claim_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Reimbursement
+
+**Summary**: Get Reimbursement
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reimbursements/{claim_id}`
+
+#### Path Variables:
+- `claim_id`: Identifier for claim id
+}

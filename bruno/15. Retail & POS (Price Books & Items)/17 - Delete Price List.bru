@@ -1,0 +1,31 @@
+meta {
+  name: Delete Price List
+  type: http
+  seq: 17
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/:price_list_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  price_list_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Price List
+
+**Summary**: Delete Price List
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/{price_list_id}`
+
+#### Path Variables:
+- `price_list_id`: Identifier for price list id
+}

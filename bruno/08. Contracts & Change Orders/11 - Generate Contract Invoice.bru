@@ -1,0 +1,52 @@
+meta {
+  name: Generate Contract Invoice
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/generate-invoice
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "contract_id": 1,
+  "issue_date": {},
+  "due_date": {},
+  "timesheet_ids": [
+    1
+  ],
+  "milestone_ids": [
+    1
+  ],
+  "contract_item_ids": [
+    1
+  ],
+  "item_progress_percentages": {},
+  "notes": "",
+  "apply_retention": true
+}
+}
+
+docs {
+### Generate Contract Invoice
+
+**Summary**: Generate Contract Invoice
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/generate-invoice`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

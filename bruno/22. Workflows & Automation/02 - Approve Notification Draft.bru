@@ -1,0 +1,31 @@
+meta {
+  name: Approve Notification Draft
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/notification-drafts/:draft_id/approve
+  body: none
+  auth: inherit
+}
+
+params:path {
+  draft_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Approve Notification Draft
+
+**Summary**: Approve Notification Draft
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/approve`
+
+#### Path Variables:
+- `draft_id`: Identifier for draft id
+}

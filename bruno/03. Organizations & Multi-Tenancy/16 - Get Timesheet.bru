@@ -1,0 +1,31 @@
+meta {
+  name: Get Timesheet
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/timesheets/:timesheet_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  timesheet_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Timesheet
+
+**Summary**: Get Timesheet
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/timesheets/{timesheet_id}`
+
+#### Path Variables:
+- `timesheet_id`: Identifier for timesheet id
+}

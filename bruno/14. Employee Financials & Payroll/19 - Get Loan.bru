@@ -1,0 +1,31 @@
+meta {
+  name: Get Loan
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/loans/:loan_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  loan_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Loan
+
+**Summary**: Get Loan
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/loans/{loan_id}`
+
+#### Path Variables:
+- `loan_id`: Identifier for loan id
+}

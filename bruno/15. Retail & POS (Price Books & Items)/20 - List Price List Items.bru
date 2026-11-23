@@ -1,0 +1,48 @@
+meta {
+  name: List Price List Items
+  type: http
+  seq: 20
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/:price_list_id/items
+  body: none
+  auth: inherit
+}
+
+params:path {
+  price_list_id: 1
+}
+
+params:query {
+  ~q: 
+  ~category: 
+  ~only_overridden: False
+  ~archived: False
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Price List Items
+
+**Summary**: List Price List Items
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/{price_list_id}/items`
+
+#### Path Variables:
+- `price_list_id`: Identifier for price list id
+
+#### Query Parameters:
+- `q`: 
+- `category`: 
+- `only_overridden`: 
+- `archived`: 
+- `limit`: 
+- `offset`:
+}

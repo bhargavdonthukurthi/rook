@@ -1,0 +1,45 @@
+meta {
+  name: Update Price List Items
+  type: http
+  seq: 21
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/:price_list_id/items
+  body: json
+  auth: inherit
+}
+
+params:path {
+  price_list_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "rows": [
+    {
+      "item_id": {},
+      "sku": {},
+      "price_minor": {}
+    }
+  ],
+  "dry_run": true
+}
+}
+
+docs {
+### Update Price List Items
+
+**Summary**: Update Price List Items
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/{price_list_id}/items`
+
+#### Path Variables:
+- `price_list_id`: Identifier for price list id
+}

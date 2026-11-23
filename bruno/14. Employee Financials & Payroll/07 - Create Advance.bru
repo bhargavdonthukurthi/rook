@@ -1,0 +1,51 @@
+meta {
+  name: Create Advance
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/advances
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "advance_number": {},
+  "advance_type": "SALARY",
+  "amount_minor": 1,
+  "disbursed_date": {},
+  "status": "REQUESTED",
+  "recovery_method": "NEXT_PAYROLL",
+  "notes": "",
+  "employee_id": {},
+  "currency": {},
+  "request_date": {},
+  "needed_by_date": {},
+  "installments_count": {},
+  "purpose": {}
+}
+}
+
+docs {
+### Create Advance
+
+**Summary**: Create Advance
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/advances`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

@@ -1,0 +1,48 @@
+meta {
+  name: Update Change Order
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/change-orders/:change_order_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+  change_order_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "change_order_number": "Change Order Number",
+  "title": "Title",
+  "description": "",
+  "amount_minor": 0,
+  "time_extension_days": 0,
+  "status": "DRAFT",
+  "requested_date": {},
+  "effective_date": {}
+}
+}
+
+docs {
+### Update Change Order
+
+**Summary**: Update Change Order
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+- `change_order_id`: Identifier for change order id
+}

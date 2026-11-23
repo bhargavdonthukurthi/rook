@@ -1,0 +1,42 @@
+meta {
+  name: Record Customer Payment
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/payments
+  body: json
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "entry_date": "Entry Date",
+  "amount_minor": 1,
+  "method": "Method",
+  "note": "",
+  "reference_no": {}
+}
+}
+
+docs {
+### Record Customer Payment
+
+**Summary**: Record Customer Payment
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/payments`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

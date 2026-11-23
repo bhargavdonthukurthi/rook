@@ -1,0 +1,31 @@
+meta {
+  name: Letter Pdf
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/letters/:letter_id/pdf
+  body: none
+  auth: inherit
+}
+
+params:path {
+  letter_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Letter Pdf
+
+**Summary**: Letter Pdf
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/letters/{letter_id}/pdf`
+
+#### Path Variables:
+- `letter_id`: Identifier for letter id
+}

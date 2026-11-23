@@ -1,0 +1,31 @@
+meta {
+  name: Delete Document Template
+  type: http
+  seq: 7
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/document-templates/:template_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  template_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Document Template
+
+**Summary**: Delete Document Template
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/document-templates/{template_id}`
+
+#### Path Variables:
+- `template_id`: Identifier for template id
+}

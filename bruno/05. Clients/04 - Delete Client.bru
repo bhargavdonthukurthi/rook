@@ -1,0 +1,31 @@
+meta {
+  name: Delete Client
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/clients/:client_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Client
+
+**Summary**: Delete Client
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/clients/{client_id}`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

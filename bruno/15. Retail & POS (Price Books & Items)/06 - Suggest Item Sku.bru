@@ -1,0 +1,33 @@
+meta {
+  name: Suggest Item Sku
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/suggest-sku
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~category: 
+  ~name: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Suggest Item Sku
+
+**Summary**: Suggest Item Sku
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/suggest-sku`
+
+#### Query Parameters:
+- `category`: 
+- `name`:
+}

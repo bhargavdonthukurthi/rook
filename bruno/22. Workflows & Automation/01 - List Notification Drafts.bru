@@ -1,0 +1,33 @@
+meta {
+  name: List Notification Drafts
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/notification-drafts
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~status: pending
+  ~limit: 100
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Notification Drafts
+
+**Summary**: List Notification Drafts
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/notification-drafts`
+
+#### Query Parameters:
+- `status`: 
+- `limit`:
+}

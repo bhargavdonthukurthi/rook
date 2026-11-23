@@ -1,0 +1,33 @@
+meta {
+  name: List Loans
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/loans
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~employee_id: 
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Loans
+
+**Summary**: List Loans
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/loans`
+
+#### Query Parameters:
+- `employee_id`: 
+- `status`:
+}

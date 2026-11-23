@@ -1,0 +1,35 @@
+meta {
+  name: Upload Attachment
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/attachments
+  body: multipartForm
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+### Upload Attachment
+
+**Summary**: Upload Attachment
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/attachments`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

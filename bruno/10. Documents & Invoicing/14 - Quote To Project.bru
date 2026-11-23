@@ -1,0 +1,31 @@
+meta {
+  name: Quote To Project
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/quotes/:quote_id/create-project
+  body: none
+  auth: inherit
+}
+
+params:path {
+  quote_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Quote To Project
+
+**Summary**: Quote To Project
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/quotes/{quote_id}/create-project`
+
+#### Path Variables:
+- `quote_id`: Identifier for quote id
+}

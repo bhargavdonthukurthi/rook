@@ -1,0 +1,40 @@
+meta {
+  name: Get Item
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/:item_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  item_id: 1
+}
+
+params:query {
+  ~price_list_id: 
+  ~client_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Item
+
+**Summary**: Get Item
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/{item_id}`
+
+#### Path Variables:
+- `item_id`: Identifier for item id
+
+#### Query Parameters:
+- `price_list_id`: 
+- `client_id`:
+}

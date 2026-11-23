@@ -1,0 +1,37 @@
+meta {
+  name: Receive Goods
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger/receipts
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "client_id": 1,
+  "description": "Description",
+  "quantity_milli": 1,
+  "unit": "",
+  "entry_date": {},
+  "ticket_ref": "",
+  "note": ""
+}
+}
+
+docs {
+### Receive Goods
+
+**Summary**: Receive Goods
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger/receipts`
+}

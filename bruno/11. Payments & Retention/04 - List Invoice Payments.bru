@@ -1,0 +1,31 @@
+meta {
+  name: List Invoice Payments
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/invoices/:invoice_id/payments
+  body: none
+  auth: inherit
+}
+
+params:path {
+  invoice_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Invoice Payments
+
+**Summary**: List Invoice Payments
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments`
+
+#### Path Variables:
+- `invoice_id`: Identifier for invoice id
+}

@@ -1,0 +1,48 @@
+meta {
+  name: Update Item
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/:item_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  item_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "sku": {},
+  "barcode": {},
+  "unit": "each",
+  "category": "",
+  "price_minor": 1,
+  "cost_price_minor": {},
+  "tax_rate": {},
+  "track_stock": false,
+  "reorder_level_milli": {}
+}
+}
+
+docs {
+### Update Item
+
+**Summary**: Update Item
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/{item_id}`
+
+#### Path Variables:
+- `item_id`: Identifier for item id
+}

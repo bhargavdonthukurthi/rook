@@ -1,0 +1,47 @@
+meta {
+  name: Export Sales
+  type: http
+  seq: 27
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~client_id: 
+  ~status: 
+  ~payment_method: 
+  ~overdue: False
+  ~include_void: False
+  ~q: 
+  ~sort: date_desc
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Sales
+
+**Summary**: Export Sales
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales/export`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `client_id`: 
+- `status`: 
+- `payment_method`: 
+- `overdue`: 
+- `include_void`: 
+- `q`: 
+- `sort`:
+}

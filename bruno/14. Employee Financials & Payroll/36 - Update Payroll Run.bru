@@ -1,0 +1,46 @@
+meta {
+  name: Update Payroll Run
+  type: http
+  seq: 36
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/:run_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  run_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "run_number": {},
+  "title": "Title",
+  "period_start": "Period Start",
+  "period_end": "Period End",
+  "pay_date": "Pay Date",
+  "currency": "\u20b9",
+  "notes": "",
+  "employee_ids": {}
+}
+}
+
+docs {
+### Update Payroll Run
+
+**Summary**: Update Payroll Run
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/{run_id}`
+
+#### Path Variables:
+- `run_id`: Identifier for run id
+}

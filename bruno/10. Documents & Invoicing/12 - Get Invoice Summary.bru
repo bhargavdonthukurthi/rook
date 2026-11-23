@@ -1,0 +1,24 @@
+meta {
+  name: Get Invoice Summary
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/invoices/summary
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Invoice Summary
+
+**Summary**: Get Invoice Summary
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/invoices/summary`
+}

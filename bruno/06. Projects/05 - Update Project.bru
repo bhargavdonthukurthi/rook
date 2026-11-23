@@ -1,0 +1,45 @@
+meta {
+  name: Update Project
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "client_id": {},
+  "name": "Name",
+  "tagline": "",
+  "contract_value": 0,
+  "status": "Active",
+  "start_date": "Start Date",
+  "end_date": {}
+}
+}
+
+docs {
+### Update Project
+
+**Summary**: Update Project
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+}

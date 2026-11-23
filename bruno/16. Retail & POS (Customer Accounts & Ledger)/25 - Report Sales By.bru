@@ -1,0 +1,41 @@
+meta {
+  name: Report Sales By
+  type: http
+  seq: 25
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/sales-by
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~group_by: item
+  ~date_from: 
+  ~date_to: 
+  ~limit: 50
+  ~offset: 0
+  ~format: json
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Report Sales By
+
+**Summary**: Report Sales By
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/sales-by`
+
+#### Query Parameters:
+- `group_by`: 
+- `date_from`: 
+- `date_to`: 
+- `limit`: 
+- `offset`: 
+- `format`:
+}

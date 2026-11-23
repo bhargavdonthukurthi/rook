@@ -1,0 +1,31 @@
+meta {
+  name: Dismiss Notification Draft
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/notification-drafts/:draft_id/dismiss
+  body: none
+  auth: inherit
+}
+
+params:path {
+  draft_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Dismiss Notification Draft
+
+**Summary**: Dismiss Notification Draft
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss`
+
+#### Path Variables:
+- `draft_id`: Identifier for draft id
+}

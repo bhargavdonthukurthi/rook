@@ -1,0 +1,33 @@
+meta {
+  name: List Advances
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~employee_id: 
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Advances
+
+**Summary**: List Advances
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances`
+
+#### Query Parameters:
+- `employee_id`: 
+- `status`:
+}

@@ -1,0 +1,24 @@
+meta {
+  name: List Item Categories
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/categories
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Item Categories
+
+**Summary**: List Item Categories
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/categories`
+}

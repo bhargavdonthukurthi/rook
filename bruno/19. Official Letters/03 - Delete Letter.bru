@@ -1,0 +1,31 @@
+meta {
+  name: Delete Letter
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/letters/:letter_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  letter_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Letter
+
+**Summary**: Delete Letter
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/letters/{letter_id}`
+
+#### Path Variables:
+- `letter_id`: Identifier for letter id
+}

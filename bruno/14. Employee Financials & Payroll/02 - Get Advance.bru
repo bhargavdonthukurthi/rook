@@ -1,0 +1,31 @@
+meta {
+  name: Get Advance
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances/:advance_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  advance_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Advance
+
+**Summary**: Get Advance
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances/{advance_id}`
+
+#### Path Variables:
+- `advance_id`: Identifier for advance id
+}

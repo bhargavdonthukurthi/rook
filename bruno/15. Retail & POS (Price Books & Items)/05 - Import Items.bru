@@ -1,0 +1,48 @@
+meta {
+  name: Import Items
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/import
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "rows": [
+    {
+      "meta_json": {},
+      "name": {},
+      "sku": {},
+      "barcode": {},
+      "unit": {},
+      "category": {},
+      "price_minor": {},
+      "cost_price_minor": {},
+      "tax_rate": {},
+      "track_stock": {},
+      "reorder_level_milli": {},
+      "opening_stock": {}
+    }
+  ],
+  "dry_run": true,
+  "on_duplicate": "update"
+}
+}
+
+docs {
+### Import Items
+
+**Summary**: Import Items
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/import`
+}

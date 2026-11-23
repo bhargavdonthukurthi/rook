@@ -1,0 +1,69 @@
+meta {
+  name: Update Employee
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "",
+  "first_name": "",
+  "last_name": "",
+  "middle_name": "",
+  "preferred_name": "",
+  "email": "",
+  "personal_email": "",
+  "phone": "",
+  "alternate_phone": "",
+  "role": "",
+  "department": "",
+  "salary": 0,
+  "joining_date": "",
+  "probation_end_date": {},
+  "notice_start_date": {},
+  "leaving_date": {},
+  "status": "Active",
+  "nationality": "",
+  "national_id": "",
+  "passport_number": "",
+  "date_of_birth": {},
+  "passport_expiry": {},
+  "worker_type": "employee",
+  "contractor_type": "",
+  "employee_code": "",
+  "employment_type": "FULL_TIME",
+  "manager_id": {},
+  "work_location": "",
+  "address": "",
+  "termination_reason": "",
+  "compensation": {}
+}
+}
+
+docs {
+### Update Employee
+
+**Summary**: Update Employee
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

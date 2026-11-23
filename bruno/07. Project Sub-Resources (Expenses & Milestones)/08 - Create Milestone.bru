@@ -1,0 +1,41 @@
+meta {
+  name: Create Milestone
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/milestones
+  body: json
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "title": "Substructure Completion",
+  "amount": 1500000.0,
+  "due_date": "2026-12-31",
+  "status": "pending"
+}
+}
+
+docs {
+### Create Milestone
+
+**Summary**: Create Milestone
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/milestones`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+}

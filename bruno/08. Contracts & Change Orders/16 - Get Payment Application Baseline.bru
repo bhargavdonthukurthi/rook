@@ -1,0 +1,31 @@
+meta {
+  name: Get Payment Application Baseline
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/payment-applications/next-baseline
+  body: none
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Payment Application Baseline
+
+**Summary**: Get Payment Application Baseline
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

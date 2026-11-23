@@ -1,0 +1,38 @@
+meta {
+  name: Reject Reimbursement
+  type: http
+  seq: 51
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reimbursements/:claim_id/reject
+  body: json
+  auth: inherit
+}
+
+params:path {
+  claim_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "reason": "Reason"
+}
+}
+
+docs {
+### Reject Reimbursement
+
+**Summary**: Reject Reimbursement
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reimbursements/{claim_id}/reject`
+
+#### Path Variables:
+- `claim_id`: Identifier for claim id
+}

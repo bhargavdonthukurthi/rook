@@ -1,0 +1,31 @@
+meta {
+  name: Attachment Content
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/attachments/:attachment_id/content
+  body: none
+  auth: inherit
+}
+
+params:path {
+  attachment_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Attachment Content
+
+**Summary**: Attachment Content
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/attachments/{attachment_id}/content`
+
+#### Path Variables:
+- `attachment_id`: Identifier for attachment id
+}

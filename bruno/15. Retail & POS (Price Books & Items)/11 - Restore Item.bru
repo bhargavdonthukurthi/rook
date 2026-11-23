@@ -1,0 +1,31 @@
+meta {
+  name: Restore Item
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/:item_id/restore
+  body: none
+  auth: inherit
+}
+
+params:path {
+  item_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Restore Item
+
+**Summary**: Restore Item
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/{item_id}/restore`
+
+#### Path Variables:
+- `item_id`: Identifier for item id
+}

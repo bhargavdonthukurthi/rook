@@ -1,0 +1,40 @@
+meta {
+  name: Update Tax Rate
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/tax-rates/:tax_rate_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  tax_rate_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "name": "Name",
+  "percent": 100.0,
+  "is_default": false
+}
+}
+
+docs {
+### Update Tax Rate
+
+**Summary**: Update Tax Rate
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}`
+
+#### Path Variables:
+- `tax_rate_id`: Identifier for tax rate id
+}

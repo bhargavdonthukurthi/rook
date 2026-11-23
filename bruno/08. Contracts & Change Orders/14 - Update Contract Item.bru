@@ -1,0 +1,50 @@
+meta {
+  name: Update Contract Item
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/items/:item_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+  item_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "item_number": "",
+  "description": "Description",
+  "item_type": "FIXED",
+  "unit_of_measure": "UNITS",
+  "quantity": 1.0,
+  "unit_rate_minor": 0,
+  "total_amount_minor": {},
+  "progress_percent": 0.0,
+  "retention_applicable": true,
+  "status": "PENDING",
+  "sort_order": 0
+}
+}
+
+docs {
+### Update Contract Item
+
+**Summary**: Update Contract Item
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/items/{item_id}`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+- `item_id`: Identifier for item id
+}

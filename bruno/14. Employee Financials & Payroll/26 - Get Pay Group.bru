@@ -1,0 +1,31 @@
+meta {
+  name: Get Pay Group
+  type: http
+  seq: 26
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/pay-groups/:group_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  group_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Pay Group
+
+**Summary**: Get Pay Group
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/pay-groups/{group_id}`
+
+#### Path Variables:
+- `group_id`: Identifier for group id
+}

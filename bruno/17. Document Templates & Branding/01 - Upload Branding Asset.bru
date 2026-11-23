@@ -1,0 +1,35 @@
+meta {
+  name: Upload Branding Asset
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/branding/:asset_type
+  body: multipartForm
+  auth: inherit
+}
+
+params:path {
+  asset_type: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+### Upload Branding Asset
+
+**Summary**: Upload Branding Asset
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/branding/{asset_type}`
+
+#### Path Variables:
+- `asset_type`: Identifier for asset type
+}

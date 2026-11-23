@@ -1,0 +1,36 @@
+meta {
+  name: Create Timesheet
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/timesheets
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "employee_id": 1,
+  "project_id": 1,
+  "work_date": "2026-11-23",
+  "regular_hours": 8.0,
+  "overtime_hours": 1.5,
+  "notes": "Site inspection and quality audit"
+}
+}
+
+docs {
+### Create Timesheet
+
+**Summary**: Create Timesheet
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/timesheets`
+}

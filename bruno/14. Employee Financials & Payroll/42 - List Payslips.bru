@@ -1,0 +1,33 @@
+meta {
+  name: List Payslips
+  type: http
+  seq: 42
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payslips
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~run_id: 
+  ~employee_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Payslips
+
+**Summary**: List Payslips
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payslips`
+
+#### Query Parameters:
+- `run_id`: 
+- `employee_id`:
+}

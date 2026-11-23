@@ -1,0 +1,24 @@
+meta {
+  name: Get Walk In Client
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/walk-in
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Walk In Client
+
+**Summary**: Get Walk In Client
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/walk-in`
+}

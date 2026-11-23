@@ -1,0 +1,35 @@
+meta {
+  name: Create Client
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/clients
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "name": "Apex Towers Corp",
+  "email": "procurement@apextowers.com",
+  "phone": "+91 9876500000",
+  "address": "45 MG Road, Bangalore",
+  "tax_id": "GSTIN-29BBBBB0000B1Z6"
+}
+}
+
+docs {
+### Create Client
+
+**Summary**: Create Client
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/clients`
+}

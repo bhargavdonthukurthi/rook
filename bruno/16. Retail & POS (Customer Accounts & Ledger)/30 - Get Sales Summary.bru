@@ -1,0 +1,33 @@
+meta {
+  name: Get Sales Summary
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales/summary
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Sales Summary
+
+**Summary**: Get Sales Summary
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales/summary`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`:
+}

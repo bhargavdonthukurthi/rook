@@ -1,0 +1,36 @@
+meta {
+  name: Create Document Template
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/document-templates
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "id": {},
+  "kind": "Kind",
+  "name": "Name",
+  "schema": {},
+  "pdf_layout": {},
+  "is_default": false
+}
+}
+
+docs {
+### Create Document Template
+
+**Summary**: Create Document Template
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/document-templates`
+}

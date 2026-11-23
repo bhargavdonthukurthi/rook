@@ -1,0 +1,45 @@
+meta {
+  name: Import Customers
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/import
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "rows": [
+    {
+      "name": "string",
+      "phone": {},
+      "email": {},
+      "address": {},
+      "opening_balance_minor": {},
+      "opening_date": {},
+      "due_date": {},
+      "credit_days": {},
+      "credit_limit_minor": {}
+    }
+  ],
+  "dry_run": true,
+  "duplicates": "skip"
+}
+}
+
+docs {
+### Import Customers
+
+**Summary**: Import Customers
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/import`
+}

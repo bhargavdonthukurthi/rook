@@ -1,0 +1,31 @@
+meta {
+  name: List Milestones
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/milestones
+  body: none
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Milestones
+
+**Summary**: List Milestones
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/milestones`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+}

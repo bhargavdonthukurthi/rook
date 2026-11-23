@@ -1,0 +1,24 @@
+meta {
+  name: Stock Summary
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/stock/summary
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Stock Summary
+
+**Summary**: Stock Summary
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/stock/summary`
+}

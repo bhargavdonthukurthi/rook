@@ -1,0 +1,41 @@
+meta {
+  name: Create Item
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "sku": {},
+  "barcode": {},
+  "unit": "each",
+  "category": "",
+  "price_minor": 1,
+  "cost_price_minor": {},
+  "tax_rate": {},
+  "track_stock": false,
+  "reorder_level_milli": {}
+}
+}
+
+docs {
+### Create Item
+
+**Summary**: Create Item
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items`
+}

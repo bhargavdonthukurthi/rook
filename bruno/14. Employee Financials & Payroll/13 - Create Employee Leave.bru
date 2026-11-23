@@ -1,0 +1,44 @@
+meta {
+  name: Create Employee Leave
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/leaves
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "first_name": "Kavita",
+  "last_name": "Sharma",
+  "email": "kavita.s@acme.com",
+  "role": "Site Engineer",
+  "department": "Civil",
+  "date_of_joining": "2026-11-01",
+  "status": "active"
+}
+}
+
+docs {
+### Create Employee Leave
+
+**Summary**: Create Employee Leave
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/leaves`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

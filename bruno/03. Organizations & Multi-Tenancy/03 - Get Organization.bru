@@ -1,0 +1,24 @@
+meta {
+  name: Get Organization
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Organization
+
+**Summary**: Get Organization
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}`
+}
