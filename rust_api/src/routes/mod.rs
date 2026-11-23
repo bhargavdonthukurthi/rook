@@ -86,6 +86,10 @@ pub fn create_router(state: AppState) -> Router {
             put(clients::update_client).delete(clients::delete_client),
         )
         .route(
+            "/api/v1/organizations/{org_id}/clients/{client_id}/overview",
+            get(clients::get_client_overview),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/projects",
             get(projects::list_projects).post(projects::create_project),
         )
@@ -100,12 +104,32 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(projects::delete_project),
         )
         .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/profitability",
+            get(projects::get_project_profitability),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/expenses",
-            get(expenses::list_expenses),
+            get(expenses::list_expenses).post(expenses::create_expense),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/expenses/{expense_id}",
+            put(expenses::update_expense).delete(expenses::delete_expense),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/expenses/{expense_id}",
+            delete(expenses::delete_expense_by_id),
         )
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/milestones",
-            get(milestones::list_milestones),
+            get(milestones::list_milestones).post(milestones::create_milestone),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}",
+            put(milestones::update_milestone).delete(milestones::delete_milestone),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/milestones/{milestone_id}",
+            delete(milestones::delete_milestone_by_id),
         )
         .route(
             "/api/v1/organizations/{org_id}/contracts",

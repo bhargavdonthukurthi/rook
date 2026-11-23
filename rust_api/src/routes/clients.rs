@@ -82,3 +82,35 @@ pub async fn delete_client(
     crate::db::clients::delete_client(&state.db, ctx.org_id, client_id, ctx.user_id).await?;
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
+
+pub async fn get_client_overview(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, client_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "clients").await?;
+    let client = crate::db::verify_child(&state.db, ctx.org_id, "clients", client_id).await?;
+    let mut documents = Vec::new();
+    for (kind, module_id) in [("quote", "quotes"), ("invoice", "invoices")] {
+        if ctx.has_module(&state.db, module_id).await {
+            let docs = crate::db::documents::list_by_org_and_kind(
+                &state.db,
+                ctx.org_id,
+                kind,
+                Some(client_id),
+            )
+            .await?;
+            documents.extend(docs);
+        }
+    }
+    let projects = if ctx.has_module(&state.db, "projects").await {
+        crate::db::projects::list_by_org(&state.db, ctx.org_id, Some(client_id)).await?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(serde_json::json!({
+        "client": client,
+        "projects": projects,
+        "documents": documents,
+    })))
+}

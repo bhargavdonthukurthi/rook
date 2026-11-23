@@ -100,3 +100,14 @@ pub async fn get_portfolio_profitability_summary(
         crate::db::projects::portfolio_profitability_summary(&state.db, ctx.org_id).await?;
     Ok(Json(summary))
 }
+
+pub async fn get_project_profitability(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "projects", project_id).await?;
+    let res = crate::db::projects::project_profitability(&state.db, ctx.org_id, project_id).await?;
+    Ok(Json(res))
+}
