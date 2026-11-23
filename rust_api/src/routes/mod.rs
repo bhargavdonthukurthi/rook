@@ -1,4 +1,5 @@
 pub mod analytics;
+pub mod attachments;
 pub mod auth;
 pub mod branding;
 pub mod clients;
@@ -307,7 +308,15 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}/attachments",
-            get(employees::get_employee_attachments_handler),
+            get(employees::get_employee_attachments_handler).post(attachments::upload_attachment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/attachments/{attachment_id}/content",
+            get(attachments::get_attachment_content),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/attachments/{attachment_id}",
+            delete(attachments::delete_attachment),
         )
         // Employee Financials
         .route(
@@ -779,5 +788,6 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss",
             post(tenant::dismiss_notification_draft),
         )
+        .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state)
 }

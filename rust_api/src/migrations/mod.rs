@@ -213,9 +213,13 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
 
         conn.execute(
             r#"CREATE TABLE IF NOT EXISTS attachments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, entity_type TEXT NOT NULL,
-                entity_id INTEGER NOT NULL, filename TEXT NOT NULL, content_type TEXT NOT NULL,
-                size_bytes INTEGER NOT NULL, data BLOB, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL,
+                owner_type TEXT NOT NULL DEFAULT '', owner_id INTEGER NOT NULL DEFAULT 0,
+                entity_type TEXT NOT NULL DEFAULT '', entity_id INTEGER NOT NULL DEFAULT 0,
+                filename TEXT NOT NULL DEFAULT '', mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                size_bytes INTEGER NOT NULL DEFAULT 0, bytes BLOB, data BLOB,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
             )"#,
             (),
         )
@@ -420,6 +424,22 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
     // Migration 8: Attachment and Letter storage key
     if !versions.contains(&8) {
         execute_ignore_dup(conn, "ALTER TABLE attachments ADD COLUMN storage_key TEXT").await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE attachments ADD COLUMN owner_type TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE attachments ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0",
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE attachments ADD COLUMN mime_type TEXT NOT NULL DEFAULT 'application/octet-stream'",
+        )
+        .await?;
+        execute_ignore_dup(conn, "ALTER TABLE attachments ADD COLUMN bytes BLOB").await?;
         execute_ignore_dup(conn, "ALTER TABLE letters ADD COLUMN storage_key TEXT").await?;
         execute_ignore_dup(
             conn,

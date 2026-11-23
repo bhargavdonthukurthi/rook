@@ -36,6 +36,9 @@ pub enum AppError {
     #[error("Module '{0}' is not enabled")]
     ModuleNotEnabled(String),
 
+    #[error("Payload too large: {0}")]
+    PayloadTooLarge(String),
+
     #[error("Validation error: {0}")]
     UnprocessableEntity(String),
 
@@ -70,6 +73,9 @@ impl IntoResponse for AppError {
             ),
             AppError::CustomForbidden(msg) => (StatusCode::FORBIDDEN, json!({ "detail": msg })),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, json!({ "detail": msg })),
+            AppError::PayloadTooLarge(msg) => {
+                (StatusCode::PAYLOAD_TOO_LARGE, json!({ "detail": msg }))
+            }
             AppError::ModuleNotEnabled(module) => (
                 StatusCode::FORBIDDEN,
                 json!({ "detail": format!("Module '{}' is not enabled", module) }),

@@ -1,0 +1,325 @@
+use axum::{
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use jsonwebtoken::{EncodingKey, Header, encode};
+use libsql::Builder;
+use rust_api::{
+    auth::Claims, config::Config, migrations::migrate, routes::create_router, state::AppState,
+    storage::ObjectStorage,
+};
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tower::ServiceExt;
+
+fn create_token(user_id: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize;
+
+    let claims = Claims {
+        sub: user_id.to_string(),
+        r#type: "access".to_string(),
+        iat: now,
+        exp: now + 3600,
+    };
+
+    encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret("test_jwt_secret".as_bytes()),
+    )
+    .unwrap()
+}
+
+async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
+    let status = resp.status();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    (status, json)
+}
+
+fn build_multipart_file(
+    field_name: &str,
+    file_name: &str,
+    content_type: &str,
+    data: &[u8],
+) -> (String, Vec<u8>) {
+    let boundary = "---------------------------boundary123456789";
+    let mut body = Vec::new();
+
+    let header = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"{field_name}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n"
+    );
+    body.extend_from_slice(header.as_bytes());
+    body.extend_from_slice(data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+async fn setup_test_app() -> (AppState, i64, i64, String) {
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let conn = db.connect().unwrap();
+
+    migrate(&conn).await.unwrap();
+
+    // Create owner user
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (1, 'owner_user', 'owner@example.com', 'Owner', 'hash', 0)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Create org 1
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency, status, created_by_user_id) VALUES (1, 'test-corp', 'Test Corp', '₹', 'active', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Add user 1 as owner of org 1
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 1, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Enable employees module
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'employees', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Seed employee 1
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, email, department, role, status) VALUES (1, 1, 'John Doe', 'john@example.com', 'Engineering', 'Site Engineer', 'ACTIVE')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let cfg = Config {
+        database_url: "libsql://default.turso.io".to_string(),
+        database_token: "test_token".to_string(),
+        local_db_path: None,
+        port: 8081,
+        rust_log: "info".to_string(),
+        jwt_secret: "test_jwt_secret".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
+    };
+
+    let state = AppState {
+        db: Arc::new(conn),
+        config: Arc::new(cfg),
+        storage: Arc::new(ObjectStorage::new(None)),
+    };
+
+    let token = create_token("1");
+    (state, 1, 1, token)
+}
+
+#[tokio::test]
+async fn test_upload_list_and_download_attachment() {
+    let (state, org_id, emp_id, token) = setup_test_app().await;
+    let router = create_router(state.clone());
+
+    let file_bytes = b"%PDF-1.4 sample pdf binary data";
+    let (ct, body) = build_multipart_file("file", "contract.pdf", "application/pdf", file_bytes);
+
+    // 1. Upload attachment
+    let req = Request::post(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .header("content-type", ct)
+    .body(Body::from(body))
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, json) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let att_id = json["id"].as_i64().expect("attachment id");
+    assert_eq!(json["filename"], "contract.pdf");
+    assert_eq!(json["size_bytes"], file_bytes.len() as i64);
+
+    // 2. List attachments
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, list) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = list.as_array().expect("attachments array");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["id"], att_id);
+    assert_eq!(arr[0]["filename"], "contract.pdf");
+
+    // 3. List documents - attachment should be linked into employee_documents
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/employees/{}/documents",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, docs) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let doc_arr = docs.as_array().expect("documents array");
+    assert_eq!(doc_arr.len(), 1);
+    assert_eq!(doc_arr[0]["attachment_id"], att_id);
+    assert_eq!(doc_arr[0]["title"], "contract.pdf");
+    assert_eq!(doc_arr[0]["document_type"], "ATTACHMENT");
+
+    // 4. Download attachment content
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/attachments/{}/content",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/pdf"
+    );
+    assert_eq!(
+        resp.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+        "attachment; filename=\"contract.pdf\""
+    );
+    let downloaded_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&downloaded_bytes[..], file_bytes);
+
+    // 5. Delete attachment
+    let req = Request::delete(format!(
+        "/api/v1/organizations/{}/attachments/{}",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // 6. Verify gone
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/attachments/{}/content",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (_, remaining) = read_json(resp).await;
+    assert_eq!(remaining.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_attachment_payload_too_large() {
+    let (state, org_id, emp_id, token) = setup_test_app().await;
+    let router = create_router(state);
+
+    // 5MB + 1 byte
+    let large_bytes = vec![0u8; 5 * 1024 * 1024 + 1];
+    let (ct, body) = build_multipart_file(
+        "file",
+        "too_large.dat",
+        "application/octet-stream",
+        &large_bytes,
+    );
+
+    let req = Request::post(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .header("content-type", ct)
+    .body(Body::from(body))
+    .unwrap();
+
+    let resp = router.oneshot(req).await.unwrap();
+    let (status, json) = read_json(resp).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        json["detail"].as_str().unwrap(),
+        "Attachments are limited to 5 MB"
+    );
+}
+
+#[tokio::test]
+async fn test_attachment_rbac_and_tenancy() {
+    let (state, org_id, emp_id, _owner_token) = setup_test_app().await;
+
+    // Seed viewer user 2
+    state.db.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (2, 'viewer_user', 'viewer@example.com', 'Viewer', 'hash', 0)",
+        (),
+    )
+    .await
+    .unwrap();
+    state
+        .db
+        .execute(
+            "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 2, 'viewer')",
+            (),
+        )
+        .await
+        .unwrap();
+
+    let viewer_token = create_token("2");
+    let router = create_router(state);
+
+    let (ct, body) = build_multipart_file("file", "doc.txt", "text/plain", b"hello");
+
+    // Viewer cannot upload attachment (requires member/edit)
+    let req = Request::post(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", viewer_token))
+    .header("content-type", ct)
+    .body(Body::from(body))
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
