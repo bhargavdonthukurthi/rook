@@ -3,8 +3,8 @@ import type { DocumentTitleBlock } from "./types/template-schema";
 
 /**
  * What the classic page chrome (`pageConfig.chrome: "classic"`, the Flutter look) prints from the design and the
- * organization: the contact line of the foot, the long date and the title strip. Pure; nothing here runs for a design
- * that does not ask for the classic chrome, except `formatLongDate` (a title block's own `dateFormat: "long"`).
+ * organization: the contact line of the foot and the long date; and the title strip, which every page style prints for
+ * a title block that names its `layoutStyle`. Pure; the contact line runs for the classic chrome only.
  */
 
 const str = (value: unknown): string =>
@@ -63,6 +63,19 @@ export function classicContactLine(
   ]
     .filter(Boolean)
     .join(" • ");
+}
+
+/**
+ * True when the standard page prints the title strip for this title block: the two centred layouts. The two left
+ * layouts (`left_title_badge_right`, the layout every migrated and default design carries, and `left_title_only`) keep
+ * the single bold title line with the reference beside it that the standard page always printed, as does a block with no
+ * layout. The classic page prints the strip for every layout.
+ */
+export function standardPageStrip(block: DocumentTitleBlock): boolean {
+  return (
+    block.layoutStyle === "center_title_ref_left_date_right" ||
+    block.layoutStyle === "center_title_only"
+  );
 }
 
 /** True when the title block's layout carries the date in the strip (it is then not printed as a line of its own). */

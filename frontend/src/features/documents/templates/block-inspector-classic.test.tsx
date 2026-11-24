@@ -70,37 +70,37 @@ describe("title controls", () => {
     expect(findBlock(current(), "t")).toMatchObject({ dateFormat: "iso" });
   });
 
-  it("hides the title layout and underline on the standard page, and shows them on the classic page", () => {
-    const standard = render(<Harness selected="t" initial={schemaWith(undefined, title)} />);
-    expect(screen.queryByRole("combobox", { name: "Title layout" })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "Underline" })).toBeNull();
-    standard.unmount();
-    const explicit = render(<Harness selected="t" initial={schemaWith("standard", title)} />);
-    expect(screen.queryByRole("combobox", { name: "Title layout" })).toBeNull();
-    explicit.unmount();
-    render(<Harness selected="t" initial={schemaWith("classic", title)} />);
-    expect(screen.getByRole("combobox", { name: "Title layout" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Underline" })).toBeInTheDocument();
+  it("offers the title layout, underline and date format on every page style", () => {
+    for (const chrome of [undefined, "standard", "classic"] as const) {
+      const view = render(<Harness selected="t" initial={schemaWith(chrome, title)} />);
+      expect(screen.getByRole("combobox", { name: "Title layout" })).toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Underline" })).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "Date format" })).toBeInTheDocument();
+      view.unmount();
+    }
   });
 
-  it("writes layoutStyle and underline on the classic page, with the three-part layout underlined by default", async () => {
-    const user = userEvent.setup();
-    render(<Harness selected="t" initial={schemaWith("classic", title)} />);
-    expect(screen.getByRole("checkbox", { name: "Underline" })).not.toBeChecked();
-    await chooseOption(
-      user,
-      screen.getByRole("combobox", { name: "Title layout" }),
-      "Reference left, title centred, date right",
-    );
-    expect(findBlock(current(), "t")).toEqual({ ...title, layoutStyle: "center_title_ref_left_date_right" });
-    expect(screen.getByRole("checkbox", { name: "Underline" })).toBeChecked();
-    await user.click(screen.getByRole("checkbox", { name: "Underline" }));
-    expect(findBlock(current(), "t")).toMatchObject({
-      layoutStyle: "center_title_ref_left_date_right",
-      underline: false,
-    });
-    expect(screen.getByRole("checkbox", { name: "Underline" })).not.toBeChecked();
-  });
+  it.each([undefined, "standard", "classic"] as const)(
+    "writes layoutStyle and underline on the %s page, with the three-part layout underlined by default",
+    async (chrome) => {
+      const user = userEvent.setup();
+      render(<Harness selected="t" initial={schemaWith(chrome, title)} />);
+      expect(screen.getByRole("checkbox", { name: "Underline" })).not.toBeChecked();
+      await chooseOption(
+        user,
+        screen.getByRole("combobox", { name: "Title layout" }),
+        "Reference left, title centred, date right",
+      );
+      expect(findBlock(current(), "t")).toEqual({ ...title, layoutStyle: "center_title_ref_left_date_right" });
+      expect(screen.getByRole("checkbox", { name: "Underline" })).toBeChecked();
+      await user.click(screen.getByRole("checkbox", { name: "Underline" }));
+      expect(findBlock(current(), "t")).toMatchObject({
+        layoutStyle: "center_title_ref_left_date_right",
+        underline: false,
+      });
+      expect(screen.getByRole("checkbox", { name: "Underline" })).not.toBeChecked();
+    },
+  );
 
   it("names every new control and hints what it does", () => {
     render(<Harness selected="t" initial={schemaWith("classic", title)} />);
@@ -165,7 +165,7 @@ describe("totals control", () => {
     await chooseOption(user, screen.getByRole("combobox", { name: "Totals style" }), "Ruled (classic)");
     expect(findBlock(current(), "w")).toMatchObject({ totalsStyle: "ruled" });
     expect(screen.getByRole("combobox", { name: "Totals style" })).toHaveValue("Ruled (classic)");
-    await chooseOption(user, screen.getByRole("combobox", { name: "Totals style" }), "Clean ruled");
+    await chooseOption(user, screen.getByRole("combobox", { name: "Totals style" }), "Plain rows");
     const block = findBlock(current(), "w") as { layoutStyle?: string; totalsStyle?: string };
     expect(block.layoutStyle).toBe("clean_ruled");
     expect(block.totalsStyle).toBeUndefined();

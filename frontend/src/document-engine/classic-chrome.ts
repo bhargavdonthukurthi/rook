@@ -388,9 +388,16 @@ export function drawClassicStrip(
   env: Pick<
     ClassicEnv,
     "width" | "margin" | "available" | "scale" | "black" | "measure" | "draw"
-  > & { page: PDFPage; strip: PdfTitleStrip; y: number },
+  > & {
+    page: PDFPage;
+    strip: PdfTitleStrip;
+    y: number;
+    /** Ink of the title and its rule (default black; the standard page passes its brand colour). */
+    titleInk?: Ink;
+  },
 ): number {
   const { width, margin, available, scale, strip } = env;
+  const titleInk = env.titleInk ?? env.black;
   const titleSize = TITLE_SIZE * scale,
     sideSize = SIDE_SIZE * scale,
     title = strip.title.trim(),
@@ -429,14 +436,14 @@ export function drawClassicStrip(
       start: { x, y: baseline - 5 },
       end: { x: x + UNDERLINE_WIDTH, y: baseline - 5 },
       thickness: 1,
-      color: env.black,
+      color: titleInk,
     });
   };
   let lastBaseline: number;
   if (single) {
     lastBaseline = y - titleSize;
     if (titleLines[0])
-      env.draw(titleLines[0], titleX, lastBaseline, titleSize, "bold", env.black);
+      env.draw(titleLines[0], titleX, lastBaseline, titleSize, "bold", titleInk);
     sides(lastBaseline);
   } else {
     if (leftText || rightText) {
@@ -453,7 +460,7 @@ export function drawClassicStrip(
         lastBaseline,
         titleSize,
         "bold",
-        env.black,
+        titleInk,
       );
       y -= titleSize * 1.25;
     }

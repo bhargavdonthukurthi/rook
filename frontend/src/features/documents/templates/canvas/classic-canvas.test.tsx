@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- the tests set user-chosen document colours (a table grid colour: user data, not a theme colour) */
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Organization } from "../../../../api/contracts";
@@ -8,13 +9,14 @@ import {
   ruledPercentLabel,
   type BlockRenderContext,
 } from "./atomic-blocks";
-import { formatNumber } from "../../../../domain/number-format";
 import { formatLongDate } from "../page-chrome";
 import {
   createDefaultTemplateSchema,
   type CompanyHeaderBlock,
   type DocumentTitleBlock,
+  type BankDetailsBlock,
   type DynamicTableBlock,
+  type PartyCardBlock,
   type TemplateBlock,
   type WaterfallTotalsBlock,
 } from "../types/template-schema";
@@ -455,8 +457,8 @@ describe("the table on the classic canvas", () => {
     expect(row.querySelectorAll("td")).toHaveLength(2);
     expect(row.querySelector("td")).toHaveAttribute("colspan", "3");
     expect(row.querySelector("td")).toHaveTextContent("Subtotal");
-    // 450 x 120 + 280 x 195 + 1 x 8,500
-    expect(row.querySelectorAll("td")[1]).toHaveTextContent(formatNumber(117100, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    // The shared sample (2 x 1500 + 800 + 4 x 250), spelled as the PDF spells a table amount: no grouping.
+    expect(row.querySelectorAll("td")[1]).toHaveTextContent("4800.00");
     // It is the last row of the table.
     expect(first.container.querySelector("tbody tr:last-child")).toBe(row);
     first.unmount();
@@ -599,5 +601,138 @@ describe("the design's own render context", () => {
     const schema = createDefaultTemplateSchema("quote");
     const hidden = schema.rows.map((row) => ({ ...row, visible: false }));
     expect(designRenderContext({ ...schema, rows: hidden }).tableBlockIds).toEqual([]);
+  });
+});
+
+describe("the party card on the classic canvas", () => {
+  const party = (extra: Partial<PartyCardBlock> = {}): PartyCardBlock => ({
+    type: "party_card",
+    id: "p",
+    partyType: "client",
+    showAddress: true,
+    showEmail: false,
+    ...extra,
+  });
+
+  it("is plain text like the PDF: no frame, the title as typed (To:), the name bold, the details as lines", () => {
+    const { container } = show(party({ title: "To:" }), classic());
+    const card = container.querySelector(".party-card-container") as HTMLElement;
+    expect(card).toHaveClass("party-card-plain");
+    expect(card).toHaveAttribute("data-party-style", "plain");
+    // Written exactly as typed: the capitals are never the text itself (the standard card styles them with CSS).
+    expect(container.querySelector(".party-card-title")?.textContent).toBe("To:");
+    expect(container.querySelector(".party-card-name")?.textContent).toBe("Sample Client");
+    expect(container.querySelector(".party-card-lines")?.textContent).toContain(
+      "Sample address, Sample city",
+    );
+  });
+
+  it("prints the title as typed (To,), and none when the design has none (no made-up heading)", () => {
+    const comma = show(party({ title: "To," }), classic());
+    expect(comma.container.querySelector(".party-card-title")?.textContent).toBe("To,");
+    comma.unmount();
+    const { container } = show(party(), classic());
+    expect(container.querySelector(".party-card-title")).toBeNull();
+    expect(container.querySelector(".party-card-name")).not.toBeNull();
+  });
+
+  it("the standard page keeps its framed card and its heading", () => {
+    const { container } = show(party(), plain());
+    expect(container.querySelector(".party-card-plain")).toBeNull();
+    expect(container.querySelector(".party-card-title")?.textContent).toBe("Billed To / Recipient");
+  });
+});
+
+describe("the sample table and totals on the canvas are the preview PDF's", () => {
+  it("opens with the banner row only when the design asks for banners", () => {
+    const on = show(table({ bannerRows: true }), classic());
+    expect(on.container.querySelector(".doc-table-banner")).toHaveTextContent("A. First section");
+    on.unmount();
+    expect(show(table(), classic()).container.querySelector(".doc-table-banner")).toBeNull();
+  });
+
+  it("numbers the rows 1..n and spells amounts as the PDF does: ungrouped decimals, the quantity as it is", () => {
+    const serial = table({
+      columns: [
+        column("c0", "sn", "S.No"),
+        column("c1", "description", "Description"),
+        column("c2", "quantity", "Qty"),
+        column("c3", "rate", "Rate"),
+        column("c4", "amount", "Amount", { formula: "quantity * rate" }),
+      ],
+    });
+    const { container } = show(serial, classic());
+    const rows = [...container.querySelectorAll("tbody tr")].map((row) =>
+      [...row.querySelectorAll("td")].map((cell) => cell.textContent),
+    );
+    expect(rows).toEqual([
+      ["1", "Sample item 1", "2", "1500.00", "3000.00"],
+      ["2", "Sample item 2", "1", "800.00", "800.00"],
+      ["3", "Sample item 3", "4", "250.00", "1000.00"],
+    ]);
+  });
+
+  it("uses the organization's currency exponent for the cell amounts", () => {
+    const kwd = { ...full, currency: "KWD" } as unknown as Organization;
+    const { container } = show(table(), classic({}, kwd));
+    expect(container.querySelector("tbody tr td:last-child")?.textContent).toBe("3000.000");
+  });
+
+  it("the classic grid takes the design's colour, black without one", () => {
+    const tint = (node: HTMLElement) =>
+      (node.querySelector("table") as HTMLElement).style.getPropertyValue("--doc-grid-color");
+    const grey = show(table({ gridStyle: "classic", gridColor: "#9E9E9E" }), classic());
+    expect(tint(grey.container)).toBe("#9E9E9E");
+    grey.unmount();
+    const black = show(table({ gridStyle: "classic" }), classic());
+    expect(tint(black.container)).toBe("");
+    black.unmount();
+    // Only the classic grid is tinted, and only by a #RRGGBB value.
+    const bordered = show(table({ gridColor: "#9E9E9E" }), classic());
+    expect(tint(bordered.container)).toBe("");
+  });
+
+  it("totals show the sample's own lines: a zero discount, shipping, adjustment or round off is left out, as in the PDF", () => {
+    const items = [
+      { id: "subtotal", label: "Subtotal", kind: "subtotal", visible: true },
+      { id: "discount", label: "Discount", kind: "discount", visible: true },
+      { id: "tax", label: "Tax", kind: "tax", visible: true },
+      { id: "shipping", label: "Shipping Charges", kind: "shipping", visible: true },
+      { id: "adjustment", label: "Adjustment", kind: "adjustment", visible: true },
+      { id: "round_off", label: "Round Off", kind: "round_off", visible: true },
+      { id: "retention", label: "Retention", kind: "retention", visible: true },
+      { id: "balance", label: "Balance Due", kind: "balance_due", visible: true },
+    ] as WaterfallTotalsBlock["items"];
+    const { container } = show(totals({ totalsStyle: "ruled", items }), classic());
+    const lines = [...container.querySelectorAll(".waterfall-item-row")].map((row) =>
+      [...row.querySelectorAll("span")].map((span) => span.textContent ?? ""),
+    );
+    expect(lines.map((line) => line[0])).toEqual([
+      "Subtotal",
+      "Tax (5%)",
+      "Retention (5%)",
+      "Balance Due",
+    ]);
+    // 4800.00 + 5 % tax = 5040.00; retention 5 % of that = 252.00; balance 4788.00 (the preview PDF's numbers).
+    expect(lines[0]![1]).toContain("4,800.00");
+    expect(lines[1]![1]).toContain("240.00");
+    expect(lines[2]![1]).toContain("252.00");
+    expect(lines[3]![1]).toContain("4,788.00");
+  });
+
+  it("a box-style bank block shows the sample bank text as Label : value rows when the organization has none", () => {
+    const bank: BankDetailsBlock = {
+      type: "bank_details",
+      id: "b",
+      title: "",
+      accountName: "",
+      accountNumber: "",
+      iban: "",
+      bankName: "",
+      style: "box",
+    };
+    const { container } = show(bank, classic());
+    const labels = [...container.querySelectorAll(".doc-bank-box-label")].map((n) => n.textContent);
+    expect(labels).toEqual(["Bank name", "Account number"]);
   });
 });

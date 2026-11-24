@@ -328,14 +328,17 @@ function schemaPdfSpec(
       ...documentPageMargins(d.pdfLayout || "letterhead"),
       // Margins the user set win, then margins the design carries that differ from the default; otherwise the
       // "PDF page layout" choice sets them, or the Flutter page (30 / 120 / 60) under the classic chrome.
-      ...(printed.chrome === "classic" && !chosenMargins(tmpl, printed.marginsMm)
+      ...(printed.chrome === "classic" &&
+      !chosenMargins(tmpl, printed.marginsMm, true)
         ? {
             margin: CLASSIC_PAGE.margin,
             top: CLASSIC_PAGE.top,
             bottom: CLASSIC_PAGE.bottom,
           }
         : {}),
-      ...templatePageMargins(chosenMargins(tmpl, printed.marginsMm)),
+      ...templatePageMargins(
+        chosenMargins(tmpl, printed.marginsMm, printed.chrome === "classic"),
+      ),
       ...(printed.chrome ? { chrome: printed.chrome } : {}),
       ...(printed.pageSize ?? {}),
       orientation: d.customTable?.orientation ?? printed.orientation,
@@ -377,12 +380,23 @@ const MM_TO_PT = 72 / 25.4;
 function isDefaultMargins(mm: { top: number; right: number; bottom: number; left: number }) {
   return mm.top === 15 && mm.right === 15 && mm.bottom === 15 && mm.left === 15;
 }
-/** The margins the user or the design chose: the template's own, else the design's when they differ from the default. */
+/**
+ * The margins the user or the design chose: the template's own, else the design's when they differ from the default.
+ * Under the classic chrome the canvas default (15 mm all round) says nothing either way, also when it comes through the
+ * template config (the config is derived from the design and always carries the margins), so the Flutter page applies;
+ * margins that differ from the default still win. The editor canvas reads the same rule (`page-sheet.tsx`).
+ */
 function chosenMargins(
   tmpl: DocumentTemplateConfig,
   design: { top: number; right: number; bottom: number; left: number },
+  classic = false,
 ) {
-  return tmpl.pageMarginsMm ?? (isDefaultMargins(design) ? undefined : design);
+  const own = tmpl.pageMarginsMm;
+  if (classic) {
+    const margins = own ?? design;
+    return isDefaultMargins(margins) ? undefined : margins;
+  }
+  return own ?? (isDefaultMargins(design) ? undefined : design);
 }
 /** The engine has one side margin, so the wider of left and right is used: content never enters a margin the user set. */
 function templatePageMargins(

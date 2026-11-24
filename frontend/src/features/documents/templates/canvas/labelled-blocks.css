@@ -35,7 +35,10 @@
 }
 
 /* Bullets: the marker at the left edge, the text 12 pt in (wrapped lines align with the text), 2 pt between items. */
-.doc-bullet-list {
+/* Also inside a notes or terms section: .rich-text-container ul (a disc marker and 18px of indent) must not add a second bullet. */
+.doc-bullet-list,
+.rich-text-container ul.doc-bullet-list,
+.payment-terms-container ul.doc-bullet-list {
   list-style: none;
   margin: 0;
   padding: 0;

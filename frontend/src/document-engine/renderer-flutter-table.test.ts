@@ -104,6 +104,19 @@ describe("grid looks", () => {
     }
   });
 
+  it("gridColor tints the classic grid (Flutter quote grey 9E9E9E); an invalid colour or another grid ignores it", async () => {
+    const grey = rects(await ops([table(SIMPLE)], { grid: "classic", gridColor: "#9E9E9E" }));
+    expect(grey).toHaveLength(9);
+    for (const cell of grey) {
+      expect(cell.lineWidth).toBe(0.8);
+      expect(cell.stroke).toBe("#9e9e9e");
+    }
+    for (const cell of rects(await ops([table(SIMPLE)], { grid: "classic", gridColor: "grey" })))
+      expect(cell.stroke).toBe("#000000");
+    for (const cell of rects(await ops([table(SIMPLE)], { grid: "bordered", gridColor: "#9E9E9E" })))
+      expect(cell.stroke).toBe("#999999");
+  });
+
   it("a classic grid draws exactly the cells the bordered one does, only the line differs", async () => {
     const a = rects(await ops([table(SIMPLE)], { grid: "classic" }));
     const b = rects(await ops([table(SIMPLE)], { grid: "bordered" }));
@@ -161,6 +174,33 @@ describe("section banner rows", () => {
     const text = run(out, "A. First floor")!;
     expect(text.bold).toBe(false);
     expect(text.x).toBeGreaterThan(MARGIN + 100);
+  });
+
+  it("a pasted banner whose calculated amount cell was left empty is still a banner, with no stray 0.00", async () => {
+    const block = (heading: string[]): PdfBlock => ({
+      type: "table",
+      currency: "USD",
+      table: customTable({
+        headers: ["#", "Description", "Qty", "Rate", "Amount"],
+        rows: [heading, ["1", "Cable tray", "2", "3", ""]],
+        amountColumnIndex: 4,
+        quantityColumnIndex: 2,
+        rateColumnIndex: 3,
+        showSubtotal: false,
+        showTotal: false,
+      }),
+    });
+    const pasted = await ops([block(["A. First floor", "<<", "<<", "<<", ""])], { bannerRows: true });
+    const typed = await ops([block(["A. First floor", "<<", "<<", "<<", "<<"])], { bannerRows: true });
+    expect(rects(pasted).filter((r) => r.fill === "#f5f5f5")).toHaveLength(1);
+    expect(rects(pasted).filter((r) => r.fill === "#f5f5f5")[0]!.width).toBeCloseTo(CONTENT, 1);
+    expect(run(pasted, "A. First floor")!.bold).toBe(true);
+    // only the item row's calculated amount prints; the heading row has no 0.00
+    expect(texts(pasted).filter((t) => t.text.includes("0.00"))).toHaveLength(0);
+    expect(texts(pasted).map((t) => t.text)).toEqual(texts(typed).map((t) => t.text));
+    // without the banner option it is the same merged heading cell, still without the stray amount
+    const plain = await ops([block(["A. First floor", "<<", "<<", "<<", ""])]);
+    expect(texts(plain).filter((t) => t.text.includes("0.00"))).toHaveLength(0);
   });
 
   it("a row of a single merged cell on a one-column table is not a banner", async () => {

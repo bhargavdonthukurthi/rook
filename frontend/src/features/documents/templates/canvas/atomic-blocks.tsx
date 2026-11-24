@@ -1,5 +1,5 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
-import { useState, type FC } from "react";
+import { useState, type CSSProperties, type FC } from "react";
 import { splitGstTax } from "../../../../domain/discount-math";
 import {
   exponentForCurrency,
@@ -48,6 +48,15 @@ import {
 } from "./classic-metrics";
 import { sanitizeRichText } from "./sanitize-html";
 import { BankBoxView, BulletLines } from "./labelled-blocks";
+import {
+  SAMPLE_BANK_TEXT,
+  SAMPLE_BANNER,
+  SAMPLE_RETENTION_PERCENT,
+  SAMPLE_TAX_PERCENT,
+  sampleBreakdown,
+  sampleCellMoney,
+  sampleTableRows,
+} from "../sample-data";
 import { sectionOfBlock } from "../section-order";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
@@ -515,6 +524,23 @@ export const DocumentTitleBlockView: FC<{
 };
 
 /* 3. PartyCardBlockView */
+
+/**
+ * The party card as the classic (Flutter-look) PDF prints it: no box and no fill, the title as typed ("To:", "To,", never
+ * capitals, none when the design has none), the name in bold and the details as plain lines under it.
+ */
+const PlainPartyCard: FC<{ title: string; name: string; lines: string[] }> = ({
+  title,
+  name,
+  lines,
+}) => (
+  <div className="party-card-container party-card-plain" data-party-style="plain">
+    {title && <div className="party-card-title">{title}</div>}
+    {name && <div className="party-card-name">{name}</div>}
+    {lines.length > 0 && <div className="party-card-lines">{lines.join("\n")}</div>}
+  </div>
+);
+
 export const PartyCardBlockView: FC<{
   block: PartyCardBlock;
   context: BlockRenderContext;
@@ -547,6 +573,14 @@ export const PartyCardBlockView: FC<{
         ].filter((line): line is string => !!line);
     const orgTaxId =
       !custom && block.showTrn !== false ? orgText("tax_id") : "";
+    if (context.chrome === "classic")
+      return (
+        <PlainPartyCard
+          title={r(block.title)}
+          name={name || "Your company name"}
+          lines={[...details, ...(orgTaxId ? [`${taxLabel}: ${orgTaxId}`] : [])]}
+        />
+      );
     return (
       <div className="party-card-container">
         {r(block.title) && <div className="party-card-title">{r(block.title)}</div>}
@@ -564,6 +598,18 @@ export const PartyCardBlockView: FC<{
       </div>
     );
   }
+  if (context.chrome === "classic")
+    return (
+      <PlainPartyCard
+        title={r(block.title)}
+        name={r(block.customPartyName) || "Sample Client"}
+        lines={[
+          ...(block.showAddress !== false ? ["Sample address, Sample city"] : []),
+          ...(block.showEmail !== false ? ["sample.client@example.com"] : []),
+          ...(clientTaxId ? [`${taxLabel}: ${clientTaxId}`] : []),
+        ]}
+      />
+    );
   return (
     <div className="party-card-container">
       <div className="party-card-title">{r(block.title) || "Billed To / Recipient"}</div>
@@ -654,11 +700,19 @@ export const RichTextSectionBlockView: FC<{
 };
 
 /* 6. DynamicTableBlockView */
+
+/** The columns that hold a count, not money: the PDF prints them as they are. */
+const QUANTITY_KEY = /qty|quantity/i;
+
 export const DynamicTableBlockView: FC<{
   block: DynamicTableBlock;
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const visibleCols = block.columns.filter((c) => c.visible);
+  // The sample items of a plain item table are the preview PDF's own (`sample-data.ts`): the same lines, serials 1..n and
+  // amounts spelled as the PDF spells them. A table with rows of its own, or a progress valuation, keeps its own sample.
+  const sharedSample = !block.sampleRows && !block.isProgressValuation;
+  const currency = context.organization?.currency || "AED";
 
   // Sample data for progress valuation or standard BOQ
   const sampleRows =
@@ -748,33 +802,14 @@ export const DynamicTableBlockView: FC<{
               current_qty: 500,
             },
           ]
-      : [
-          {
-            item_number: "1",
-            description: "Architectural acoustic ceiling installation",
-            uom: "SQM",
-            quantity: 450,
-            rate: 120,
-          },
-          {
-            item_number: "2",
-            description: "Fire-rated partition walls with insulation",
-            uom: "SQM",
-            quantity: 280,
-            rate: 195,
-          },
-          {
-            item_number: "3",
-            description: "Testing, balancing, and commissioning of HVAC diffusers",
-            uom: "Lot",
-            quantity: 1,
-            rate: 8500,
-          },
-        ]);
+      : sampleTableRows());
 
   const headerClass = `header-${block.headerStyle || "solid"}`;
   const gridClass = `grid-${block.gridStyle || "bordered"}`;
   const densityClass = `density-${block.density || "standard"}`;
+  // The classic grid is black unless the design gives it a colour (#RRGGBB), as the PDF engine reads it.
+  const gridColor =
+    block.gridStyle === "classic" && /^#[0-9a-f]{6}$/i.test(block.gridColor ?? "") ? block.gridColor : undefined;
   // The Flutter heading looks centre their text (the PDF does); the others follow the column's alignment.
   const centredHeading = block.headerStyle === "black" || block.headerStyle === "plain";
 
@@ -813,7 +848,10 @@ export const DynamicTableBlockView: FC<{
 
   return (
     <div className="doc-table-container">
-      <table className={`doc-table ${gridClass} ${densityClass}`}>
+      <table
+        className={`doc-table ${gridClass} ${densityClass}`}
+        style={gridColor ? ({ "--doc-grid-color": gridColor } as CSSProperties) : undefined}
+      >
         <thead>
           <tr>
             {visibleCols.map((col) => (
@@ -833,14 +871,21 @@ export const DynamicTableBlockView: FC<{
         <tbody>
           {banner && (
             <tr className={`doc-table-banner banner-${bannerFill}`}>
-              <td colSpan={visibleCols.length}>A. First section</td>
+              <td colSpan={visibleCols.length}>{SAMPLE_BANNER}</td>
             </tr>
           )}
           {sampleRows.map((row, rowIdx) => (
             <tr key={rowIdx}>
               {visibleCols.map((col) => {
                 let cellVal: string | number = (row as Record<string, unknown>)[col.key] as string | number;
-                if (col.formula) {
+                if (sharedSample) {
+                  // As the PDF prints a table cell: a plain decimal for money, the quantity as a whole.
+                  if (col.formula) cellVal = evaluateTableFormula(col.formula, row);
+                  if (typeof cellVal === "number")
+                    cellVal = QUANTITY_KEY.test(col.key)
+                      ? String(cellVal)
+                      : sampleCellMoney(cellVal, currency);
+                } else if (col.formula) {
                   cellVal = evaluateTableFormula(col.formula, row);
                   if (col.key === "work_done_pct") {
                     cellVal = `${cellVal}%`;
@@ -871,10 +916,12 @@ export const DynamicTableBlockView: FC<{
             <tr className="doc-table-subtotal">
               <td colSpan={amountAt}>Subtotal</td>
               <td>
-                {formatNumber(subtotalValue, {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
+                {sharedSample
+                  ? sampleCellMoney(subtotalValue, currency)
+                  : formatNumber(subtotalValue, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
               </td>
               {visibleCols.slice(amountAt + 1).map((col) => (
                 <td key={col.id} />
@@ -886,9 +933,6 @@ export const DynamicTableBlockView: FC<{
     </div>
   );
 };
-
-/** The tax rate (percent) of the sample totals the canvas shows. */
-const SAMPLE_TAX_PERCENT = 5;
 
 /**
  * A tax or retention line of the ruled totals, labelled as the PDF labels it: the rate is written as typed (up to two
@@ -918,11 +962,31 @@ function sampleMoneyMinor(minor: number, currency: string): string {
   }
 }
 
+/** The sample amounts a totals block reads (a document's breakdown in major units, or a certificate's). */
+interface SampleTotals {
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  shippingCharges: number;
+  adjustment: number;
+  roundOff: number;
+  grossTotal: number;
+  previouslyCertified: number;
+  advanceRecoveryAmount: number;
+  retentionAmount: number;
+  vatAmount: number;
+  balanceDue: number;
+  grandTotal: number;
+}
+
+/** The kinds the PDF leaves out of the totals when the document's amount for them is nothing. */
+const OMITTED_WHEN_ZERO = new Set(["discount", "shipping", "adjustment", "round_off"]);
+
 /* 7. WaterfallTotalsBlockView */
 export const WaterfallTotalsBlockView: FC<{
   block: WaterfallTotalsBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
   const visibleItems = block.items.filter((i) => i.visible);
 
   const hasInvoiceItems = visibleItems.some(
@@ -937,40 +1001,40 @@ export const WaterfallTotalsBlockView: FC<{
   );
 
   const isIpc = visibleItems.some((i) => i.kind === "previously_certified");
+  // An invoice or quote shows the preview PDF's own sample totals (`sample-data.ts`, by the same breakdown code a document
+  // uses); only a progress certificate (and no invoice-style line) keeps its certificate sample.
+  const certificate = isIpc && !hasInvoiceItems;
 
-  // Sample calculated values matching SoloHQ INV-0009 production invoice or IPC
-  const totals = calculateWaterfallTotals(
-    hasInvoiceItems
-      ? {
-          subtotal: 713,
-          discountPercent: 5,
-          taxPercent: SAMPLE_TAX_PERCENT,
-          shippingCharges: 78,
-          adjustment: 78,
-          roundOff: 78,
-          retentionPercent: 5,
-        }
-      : isIpc
-        ? {
-            subtotal: 250000,
-            previouslyCertified: 100000,
-            advanceRecoveryPercent: 10,
-            retentionPercent: 10,
-            vatPercent: SAMPLE_TAX_PERCENT,
-            isProgressiveValuation: true,
-          }
-        : {
-            subtotal: 10000,
-            vatPercent: SAMPLE_TAX_PERCENT,
-          },
-  );
-
-  const curr = block.currency || "AED";
+  const curr = block.currency || context.organization?.currency || "AED";
+  const exponent = exponentForCurrency(curr);
+  const major = (minor: number) => minor / 10 ** exponent;
+  const sample = sampleBreakdown(exponent);
+  const totals: SampleTotals = certificate
+    ? calculateWaterfallTotals({
+        subtotal: 250000,
+        previouslyCertified: 100000,
+        advanceRecoveryPercent: 10,
+        retentionPercent: 10,
+        vatPercent: SAMPLE_TAX_PERCENT,
+        isProgressiveValuation: true,
+      })
+    : {
+        subtotal: major(sample.subtotal),
+        discountAmount: major(sample.discount),
+        taxAmount: major(sample.tax),
+        shippingCharges: major(sample.shipping),
+        adjustment: major(sample.adjustment),
+        roundOff: major(sample.roundOff),
+        grossTotal: major(sample.total),
+        previouslyCertified: 0,
+        advanceRecoveryAmount: 0,
+        retentionAmount: major(sample.retention),
+        vatAmount: major(sample.tax),
+        balanceDue: major(sample.balance),
+        grandTotal: major(sample.total),
+      };
   // The sample grand total in minor units (exact for the currency's decimal places), spelled out as the PDF spells a total.
-  const sampleWords = amountInWords(
-    Math.round(totals.grandTotal * 10 ** exponentForCurrency(curr)),
-    curr,
-  );
+  const sampleWords = amountInWords(Math.round(totals.grandTotal * 10 ** exponent), curr);
 
   const getAmount = (item: WaterfallItem): { val: number; isNegative: boolean } => {
     if (typeof item.customValue === "number") {
@@ -1013,6 +1077,15 @@ export const WaterfallTotalsBlockView: FC<{
     }
   };
 
+  // As in the PDF, a discount, shipping, adjustment or round off line with nothing to show is not printed.
+  const shownItems = visibleItems.filter(
+    (item) =>
+      certificate ||
+      typeof item.customValue === "number" ||
+      !OMITTED_WHEN_ZERO.has(item.kind) ||
+      getAmount(item).val !== 0,
+  );
+
   // The ruled look (opt-in, the Flutter totals): a 240 pt box, plain grey lines, and the last total line bold between two
   // 1 pt black rules; no brand colour, so neither the boxed nor the clean-ruled classes apply.
   const ruled = block.totalsStyle === "ruled";
@@ -1023,17 +1096,17 @@ export const WaterfallTotalsBlockView: FC<{
     item.kind === "balance_due" ||
     item.label.toLowerCase().includes("balance due");
   // The PDF makes the last of the total lines (gross, grand, balance due) the ruled one.
-  const finalItem = [...visibleItems]
+  const finalItem = [...shownItems]
     .reverse()
     .find((item) => isTotalLine(item) || item.kind === "gross_total");
-  const sampleRetentionPercent = hasInvoiceItems ? 5 : isIpc ? 10 : 0;
+  const sampleRetentionPercent = certificate ? 10 : SAMPLE_RETENTION_PERCENT;
 
   return (
     <div
       className={`waterfall-totals-container ${ruled ? "waterfall-ruled" : isCleanRuled ? "clean-ruled" : ""}`}
       data-totals-style={ruled ? "ruled" : undefined}
     >
-      {visibleItems.map((item) => {
+      {shownItems.map((item) => {
         const { val, isNegative } = getAmount(item);
         const isFinal = ruled && item === finalItem;
         const isGrand = ruled ? isFinal : isTotalLine(item);
@@ -1276,8 +1349,13 @@ export const BankDetailsBlockView: FC<{
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const r = useResolver(context);
+  // The box prints the document's bank text, as the preview does: the organization's own, else the shared sample text
+  // (`Label: value` lines, `sample-data.ts`).
+  const orgBank = (context.organization as Record<string, unknown> | undefined)?.bank_details;
+  const bankText =
+    typeof orgBank === "string" && orgBank.trim() ? orgBank : SAMPLE_BANK_TEXT;
   if (block.style === "box")
-    return <BankBoxView block={block} resolve={r} documentText={r("{{doc.bank_details}}")} />;
+    return <BankBoxView block={block} resolve={r} documentText={bankText} />;
   return (
     <div className="doc-bank-card">
       {block.title && <div className="bank-card-title">{block.title}</div>}

@@ -295,12 +295,14 @@ const classicTable = (
   columns: TableColumnDef[],
   headerStyle: "black" | "plain",
   bannerFill: "grey100" | "grey200",
+  gridColor?: string,
 ): TemplateBlock => ({
   type: "dynamic_table",
   id: "items_table_1",
   columns,
   density: "standard",
   gridStyle: "classic",
+  ...(gridColor ? { gridColor } : {}),
   headerStyle,
   showSubtotal: true,
   bannerRows: true,
@@ -410,6 +412,8 @@ function classicQuote(): TemplateLayoutSchema {
         ],
         "black",
         "grey200",
+        // The Flutter quote grid is grey 9E9E9E (the invoice's is black).
+        "#9E9E9E",
       ),
     ),
     classicTotals(
@@ -419,6 +423,7 @@ function classicQuote(): TemplateLayoutSchema {
       line("shipping", "Shipping Charges", "shipping"),
       line("adjustment", "Adjustment", "adjustment"),
       line("round_off", "Round Off", "round_off"),
+      line("retention", "Retention", "retention"),
       line("total", "Total", "grand_total"),
     ),
     full("terms", terms("Payment Terms:", "bullets")),

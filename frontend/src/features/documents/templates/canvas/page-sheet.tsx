@@ -88,6 +88,9 @@ export const PageSheet: FC<PageSheetProps> = ({
   const zoom = scale > 0 ? scale : 1;
   const sheetRef = useRef<HTMLDivElement>(null);
   const measured = useElementSize(sheetRef);
+  // The classic sheet is kept a whole number of pages tall (see `sheetMinPx`), so its content is measured on its own.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const content = useElementSize(contentRef);
 
   // The PDF decides with the same function, so the sheet shows a letterhead exactly when the PDF prints on one.
   const letterhead = letterheadInEffect(pageConfig, organization, pdfLayout);
@@ -124,10 +127,7 @@ export const PageSheet: FC<PageSheetProps> = ({
       }
     : base;
   const pagePx = mmToPx(size.height);
-  // Where the real pages break: the letterhead (or the classic header and foot) repeats on every page and the PDF cuts
-  // the content at these heights.
   const paged = shown || classic;
-  const pageCount = paged ? Math.max(1, Math.ceil((measured.height - 1) / pagePx)) : 1;
 
   // The classic header: part of the content (selectable) when a visible row holds it, otherwise only repeated.
   const headerBlock = classic ? findHeaderBlock(schema) : null;
@@ -141,6 +141,16 @@ export const PageSheet: FC<PageSheetProps> = ({
       : margins.top;
   const paddingTopMm = classicOn && headerBlock && classicLook ? headerTopMm : margins.top;
   const sideMm = Math.max(margins.left, margins.right);
+  // Where the real pages break: the letterhead (or the classic header and foot) repeats on every page and the PDF cuts
+  // the content at these heights. The classic sheet is as tall as its content plus its own padding (the sheet is never
+  // shorter than that, so the smaller of the two is the content's), so that growing it to whole pages cannot keep it tall.
+  const naturalPx = classic
+    ? Math.min(measured.height, content.height + mmToPx(paddingTopMm + margins.bottom))
+    : measured.height;
+  const pageCount = paged ? Math.max(1, Math.ceil((naturalPx - 1) / pagePx)) : 1;
+  // A classic page ends where the PDF's page ends: the sheet is whole pages tall, so every page's foot sits at the bottom
+  // of its own page (the last one too, not at the end of the content).
+  const sheetMinPx = pagePx * (classic ? pageCount : 1);
   const contactLine = classicOn
     ? classicContactLine(
         organization,
@@ -169,13 +179,13 @@ export const PageSheet: FC<PageSheetProps> = ({
 
   const frameStyle: CSSProperties = {
     width: mmToPx(size.width) * zoom,
-    height: Math.max(mmToPx(size.height), measured.height) * zoom,
+    height: Math.max(sheetMinPx, measured.height) * zoom,
     // Read by the touch styles: tools inside the zoomed sheet scale themselves back up to a finger-sized target.
     ["--sheet-scale" as string]: zoom,
   };
   // The PDF keeps the top and bottom of every page clear for the letterhead; the sheet only pads its first top and its
   // last bottom, so the bands show where that space is on the later pages and at every page end.
-  const sheetHeightMm = Math.max(size.height, measured.height / PX_PER_MM);
+  const sheetHeightMm = Math.max(sheetMinPx, measured.height) / PX_PER_MM;
   const reserved: { key: string; edge: "top" | "bottom"; at: number; height: number }[] = [];
   if (paged) {
     for (let page = 0; page < pageCount; page += 1) {
@@ -198,7 +208,7 @@ export const PageSheet: FC<PageSheetProps> = ({
   }
   const sheetStyle: CSSProperties = {
     width: `${size.width}mm`,
-    minHeight: `${size.height}mm`,
+    minHeight: `${classic ? pageCount * size.height : size.height}mm`,
     paddingTop: `${paddingTopMm}mm`,
     paddingRight: `${margins.right}mm`,
     paddingBottom: `${margins.bottom}mm`,
@@ -322,7 +332,6 @@ export const PageSheet: FC<PageSheetProps> = ({
         {/* The classic foot: brand rule and centred contact line (not over a letterhead), "Page X of Y" at the right. */}
         {classic &&
           Array.from({ length: pageCount }, (_, page) => {
-            const last = page === pageCount - 1;
             return (
               <div
                 key={`foot-${page}`}
@@ -331,11 +340,7 @@ export const PageSheet: FC<PageSheetProps> = ({
                 aria-hidden="true"
                 style={{
                   height: `${margins.bottom}mm`,
-                  ...(last
-                    ? { bottom: 0 }
-                    : {
-                        top: `${(page + 1) * size.height - margins.bottom}mm`,
-                      }),
+                  top: `${(page + 1) * size.height - margins.bottom}mm`,
                 }}
               >
                 {contactLine && (
@@ -361,7 +366,13 @@ export const PageSheet: FC<PageSheetProps> = ({
             <span className="studio-page-break-label">{`Page ${index + 2}`}</span>
           </div>
         ))}
-        {children}
+        {classic ? (
+          <div ref={contentRef} className="studio-sheet-content">
+            {children}
+          </div>
+        ) : (
+          children
+        )}
       </div>
     </div>
     {note && (

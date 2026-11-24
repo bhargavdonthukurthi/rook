@@ -1,8 +1,10 @@
 // @vitest-environment node
+/* eslint-disable local/feature-policy -- the tests compare a design's user-facing grid colour (document data, not a theme colour) */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
 import { renderPdfBytes } from "../../../document-engine/renderer";
+import { pageOps, rects } from "../../../document-engine/content-ops.test-util";
 import { newDocument } from "../model";
 import { documentPdfSpec } from "../pdf";
 import { schemaBytes } from "./design-compact";
@@ -138,6 +140,9 @@ describe.each([
       bannerFill: kind === "quote" ? "grey200" : "grey100",
       showSubtotals: true,
     });
+    // the quote grid is grey 9E9E9E, the invoice grid stays black (no colour set)
+    const gridColor = (blocks.find((b) => b.type === "dynamic_table") as { gridColor?: string }).gridColor;
+    expect(gridColor).toBe(kind === "quote" ? "#9E9E9E" : undefined);
     expect(blocks.find((b) => b.type === "waterfall_totals")).toMatchObject({ totalsStyle: "ruled" });
     expect(typesOf(schema)).not.toContain("signature_matrix");
   });
@@ -182,6 +187,13 @@ describe.each([
     expect(printed.join("\n")).not.toContain("____");
     const bytes = await renderPdfBytes({ ...spec, fonts });
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+    // the grid line colour reaches the PDF: grey 9E9E9E on the quote, black on the invoice
+    const strokes = new Set(
+      rects((await pageOps(bytes))[0]!)
+        .filter((r) => r.lineWidth === 0.8)
+        .map((r) => r.stroke),
+    );
+    expect([...strokes]).toEqual([kind === "quote" ? "#9e9e9e" : "#000000"]);
   }, 30_000);
 
   it(
@@ -214,11 +226,74 @@ describe.each([
     },
   );
 
+  it("prints on the Flutter page: 30 pt sides, 120 top, 60 bottom, a 535 pt wide body (design margins at the 15 mm default are not a choice)", async () => {
+    const spec = documentPdfSpec(org, all);
+    expect(schema.pageConfig.marginsMm).toEqual({ top: 15, right: 15, bottom: 15, left: 15 });
+    expect(spec.page).toMatchObject({ margin: 30, top: 120, bottom: 60 });
+    const pages = await pageOps(await renderPdfBytes({ ...spec, fonts }));
+    const cells = rects(pages[0]!).filter((r) => r.stroke !== undefined);
+    expect(cells.length).toBeGreaterThan(0);
+    expect(Math.min(...cells.map((r) => r.x))).toBeCloseTo(30, 1);
+    const right = Math.max(...cells.map((r) => r.x + r.width));
+    expect(right).toBeCloseTo(595.28 - 30, 1);
+    expect(right - Math.min(...cells.map((r) => r.x))).toBeCloseTo(535.28, 1);
+  }, 30_000);
+
+  it("keeps margins the design really chose: they win over the Flutter page", () => {
+    const chosen: TemplateLayoutSchema = {
+      ...schema,
+      pageConfig: {
+        ...schema.pageConfig,
+        marginsMm: { top: 20, right: 20, bottom: 20, left: 20 },
+      },
+    };
+    const spec = documentPdfSpec(org, documentFor(kind, chosen));
+    expect(spec.page?.chrome).toBe("classic");
+    expect(spec.page?.margin).toBeCloseTo((20 * 72) / 25.4, 5);
+    expect(spec.page?.top).toBeCloseTo((20 * 72) / 25.4, 5);
+  });
+
+  it("prints custom fields as bold 11 pt `Label: value` lines right before the table, with no heading", () => {
+    const d = documentFor(kind, schema);
+    d.metaJson = {
+      ...d.metaJson,
+      custom_fields: [
+        { label: "PO Number", value: "PO-4521" },
+        { label: "Site", value: "Tower B" },
+      ],
+    };
+    const spec = documentPdfSpec(org, d);
+    const printed = lines(spec);
+    expect(printed.join("\n")).not.toContain("Additional details");
+    const po = at(printed, "PO Number: PO-4521");
+    const site = at(printed, "Site: Tower B");
+    expect(po).toBeGreaterThan(at(printed, "Subject: Fit-out works"));
+    expect(site).toBe(po + 1);
+    expect(at(printed, "TABLE:")).toBe(site + 1);
+    for (const value of ["PO Number: PO-4521", "Site: Tower B"])
+      expect(spec.blocks.find((b) => b.type === "text" && b.text === value)).toMatchObject({
+        bold: true,
+        size: 11,
+      });
+    // the payment terms stay together with the notes, after the totals
+    expect(at(printed, "BULLET:Net 30")).toBeGreaterThan(at(printed, /^Subtotal/));
+  });
+
   it("keeps the standard page of every other design: no classic chrome on a design that did not ask for it", () => {
     const other = designSchema(kind === "quote" ? "quotation" : "tax_invoice");
     expect(other.pageConfig.chrome).toBeUndefined();
     const spec = documentPdfSpec(org, documentFor(kind, other));
     expect(spec.page?.chrome).toBeUndefined();
     expect(spec.titleStrip).toBeUndefined();
+  });
+
+  it("keeps the custom fields of every other design under their heading", () => {
+    const other = designSchema(kind === "quote" ? "quotation" : "tax_invoice");
+    const d = documentFor(kind, other);
+    d.metaJson = { ...d.metaJson, custom_fields: [{ label: "PO Number", value: "PO-4521" }] };
+    const printed = lines(documentPdfSpec(org, d));
+    expect(printed).toContain("Additional details");
+    // unchanged: the heading, then the field, in the same block (not one bold 11 pt line per field)
+    expect(at(printed, "PO Number: PO-4521")).toBe(at(printed, "Additional details") + 1);
   });
 });

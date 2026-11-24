@@ -5,6 +5,8 @@ import {
   type BlockRenderContext,
 } from "./atomic-blocks";
 import { bankBoxRows } from "./labelled-blocks";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   createDefaultTemplateSchema,
   type BankDetailsBlock,
@@ -140,5 +142,42 @@ describe("terms and notes on the canvas", () => {
   it("a section that is neither notes nor terms ignores the list style", () => {
     const { container } = show(notes({ id: "intro", title: "Introduction", listStyle: "bullets" }));
     expect(container.querySelector(".doc-bullet-list")).toBeNull();
+  });
+});
+
+describe("bullets are single, also inside a notes or terms section", () => {
+  it("one marker per line: the list is the bullet list itself, with no second marker typed into the text", () => {
+    const { container } = show(notes({ listStyle: "bullets", contentHtml: "" }));
+    const list = container.querySelector("ul.doc-bullet-list") as HTMLElement;
+    expect(list).not.toBeNull();
+    // The sample note is one line: one item, and the marker comes from the item's own ::before, not from its text.
+    const items = [...list.querySelectorAll("li")];
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).not.toMatch(/^\s*[•·*-]/);
+  });
+
+  it("a marker typed in front of a line is not shown twice", () => {
+    const { container } = render(
+      <AtomicBlockRenderer
+        block={terms({ listStyle: "bullets", terms: ["• Net 30", "- Late fee 2%"] })}
+        context={context}
+      />,
+    );
+    expect([...container.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "Net 30",
+      "Late fee 2%",
+    ]);
+  });
+
+  it("the style sheet beats the rich-text list style (a disc and an 18px indent) that lives in the same section", () => {
+    // jsdom applies no style sheets, so the rule is read from the file: the bullet list must be reset by a selector that
+    // is at least as specific as `.rich-text-container ul`, or the section's disc shows beside the item's own bullet.
+    const labelledCss = readFileSync(
+      join(process.cwd(), "src/features/documents/templates/canvas/labelled-blocks.css"),
+      "utf8",
+    );
+    expect(labelledCss).toContain(".rich-text-container ul.doc-bullet-list");
+    expect(labelledCss).toContain(".payment-terms-container ul.doc-bullet-list");
+    expect(labelledCss).toContain("list-style: none");
   });
 });

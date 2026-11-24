@@ -345,6 +345,8 @@ export interface DynamicTableBlock {
   density: "compact" | "standard" | "relaxed";
   /** `classic` frames every cell with a 0.8 pt black line (the Flutter look); `bordered` is 0.5 pt grey. */
   gridStyle: "bordered" | "horizontal" | "minimal" | "classic";
+  /** Line colour (`#RRGGBB`) of the `classic` grid; absent is black. Flutter's quote grid is grey `#9E9E9E`. */
+  gridColor?: string;
   /** `black`: black fill, white bold heading. `plain`: no fill, black bold heading (both the Flutter look). */
   headerStyle: "solid" | "charcoal" | "subtle" | "clean" | "black" | "plain";
   showSubtotal?: boolean;
@@ -381,6 +383,10 @@ const dynamicTableBlockSchema = z.object({
   gridStyle: z
     .enum(["bordered", "horizontal", "minimal", "classic"])
     .default("bordered"),
+  gridColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
   headerStyle: z
     .enum(["solid", "charcoal", "subtle", "clean", "black", "plain"])
     .default("solid"),

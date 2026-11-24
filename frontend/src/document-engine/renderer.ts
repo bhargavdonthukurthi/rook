@@ -18,6 +18,7 @@ import {
 import {
   computedAmountForRow,
   hasAutoAmount,
+  normalizeBannerRows,
   subtotalMinor,
   type CustomTable,
 } from "../domain/custom-table";
@@ -866,7 +867,10 @@ export async function renderPdfBytes(
     }
     if (classic) classicAfterHeader = y;
     // The classic page prints its title once (the strip, or the usual line); later pages have the repeated header only.
-    const plainTitle = !classic || (pages.length === 1 && !spec.titleStrip);
+    // The standard page prints the strip on its first page too when the title block asks for one (the other pages keep
+    // the title line, as the compact header of a continuation page or, over a letterhead, the 12 pt line).
+    const stripHere = pages.length === 1 && !!spec.titleStrip;
+    const plainTitle = classic ? pages.length === 1 && !spec.titleStrip : !stripHere;
     for (const line of plainTitle
       ? wrapText(titleText, available, 12 * scale, measure, true)
       : []) {
@@ -874,7 +878,7 @@ export async function renderPdfBytes(
       y -= 16 * scale;
     }
     if (plainTitle) y -= 10;
-    else if (pages.length === 1 && spec.titleStrip)
+    else if (stripHere && spec.titleStrip)
       y = drawClassicStrip({
         width,
         margin,
@@ -885,6 +889,8 @@ export async function renderPdfBytes(
         draw: (...args) => draw(...args),
         page,
         strip: spec.titleStrip,
+        // The standard page keeps its brand-coloured title; the classic strip is black.
+        ...(classic ? {} : { titleInk: color }),
         y,
       });
     bodyTop = y;
@@ -1157,13 +1163,15 @@ export async function renderPdfBytes(
    * row group moves to the next page with them rather than leaving them alone there.
    */
   const renderTable = (
-    source: CustomTable,
+    printed: CustomTable,
     currency: string,
     columnAlign: PdfTable["columnAlign"] = undefined,
     reserveAfter = 0,
     /** True for every table block but the last: it then ends with its own Subtotal row when the style asks for one. */
     notLastTable = false,
   ) => {
+    // A pasted heading row whose calculated amount cell stayed empty prints as the heading row it is, not with a 0.00.
+    const source = normalizeBannerRows(printed);
     const subtotal =
       notLastTable && spec.tableStyle?.showSubtotals === true
         ? withSubtotalRow(source, currency, spec.tableStyle.subtotalLabel)
@@ -1184,7 +1192,13 @@ export async function renderPdfBytes(
     // The classic grid frames every cell with a 0.8 pt black line; the bordered grid with 0.5 pt grey.
     const framed = grid === "bordered" || grid === "classic",
       frameWidth = grid === "classic" ? 0.8 : 0.5,
-      frameColor = grid === "classic" ? black : border;
+      // `gridColor` (a #RRGGBB hex) tints the classic grid; anything else keeps it black.
+      frameColor =
+        grid === "classic"
+          ? /^#[0-9a-f]{6}$/i.test(spec.tableStyle?.gridColor ?? "")
+            ? brandColor(spec.tableStyle?.gridColor)
+            : black
+          : border;
     const bannerRows = spec.tableStyle?.bannerRows === true,
       bannerFill = bannerFills[spec.tableStyle?.bannerFill ?? "grey100"];
     const headerFill =
@@ -1497,13 +1511,39 @@ export async function renderPdfBytes(
     RULED_GAP = 8;
   const ruledRowHeight = 10 * scale * 1.2 + 6,
     ruledFinalHeight = 14 + 11 * scale * 1.2 + 6;
+  /**
+   * A ruled line's label wrapped to the room left of its amount: a long label (a retention line with its release date)
+   * runs onto a second line, as the Flutter summary does, instead of overflowing the 240 pt box.
+   */
+  const ruledLabelLines = (block: PdfMoney, regionWidth: number) => {
+    const final = block.ruled === "final",
+      size = (final ? 11 : 10) * scale,
+      amount = text(
+        formatMoney(block.minor, block.currency, "en-US").replaceAll(" ", " "),
+      ),
+      boxWidth = Math.min(RULED_WIDTH, regionWidth),
+      room = boxWidth - RULED_GAP - measure(amount, size, final);
+    return {
+      final,
+      size,
+      amount,
+      boxWidth,
+      room,
+      lines:
+        room > 0
+          ? wrapText(text(block.label), room, size, measure, final)
+          : [text(block.label)],
+    };
+  };
   /** Space one money line takes below its top: the bold 32 pt row, or a (tighter) line of the ruled summary. */
-  const moneyHeight = (block: PdfMoney) =>
-    block.ruled === "row"
-      ? ruledRowHeight
-      : block.ruled === "final"
-        ? ruledFinalHeight
-        : moneyRowHeight;
+  const moneyHeight = (block: PdfMoney, regionWidth = available) =>
+    block.ruled
+      ? (block.ruled === "final" ? ruledFinalHeight : ruledRowHeight) +
+        (ruledLabelLines(block, regionWidth).lines.length - 1) *
+          (block.ruled === "final" ? 11 : 10) *
+          scale *
+          1.2
+      : moneyRowHeight;
   /** Height of a run of money lines (a lone line is allowed 30 pt, as it always was). */
   const moneyRunHeight = (from: number, run: number) =>
     run > 1
@@ -1524,19 +1564,21 @@ export async function renderPdfBytes(
   ) => {
     const final = block.ruled === "final",
       size = (final ? 11 : 10) * scale,
-      label = text(block.label),
       rendered = text(value),
       boxWidth = Math.min(RULED_WIDTH, regionWidth),
-      rowX = x0 + regionWidth - boxWidth;
+      rowX = x0 + regionWidth - boxWidth,
+      { lines: labelLines, room } = ruledLabelLines(block, regionWidth);
     if (
-      measure(label, size, final) + RULED_GAP + measure(rendered, size, final) >
-      boxWidth
+      room <= 0 ||
+      labelLines.some((line) => measure(line, size, final) > room + 0.01)
     )
       throw new DocumentEngineError(
         "invalid-layout",
         "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
       );
     const ink = final ? black : grey800,
+      lineHeight = size * 1.2,
+      extra = (labelLines.length - 1) * lineHeight,
       amountX = rowX + boxWidth - measure(rendered, size, final);
     if (final) {
       const rule = (at: number) =>
@@ -1548,14 +1590,18 @@ export async function renderPdfBytes(
         });
       rule(y - 4.5);
       const baseline = y - 9 - size,
-        bottom = y - 9 - size * 1.2 - 4.5;
-      draw(label, rowX, baseline, size, "bold", ink);
+        bottom = y - 9 - size * 1.2 - 4.5 - extra;
+      labelLines.forEach((line, i) =>
+        draw(line, rowX, baseline - i * lineHeight, size, "bold", ink),
+      );
       draw(rendered, amountX, baseline, size, "bold", ink);
       rule(bottom);
       return;
     }
     const baseline = y - 3 - size;
-    draw(label, rowX, baseline, size, "regular", ink);
+    labelLines.forEach((line, i) =>
+      draw(line, rowX, baseline - i * lineHeight, size, "regular", ink),
+    );
     draw(rendered, amountX, baseline, size, "regular", ink);
   };
   /** Draws one money row at `y` inside the horizontal region [x0, x0 + regionWidth]; the caller has made room. */
@@ -1629,7 +1675,7 @@ export async function renderPdfBytes(
     next: PdfCellBlock | undefined,
     cellWidth: number,
   ) => {
-    if (b.type === "money") return moneyHeight(b);
+    if (b.type === "money") return moneyHeight(b, cellWidth);
     if (b.type === "text") return cellText(b, cellWidth).height;
     const plan = richCell(b, cellWidth);
     return plan
@@ -1682,7 +1728,7 @@ export async function renderPdfBytes(
         if (inner.type === "money") {
           y = cy;
           drawMoney(inner, x, w);
-          cy -= moneyHeight(inner);
+          cy -= moneyHeight(inner, w);
           continue;
         }
         if (inner.type === "rich") {

@@ -243,9 +243,9 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 type Patch<B> = (patch: Partial<B>) => void;
 
 /**
- * The title layout and underline only change the PDF under the classic page style (`pageConfig.chrome: "classic"`, the
- * title strip); the standard page always prints the title and reference the same way. So they are offered only there,
- * and their stored values stay in the design untouched otherwise.
+ * The title layout, underline and date format are offered on every page style. The first page prints the title strip
+ * (reference, title, date) for the two centred layouts on the standard page and for every layout on the classic page;
+ * on the standard page the two left layouts keep the single title line with the reference beside it.
  */
 const TITLE_LAYOUT_OPTIONS: { value: TitleLayoutStyle; label: string }[] = [
   { value: "left_title_badge_right", label: "Title left, reference right" },
@@ -262,12 +262,9 @@ const DATE_FORMAT_OPTIONS: { value: TitleDateFormat; label: string }[] = [
 function TitleInspector({
   block,
   set,
-  classic,
 }: {
   block: DocumentTitleBlock;
   set: Patch<DocumentTitleBlock>;
-  /** The page style is classic: the title strip (layout, underline) applies. */
-  classic: boolean;
 }) {
   const layout = block.layoutStyle ?? "left_title_badge_right";
   // The three-part layout underlines the title unless told not to; every other layout only when asked.
@@ -314,23 +311,19 @@ function TitleInspector({
           />
         </Revealed>
       )}
-      {classic && (
-        <>
-          <ChoiceSelect
-            label="Title layout"
-            value={layout}
-            options={TITLE_LAYOUT_OPTIONS}
-            hint="Where the title, reference and date sit in the line at the top of the page."
-            onChange={(layoutStyle) => set({ layoutStyle })}
-          />
-          <Toggle
-            label="Underline"
-            checked={underlined}
-            onChange={(underline) => set({ underline })}
-            hint="A short rule under the title."
-          />
-        </>
-      )}
+      <ChoiceSelect
+        label="Title layout"
+        value={layout}
+        options={TITLE_LAYOUT_OPTIONS}
+        hint="Where the title, reference and date sit in the line at the top of the first page. Both left layouts print the title with the reference beside it, unless the page style is classic."
+        onChange={(layoutStyle) => set({ layoutStyle })}
+      />
+      <Toggle
+        label="Underline"
+        checked={underlined}
+        onChange={(underline) => set({ underline })}
+        hint="A short rule under the centred title. It also applies to the left title on the classic page style."
+      />
     </>
   );
 }
@@ -451,7 +444,8 @@ const BANNER_SHADE_OPTIONS: { value: NonNullable<DynamicTableBlock["bannerFill"]
 type TotalsLook = "boxed" | "clean_ruled" | "ruled";
 const TOTALS_LOOK_OPTIONS: { value: TotalsLook; label: string }[] = [
   { value: "boxed", label: "Boxed" },
-  { value: "clean_ruled", label: "Clean ruled" },
+  // Prints the lines as plain, unboxed rows (no rules): the name says what the PDF does. The ruled look is "Ruled (classic)".
+  { value: "clean_ruled", label: "Plain rows" },
   { value: "ruled", label: "Ruled (classic)" },
 ];
 
@@ -1101,7 +1095,7 @@ export function BlockInspector({
   let body: ReactNode;
   switch (block.type) {
     case "document_title":
-      body = <TitleInspector block={block} set={set} classic={classic} />;
+      body = <TitleInspector block={block} set={set} />;
       break;
     case "party_card":
       body = <PartyInspector block={block} set={set} />;

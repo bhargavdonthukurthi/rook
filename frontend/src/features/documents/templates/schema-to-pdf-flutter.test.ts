@@ -1,4 +1,5 @@
 // @vitest-environment node
+/* eslint-disable local/feature-policy -- a document design carries user-chosen colours (the grid colour) as data */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { dateOnly } from "../../../domain/dates";
@@ -133,6 +134,12 @@ describe("table options reach the engine", () => {
     ).toBe("plain");
   });
 
+  it("gridColor is passed on only when the block sets it", () => {
+    const grey = run(schemaOf([row("t", table({ gridStyle: "classic", gridColor: "#9E9E9E" }))]));
+    expect(grey.tableStyle).toEqual({ header: "solid", grid: "classic", gridColor: "#9E9E9E", density: "standard" });
+    expect("gridColor" in run(schemaOf([row("t", table({ gridStyle: "classic" }))])).tableStyle).toBe(false);
+  });
+
   it("false options add nothing (the opt-in keys are absent, not false)", () => {
     const out = run(schemaOf([row("t", table({ bannerRows: false, showSubtotals: false }))]));
     expect(Object.keys(out.tableStyle)).toEqual(["header", "grid", "density"]);
@@ -158,7 +165,7 @@ describe("totals style `ruled`", () => {
       ["Discount", "row"],
       ["Tax (7.5%)", "row"],
       ["Gross Total", "row"],
-      ["Retention (5%)", "row"],
+      ["Retention (5%) (Release: Jan 15, 2027)", "row"],
       ["Balance Due Now", "final"],
     ]);
     expect(money.map((m) => m.minor)).toEqual([b.subtotal, -b.discount, b.tax, b.total, b.retention, b.balance]);
@@ -231,14 +238,14 @@ describe("totals style `ruled`", () => {
     expect(money.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("amount in words and the retention release date print right-aligned under the lines", () => {
+  it("amount in words prints right-aligned under the lines and the release date is in the retention line", () => {
     const blocks = run(ruledSchema({ showAmountInWords: true })).blocks;
     const lastMoney = blocks.map((b) => b.type).lastIndexOf("money");
     const words = blocks.find((b) => b.type === "text" && b.text.startsWith("Amount in words"));
     expect(words).toMatchObject({ type: "text", align: "right" });
     expect(blocks.indexOf(words!)).toBeGreaterThan(lastMoney);
-    const release = blocks.find((b) => b.type === "text" && b.text.startsWith("Retention release"));
-    expect(release).toMatchObject({ align: "right" });
+    // the release date is part of the retention line itself, not a separate line
+    expect(blocks.find((b) => b.type === "text" && b.text.startsWith("Retention release"))).toBeUndefined();
     // not ruled: the same note is left-aligned as before
     const plain = run(schemaOf([row("w", totals({ showAmountInWords: true }))])).blocks.find(
       (b) => b.type === "text" && b.text.startsWith("Amount in words"),
@@ -282,5 +289,139 @@ describe("totals style `ruled`", () => {
     const rules = pages.flatMap((p) => ruleOps(p).filter((l) => l.thickness === 1));
     expect(rules).toHaveLength(2);
     expect(rules[0]!.x2 - rules[0]!.x1).toBeCloseTo(240, 2);
+  });
+});
+
+describe("ruled totals content: gross total, retention line and closing line", () => {
+  const ruledSchema = (items: WaterfallItem[], language?: "ar" | "both") => {
+    const base = schemaOf([row("w", totals({ totalsStyle: "ruled", items }))]);
+    return language
+      ? { ...base, pageConfig: { ...base.pageConfig, labelLanguage: language } }
+      : base;
+  };
+  const closing = [
+    item("subtotal", "Subtotal"),
+    item("discount", "Discount"),
+    item("tax", "Tax"),
+    item("retention", "Retention"),
+  ];
+  const asQuote = (d: ReturnType<typeof draft>) => {
+    d.kind = "quote";
+    return d;
+  };
+
+  it("an invoice with retention prints Gross Total before the Retention line (release date inside it), then Balance Due Now", () => {
+    const d = draft();
+    const b = breakdownWithSaved(d);
+    const money = moneyOf(run(ruledSchema([...closing, item("balance_due", "Balance Due")]), d).blocks);
+    expect(money.map((m) => [m.label, m.ruled])).toEqual([
+      ["Subtotal", "row"],
+      ["Discount", "row"],
+      ["Tax (7.5%)", "row"],
+      ["Gross Total", "row"],
+      ["Retention (5%) (Release: Jan 15, 2027)", "row"],
+      ["Balance Due Now", "final"],
+    ]);
+    expect(money.slice(3).map((m) => m.minor)).toEqual([b.total, b.retention, b.balance]);
+  });
+
+  it("without retention the closing line is Total and no Gross Total or Retention line prints", () => {
+    const d = draft(0);
+    const b = breakdownWithSaved(d);
+    const money = moneyOf(run(ruledSchema([...closing, item("balance_due", "Balance Due")]), d).blocks);
+    expect(money.map((m) => m.label)).toEqual(["Subtotal", "Discount", "Tax (7.5%)", "Total"]);
+    expect(money.at(-1)).toMatchObject({ ruled: "final", minor: b.total });
+  });
+
+  it("a quote with retention closes on Payable Now: the total less the retention", () => {
+    const d = asQuote(draft());
+    const b = breakdownWithSaved(d);
+    const money = moneyOf(run(ruledSchema([...closing, item("grand_total", "Total")]), d).blocks);
+    expect(money.map((m) => m.label).slice(3)).toEqual([
+      "Gross Total",
+      "Retention (5%) (Release: Jan 15, 2027)",
+      "Payable Now",
+    ]);
+    expect(money.at(-1)).toMatchObject({ ruled: "final", minor: b.total - b.retention });
+    expect(money.find((m) => m.label === "Gross Total")!.minor).toBe(b.total);
+  });
+
+  it("a design that has a retention line but no closing line gets the closing line right after it", () => {
+    const d = draft();
+    const money = moneyOf(run(ruledSchema(closing), d).blocks);
+    expect(money.at(-2)!.label).toMatch(/^Retention \(5%\)/);
+    expect(money.at(-1)).toMatchObject({ label: "Balance Due Now", ruled: "final" });
+    expect(money.filter((m) => m.ruled === "final")).toHaveLength(1);
+  });
+
+  it("a Gross Total line the design lists itself is not printed twice", () => {
+    const money = moneyOf(
+      run(ruledSchema([item("subtotal", "Subtotal"), item("gross_total", "Gross total"), item("retention", "Retention"), item("balance_due", "Balance due")])).blocks,
+    );
+    expect(money.filter((m) => /gross total/i.test(m.label))).toHaveLength(1);
+    expect(money.map((m) => m.label)).toEqual([
+      "Subtotal",
+      "Gross total",
+      "Retention (5%) (Release: Jan 15, 2027)",
+      "Balance Due Now",
+    ]);
+  });
+
+  it("a retention line without a release date has no suffix", () => {
+    const d = draft();
+    d.retentionReleaseDate = null;
+    const money = moneyOf(run(ruledSchema([...closing, item("balance_due", "Balance Due")]), d).blocks);
+    expect(money.map((m) => m.label)).toContain("Retention (5%)");
+  });
+
+  it("a closing line the user named by hand keeps its words", () => {
+    const money = moneyOf(
+      run(ruledSchema([item("subtotal", "Subtotal"), item("retention", "Retention"), item("balance_due", "Net certified for payment")])).blocks,
+    );
+    expect(money.at(-1)).toMatchObject({ label: "Net certified for payment", ruled: "final" });
+  });
+
+  it("the new labels follow the document's label language", () => {
+    const arabic = moneyOf(run(ruledSchema([...closing, item("balance_due", "Balance Due")], "ar")).blocks);
+    expect(arabic.map((m) => m.label)).toContain("الإجمالي الكلي");
+    expect(arabic.at(-1)!.label).toBe("الرصيد المستحق الآن");
+    expect(arabic.some((m) => m.label.includes("الاسترداد"))).toBe(true);
+  });
+
+  it("the other totals styles keep the separate release line and their labels", () => {
+    const blocks = run(
+      schemaOf([row("w", totals({ items: [...closing, item("balance_due", "Balance Due")] }))]),
+    ).blocks;
+    const labels = moneyOf(blocks).map((m) => m.label);
+    expect(labels).toContain("Retention (5%)");
+    expect(labels).not.toContain("Gross Total");
+    expect(labels.at(-1)).toBe("Balance Due");
+    expect(blocks.some((b) => b.type === "text" && b.text === "Retention release: 2027-01-15")).toBe(true);
+  });
+
+  it("renders a retention label too long for one line on two lines, inside one ruled box", async () => {
+    const fonts = {
+      regular: new Uint8Array(readFileSync("public/fonts/documents/Inter.ttf")),
+      bold: new Uint8Array(readFileSync("public/fonts/documents/Inter-Bold-latin.woff")),
+    };
+    const out = run(
+      ruledSchema([
+        item("subtotal", "Subtotal"),
+        item("retention", "Retention held by the client until practical completion"),
+        item("balance_due", "Balance Due"),
+      ]),
+    );
+    const bytes = await renderPdfBytes({
+      orgId: 21,
+      title: out.title,
+      reference: out.reference,
+      branding: { orgId: 21, name: "Alpha Contracting" },
+      blocks: out.blocks,
+      tableStyle: out.tableStyle,
+      fonts,
+    });
+    const pages = await pageOps(bytes);
+    const rules = pages.flatMap((p) => ruleOps(p).filter((l) => l.thickness === 1));
+    expect(rules).toHaveLength(2);
   });
 });

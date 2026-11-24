@@ -170,7 +170,8 @@ describe("the classic page sheet", () => {
     sheet(classicSchema());
     const foot = screen.getByTestId("classic-footer");
     expect(foot).toHaveAttribute("aria-hidden", "true");
-    expect(foot.style.bottom).toBe("0px");
+    // The foot sits at the bottom of its own page (the sheet is a whole page tall), not at the end of the content.
+    expect(foot.style.top).toBe(`${297 - ptToMm(60)}mm`);
     expect(foot.style.height).toBe(`${ptToMm(CLASSIC_PAGE_PT.bottom)}mm`);
     expect(foot.querySelector(".doc-classic-foot-contact")).toHaveTextContent(
       "Phone : +971 4 000 0000 • Email: hello@alpha.test • Dubai, UAE",
@@ -220,7 +221,7 @@ describe("the classic page sheet", () => {
     }
     // The one live header is the one in the page's content: the repeats are not exposed as another one.
     expect(screen.queryAllByTestId("company-header")).toHaveLength(0);
-    // A foot on each page, the last at the sheet's end.
+    // A foot on each page, each at the bottom of ITS page (the sheet is three whole pages tall).
     const feet = screen.getAllByTestId("classic-footer");
     expect(feet.map((foot) => foot.textContent)).toEqual([
       expect.stringContaining("Page 1 of 3"),
@@ -229,7 +230,9 @@ describe("the classic page sheet", () => {
     ]);
     expect(feet[0]!.style.top).toBe(`${297 - ptToMm(60)}mm`);
     expect(feet[1]!.style.top).toBe(`${594 - ptToMm(60)}mm`);
-    expect(feet[2]!.style.bottom).toBe("0px");
+    expect(feet[2]!.style.top).toBe(`${891 - ptToMm(60)}mm`);
+    expect(feet.every((foot) => foot.style.bottom === "")).toBe(true);
+    expect(screen.getByTestId("page-sheet").style.minHeight).toBe("891mm");
     // The space the PDF keeps clear: 120 pt at the top of pages 2 and 3, 60 pt at the end of pages 1 and 2.
     const bands = screen.getAllByTestId("reserved-band");
     const tops = bands.filter((band) => band.dataset.edge === "top");
@@ -237,9 +240,51 @@ describe("the classic page sheet", () => {
     expect(tops.map((band) => band.style.top)).toEqual(["297mm", "594mm"]);
     expect(tops.every((band) => band.style.height === `${ptToMm(120)}mm`)).toBe(true);
     expect(bottoms.every((band) => band.style.height === `${ptToMm(60)}mm`)).toBe(true);
-    expect(bottoms).toHaveLength(2);
+    // Every page of the whole-page sheet ends with its band, the last one too.
+    expect(bottoms).toHaveLength(3);
+    expect(bottoms.map((band) => band.style.top)).toEqual([
+      `${297 - ptToMm(60)}mm`,
+      `${594 - ptToMm(60)}mm`,
+      `${891 - ptToMm(60)}mm`,
+    ]);
     // Not a letterhead: the bands carry no letterhead wording.
     expect(screen.queryByText(/letterhead/i)).toBeNull();
+  });
+
+  it("a little over one page gives two pages whose feet sit one page apart, not stacked", () => {
+    stubSheetHeight(mmToPx(297) * 1.05);
+    sheet(classicSchema());
+    const feet = screen.getAllByTestId("classic-footer");
+    expect(feet).toHaveLength(2);
+    const tops = feet.map((foot) => parseFloat(foot.style.top));
+    expect(tops[0]).toBeCloseTo(297 - ptToMm(60), 3);
+    expect(tops[1]).toBeCloseTo(594 - ptToMm(60), 3);
+    expect(tops[1]! - tops[0]!).toBeCloseTo(297, 3);
+  });
+
+  it("the page count follows the content, not the sheet's own whole-page height (the sheet can shrink again)", () => {
+    // The sheet is already three pages tall (its min-height) but its content is only just over one page.
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("studio-sheet-content")
+          ? mmToPx(297) * 1.05
+          : mmToPx(297) * 3;
+      },
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe() {
+          this.callback();
+        }
+        disconnect() {}
+      },
+    );
+    sheet(classicSchema());
+    expect(screen.getAllByTestId("classic-footer")).toHaveLength(2);
+    expect(screen.getByTestId("page-sheet").style.minHeight).toBe("594mm");
   });
 
   it("repeats the header on every page, the first included, when no row holds it", () => {

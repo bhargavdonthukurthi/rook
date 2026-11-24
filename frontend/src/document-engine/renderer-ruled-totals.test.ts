@@ -175,10 +175,29 @@ describe("ruled totals", () => {
     expect(run(out, "Balance Due Now")!.size).toBeCloseTo(12.1, 5);
   });
 
-  it("a label too wide for the box is refused like every other money row", async () => {
+  it("a label with a word too wide for the box is refused like every other money row", async () => {
     await expect(
-      render([money("A very long totals label that cannot possibly fit a 240 pt box", 100, "row")]),
+      render([money("Aveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeerylongword", 100, "row")]),
     ).rejects.toThrow(/does not fit/);
+  });
+
+  it("a long label wraps onto a second line inside the box instead of overflowing it, and the rows below move down", async () => {
+    const long = "Retention (5%) (Release: Nov 24, 2027) held until completion";
+    const out = await ops([money(long, -4837, "row"), money("Total", 91913, "final")]);
+    const first = run(out, "Retention (5%) (Release: Nov 24, 2027)")!;
+    expect(first).toBeDefined();
+    const regular = await helvetica(false);
+    const amount = run(out, "-$48.37")!;
+    // the amount stays on the first line, the label's rest is on the line under it, and nothing crosses the box
+    const rest = out.filter((o): o is Extract<Op, { kind: "text" }> => o.kind === "text" && "held until completion".startsWith(o.text.trim()) && o.text.trim().length > 3)[0];
+    expect(rest).toBeDefined();
+    expect(first.y - rest!.y).toBeCloseTo(12, 1);
+    expect(first.y).toBeCloseTo(amount.y, 1);
+    expect(first.x + regular(first.text, 10)).toBeLessThanOrEqual(amount.x);
+    const rules = lines(out);
+    expect(rules).toHaveLength(2);
+    // the final row starts a full two-line row below the wrapped one (18 pt + one 12 pt line)
+    expect(first.y - rules[0]!.y).toBeGreaterThan(18);
   });
 
   it("keeps the whole box on one page with the table's last row", async () => {

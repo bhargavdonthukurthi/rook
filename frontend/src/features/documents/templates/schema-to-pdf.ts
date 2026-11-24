@@ -37,6 +37,7 @@ import {
   classicContactLine,
   classicTitleStrip,
   formatLongDate,
+  standardPageStrip,
   stripCarriesDate,
 } from "./page-chrome";
 import { sectionOfBlock } from "./section-order";
@@ -140,7 +141,10 @@ export interface SchemaPdf {
   arabicName?: string;
   /** Classic chrome: the one contact line of the foot. Absent when the organization has none or contact is off. */
   contactLine?: string;
-  /** Classic chrome with a title block: the strip the engine prints on the first page. */
+  /**
+   * The strip the engine prints on the first page: always under the classic chrome with a title block, and under the
+   * standard chrome for the two centred title layouts (any other title block: the single title line).
+   */
   titleStrip?: PdfTitleStrip;
 }
 
@@ -153,6 +157,29 @@ const text = (
 
 const str = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
+
+/** The plain names of a closing total line ("Total", "Gross total", "Balance due", "Payable now"), or none at all. */
+const GENERIC_TOTAL_LABEL =
+  /^$|^(?:(?:grand|gross|net)\s+)?total(?:\s+(?:payable|due|amount))?$|^balance(?:\s+due)?(?:\s+now)?$|^(?:amount\s+)?(?:due|payable)(?:\s+now)?$/i;
+
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** A `YYYY-MM-DD` day as "Nov 24, 2027"; text that is not such a day is returned as it is. */
+function formatShortDate(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (!match) return value;
+  const date = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+  );
+  return date.getUTCMonth() === Number(match[2]) - 1
+    ? SHORT_DATE.format(date)
+    : value;
+}
 
 const canon = (value: string) => value.toLowerCase().replace(/[^a-z0-9#]/g, "");
 
@@ -356,6 +383,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       text(value, ruled ? { align: "right" } : {});
     /** Positions in `out` of the total lines: the last one becomes the final, ruled line. */
     const totalRows: number[] = [];
+    /** Position in `out` of the retention line, when one printed. */
+    let retentionAt: number | undefined;
     const done = new Set<string>();
     const once = (kind: string) => {
       if (done.has(kind)) return false;
@@ -372,6 +401,39 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         boxed: ruled ? false : boxed,
         ...(ruled ? { ruled: "row" as const } : {}),
       });
+    };
+    /**
+     * The ruled box closes on its final line: with retention the amount payable now ("Balance Due Now" on an invoice,
+     * "Payable Now" on a quote) right after the retention line, otherwise "Total". A line the user named by hand
+     * ("Net certified for payment") keeps its words.
+     */
+    const closeRuledTotals = () => {
+      const payable = d.kind === "invoice" ? b.balance : b.total - b.retention;
+      if (retentionAt !== undefined) {
+        const closing = totalRows.filter((at) => at > retentionAt!).at(-1);
+        if (closing === undefined) {
+          out.splice(retentionAt + 1, 0, {
+            type: "money",
+            label: "",
+            minor: payable,
+            currency,
+            boxed: false,
+            ruled: "row",
+          });
+          totalRows.push(retentionAt + 1);
+        } else out[closing] = { ...(out[closing] as PdfMoney), minor: payable };
+      }
+      const lastAt = totalRows.at(-1);
+      if (lastAt === undefined) return;
+      const last = out[lastAt] as PdfMoney;
+      if (!GENERIC_TOTAL_LABEL.test(last.label.trim())) return;
+      const label =
+        d.retentionPercent && (retentionAt !== undefined || last.minor === payable)
+          ? fixedText(lang, d.kind === "invoice" ? "balance_due_now" : "payable_now")
+          : last.minor === b.total
+            ? fixedText(lang, "total")
+            : last.label;
+      out[lastAt] = { ...last, label };
     };
     for (const item of block.items) {
       if (!item.visible) continue;
@@ -416,12 +478,21 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "retention":
           if (d.retentionPercent && once("retention")) {
+            // The ruled look prints the amount before retention first, as the Flutter summary does.
+            if (ruled && !done.has("total"))
+              money(fixedText(lang, "gross_total"), b.total);
+            retentionAt = out.length;
+            // The ruled look carries the release date in the line itself: "Retention (5%) (Release: Nov 24, 2027)".
+            const released =
+              ruled && d.retentionReleaseDate
+                ? ` (${fixedText(lang, "release")}: ${formatShortDate(d.retentionReleaseDate)})`
+                : "";
             money(
-              withPercent(label, d.retentionPercent),
+              `${withPercent(label, d.retentionPercent)}${released}`,
               b.retention,
               isSubcontractor || boxTotal,
             );
-            if (d.retentionReleaseDate)
+            if (d.retentionReleaseDate && !ruled)
               out.push(
                 note(
                   `${fixedText(lang, "retention_release")}: ${d.retentionReleaseDate}`,
@@ -442,6 +513,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
       }
     }
+    if (ruled) closeRuledTotals();
     // The document's total (saved server amount when there is one) in words, under the totals; nothing for a total that
     // is not positive or a currency the words cannot name.
     if (block.showAmountInWords === true && b.total > 0) {
@@ -557,8 +629,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             if (line || !resolveVariables(block.subtitle, ctx).trim())
               leading.push(text(line));
           }
-          // The classic strip of the three-part layout carries the date itself; every other layout keeps the date line.
-          if (block.showDate && !(classic && stripCarriesDate(block)))
+          // The strip of the three-part layout carries the date itself; every other layout keeps the date line.
+          if (block.showDate && !stripCarriesDate(block))
             leading.push(text(titleDateLine(block)));
         }
         return [];
@@ -596,6 +668,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         tableStyle ??= {
           header: block.headerStyle,
           grid: block.gridStyle,
+          ...(block.gridColor ? { gridColor: block.gridColor } : {}),
           density: block.density,
           ...(block.bannerRows
             ? {
@@ -723,6 +796,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   // Where the document's additional details print: after the last details grid, else before the notes.
   let detailsGridEnd: number | null = null;
   let notesAt: number | null = null;
+  // Classic chrome: the custom fields print just before the first table block (the Flutter extra-field lines).
+  let firstTableAt: number | null = null;
   for (const row of schema.rows) {
     if (row.visible === false) continue;
     const perColumn = row.columns.map((column) =>
@@ -757,6 +832,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       row.columns.some((column) => column.block.type === "signature_matrix")
     )
       signaturesAt = blocks.length;
+    if (classic && firstTableAt === null) {
+      const tableIndex = rowBlocks.findIndex((block) => block.type === "table");
+      if (tableIndex >= 0) firstTableAt = blocks.length + tableIndex;
+    }
     blocks.push(...rowBlocks);
     if (row.columns.some((column) => column.block.type === "key_value_grid"))
       detailsGridEnd = blocks.length;
@@ -765,11 +844,21 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   // "label: value" lines unless the design switches them off.
   const customFields = schema.pageConfig.printCustomFields === false ? [] : extraFields(d.metaJson);
   if (customFields.length) {
-    const details: PdfBlock[] = [
-      text(fixedText(lang, "additional_details"), { bold: true, keepWithNext: true }),
-      text(customFields.map((field) => `${field.label}: ${field.value}`).join("\n")),
-    ];
-    const at = detailsGridEnd ?? notesAt ?? signaturesAt ?? blocks.length;
+    // Classic (the Flutter look): one bold 11 pt "label: value" line per field, no heading, right before the items table.
+    const details: PdfBlock[] = classic
+      ? customFields.map((field) =>
+          text(`${field.label}: ${field.value}`, { bold: true, size: 11 }),
+        )
+      : [
+          text(fixedText(lang, "additional_details"), { bold: true, keepWithNext: true }),
+          text(customFields.map((field) => `${field.label}: ${field.value}`).join("\n")),
+        ];
+    const at =
+      (classic ? firstTableAt : null) ??
+      detailsGridEnd ??
+      notesAt ??
+      signaturesAt ??
+      blocks.length;
     blocks.splice(at, 0, ...details);
   }
   // The document's own notes and payment terms print only where the design has a notes or terms block (see the
@@ -873,6 +962,18 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       : headerBlock && hasHeaderStyle(headerBlock.settings)
         ? { headerStyle: resolved.style }
         : {}),
+    // The standard page prints the title strip too, for the two centred layouts; every other title block keeps the
+    // single title line (reference beside the title) it always printed (see `standardPageStrip`).
+    ...(!classic && titleBlock && standardPageStrip(titleBlock)
+      ? {
+          titleStrip: classicTitleStrip({
+            block: titleBlock,
+            title: titleText,
+            reference,
+            date: titleBlock.showDate ? titleDateLine(titleBlock) : "",
+          }),
+        }
+      : {}),
     ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,
     flattenedRowIds,

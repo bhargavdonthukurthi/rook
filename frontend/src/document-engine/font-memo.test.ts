@@ -19,13 +19,15 @@ import {
 /**
  * Digests of the output of the engine BEFORE the font memo existed (every stream of the file: pages, embedded font
  * programs, ToUnicode maps, images), recorded from the unmodified renderer. A memo that changed anything printed, or
- * anything copyable, would change these.
+ * anything copyable, would change these. The three letters were re-recorded when the standard page began printing the
+ * title strip of the letter starters (reference left, title centred, date right) as their first line; with that line
+ * replaced by the old stacked title and date line they matched the digests recorded before.
  */
 const BEFORE = {
   invoice: "6:133009300a5a11d4dece7205e8d2f55f3515d23ab8956a15904bc33d756224d6",
-  rich: "5:86a6a61500ac91ee9691a995bf867290f7f9383149964576157ffd280ed5b041",
-  bilingual: "10:ab1c4eecff9ef0054eed40d7dcf214b6df7f2c3e2b9e722d7ecacad460a30d74",
-  long: "7:33b2694e4a88db305d5d2015ea02d9c8970857d344e672bad02ac772bd2534e3",
+  rich: "5:ac2d62d0db903706288e3cb1f3995a764233035a00a8b2b75b50f75fe01ad2d5",
+  bilingual: "10:410efde845fe44c8ec199bd860a36481cf71f876569898c24e43b6f1d88274bd",
+  long: "7:69294a7d0af262d1d51bf936948a1bd0f67d3f0d9635202288b805a59599c5d2",
 } as const;
 
 let fonts: PdfFonts;

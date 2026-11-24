@@ -852,7 +852,7 @@
 
 .doc-table.grid-classic th,
 .doc-table.grid-classic td {
-  border: 0.8pt solid #000000;
+  border: 0.8pt solid var(--doc-grid-color, #000000);
 }
 
 .doc-table tr.doc-table-banner td {
@@ -912,4 +912,37 @@
   text-align: right;
   font-style: normal;
   color: #424242;
+}
+
+/* The party card of the classic page: plain text like the PDF's "To:" block (no frame, no fill, the title as typed). */
+.party-card-container.party-card-plain {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 1em;
+  color: var(--doc-text-color);
+}
+
+.party-card-plain .party-card-title {
+  margin-bottom: 0;
+  font-size: 1em;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--doc-text-color);
+}
+
+.party-card-plain .party-card-name {
+  margin-bottom: 0;
+  font-size: 1em;
+}
+
+.party-card-plain .party-card-lines {
+  white-space: pre-line;
+}
+
+/* The classic sheet's rows, measured as one block (margins inside it count) to tell how many pages the content fills. */
+.studio-sheet-content {
+  display: flow-root;
 }

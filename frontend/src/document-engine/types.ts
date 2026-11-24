@@ -205,6 +205,8 @@ export type PdfTableStyle = {
   header?: "solid" | "charcoal" | "subtle" | "clean" | "black" | "plain";
   /** `classic`: every cell framed with a 0.8 pt black line (Flutter); `bordered` frames with 0.5 pt grey. */
   grid?: "bordered" | "horizontal" | "minimal" | "classic";
+  /** Line colour of the `classic` grid as `#RRGGBB` (Flutter quote: grey 9E9E9E); absent or invalid keeps it black. */
+  gridColor?: string;
   density?: "compact" | "standard" | "relaxed";
   /** A row whose first cell spans the table (cells 1.. are `<<`) prints as a section banner: bold on a grey fill. */
   bannerRows?: boolean;
@@ -257,9 +259,10 @@ export type PdfDocumentSpec = {
     chrome?: "standard" | "classic";
   };
   /**
-   * Classic chrome only: the first-page title strip. The title is drawn bold 15 pt black (centred, or at the left), the
-   * `left` text at the left margin and the `right` text at the right margin, 11 pt, all on one line; `underline` adds a
-   * 60 pt, 1 pt rule under the title. Absent: the single title line of the standard page.
+   * The first-page title strip, on every page style. The title is drawn bold 15 pt (centred, or at the left; black on
+   * the classic page, the brand colour on the standard page), the `left` text at the left margin and the `right` text at
+   * the right margin, 11 pt, all on one line; `underline` adds a 60 pt, 1 pt rule under the title. Absent: the single
+   * title line. Later pages keep the title line of their page style.
    */
   titleStrip?: PdfTitleStrip;
   overlays?: PdfOverlay[];

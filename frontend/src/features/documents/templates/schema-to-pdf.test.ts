@@ -114,8 +114,10 @@ describe("canvas design to PDF, one test per document kind", () => {
         expect(spec.reference).toContain("DOC-1");
       else expect(spec.reference).toBe("");
       // the meta grid sits beside the party card on the canvas: it prints right after it
-      // the date prints (beside the party card, or under a title that carries it)
-      expect(at(lines, /date: 2026-10-10/i)).toBeGreaterThanOrEqual(0);
+      // the date prints (beside the party card, under a title that carries it, or in the title strip's right)
+      expect(
+        at(lines, /date: 2026-10-10/i) >= 0 || /date: 2026-10-10/i.test(spec.titleStrip?.right ?? ""),
+      ).toBe(true);
       const table = at(lines, "TABLE:");
       const sign = at(lines, "____");
       if (kind === "offer_letter" || kind === "noc_letter") {

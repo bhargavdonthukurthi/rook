@@ -480,9 +480,92 @@ describe("classic chrome rendered", () => {
     expect(draws(shown!).some((d) => d.text.startsWith("Phone"))).toBe(true);
   });
 
-  it("prints a title block that asks for the three-part strip as a plain line on the standard page", async () => {
-    const [first] = await render(specOf(design(threeColumn)));
+  it("prints the three-part strip as the first line of a standard page, under the page's own header and margins", async () => {
+    const spec = specOf(design(threeColumn));
+    expect(spec.page && "chrome" in spec.page).toBe(false);
+    const [first] = await render(spec);
     expect(rules(first!).filter((r) => r.thickness === 1.5)).toHaveLength(0);
-    expect(draws(first!).some((d) => d.size === 15)).toBe(false);
+    const margin = spec.page!.margin!;
+    const ref = drawOf(first!, "Ref: Q-2026-0042");
+    const date = drawOf(first!, "Date: November 24, 2026");
+    const title = draws(first!).find((d) => d.size === 15)!;
+    expect(ref).toMatchObject({ x: margin, size: 11 });
+    expect(date.x + (await widthOf(date.text, 11))).toBeCloseTo(W - margin);
+    expect(title.x).toBeCloseTo((W - (await widthOf(title.text, 15, true))) / 2);
+    expect(ref.y).toBeCloseTo(title.y);
+    expect(date.y).toBeCloseTo(title.y);
+    // The standard page keeps its company header above the strip, and no longer prints the stacked title line.
+    expect(has(first!, "Alpha Contracting")).toBe(true);
+    expect(draws(first!).some((d) => d.size === 12 && d.text.includes("Q-2026-0042"))).toBe(false);
+    expect(drawOf(first!, "Alpha Contracting").y).toBeGreaterThan(title.y);
+  });
+
+  it("underlines the centred title with a 60 pt rule unless underline is false", async () => {
+    const [on] = await render(specOf(design(threeColumn)));
+    const rule = rules(on!).find((r) => r.thickness === 1)!;
+    expect(rule.x2 - rule.x1).toBeCloseTo(60);
+    expect((rule.x1 + rule.x2) / 2).toBeCloseTo(W / 2);
+    const [off] = await render(
+      specOf(design((parts) => (threeColumn(parts), (parts.title.underline = false)))),
+    );
+    expect(rules(off!).some((r) => r.thickness === 1)).toBe(false);
+  });
+
+  it("prints the iso date by default and the Date label from the block", async () => {
+    const [iso] = await render(
+      specOf(design((parts) => (threeColumn(parts), (parts.title.dateFormat = "iso"), (parts.title.dateLabel = "Issued:")))),
+    );
+    expect(has(iso!, "Issued: 2026-11-24")).toBe(true);
+    expect(draws(iso!).some((d) => d.text.startsWith("Date:"))).toBe(false);
+  });
+
+  it("prints the strip on page 1 only: later pages keep the 10 pt title line of the standard page", async () => {
+    const all = await render(specOf(design(threeColumn), 60));
+    expect(all.length).toBeGreaterThan(1);
+    expect(draws(all[0]!).some((d) => d.size === 15)).toBe(true);
+    for (const stream of all.slice(1)) {
+      expect(draws(stream).some((d) => d.size === 15)).toBe(false);
+      expect(draws(stream).some((d) => d.size === 10 && d.text.includes("Q-2026-0042"))).toBe(true);
+    }
+  });
+
+  it("centres a title that asks for the centred-only layout, with no reference or date in the strip", async () => {
+    const spec = specOf(design(({ title }) => ((title.layoutStyle = "center_title_only"), (title.showDate = true))));
+    expect(spec.titleStrip).toEqual({ title: spec.title, align: "center", underline: false });
+    const [first] = await render(spec);
+    const title = draws(first!).find((d) => d.size === 15)!;
+    expect(title.x).toBeCloseTo((W - (await widthOf(title.text, 15, true))) / 2);
+    expect(has(first!, "Date: 2026-11-24")).toBe(true);
+  });
+
+  it("prints exactly as before for a title block with no layout, and for both left layouts", async () => {
+    const without = specOf(design(({ title }) => (title.layoutStyle = undefined)));
+    expect("titleStrip" in without).toBe(false);
+    const reference = await render(without);
+    for (const layout of ["left_title_badge_right", "left_title_only"] as const) {
+      const spec = specOf(design(({ title }) => (title.layoutStyle = layout)));
+      expect("titleStrip" in spec).toBe(false);
+      expect(await render(spec)).toEqual(reference);
+    }
+    expect(draws(reference[0]!).some((d) => d.size === 12 && d.text.includes("Q-2026-0042"))).toBe(true);
+    expect(draws(reference[0]!).some((d) => d.size === 15)).toBe(false);
+  });
+
+  it("draws an Arabic title of the strip through the shaper, and keeps the Latin reference and date as text", async () => {
+    const asked: string[] = [];
+    const spec = specOf(design((parts) => (threeColumn(parts), (parts.title.title = "فاتورة ضريبية"))));
+    const [first] = await render({
+      ...spec,
+      shaper: {
+        ...mockShaper,
+        rasterize: async (text, size, bold, color) => {
+          asked.push(`${text}@${size}`);
+          return mockShaper.rasterize(text, size, bold, color);
+        },
+      },
+    });
+    expect(asked).toContain("فاتورة ضريبية@15");
+    expect(has(first!, "Ref: Q-2026-0042")).toBe(true);
+    expect(has(first!, "Date: November 24, 2026")).toBe(true);
   });
 });

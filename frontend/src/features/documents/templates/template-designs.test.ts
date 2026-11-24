@@ -187,7 +187,7 @@ describe("the built-in designs", () => {
           const firstTable = blocksOf(schema).findIndex((b) => b.type === "dynamic_table");
           if (firstTable >= 0) {
             expect(table).toBeGreaterThan(party);
-            const total = at(lines, /^(Total|Net certified|Order total|Contract value|Gross total|Balance)/);
+            const total = at(lines, /^(Total|Net certified|Order total|Contract value|Gross total|Balance|Payable Now)/);
             if (blocksOf(schema).some((b) => b.type === "waterfall_totals"))
               expect(total).toBeGreaterThan(table);
           }
@@ -280,5 +280,34 @@ describe("tax invoice design", () => {
     const lines = printed(spec);
     expect(lines.join("\n")).toContain("Tax amount (7.5%)");
     expect(spec.blocks.filter((b) => b.type === "money").every((b) => b.currency === "JPY")).toBe(true);
+  });
+});
+
+describe("the title strip of the built-in designs on the standard page", () => {
+  const stripDesigns = ["boq_quote", "commercial_invoice", "subcontract_agreement", "completion_certificate", "noc_letter"];
+
+  it("prints the reference left, the title centred and the date right for every design that has the three-part layout", async () => {
+    for (const id of stripDesigns) {
+      const design = DESIGNS.find((d) => d.id === id)!;
+      const schema = designSchema(design);
+      expect(schema.pageConfig.chrome, id).toBeUndefined();
+      const spec = documentPdfSpec(org, documentFor(design, schema));
+      expect(spec.titleStrip, id).toMatchObject({ align: "center" });
+      expect(spec.titleStrip?.left, id).toContain("DOC-1");
+      expect(spec.titleStrip?.right, id).toContain("2026-10-10");
+      // the date is in the strip, not printed a second time as a line
+      expect(printed(spec), id).not.toContain(spec.titleStrip!.right!);
+      const bytes = await renderPdfBytes({ ...spec, fonts });
+      expect(new TextDecoder().decode(bytes.slice(0, 5)), id).toBe("%PDF-");
+    }
+  }, 60_000);
+
+  it("leaves the designs with a left title layout, such as the tax invoice, printing the single title line", () => {
+    const design = DESIGNS.find((d) => d.id === "tax_invoice")!;
+    const d = documentFor(design, designSchema(design));
+    d.kind = "invoice";
+    const spec = documentPdfSpec(org, d);
+    expect("titleStrip" in spec).toBe(false);
+    expect(spec.reference).toContain("DOC-1");
   });
 });
