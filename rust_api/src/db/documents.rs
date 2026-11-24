@@ -644,74 +644,83 @@ pub async fn claim_reference(
     };
 
     let check_query = format!("SELECT {} FROM orgs LIMIT 1", counter_col);
-    let has_counter_col = db.prepare(&check_query).await.is_ok();
+    let has_counter_col = db.query(&check_query, ()).await.is_ok();
 
     if has_counter_col {
         for _ in 0..50 {
             let sql = format!(
                 "UPDATE orgs SET {counter_col} = {counter_col} + 1 WHERE id = ? RETURNING {prefix_col} AS prefix, {counter_col} - 1 AS number"
             );
-            let stmt = db.prepare(&sql).await?;
-            let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-            let (prefix, number) = match rows.next().await? {
-                Some(row) => {
-                    let j = row_to_json(&row)?;
-                    let prefix = j
-                        .get("prefix")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or(default_prefix)
-                        .to_string();
-                    let number = j.get("number").and_then(|v| v.as_i64()).unwrap_or(1);
-                    (prefix, number)
-                }
-                None => return Err(AppError::NotFound),
+            let (prefix, number) = {
+                let mut rows = db.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+                let pair = match rows.next().await? {
+                    Some(row) => {
+                        let j = row_to_json(&row)?;
+                        let prefix = j
+                            .get("prefix")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(default_prefix)
+                            .to_string();
+                        let number = j.get("number").and_then(|v| v.as_i64()).unwrap_or(1);
+                        (prefix, number)
+                    }
+                    None => return Err(AppError::NotFound),
+                };
+                while rows.next().await?.is_some() {}
+                pair
             };
 
             let candidate = format!("{}{:04}", prefix, number);
-            let check_stmt = db
-                .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
-                .await?;
-            let mut check_rows = check_stmt
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text(kind.to_string()),
-                    LibsqlValue::Text(candidate.clone()),
-                ])
-                .await?;
+            let is_available = {
+                let mut check_rows = db
+                    .query(
+                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Text(kind.to_string()),
+                            LibsqlValue::Text(candidate.clone()),
+                        ],
+                    )
+                    .await?;
+                check_rows.next().await?.is_none()
+            };
 
-            if check_rows.next().await?.is_none() {
+            if is_available {
                 return Ok(candidate);
             }
         }
     } else {
         for offset in 1..51 {
-            let stmt = db
-                .prepare(
-                    "SELECT COALESCE(MAX(id), 0) + ? AS next_num FROM documents WHERE org_id = ?",
-                )
-                .await?;
-            let mut rows = stmt
-                .query([LibsqlValue::Integer(offset), LibsqlValue::Integer(org_id)])
-                .await?;
-            let next_num = if let Some(row) = rows.next().await? {
-                let j = row_to_json(&row)?;
-                j.get("next_num").and_then(|v| v.as_i64()).unwrap_or(1)
-            } else {
-                1
+            let next_num = {
+                let mut rows = db
+                    .query(
+                        "SELECT COALESCE(MAX(id), 0) + ? AS next_num FROM documents WHERE org_id = ?",
+                        [LibsqlValue::Integer(offset), LibsqlValue::Integer(org_id)],
+                    )
+                    .await?;
+                if let Some(row) = rows.next().await? {
+                    let j = row_to_json(&row)?;
+                    j.get("next_num").and_then(|v| v.as_i64()).unwrap_or(1)
+                } else {
+                    1
+                }
             };
             let candidate = format!("{}{:04}", default_prefix, next_num);
-            let check_stmt = db
-                .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
-                .await?;
-            let mut check_rows = check_stmt
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text(kind.to_string()),
-                    LibsqlValue::Text(candidate.clone()),
-                ])
-                .await?;
+            let is_available = {
+                let mut check_rows = db
+                    .query(
+                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Text(kind.to_string()),
+                            LibsqlValue::Text(candidate.clone()),
+                        ],
+                    )
+                    .await?;
+                check_rows.next().await?.is_none()
+            };
 
-            if check_rows.next().await?.is_none() {
+            if is_available {
                 return Ok(candidate);
             }
         }
@@ -1667,38 +1676,34 @@ pub async fn set_document_status(
         } else {
             "UPDATE documents SET status='void', balance_due=0, updated_at=datetime('now') WHERE id=? AND org_id=?"
         };
-        let stmt = db.prepare(sql).await?;
-        stmt.query([
-            LibsqlValue::Integer(document_id),
-            LibsqlValue::Integer(org_id),
-        ])
+        db.execute(
+            sql,
+            [
+                LibsqlValue::Integer(document_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
         .await?;
 
-        if let Ok(m_stmt) = db
-            .prepare(
+        let _ = db
+            .execute(
                 "UPDATE project_milestones SET status='Pending', invoice_id=NULL WHERE invoice_id = ? \
                  AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
-            )
-            .await
-        {
-            let _ = m_stmt
-                .query([
+                [
                     LibsqlValue::Integer(document_id),
                     LibsqlValue::Integer(org_id),
-                ])
-                .await;
-        }
-    } else {
-        let stmt = db
-            .prepare(
-                "UPDATE documents SET status=?, updated_at=datetime('now') WHERE id=? AND org_id=?",
+                ],
             )
-            .await?;
-        stmt.query([
-            LibsqlValue::Text(target.clone()),
-            LibsqlValue::Integer(document_id),
-            LibsqlValue::Integer(org_id),
-        ])
+            .await;
+    } else {
+        db.execute(
+            "UPDATE documents SET status=?, updated_at=datetime('now') WHERE id=? AND org_id=?",
+            [
+                LibsqlValue::Text(target.clone()),
+                LibsqlValue::Integer(document_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
         .await?;
     }
 
@@ -1832,13 +1837,11 @@ pub async fn convert_quote_to_invoice(
 
     let invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;
 
-    let stmt = db
-        .prepare(
-            "UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?",
-        )
-        .await?;
-    stmt.query([LibsqlValue::Integer(quote_id), LibsqlValue::Integer(org_id)])
-        .await?;
+    db.execute(
+        "UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?",
+        [LibsqlValue::Integer(quote_id), LibsqlValue::Integer(org_id)],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -1872,13 +1875,13 @@ pub async fn delete_document(
         return Err(AppError::ResourceNotFound);
     }
 
-    let stmt = db
-        .prepare("DELETE FROM documents WHERE org_id = ? AND id = ?")
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(document_id),
-    ])
+    db.execute(
+        "DELETE FROM documents WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(document_id),
+        ],
+    )
     .await?;
 
     emit_event(

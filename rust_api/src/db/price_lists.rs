@@ -182,21 +182,24 @@ pub async fn create_price_list(
         INSERT INTO price_lists (org_id, name, description, meta_json)
         VALUES (?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Text(payload.name.clone()),
-        LibsqlValue::Text(payload.description),
-        LibsqlValue::Text(meta_str),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(payload.name.clone()),
+            LibsqlValue::Text(payload.description),
+            LibsqlValue::Text(meta_str),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows.next().await?.ok_or_else(|| {
-        AppError::Internal("Failed to retrieve price_lists insert id".to_string())
-    })?;
-    let pl_id = row.get::<i64>(0)?;
+    let pl_id = {
+        let mut id_rows = db.query("SELECT last_insert_rowid() AS id", ()).await?;
+        let row = id_rows.next().await?.ok_or_else(|| {
+            AppError::Internal("Failed to retrieve price_lists insert id".to_string())
+        })?;
+        row.get::<i64>(0)?
+    };
 
     emit_event(
         db,
@@ -240,14 +243,16 @@ pub async fn update_price_list(
 
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
     let upd_sql = "UPDATE price_lists SET name = ?, description = ?, meta_json = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    let stmt = db.prepare(upd_sql).await?;
-    stmt.query([
-        LibsqlValue::Text(payload.name.clone()),
-        LibsqlValue::Text(payload.description),
-        LibsqlValue::Text(meta_str),
-        LibsqlValue::Integer(price_list_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        upd_sql,
+        [
+            LibsqlValue::Text(payload.name.clone()),
+            LibsqlValue::Text(payload.description),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Integer(price_list_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -273,11 +278,13 @@ pub async fn archive_price_list(
     let _ = get_price_list(db, org_id, price_list_id).await?;
 
     let sql = "UPDATE price_lists SET archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    let stmt = db.prepare(sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(price_list_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        sql,
+        [
+            LibsqlValue::Integer(price_list_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -321,11 +328,13 @@ pub async fn restore_price_list(
     }
 
     let sql = "UPDATE price_lists SET archived_at = NULL, updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    let stmt = db.prepare(sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(price_list_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        sql,
+        [
+            LibsqlValue::Integer(price_list_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -350,35 +359,32 @@ pub async fn delete_price_list(
 ) -> Result<(), AppError> {
     let _ = get_price_list(db, org_id, price_list_id).await?;
 
-    let clear_clients = db
-        .prepare("UPDATE clients SET price_list_id = NULL WHERE org_id = ? AND price_list_id = ?")
-        .await?;
-    clear_clients
-        .query([
+    db.execute(
+        "UPDATE clients SET price_list_id = NULL WHERE org_id = ? AND price_list_id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(price_list_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let del_items = db
-        .prepare("DELETE FROM price_list_items WHERE org_id = ? AND price_list_id = ?")
-        .await?;
-    del_items
-        .query([
+    db.execute(
+        "DELETE FROM price_list_items WHERE org_id = ? AND price_list_id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(price_list_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let del_pl = db
-        .prepare("DELETE FROM price_lists WHERE org_id = ? AND id = ?")
-        .await?;
-    del_pl
-        .query([
+    db.execute(
+        "DELETE FROM price_lists WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(price_list_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -515,22 +521,26 @@ pub async fn update_price_list_items(
                 ON CONFLICT (org_id, price_list_id, item_id)
                 DO UPDATE SET price_minor = excluded.price_minor, updated_at = datetime('now')
             "#;
-            let stmt = db.prepare(upsert_sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(price_list_id),
-                LibsqlValue::Integer(item.item_id),
-                LibsqlValue::Integer(price),
-            ])
+            db.execute(
+                upsert_sql,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(price_list_id),
+                    LibsqlValue::Integer(item.item_id),
+                    LibsqlValue::Integer(price),
+                ],
+            )
             .await?;
         } else {
             let del_sql = "DELETE FROM price_list_items WHERE org_id = ? AND price_list_id = ? AND item_id = ?";
-            let stmt = db.prepare(del_sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(price_list_id),
-                LibsqlValue::Integer(item.item_id),
-            ])
+            db.execute(
+                del_sql,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(price_list_id),
+                    LibsqlValue::Integer(item.item_id),
+                ],
+            )
             .await?;
         }
     }
@@ -658,14 +668,16 @@ pub async fn assign_customer_price_list(
     }
 
     let sql = "UPDATE clients SET price_list_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?";
-    let stmt = db.prepare(sql).await?;
-    stmt.query([
-        price_list_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-    ])
+    db.execute(
+        sql,
+        [
+            price_list_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+        ],
+    )
     .await?;
 
     emit_event(

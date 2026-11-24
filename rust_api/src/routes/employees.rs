@@ -403,10 +403,12 @@ pub async fn get_employee_attachments_handler(
     let conn = state.conn()?;
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
-    let stmt = conn
-        .prepare("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? ORDER BY created_at DESC, id DESC")
+    let mut rows = conn
+        .query(
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? ORDER BY created_at DESC, id DESC",
+            [ctx.org_id, employee_id],
+        )
         .await?;
-    let mut rows = stmt.query([ctx.org_id, employee_id]).await?;
     let mut out = Vec::new();
     while let Some(r) = rows.next().await? {
         out.push(crate::db::row_to_json(&r)?);

@@ -146,23 +146,20 @@ pub async fn emit_system_event(
     let payload_str = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
     let corr_id = uuid::Uuid::new_v4().to_string();
 
-    let stmt = conn
-        .prepare(
+    let res = conn
+        .execute(
             "INSERT OR IGNORE INTO events (org_id, event_type, entity_type, entity_id, payload_json, actor_type, correlation_id, idempotency_key) \
              VALUES (?, ?, ?, ?, ?, 'system', ?, ?)",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(event_type.to_string()),
+                LibsqlValue::Text(entity_type.to_string()),
+                LibsqlValue::Integer(entity_id),
+                LibsqlValue::Text(payload_str),
+                LibsqlValue::Text(corr_id),
+                LibsqlValue::Text(key.to_string()),
+            ],
         )
-        .await?;
-
-    let res = stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(event_type.to_string()),
-            LibsqlValue::Text(entity_type.to_string()),
-            LibsqlValue::Integer(entity_id),
-            LibsqlValue::Text(payload_str),
-            LibsqlValue::Text(corr_id),
-            LibsqlValue::Text(key.to_string()),
-        ])
         .await;
 
     match res {
@@ -417,34 +414,31 @@ pub async fn create_draft(
         .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
         .unwrap_or_else(|| "{}".to_string());
 
-    let stmt = conn
-        .prepare(
+    let res = conn
+        .execute(
             "INSERT OR IGNORE INTO notification_drafts (org_id, kind, entity_type, entity_id, title, body, \
              recipient, channel, source_event_id, dedupe_key, meta_json) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(kind.to_string()),
+                entity_type
+                    .map(|s| LibsqlValue::Text(s.to_string()))
+                    .unwrap_or(LibsqlValue::Null),
+                entity_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(title.to_string()),
+                LibsqlValue::Text(body.to_string()),
+                LibsqlValue::Text(recipient.to_string()),
+                LibsqlValue::Text(channel.to_string()),
+                source_event_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(dedupe_key.to_string()),
+                LibsqlValue::Text(meta_str),
+            ],
         )
-        .await?;
-
-    let res = stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(kind.to_string()),
-            entity_type
-                .map(|s| LibsqlValue::Text(s.to_string()))
-                .unwrap_or(LibsqlValue::Null),
-            entity_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(title.to_string()),
-            LibsqlValue::Text(body.to_string()),
-            LibsqlValue::Text(recipient.to_string()),
-            LibsqlValue::Text(channel.to_string()),
-            source_event_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(dedupe_key.to_string()),
-            LibsqlValue::Text(meta_str),
-        ])
         .await;
 
     match res {

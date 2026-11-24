@@ -107,26 +107,13 @@ pub async fn refresh(
     Json(payload): Json<RefreshRequest>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    let tokens = rotate_refresh_token(
+    let (tokens, user_id) = rotate_refresh_token(
         &state.config,
         &conn,
         &payload.session_id,
         &payload.refresh_token,
     )
     .await?;
-
-    let stmt = conn
-        .prepare("SELECT user_id FROM auth_sessions WHERE id = ?")
-        .await?;
-    let mut rows = stmt
-        .query([LibsqlValue::Text(tokens.session_id.clone())])
-        .await?;
-    let user_id = if let Some(row) = rows.next().await? {
-        let j = row_to_json(&row)?;
-        j.get("user_id").and_then(|v| v.as_i64())
-    } else {
-        None
-    };
 
     let _ = emit_event_full(
         &conn,
@@ -135,7 +122,7 @@ pub async fn refresh(
         None,
         None,
         None,
-        user_id,
+        Some(user_id),
     )
     .await;
 
@@ -167,14 +154,20 @@ pub async fn logout(
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    let stmt = conn.prepare("SELECT * FROM users WHERE id = ?").await?;
-    let mut rows = stmt.query([LibsqlValue::Integer(user.user_id)]).await?;
-    let user_row = match rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => {
-            return Err(AppError::Unauthorized(
-                "User account is unavailable".to_string(),
-            ));
+    let user_row = {
+        let mut rows = conn
+            .query(
+                "SELECT * FROM users WHERE id = ?",
+                [LibsqlValue::Integer(user.user_id)],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => {
+                return Err(AppError::Unauthorized(
+                    "User account is unavailable".to_string(),
+                ));
+            }
         }
     };
 
@@ -249,17 +242,21 @@ pub async fn firebase_exchange(
         ));
     }
 
-    let stmt = conn
-        .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
-        .await?;
-    let mut rows = stmt.query([LibsqlValue::Text(email.clone())]).await?;
-    let user_row = match rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => {
-            return Err(AppError::CustomNotFound(
-                "No account found for this email. Ask an admin to add you to an organization first."
-                    .to_string(),
-            ));
+    let user_row = {
+        let mut rows = conn
+            .query(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",
+                [LibsqlValue::Text(email.clone())],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => {
+                return Err(AppError::CustomNotFound(
+                    "No account found for this email. Ask an admin to add you to an organization first."
+                        .to_string(),
+                ));
+            }
         }
     };
 

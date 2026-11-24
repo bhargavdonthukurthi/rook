@@ -111,14 +111,17 @@ pub async fn authenticate_password(
     if trimmed.is_empty() || password.is_empty() {
         return Ok(None);
     }
-    let stmt = db
-        .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
-        .await?;
-    let mut rows = stmt.query([LibsqlValue::Text(trimmed.to_string())]).await?;
-
-    let user = match rows.next().await? {
-        Some(row) => row_to_json(&row)?,
-        None => return Ok(None),
+    let user = {
+        let mut rows = db
+            .query(
+                "SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",
+                [LibsqlValue::Text(trimmed.to_string())],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(row) => row_to_json(&row)?,
+            None => return Ok(None),
+        }
     };
 
     let status = user.get("status").and_then(|v| v.as_str()).unwrap_or("");
@@ -144,17 +147,18 @@ pub async fn rotate_refresh_token(
     db: &Connection,
     session_id: &str,
     refresh_token: &str,
-) -> Result<TokenResponse, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM auth_sessions WHERE id = ?")
-        .await?;
-    let mut rows = stmt
-        .query([LibsqlValue::Text(session_id.to_string())])
-        .await?;
-
-    let session = match rows.next().await? {
-        Some(row) => row_to_json(&row)?,
-        None => return Err(AppError::Unauthorized("Invalid refresh token".to_string())),
+) -> Result<(TokenResponse, i64), AppError> {
+    let session = {
+        let mut rows = db
+            .query(
+                "SELECT * FROM auth_sessions WHERE id = ?",
+                [LibsqlValue::Text(session_id.to_string())],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(row) => row_to_json(&row)?,
+            None => return Err(AppError::Unauthorized("Invalid refresh token".to_string())),
+        }
     };
 
     if let Some(revoked) = session.get("revoked_at")
@@ -210,7 +214,8 @@ pub async fn rotate_refresh_token(
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Missing user_id on session".to_string()))?;
 
-    issue_tokens(config, db, user_id).await
+    let tokens = issue_tokens(config, db, user_id).await?;
+    Ok((tokens, user_id))
 }
 
 pub async fn revoke_session(db: &Connection, session_id: &str) -> Result<(), AppError> {
@@ -242,8 +247,7 @@ pub async fn organizations_for_user(
         )
     };
 
-    let stmt = db.prepare(&sql).await?;
-    let mut rows = stmt.query(args).await?;
+    let mut rows = db.query(&sql, args).await?;
     let mut orgs = Vec::new();
     while let Some(row) = rows.next().await? {
         orgs.push(row_to_json(&row)?);
@@ -352,20 +356,11 @@ where
                 .into_response()
         })?;
 
-        let stmt = conn
-            .prepare("SELECT is_super_admin, status FROM users WHERE id = ?1")
-            .await
-            .map_err(|err| {
-                tracing::error!("Database prepare error verifying user account: {:?}", err);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response()
-            })?;
-
-        let mut rows = stmt
-            .query([LibsqlValue::Integer(user_id)])
+        let mut rows = conn
+            .query(
+                "SELECT is_super_admin, status FROM users WHERE id = ?1",
+                [LibsqlValue::Integer(user_id)],
+            )
             .await
             .map_err(|err| {
                 tracing::error!("Database query error verifying user account: {:?}", err);
@@ -414,6 +409,7 @@ where
                     .into_response());
             }
         };
+        drop(rows);
 
         if status != "active" {
             return Err((
@@ -639,13 +635,15 @@ impl OrgContext {
         // 1. Try checking org_modules table first
         let org_modules_query =
             "SELECT enabled FROM org_modules WHERE org_id = ?1 AND module_id = ?2";
-        if let Ok(stmt) = db.prepare(org_modules_query).await
-            && let Ok(mut rows) = stmt
-                .query([
+        if let Ok(mut rows) = db
+            .query(
+                org_modules_query,
+                [
                     LibsqlValue::Integer(self.org_id),
                     LibsqlValue::Text(module_name.to_string()),
-                ])
-                .await
+                ],
+            )
+            .await
             && let Ok(Some(row)) = rows.next().await
             && let Ok(json) = row_to_json(&row)
         {
@@ -658,8 +656,7 @@ impl OrgContext {
 
         // Check if org has ANY rows in org_modules
         let count_query = "SELECT COUNT(*) AS cnt FROM org_modules WHERE org_id = ?1";
-        if let Ok(count_stmt) = db.prepare(count_query).await
-            && let Ok(mut count_rows) = count_stmt.query([LibsqlValue::Integer(self.org_id)]).await
+        if let Ok(mut count_rows) = db.query(count_query, [LibsqlValue::Integer(self.org_id)]).await
             && let Ok(Some(row)) = count_rows.next().await
             && let Ok(json) = row_to_json(&row)
             && let Some(cnt) = json.get("cnt").and_then(|v| v.as_i64())
@@ -670,12 +667,18 @@ impl OrgContext {
         }
 
         // 2. Fallback to orgs table (resilient SELECT * with dynamic row mapping)
-        let org_stmt = db.prepare("SELECT * FROM orgs WHERE id = ?1").await?;
-        let mut org_rows = org_stmt.query([LibsqlValue::Integer(self.org_id)]).await?;
+        let org_json = {
+            let mut org_rows = db
+                .query("SELECT * FROM orgs WHERE id = ?1", [LibsqlValue::Integer(self.org_id)])
+                .await?;
+            if let Some(row) = org_rows.next().await? {
+                Some(row_to_json(&row)?)
+            } else {
+                None
+            }
+        };
 
-        if let Some(row) = org_rows.next().await? {
-            let org_json = row_to_json(&row)?;
-
+        if let Some(org_json) = org_json {
             // If enabled_modules column is present and not null
             if let Some(val) = org_json.get("enabled_modules") {
                 if let Some(modules) = val.as_array() {
@@ -764,42 +767,46 @@ pub async fn check_org_membership(
     let query_with_plan = "SELECT m.role, o.plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
     let query_fallback = "SELECT m.role, 'trial' AS plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
 
-    let mut rows = match db.prepare(query_with_plan).await {
-        Ok(stmt) => {
-            match stmt
-                .query([LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)])
-                .await
-            {
-                Ok(r) => r,
-                Err(_) => {
-                    let fallback_stmt = db.prepare(query_fallback).await?;
-                    fallback_stmt
-                        .query([LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)])
-                        .await?
-                }
-            }
-        }
-        Err(_) => {
-            let stmt = db.prepare(query_fallback).await?;
-            stmt.query([LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)])
+    let (role, plan_id) = {
+        let mut rows = match db
+            .query(
+                query_with_plan,
+                [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(_) => {
+                db.query(
+                    query_fallback,
+                    [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
+                )
                 .await?
+            }
+        };
+
+        if let Some(row) = rows.next().await? {
+            let row_json = row_to_json(&row).map_err(|e| {
+                tracing::error!("Error mapping membership row to json: {:?}", e);
+                libsql::Error::Misuse(e.to_string())
+            })?;
+            let plan_id = row_json
+                .get("plan_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("trial")
+                .to_string();
+            let role = row_json
+                .get("role")
+                .and_then(|r| if r.is_null() { None } else { r.as_str() })
+                .map(|s| s.to_string());
+            (role, Some(plan_id))
+        } else {
+            (None, None)
         }
     };
 
-    if let Some(row) = rows.next().await? {
-        let row_json = row_to_json(&row).map_err(|e| {
-            tracing::error!("Error mapping membership row to json: {:?}", e);
-            libsql::Error::Misuse(e.to_string())
-        })?;
-
-        let plan_id = row_json
-            .get("plan_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("trial")
-            .to_string();
-
+    if let Some(plan_id) = plan_id {
         if is_super_admin {
-            // Super admins always act as owner in any active org (matching FastAPI: role = "owner" if is_super_admin else ...)
             return Ok(Some(OrgMembership {
                 role: "owner".to_string(),
                 plan_id,
@@ -807,48 +814,35 @@ pub async fn check_org_membership(
             }));
         }
 
-        if let Some(role_val) = row_json.get("role")
-            && !role_val.is_null()
-        {
-            let role = role_val.as_str().unwrap_or("viewer").to_string();
+        if let Some(r) = role {
             return Ok(Some(OrgMembership {
-                role,
+                role: r,
                 plan_id,
                 is_super_admin: false,
             }));
         }
 
-        // Neither member nor super admin
         Ok(None)
     } else {
-        // Org does not exist or status != 'active'
         Ok(None)
     }
 }
 
 #[allow(dead_code)]
 pub async fn check_is_super_admin(db: &Connection, user_id: i64) -> bool {
-    let stmt = match db
-        .prepare("SELECT is_super_admin FROM users WHERE id = ?1 AND status = 'active'")
+    let mut rows = match db
+        .query(
+            "SELECT is_super_admin FROM users WHERE id = ?1 AND status = 'active'",
+            [LibsqlValue::Integer(user_id)],
+        )
         .await
     {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    let mut rows = match stmt.query([LibsqlValue::Integer(user_id)]).await {
         Ok(r) => r,
         Err(_) => return false,
     };
     match rows.next().await {
         Ok(Some(row)) => {
-            if let Ok(json) = row_to_json(&row) {
-                json.get("is_super_admin")
-                    .and_then(|v| v.as_i64())
-                    .map(|i| i == 1)
-                    .unwrap_or(false)
-            } else {
-                false
-            }
+            row.get_value(0).ok().and_then(|v| v.as_integer().copied()).map(|i| i == 1).unwrap_or(false)
         }
         _ => false,
     }

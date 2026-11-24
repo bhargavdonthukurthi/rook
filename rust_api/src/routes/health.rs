@@ -8,11 +8,12 @@ pub async fn health_check() -> Json<Value> {
 
 pub async fn readiness_check(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    let stmt = conn.prepare("SELECT 1 AS healthy").await?;
-    let params: [libsql::Value; 0] = [];
-    let mut rows = stmt.query(params).await?;
+    let mut rows = conn.query("SELECT 1 AS healthy", ()).await?;
 
-    if rows.next().await?.is_none() {
+    let is_ready = rows.next().await?.is_some();
+    drop(rows);
+
+    if !is_ready {
         return Err(AppError::ServiceUnavailable(
             "Turso is not configured".to_string(),
         ));

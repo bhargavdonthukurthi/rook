@@ -86,9 +86,9 @@ pub async fn upload_attachment(
             filename, mime_type, content_type, size_bytes, bytes, data, storage_key
         ) VALUES (?, 'employee', ?, 'employee', ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let ins_stmt = conn.prepare(ins_sql).await?;
-    ins_stmt
-        .query([
+    conn.execute(
+        ins_sql,
+        [
             LibsqlValue::Integer(ctx.org_id),
             LibsqlValue::Integer(employee_id),
             LibsqlValue::Integer(employee_id),
@@ -108,14 +108,16 @@ pub async fn upload_attachment(
                 .as_ref()
                 .map(|k| LibsqlValue::Text(k.clone()))
                 .unwrap_or(LibsqlValue::Null),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let last_id_stmt = conn.prepare("SELECT last_insert_rowid()").await?;
-    let mut last_id_rows = last_id_stmt.query(()).await?;
-    let att_id = match last_id_rows.next().await? {
-        Some(r) => r.get_value(0)?.as_integer().copied().unwrap_or(0),
-        None => 0,
+    let att_id = {
+        let mut last_id_rows = conn.query("SELECT last_insert_rowid()", ()).await?;
+        match last_id_rows.next().await? {
+            Some(r) => r.get_value(0)?.as_integer().copied().unwrap_or(0),
+            None => 0,
+        }
     };
 
     // Also insert into employee_documents
@@ -131,14 +133,15 @@ pub async fn upload_attachment(
             status, file_url, attachment_id, notes, meta_json, created_at, updated_at
         ) VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))
     "#;
-    if let Ok(stmt) = conn.prepare(emp_doc_sql).await {
-        let file_url = format!(
-            "/api/v1/organizations/{}/attachments/{}/content",
-            ctx.org_id, att_id
-        );
-        let notes = format!("Attachment ({} bytes)", size_bytes);
-        let _ = stmt
-            .query([
+    let file_url = format!(
+        "/api/v1/organizations/{}/attachments/{}/content",
+        ctx.org_id, att_id
+    );
+    let notes = format!("Attachment ({} bytes)", size_bytes);
+    let _ = conn
+        .execute(
+            emp_doc_sql,
+            [
                 LibsqlValue::Integer(ctx.org_id),
                 LibsqlValue::Integer(employee_id),
                 LibsqlValue::Text(filename.clone()),
@@ -146,9 +149,9 @@ pub async fn upload_attachment(
                 LibsqlValue::Integer(att_id),
                 LibsqlValue::Text(notes),
                 LibsqlValue::Text(doc_meta.to_string()),
-            ])
-            .await;
-    }
+            ],
+        )
+        .await;
 
     emit_event(
         &conn,
@@ -165,17 +168,19 @@ pub async fn upload_attachment(
     )
     .await?;
 
-    let get_stmt = conn
-        .prepare("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id = ? AND org_id = ?")
-        .await?;
-    let mut get_rows = get_stmt
-        .query([
-            LibsqlValue::Integer(att_id),
-            LibsqlValue::Integer(ctx.org_id),
-        ])
-        .await?;
-    let row = get_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    let result = row_to_json(&row)?;
+    let result = {
+        let mut get_rows = conn
+            .query(
+                "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id = ? AND org_id = ?",
+                [
+                    LibsqlValue::Integer(att_id),
+                    LibsqlValue::Integer(ctx.org_id),
+                ],
+            )
+            .await?;
+        let row = get_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        row_to_json(&row)?
+    };
     Ok(Json(result))
 }
 
@@ -218,22 +223,24 @@ pub async fn get_attachment_content(
         }
     }
 
-    let stmt = conn
-        .prepare("SELECT bytes, data FROM attachments WHERE id = ? AND org_id = ?")
-        .await?;
-    let mut rows = stmt
-        .query([
-            LibsqlValue::Integer(attachment_id),
-            LibsqlValue::Integer(ctx.org_id),
-        ])
-        .await?;
-    let row_blob = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    let bytes = match row_blob.get_value(0) {
-        Ok(LibsqlValue::Blob(b)) if !b.is_empty() => b.clone(),
-        _ => match row_blob.get_value(1) {
-            Ok(LibsqlValue::Blob(b)) => b.clone(),
-            _ => Vec::new(),
-        },
+    let bytes = {
+        let mut rows = conn
+            .query(
+                "SELECT bytes, data FROM attachments WHERE id = ? AND org_id = ?",
+                [
+                    LibsqlValue::Integer(attachment_id),
+                    LibsqlValue::Integer(ctx.org_id),
+                ],
+            )
+            .await?;
+        let row_blob = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        match row_blob.get_value(0) {
+            Ok(LibsqlValue::Blob(b)) if !b.is_empty() => b.clone(),
+            _ => match row_blob.get_value(1) {
+                Ok(LibsqlValue::Blob(b)) => b.clone(),
+                _ => Vec::new(),
+            },
+        }
     };
 
     let response = Response::builder()
@@ -267,24 +274,23 @@ pub async fn delete_attachment(
         }
     }
 
-    let del_att = conn
-        .prepare("DELETE FROM attachments WHERE id = ? AND org_id = ?")
-        .await?;
-    del_att
-        .query([
+    conn.execute(
+        "DELETE FROM attachments WHERE id = ? AND org_id = ?",
+        [
             LibsqlValue::Integer(attachment_id),
             LibsqlValue::Integer(ctx.org_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let del_doc = conn
-        .prepare("DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?")
-        .await?;
-    let _ = del_doc
-        .query([
-            LibsqlValue::Integer(ctx.org_id),
-            LibsqlValue::Integer(attachment_id),
-        ])
+    let _ = conn
+        .execute(
+            "DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?",
+            [
+                LibsqlValue::Integer(ctx.org_id),
+                LibsqlValue::Integer(attachment_id),
+            ],
+        )
         .await;
 
     emit_event(

@@ -124,30 +124,10 @@ pub async fn save_project(
         full_args.push(LibsqlValue::Integer(id));
         full_args.push(LibsqlValue::Integer(org_id));
 
-        match db.prepare(update_full).await {
-            Ok(stmt) => match stmt.query(full_args).await {
-                Ok(_) => {
-                    final_id = id;
-                }
-                Err(_) => {
-                    let legacy_args = vec![
-                        args[0].clone(),
-                        args[1].clone(),
-                        args[2].clone(),
-                        args[3].clone(),
-                        // skip args[4] (contract_value_minor)
-                        args[5].clone(),
-                        args[6].clone(),
-                        args[7].clone(),
-                        args[8].clone(),
-                        LibsqlValue::Integer(id),
-                        LibsqlValue::Integer(org_id),
-                    ];
-                    let stmt = db.prepare(update_legacy).await?;
-                    stmt.query(legacy_args).await?;
-                    final_id = id;
-                }
-            },
+        match db.execute(update_full, full_args).await {
+            Ok(_) => {
+                final_id = id;
+            }
             Err(_) => {
                 let legacy_args = vec![
                     args[0].clone(),
@@ -162,40 +142,21 @@ pub async fn save_project(
                     LibsqlValue::Integer(id),
                     LibsqlValue::Integer(org_id),
                 ];
-                let stmt = db.prepare(update_legacy).await?;
-                stmt.query(legacy_args).await?;
+                db.execute(update_legacy, legacy_args).await?;
                 final_id = id;
             }
         }
     } else {
         let insert_full = "INSERT INTO projects (org_id, client_id, name, tagline, contract_value, contract_value_minor, \
-             status, start_date, end_date, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id";
+             status, start_date, end_date, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         let insert_legacy = "INSERT INTO projects (org_id, client_id, name, tagline, contract_value, \
-             status, start_date, end_date, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id";
+             status, start_date, end_date, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         let mut full_insert_args = vec![LibsqlValue::Integer(org_id)];
         full_insert_args.extend(args.clone());
 
-        let mut rows = match db.prepare(insert_full).await {
-            Ok(stmt) => match stmt.query(full_insert_args).await {
-                Ok(r) => r,
-                Err(_) => {
-                    let legacy_insert_args = vec![
-                        LibsqlValue::Integer(org_id),
-                        args[0].clone(),
-                        args[1].clone(),
-                        args[2].clone(),
-                        args[3].clone(),
-                        // skip args[4] (contract_value_minor)
-                        args[5].clone(),
-                        args[6].clone(),
-                        args[7].clone(),
-                        args[8].clone(),
-                    ];
-                    let stmt = db.prepare(insert_legacy).await?;
-                    stmt.query(legacy_insert_args).await?
-                }
-            },
+        match db.execute(insert_full, full_insert_args).await {
+            Ok(_) => {}
             Err(_) => {
                 let legacy_insert_args = vec![
                     LibsqlValue::Integer(org_id),
@@ -209,20 +170,16 @@ pub async fn save_project(
                     args[7].clone(),
                     args[8].clone(),
                 ];
-                let stmt = db.prepare(insert_legacy).await?;
-                stmt.query(legacy_insert_args).await?
+                db.execute(insert_legacy, legacy_insert_args).await?;
             }
         };
 
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+        let mut id_rows = db.query("SELECT last_insert_rowid()", ()).await?;
+        let row = id_rows.next().await?.ok_or_else(|| {
+            AppError::Internal("Failed to retrieve projects insert id".to_string())
+        })?;
+        final_id = row.get::<i64>(0)?;
+        drop(id_rows);
     }
 
     let event_type = if project_id.is_none() {
