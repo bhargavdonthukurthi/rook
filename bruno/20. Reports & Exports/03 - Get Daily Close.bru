@@ -1,0 +1,31 @@
+meta {
+  name: Get Daily Close
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/daily-close
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Daily Close
+
+**Summary**: Get Daily Close
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/daily-close`
+
+#### Query Parameters:
+- `date`:
+}

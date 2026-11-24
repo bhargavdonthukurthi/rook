@@ -1,0 +1,36 @@
+meta {
+  name: Calculate Payroll Run
+  type: http
+  seq: 39
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/:run_id/calculate
+  body: json
+  auth: inherit
+}
+
+params:path {
+  run_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{}
+}
+
+docs {
+### Calculate Payroll Run
+
+**Summary**: Calculate Payroll Run
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/{run_id}/calculate`
+
+#### Path Variables:
+- `run_id`: Identifier for run id
+}

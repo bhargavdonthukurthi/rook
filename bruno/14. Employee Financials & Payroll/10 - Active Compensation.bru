@@ -1,0 +1,38 @@
+meta {
+  name: Active Compensation
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/compensations/active
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+params:query {
+  ~date: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Active Compensation
+
+**Summary**: Active Compensation
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/compensations/active`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+
+#### Query Parameters:
+- `date`:
+}

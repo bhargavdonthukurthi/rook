@@ -1,0 +1,35 @@
+meta {
+  name: Upload Document Pdf
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/documents/:document_id/pdf
+  body: multipartForm
+  auth: inherit
+}
+
+params:path {
+  document_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+### Upload Document Pdf
+
+**Summary**: Upload Document Pdf
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/documents/{document_id}/pdf`
+
+#### Path Variables:
+- `document_id`: Identifier for document id
+}

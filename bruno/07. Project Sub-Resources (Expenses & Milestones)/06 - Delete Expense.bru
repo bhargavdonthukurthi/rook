@@ -1,0 +1,33 @@
+meta {
+  name: Delete Expense
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/expenses/:expense_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+  expense_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Expense
+
+**Summary**: Delete Expense
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/expenses/{expense_id}`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+- `expense_id`: Identifier for expense id
+}

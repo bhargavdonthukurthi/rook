@@ -1,0 +1,35 @@
+meta {
+  name: Test Observability Event
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/observability/test-event
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "event_name": "test.ping",
+  "payload": {
+    "source": "postman",
+    "message": "Axiom live telemetry verification"
+  }
+}
+}
+
+docs {
+### Test Observability Event
+
+**Summary**: Test Observability Event
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/observability/test-event`
+}

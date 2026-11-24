@@ -1,0 +1,41 @@
+meta {
+  name: Pay Reimbursement
+  type: http
+  seq: 50
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reimbursements/:claim_id/pay
+  body: json
+  auth: inherit
+}
+
+params:path {
+  claim_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "payment_method": "PAYROLL",
+  "paid_date": {},
+  "payment_reference": "",
+  "notes": ""
+}
+}
+
+docs {
+### Pay Reimbursement
+
+**Summary**: Pay Reimbursement
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reimbursements/{claim_id}/pay`
+
+#### Path Variables:
+- `claim_id`: Identifier for claim id
+}

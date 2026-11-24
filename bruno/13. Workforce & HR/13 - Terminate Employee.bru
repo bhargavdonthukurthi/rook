@@ -1,0 +1,42 @@
+meta {
+  name: Terminate Employee
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/terminate
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "leaving_date": "Leaving Date",
+  "termination_reason": "",
+  "reassign_reports_to_manager_id": {},
+  "notes": ""
+}
+}
+
+docs {
+### Terminate Employee
+
+**Summary**: Terminate Employee
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/terminate`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

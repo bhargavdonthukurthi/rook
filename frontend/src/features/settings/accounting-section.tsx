@@ -9,6 +9,7 @@ import { SettingsSection } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useCsvExport } from "../../api/exports";
 import { canManage } from "../../auth/permissions";
+import { localCalendarDate } from "../../domain/dates";
 
 export function AccountingSection() {
   const { role } = useWorkspace();
@@ -16,13 +17,11 @@ export function AccountingSection() {
   const exporting = useCsvExport();
 
   const now = new Date();
-  const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-    .toISOString()
-    .slice(0, 10);
-  const todayStr = now.toISOString().slice(0, 10);
+  const firstOfMonth = localCalendarDate(new Date(now.getFullYear(), now.getMonth(), 1));
+  const todayStr = localCalendarDate(now);
 
-  const [dateFrom, setDateFrom] = useState(firstOfMonth);
-  const [dateTo, setDateTo] = useState(todayStr);
+  const [dateFrom, setDateFrom] = useState<string>(firstOfMonth);
+  const [dateTo, setDateTo] = useState<string>(todayStr);
 
   const queryParams = {
     date_from: dateFrom || undefined,

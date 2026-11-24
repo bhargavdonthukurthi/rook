@@ -1,0 +1,31 @@
+meta {
+  name: Get Document
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/documents/:document_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  document_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Document
+
+**Summary**: Get Document
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/documents/{document_id}`
+
+#### Path Variables:
+- `document_id`: Identifier for document id
+}

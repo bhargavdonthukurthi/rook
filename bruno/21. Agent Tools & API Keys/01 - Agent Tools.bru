@@ -1,0 +1,33 @@
+meta {
+  name: Agent Tools
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/agent-tools
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~scopes: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Agent Tools
+
+**Summary**: Agent Tools
+
+The tools (endpoints) an agent may call, with their schemas. A key sees only what its scopes allow.
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/agent-tools`
+
+#### Query Parameters:
+- `scopes`:
+}

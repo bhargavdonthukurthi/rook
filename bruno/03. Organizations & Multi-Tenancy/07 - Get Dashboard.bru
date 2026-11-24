@@ -1,0 +1,24 @@
+meta {
+  name: Get Dashboard
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/dashboard
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Dashboard
+
+**Summary**: Get Dashboard
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/dashboard`
+}

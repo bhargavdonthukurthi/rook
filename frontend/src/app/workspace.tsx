@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Navigate,
@@ -125,6 +125,15 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (org) => org.id === context.orgId,
   )!;
   const role = effectiveRole(session.user, membership.role);
+  const workspaceValue = useMemo(() => {
+    if (!profile.data || !modules.data) return null;
+    return {
+      context,
+      organization: profile.data,
+      modules: modules.data,
+      role,
+    };
+  }, [context, profile.data, modules.data, role]);
   const items = navigation(
     context.orgId!,
     modules.data ?? [],
@@ -207,14 +216,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
             />
           </DashboardPage>
         ) : (
-          <WorkspaceContext.Provider
-            value={{
-              context,
-              organization: profile.data,
-              modules: modules.data,
-              role,
-            }}
-          >
+          <WorkspaceContext.Provider value={workspaceValue}>
             <Outlet />
           </WorkspaceContext.Provider>
         )}

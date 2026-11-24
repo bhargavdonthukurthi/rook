@@ -1,0 +1,40 @@
+meta {
+  name: Preview Settlement
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/settlement-preview
+  body: none
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+params:query {
+  amount_minor: 
+  ~entry_date: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Preview Settlement
+
+**Summary**: Preview Settlement
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/settlement-preview`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+
+#### Query Parameters:
+- `amount_minor`: 
+- `entry_date`:
+}

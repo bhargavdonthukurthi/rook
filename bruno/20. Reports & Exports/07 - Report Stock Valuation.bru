@@ -1,0 +1,37 @@
+meta {
+  name: Report Stock Valuation
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/stock-valuation
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~group_by: item
+  ~limit: 50
+  ~offset: 0
+  ~format: json
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Report Stock Valuation
+
+**Summary**: Report Stock Valuation
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/stock-valuation`
+
+#### Query Parameters:
+- `group_by`: 
+- `limit`: 
+- `offset`: 
+- `format`:
+}

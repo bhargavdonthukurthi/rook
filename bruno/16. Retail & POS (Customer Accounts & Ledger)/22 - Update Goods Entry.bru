@@ -1,0 +1,41 @@
+meta {
+  name: Update Goods Entry
+  type: http
+  seq: 22
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger/:goods_entry_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  goods_entry_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "description": {},
+  "unit": {},
+  "ticket_ref": {},
+  "note": {}
+}
+}
+
+docs {
+### Update Goods Entry
+
+**Summary**: Update Goods Entry
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger/{goods_entry_id}`
+
+#### Path Variables:
+- `goods_entry_id`: Identifier for goods entry id
+}

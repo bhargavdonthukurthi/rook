@@ -1,0 +1,41 @@
+meta {
+  name: List Account Payments
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/payments
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~limit: 50
+  ~offset: 0
+  ~date_from: 
+  ~date_to: 
+  ~method: 
+  ~q: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Account Payments
+
+**Summary**: List Account Payments
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/payments`
+
+#### Query Parameters:
+- `limit`: 
+- `offset`: 
+- `date_from`: 
+- `date_to`: 
+- `method`: 
+- `q`:
+}

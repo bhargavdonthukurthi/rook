@@ -1,0 +1,26 @@
+meta {
+  name: Health Check (Kubernetes /healthz alias)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/healthz
+  body: none
+  auth: none
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Health Check (Kubernetes /healthz alias)
+
+**Summary**: Health Check (Kubernetes /healthz alias)
+
+Returns status ok if the server is healthy.
+
+- **Method**: `GET`
+- **Endpoint**: `/healthz`
+}

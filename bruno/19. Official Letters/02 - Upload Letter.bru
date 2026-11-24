@@ -1,0 +1,28 @@
+meta {
+  name: Upload Letter
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/letters
+  body: multipartForm
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+### Upload Letter
+
+**Summary**: Upload Letter
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/letters`
+}

@@ -1,0 +1,40 @@
+meta {
+  name: Get Customer Statement
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/statement
+  body: none
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+params:query {
+  ~from: 
+  ~to: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Customer Statement
+
+**Summary**: Get Customer Statement
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/statement`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+
+#### Query Parameters:
+- `from`: 
+- `to`:
+}

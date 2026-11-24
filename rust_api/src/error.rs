@@ -7,6 +7,7 @@ use serde_json::json;
 use tracing::error;
 
 #[derive(thiserror::Error, Debug)]
+#[allow(dead_code)]
 pub enum AppError {
     #[error("Database error: {0}")]
     Database(#[from] libsql::Error),
@@ -14,8 +15,41 @@ pub enum AppError {
     #[error("Organization not found")]
     NotFound,
 
+    #[error("Not found: {0}")]
+    CustomNotFound(String),
+
+    #[error("Resource not found")]
+    ResourceNotFound,
+
+    #[error("Bad request: {0}")]
+    BadRequest(String),
+
+    #[error("Your organization role cannot perform this action")]
+    Forbidden,
+
+    #[error("Forbidden: {0}")]
+    CustomForbidden(String),
+
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
+    #[error("Module '{0}' is not enabled")]
+    ModuleNotEnabled(String),
+
+    #[error("Payload too large: {0}")]
+    PayloadTooLarge(String),
+
+    #[error("Validation error: {0}")]
+    UnprocessableEntity(String),
+
+    #[error("Authentication is required")]
+    Unauthorized(String),
+
     #[error("Internal server error")]
     Internal(String),
+
+    #[error("Service unavailable: {0}")]
+    ServiceUnavailable(String),
 }
 
 impl IntoResponse for AppError {
@@ -26,6 +60,33 @@ impl IntoResponse for AppError {
                 // Match exact Python FastAPI error shape
                 json!({ "detail": "Organization not found" }),
             ),
+            AppError::CustomNotFound(msg) => (StatusCode::NOT_FOUND, json!({ "detail": msg })),
+            AppError::ResourceNotFound => (
+                StatusCode::NOT_FOUND,
+                // Match exact Python FastAPI verify_child error shape
+                json!({ "detail": "Resource not found" }),
+            ),
+            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, json!({ "detail": msg })),
+            AppError::Forbidden => (
+                StatusCode::FORBIDDEN,
+                json!({ "detail": "Your organization role cannot perform this action" }),
+            ),
+            AppError::CustomForbidden(msg) => (StatusCode::FORBIDDEN, json!({ "detail": msg })),
+            AppError::Conflict(msg) => (StatusCode::CONFLICT, json!({ "detail": msg })),
+            AppError::PayloadTooLarge(msg) => {
+                (StatusCode::PAYLOAD_TOO_LARGE, json!({ "detail": msg }))
+            }
+            AppError::ModuleNotEnabled(module) => (
+                StatusCode::FORBIDDEN,
+                json!({ "detail": format!("Module '{}' is not enabled", module) }),
+            ),
+            AppError::UnprocessableEntity(msg) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": msg }))
+            }
+            AppError::ServiceUnavailable(msg) => {
+                (StatusCode::SERVICE_UNAVAILABLE, json!({ "detail": msg }))
+            }
+            AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, json!({ "detail": msg })),
             AppError::Database(err) => {
                 // Log the real error internally, never leak it to client
                 error!("Database error: {}", err);

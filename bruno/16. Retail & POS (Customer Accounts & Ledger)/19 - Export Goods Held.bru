@@ -1,0 +1,35 @@
+meta {
+  name: Export Goods Held
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~client_id: 
+  ~status: held
+  ~q: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Goods Held
+
+**Summary**: Export Goods Held
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger/export`
+
+#### Query Parameters:
+- `client_id`: 
+- `status`: 
+- `q`:
+}

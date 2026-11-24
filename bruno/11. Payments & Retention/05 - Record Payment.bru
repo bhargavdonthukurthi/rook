@@ -1,0 +1,41 @@
+meta {
+  name: Record Payment
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/invoices/:invoice_id/payments
+  body: json
+  auth: inherit
+}
+
+params:path {
+  invoice_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "amount": 500000.0,
+  "method": "bank_transfer",
+  "reference": "UTR-9823412",
+  "notes": "Full payment received for INV-001"
+}
+}
+
+docs {
+### Record Payment
+
+**Summary**: Record Payment
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments`
+
+#### Path Variables:
+- `invoice_id`: Identifier for invoice id
+}

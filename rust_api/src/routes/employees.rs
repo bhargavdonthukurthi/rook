@@ -1,16 +1,393 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
 };
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::{auth::CurrentUser, db::employees::list_by_org, error::AppError, state::AppState};
+use crate::{
+    auth::OrgContext,
+    db::employees::{
+        CompensationPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload,
+        EmployeeTerminatePayload, archive_employee, delete_compensation, delete_employee,
+        delete_employee_document, get_active_compensation, get_employee, get_employee_pii,
+        list_compensations, list_departments, list_employee_assignments, list_employee_documents,
+        list_employee_leaves, list_employees as db_list_employees, restore_employee,
+        save_compensation, save_employee, save_employee_document, save_employee_leave,
+        terminate_employee, update_leave_status,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct EmployeeListQuery {
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ActiveCompQuery {
+    pub date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LeavesQuery {
+    pub employee_id: Option<i64>,
+    pub status: Option<String>,
+}
 
 pub async fn list_employees(
     State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(org_id): Path<i64>,
+    ctx: OrgContext,
+    Query(query): Query<EmployeeListQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let employees = list_by_org(&state.db, org_id).await?;
+    ctx.require_module(&state.db, "employees").await?;
+    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin" | "finance");
+    let employees = db_list_employees(
+        &state.db,
+        ctx.org_id,
+        query.status.as_deref(),
+        can_view_comp,
+    )
+    .await?;
     Ok(Json(employees))
+}
+
+pub async fn create_employee(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<EmployeePayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let emp = save_employee(&state.db, ctx.org_id, Some(ctx.user_id), payload, None).await?;
+    Ok(Json(emp))
+}
+
+pub async fn get_employee_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin" | "finance");
+    let emp = get_employee(&state.db, ctx.org_id, employee_id, false, can_view_comp).await?;
+    Ok(Json(emp))
+}
+
+pub async fn update_employee(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<EmployeePayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    let emp = save_employee(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        payload,
+        Some(employee_id),
+    )
+    .await?;
+    Ok(Json(emp))
+}
+
+pub async fn get_employee_pii_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let emp = get_employee_pii(&state.db, ctx.org_id, employee_id, Some(ctx.user_id)).await?;
+    Ok(Json(emp))
+}
+
+pub async fn terminate_employee_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<EmployeeTerminatePayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let res = terminate_employee(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        employee_id,
+        payload,
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn archive_employee_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let res = archive_employee(&state.db, ctx.org_id, Some(ctx.user_id), employee_id).await?;
+    Ok(Json(res))
+}
+
+pub async fn restore_employee_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let res = restore_employee(&state.db, ctx.org_id, Some(ctx.user_id), employee_id).await?;
+    Ok(Json(res))
+}
+
+pub async fn delete_employee_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_employee(&state.db, ctx.org_id, Some(ctx.user_id), employee_id).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn list_departments_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let depts = list_departments(&state.db, ctx.org_id).await?;
+    Ok(Json(depts))
+}
+
+pub async fn list_employee_assignments_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let asg = list_employee_assignments(&state.db, ctx.org_id, employee_id).await?;
+    Ok(Json(asg))
+}
+
+pub async fn list_employee_documents_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let docs = list_employee_documents(&state.db, ctx.org_id, employee_id, 30).await?;
+    Ok(Json(docs))
+}
+
+pub async fn create_employee_document_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<EmployeeDocumentPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let doc = save_employee_document(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        employee_id,
+        payload,
+    )
+    .await?;
+    Ok(Json(doc))
+}
+
+pub async fn delete_employee_document_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id, doc_id)): Path<(i64, i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    delete_employee_document(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        employee_id,
+        doc_id,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn list_compensations_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    let comps = list_compensations(&state.db, ctx.org_id, employee_id).await?;
+    Ok(Json(comps))
+}
+
+pub async fn create_compensation_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<CompensationPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    let comp = save_compensation(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        payload,
+        None,
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(comp))
+}
+
+pub async fn get_active_compensation_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Query(query): Query<ActiveCompQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    let comp =
+        get_active_compensation(&state.db, ctx.org_id, employee_id, query.date.as_deref()).await?;
+    Ok(Json(comp.unwrap_or(json!({}))))
+}
+
+pub async fn update_compensation_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id, comp_id)): Path<(i64, i64, i64)>,
+    Json(payload): Json<CompensationPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employee_compensation", comp_id).await?;
+    let comp = save_compensation(
+        &state.db,
+        ctx.org_id,
+        employee_id,
+        payload,
+        Some(comp_id),
+        Some(ctx.user_id),
+    )
+    .await?;
+    Ok(Json(comp))
+}
+
+pub async fn delete_compensation_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id, comp_id)): Path<(i64, i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employee_compensation", comp_id).await?;
+    delete_compensation(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        employee_id,
+        comp_id,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn list_leaves_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<LeavesQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let leaves = list_employee_leaves(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.status.as_deref(),
+        None,
+        None,
+    )
+    .await?;
+    Ok(Json(leaves))
+}
+
+pub async fn create_employee_leave_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    Json(payload): Json<EmployeeLeavePayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let leave = save_employee_leave(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        employee_id,
+        payload,
+        None,
+    )
+    .await?;
+    Ok(Json(leave))
+}
+
+pub async fn update_leave_status_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, leave_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let status_str = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let res = update_leave_status(
+        &state.db,
+        ctx.org_id,
+        Some(ctx.user_id),
+        leave_id,
+        status_str,
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn get_employee_attachments_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    let stmt = state
+        .db
+        .prepare("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? ORDER BY created_at DESC, id DESC")
+        .await?;
+    let mut rows = stmt.query([ctx.org_id, employee_id]).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(crate::db::row_to_json(&r)?);
+    }
+    Ok(Json(out))
 }

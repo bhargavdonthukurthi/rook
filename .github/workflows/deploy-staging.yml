@@ -13,6 +13,14 @@ on:
       - develop
   workflow_dispatch:
     inputs:
+      backend_target:
+        description: 'Backend implementation to deploy (staging)'
+        required: true
+        default: 'rust'
+        type: choice
+        options:
+          - rust
+          - python
       frontend_target:
         description: 'Frontend framework to build & deploy (staging)'
         required: true
@@ -99,6 +107,8 @@ jobs:
     name: Deploy staging containers
     needs: ci
     runs-on: ubuntu-latest
+    env:
+      BACKEND_TARGET: ${{ github.event.inputs.backend_target || vars.BACKEND_TARGET || 'rust' }}
     steps:
       - uses: actions/checkout@v4
       - uses: webfactory/ssh-agent@v0.9.0
@@ -129,12 +139,69 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/certs"
-          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
-          scp -P $SSH_PORT docker-compose.staging.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+          # 1. Create target staging directories on VM
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts ~/rook/data/rust_api_staging ~/rook/data/rust_worker_staging"
+
+          # 2. Transfer backend source code based on selected BACKEND_TARGET
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Packaging and transferring rust_api source to staging..."
+            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
+          else
+            echo "Packaging and transferring python backend source to staging..."
+            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          fi
+
+          # 3. Transfer compose and nginx configs
+          scp -P $SSH_PORT docker-compose.staging.yml nginx.conf backend-upstream.staging.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+
+          # 4. Configure active staging upstream on VM
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Setting staging Nginx upstream to rust_api:8081..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.staging.conf
+upstream backend_upstream {
+    server rust_api:8081;
+    keepalive 32;
+}
+EOF'
+          else
+            echo "Setting staging Nginx upstream to api:8000..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.staging.conf
+upstream backend_upstream {
+    server api:8000;
+    keepalive 32;
+}
+EOF'
+          fi
+
+          # 5. Safely write staging environment configuration
           B64_ENV=$(base64 -w 0 < backend/.env.staging.generated)
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging"
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging && cp ~/rook/backend/.env.staging ~/rook/rust_api/.env.staging 2>/dev/null || true"
+
+          # 6. Deploy selected staging backend and stop idle alternative
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Starting staging Rust API and Web proxy..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml stop api worker 2>/dev/null || true; docker compose -f docker-compose.staging.yml up -d --build rust_api rust_worker web"
+          else
+            echo "Starting staging Python FastAPI and Web proxy..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml stop rust_api rust_worker 2>/dev/null || true; docker compose -f docker-compose.staging.yml up -d --build api worker web"
+          fi
+
+          # 7. Staging healthcheck verification
+          echo "Verifying staging backend health on VM..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST '
+            cd ~/rook
+            for i in $(seq 1 30); do
+              if curl -sf -k https://127.0.0.1:8443/ready >/dev/null 2>&1 || curl -sf -k https://127.0.0.1:8443/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:8080/ready >/dev/null 2>&1; then
+                echo "Staging backend is healthy and serving traffic!"
+                exit 0
+              fi
+              echo "Waiting for staging backend service to become ready ($i/30)..."
+              sleep 2
+            done
+            echo "ERROR: Staging backend healthcheck timed out!"
+            docker compose -f docker-compose.staging.yml logs --tail=50
+            exit 1
+          '
 
   deploy-cloudflare:
     name: Deploy Staging Frontend to Cloudflare Pages (Preview)

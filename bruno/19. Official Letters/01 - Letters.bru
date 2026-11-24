@@ -1,0 +1,24 @@
+meta {
+  name: Letters
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/letters
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Letters
+
+**Summary**: Letters
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/letters`
+}

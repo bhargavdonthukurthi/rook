@@ -1,0 +1,31 @@
+meta {
+  name: Archive Price List
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/:price_list_id/archive
+  body: none
+  auth: inherit
+}
+
+params:path {
+  price_list_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Archive Price List
+
+**Summary**: Archive Price List
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/{price_list_id}/archive`
+
+#### Path Variables:
+- `price_list_id`: Identifier for price list id
+}

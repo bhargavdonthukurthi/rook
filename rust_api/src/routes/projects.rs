@@ -5,7 +5,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{auth::CurrentUser, db::projects::list_by_org, error::AppError, state::AppState};
+use crate::{auth::OrgContext, db::projects::list_by_org, error::AppError, state::AppState};
 
 #[derive(Deserialize)]
 pub struct ProjectQuery {
@@ -14,11 +14,11 @@ pub struct ProjectQuery {
 
 pub async fn list_projects(
     State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(org_id): Path<i64>,
+    ctx: OrgContext,
     Query(query): Query<ProjectQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let projects = list_by_org(&state.db, org_id, query.client_id).await?;
+    ctx.require_module(&state.db, "projects").await?;
+    let projects = list_by_org(&state.db, ctx.org_id, query.client_id).await?;
     Ok(Json(projects))
 }
 
@@ -37,39 +37,44 @@ pub struct ProjectPayload {
 
 pub async fn get_project(
     State(state): State<AppState>,
-    _user: CurrentUser,
-    Path((org_id, project_id)): Path<(i64, i64)>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    let project = crate::db::projects::find_by_id(&state.db, org_id, project_id).await?;
+    ctx.require_module(&state.db, "projects").await?;
+    let project = crate::db::projects::find_by_id(&state.db, ctx.org_id, project_id).await?;
     match project {
         Some(data) => Ok(Json(data)),
-        None => Err(AppError::NotFound),
+        None => Err(AppError::ResourceNotFound),
     }
 }
 
 pub async fn create_project(
     State(state): State<AppState>,
-    user: CurrentUser,
-    Path(org_id): Path<i64>,
+    ctx: OrgContext,
     Json(payload): Json<ProjectPayload>,
 ) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_edit()?;
     let project =
-        crate::db::projects::save_project(&state.db, org_id, payload, None, user._user_id).await?;
+        crate::db::projects::save_project(&state.db, ctx.org_id, payload, None, ctx.user_id)
+            .await?;
     Ok(Json(project))
 }
 
 pub async fn update_project(
     State(state): State<AppState>,
-    user: CurrentUser,
-    Path((org_id, project_id)): Path<(i64, i64)>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
     Json(payload): Json<ProjectPayload>,
 ) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_edit()?;
     let project = crate::db::projects::save_project(
         &state.db,
-        org_id,
+        ctx.org_id,
         payload,
         Some(project_id),
-        user._user_id,
+        ctx.user_id,
     )
     .await?;
     Ok(Json(project))
@@ -77,18 +82,32 @@ pub async fn update_project(
 
 pub async fn delete_project(
     State(state): State<AppState>,
-    user: CurrentUser,
-    Path((org_id, project_id)): Path<(i64, i64)>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    crate::db::projects::delete_project(&state.db, org_id, project_id, user._user_id).await?;
+    ctx.require_module(&state.db, "projects").await?;
+    ctx.require_manage()?;
+    crate::db::projects::delete_project(&state.db, ctx.org_id, project_id, ctx.user_id).await?;
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
 pub async fn get_portfolio_profitability_summary(
     State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(org_id): Path<i64>,
+    ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    let summary = crate::db::projects::portfolio_profitability_summary(&state.db, org_id).await?;
+    ctx.require_module(&state.db, "projects").await?;
+    let summary =
+        crate::db::projects::portfolio_profitability_summary(&state.db, ctx.org_id).await?;
     Ok(Json(summary))
+}
+
+pub async fn get_project_profitability(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "projects").await?;
+    crate::db::verify_child(&state.db, ctx.org_id, "projects", project_id).await?;
+    let res = crate::db::projects::project_profitability(&state.db, ctx.org_id, project_id).await?;
+    Ok(Json(res))
 }

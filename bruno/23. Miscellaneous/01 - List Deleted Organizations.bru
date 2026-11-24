@@ -1,0 +1,24 @@
+meta {
+  name: List Deleted Organizations
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/deleted-organizations
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Deleted Organizations
+
+**Summary**: List Deleted Organizations
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/deleted-organizations`
+}

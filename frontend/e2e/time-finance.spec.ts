@@ -293,16 +293,19 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
     project_id: 5,
     is_billable: true,
   });
+  // Edit is the row's inline primary; Submit/Reject/Approve/Pay live in the row kebab.
   await page
-    .getByRole("button", { name: `Submit ${claim.claim_number}`, exact: true })
+    .getByRole("button", { name: `Actions for ${claim.claim_number}`, exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "Submit", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm submit", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page
-    .getByRole("button", { name: `Reject ${claim.claim_number}`, exact: true })
+    .getByRole("button", { name: `Actions for ${claim.claim_number}`, exact: true })
     .click();
+  await page.getByRole("menuitem", { name: "Reject", exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog
     .getByRole("button", { name: "Confirm reject", exact: true })
@@ -313,19 +316,20 @@ test("built reimbursement create edit submit reject approve pay and 0-decimal or
     .getByRole("button", { name: "Confirm reject", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Submit EXP-3", exact: true }).click();
+  await page.getByRole("button", { name: "Actions for EXP-3", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Submit", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm submit", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Approve EXP-3", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Actions for EXP-3", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Approve", exact: true }).click();
   await page
     .getByRole("button", { name: "Confirm approve", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Pay EXP-3", exact: true }).click();
+  await page.getByRole("button", { name: "Actions for EXP-3", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Pay", exact: true }).click();
   await chooseOption(page.getByLabel("Payment method"), "Included in payroll");
   await page.getByLabel("Paid date").fill("2026-10-18");
   await page
@@ -428,8 +432,18 @@ test("built late repayment remains scoped to old employee and cannot close repla
     .getByRole("button", { name: "Confirm repay", exact: true })
     .click();
   await expect.poll(async () => (await state(request)).heldRepay).toBe(true);
+  // The held repay leaves the page guarded; confirm leaving on each history step when asked.
+  const leavePage = page.getByRole("button", { name: "Leave page", exact: true });
   await page.goBack();
+  await leavePage
+    .waitFor({ state: "visible", timeout: 3000 })
+    .then(() => leavePage.click())
+    .catch(() => {});
   await page.goBack();
+  await leavePage
+    .waitFor({ state: "visible", timeout: 3000 })
+    .then(() => leavePage.click())
+    .catch(() => {});
   await expect(
     page.getByRole("heading", { name: "Bea Worker", exact: true }),
   ).toBeVisible();
@@ -449,6 +463,9 @@ test("built late repayment remains scoped to old employee and cannot close repla
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByLabel(/^Purpose/)).toHaveValue("Bea only");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  // The touched purpose field asks "Discard changes?" before the dialog closes.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "Bea Worker", exact: true }),
   ).toBeVisible();

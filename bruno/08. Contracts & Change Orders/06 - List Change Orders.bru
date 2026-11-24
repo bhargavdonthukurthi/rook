@@ -1,0 +1,31 @@
+meta {
+  name: List Change Orders
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/change-orders
+  body: none
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Change Orders
+
+**Summary**: List Change Orders
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

@@ -1,0 +1,44 @@
+meta {
+  name: Export Price List Prices
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists/:price_list_id/export
+  body: none
+  auth: inherit
+}
+
+params:path {
+  price_list_id: 1
+}
+
+params:query {
+  ~q: 
+  ~category: 
+  ~only_overridden: False
+  ~archived: False
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Price List Prices
+
+**Summary**: Export Price List Prices
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists/{price_list_id}/export`
+
+#### Path Variables:
+- `price_list_id`: Identifier for price list id
+
+#### Query Parameters:
+- `q`: 
+- `category`: 
+- `only_overridden`: 
+- `archived`:
+}

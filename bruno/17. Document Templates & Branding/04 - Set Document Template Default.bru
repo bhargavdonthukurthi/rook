@@ -1,0 +1,38 @@
+meta {
+  name: Set Document Template Default
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/document-templates/defaults/:kind
+  body: json
+  auth: inherit
+}
+
+params:path {
+  kind: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "template_id": {}
+}
+}
+
+docs {
+### Set Document Template Default
+
+**Summary**: Set Document Template Default
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/document-templates/defaults/{kind}`
+
+#### Path Variables:
+- `kind`: Identifier for kind
+}

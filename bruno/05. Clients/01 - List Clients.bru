@@ -1,0 +1,24 @@
+meta {
+  name: List Clients
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/clients
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Clients
+
+**Summary**: List Clients
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/clients`
+}

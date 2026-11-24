@@ -1,0 +1,33 @@
+meta {
+  name: Delete Milestone
+  type: http
+  seq: 10
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/milestones/:milestone_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+  milestone_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Milestone
+
+**Summary**: Delete Milestone
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+- `milestone_id`: Identifier for milestone id
+}

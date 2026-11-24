@@ -1,0 +1,31 @@
+meta {
+  name: Delete Pay Rate Rule
+  type: http
+  seq: 31
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/pay-rate-rules/:rule_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  rule_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Pay Rate Rule
+
+**Summary**: Delete Pay Rate Rule
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/pay-rate-rules/{rule_id}`
+
+#### Path Variables:
+- `rule_id`: Identifier for rule id
+}

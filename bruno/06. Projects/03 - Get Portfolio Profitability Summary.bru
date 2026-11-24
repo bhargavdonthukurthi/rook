@@ -1,0 +1,24 @@
+meta {
+  name: Get Portfolio Profitability Summary
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/profitability-summary
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Portfolio Profitability Summary
+
+**Summary**: Get Portfolio Profitability Summary
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/profitability-summary`
+}

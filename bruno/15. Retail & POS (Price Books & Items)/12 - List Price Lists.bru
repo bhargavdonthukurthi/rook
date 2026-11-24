@@ -1,0 +1,37 @@
+meta {
+  name: List Price Lists
+  type: http
+  seq: 12
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/price-lists
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~q: 
+  ~include_archived: False
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Price Lists
+
+**Summary**: List Price Lists
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/price-lists`
+
+#### Query Parameters:
+- `q`: 
+- `include_archived`: 
+- `limit`: 
+- `offset`:
+}

@@ -12,10 +12,23 @@ test("setup entry is honest, accessible and fits narrow screens", async ({
     "data-theme",
     testInfo.project.use.colorScheme as string,
   );
-  const audit = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(audit.violations).toEqual([]);
+  let audit;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      audit = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+        .analyze();
+      break;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("Axe is already running") && attempt < 4) {
+        await page.waitForTimeout(300);
+        continue;
+      }
+      throw err;
+    }
+  }
+  expect(audit?.violations).toEqual([]);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -51,10 +64,23 @@ test("representative shell and entity table provide accessible sort and filter",
   await page.getByRole("searchbox").fill("Alpha");
   await expect(page.getByText("Alpha example")).toBeVisible();
   await expect(page.getByText("1–1 of 1")).toBeVisible();
-  const audit = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(audit.violations).toEqual([]);
+  let audit;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      audit = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+        .analyze();
+      break;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("Axe is already running") && attempt < 4) {
+        await page.waitForTimeout(300);
+        continue;
+      }
+      throw err;
+    }
+  }
+  expect(audit?.violations).toEqual([]);
   await page.screenshot({
     path: testInfo.outputPath("list.png"),
     fullPage: true,

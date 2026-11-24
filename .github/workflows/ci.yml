@@ -36,7 +36,7 @@ on:
 
 jobs:
   backend-tests:
-    name: Backend tests
+    name: Python Backend tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -58,6 +58,29 @@ jobs:
 
       - name: Run pytest
         run: python -m pytest tests/ -q
+
+  rust-tests:
+    name: Rust Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_api
+
+      - name: Run cargo check
+        working-directory: rust_api
+        run: cargo check --all-targets
+
+      - name: Run cargo test
+        working-directory: rust_api
+        run: cargo test --all-targets
 
   flutter-tests:
     name: Flutter analyze & tests

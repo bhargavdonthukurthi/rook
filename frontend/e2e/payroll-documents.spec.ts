@@ -402,7 +402,7 @@ test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboar
   // Multi-page documents get an "Apply to" scope; the default stamps only the previewed page,
   // which is what the unchanged-pages hashes below rely on.
   await expect(page.getByLabel("Apply to", { exact: true })).toHaveValue(
-    "selected",
+    "This page (page 2)",
   );
   await openCoordinates(page);
   await page.getByLabel("Show stamp", { exact: true }).check();
@@ -475,7 +475,7 @@ test("built viewer/module denial and late payroll response after organization sw
   await login(page, request, "viewer");
   await page.goto("/org/21/payroll");
   await expect(
-    page.getByRole("link", { name: "October Payroll" }),
+    page.getByRole("link", { name: "October Payroll", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "New pay run" })).toHaveCount(
     0,
@@ -685,8 +685,9 @@ test("built pending audited PII reveal is discarded on organization replacement"
   await chooseOrganization(page, "Beta");
   await page.getByRole("button", { name: "Leave page", exact: true }).click();
   await request.post(`${api}/testing/release-reveal`);
+  // Leaving lands on the new org's root, which redirects to its first enabled module (Employees).
   await expect(
-    page.getByRole("heading", { name: "Team & Accounts", exact: true }),
+    page.getByRole("heading", { name: "Employees", exact: true }),
   ).toBeVisible();
   expect((await state(request)).letters).toHaveLength(0);
   expect(

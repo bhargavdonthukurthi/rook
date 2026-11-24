@@ -1,0 +1,36 @@
+meta {
+  name: Create Project
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "name": "Tower C Civil Works",
+  "client_id": 1,
+  "budget": 7500000.0,
+  "start_date": "2026-11-23",
+  "currency": "\u20b9",
+  "notes": "Main structural framework"
+}
+}
+
+docs {
+### Create Project
+
+**Summary**: Create Project
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects`
+}

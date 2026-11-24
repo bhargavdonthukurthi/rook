@@ -1,0 +1,31 @@
+meta {
+  name: List Payroll Runs
+  type: http
+  seq: 32
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Payroll Runs
+
+**Summary**: List Payroll Runs
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs`
+
+#### Query Parameters:
+- `status`:
+}

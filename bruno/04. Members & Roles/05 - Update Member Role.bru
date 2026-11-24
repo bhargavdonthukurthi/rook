@@ -1,0 +1,38 @@
+meta {
+  name: Update Member Role
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/members/:user_id/role
+  body: json
+  auth: inherit
+}
+
+params:path {
+  user_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "role": "admin"
+}
+}
+
+docs {
+### Update Member Role
+
+**Summary**: Update Member Role
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/members/{user_id}/role`
+
+#### Path Variables:
+- `user_id`: Identifier for user id
+}

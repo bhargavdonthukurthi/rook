@@ -1,0 +1,35 @@
+meta {
+  name: Create Contract
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "title": "Tower C Civil Main Contract",
+  "client_id": 1,
+  "total_value": 7500000.0,
+  "payment_terms": "net_30",
+  "retention_rate": 5.0
+}
+}
+
+docs {
+### Create Contract
+
+**Summary**: Create Contract
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts`
+}

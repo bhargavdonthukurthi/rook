@@ -1,0 +1,42 @@
+meta {
+  name: Repay Advance
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances/:advance_id/repay
+  body: json
+  auth: inherit
+}
+
+params:path {
+  advance_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "amount_minor": 1,
+  "repayment_date": {},
+  "repaid_date": {},
+  "payment_reference": "",
+  "notes": ""
+}
+}
+
+docs {
+### Repay Advance
+
+**Summary**: Repay Advance
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances/{advance_id}/repay`
+
+#### Path Variables:
+- `advance_id`: Identifier for advance id
+}

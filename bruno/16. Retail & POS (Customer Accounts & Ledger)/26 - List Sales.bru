@@ -1,0 +1,51 @@
+meta {
+  name: List Sales
+  type: http
+  seq: 26
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~client_id: 
+  ~status: 
+  ~payment_method: 
+  ~overdue: False
+  ~include_void: False
+  ~q: 
+  ~sort: date_desc
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Sales
+
+**Summary**: List Sales
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `client_id`: 
+- `status`: 
+- `payment_method`: 
+- `overdue`: 
+- `include_void`: 
+- `q`: 
+- `sort`: 
+- `limit`: 
+- `offset`:
+}

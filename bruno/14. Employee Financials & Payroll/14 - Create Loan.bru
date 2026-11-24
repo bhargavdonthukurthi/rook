@@ -1,0 +1,54 @@
+meta {
+  name: Create Loan
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/loans
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "loan_number": {},
+  "principal_minor": 1,
+  "principal_amount_minor": {},
+  "interest_rate": 0.0,
+  "interest_rate_percent": {},
+  "term_months": 12,
+  "monthly_installment_minor": {},
+  "disbursed_date": {},
+  "status": "REQUESTED",
+  "notes": "",
+  "employee_id": {},
+  "loan_type": {},
+  "currency": {},
+  "request_date": {},
+  "start_deduction_date": {},
+  "purpose": {}
+}
+}
+
+docs {
+### Create Loan
+
+**Summary**: Create Loan
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/loans`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

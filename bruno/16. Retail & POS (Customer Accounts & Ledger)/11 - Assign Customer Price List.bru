@@ -1,0 +1,38 @@
+meta {
+  name: Assign Customer Price List
+  type: http
+  seq: 11
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/price-list
+  body: json
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "price_list_id": {}
+}
+}
+
+docs {
+### Assign Customer Price List
+
+**Summary**: Assign Customer Price List
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/price-list`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

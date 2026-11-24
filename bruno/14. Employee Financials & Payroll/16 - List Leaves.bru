@@ -1,0 +1,33 @@
+meta {
+  name: List Leaves
+  type: http
+  seq: 16
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/leaves
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~employee_id: 
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Leaves
+
+**Summary**: List Leaves
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/leaves`
+
+#### Query Parameters:
+- `employee_id`: 
+- `status`:
+}

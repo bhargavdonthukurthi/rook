@@ -1,0 +1,43 @@
+meta {
+  name: Export Items
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~q: 
+  ~sku: 
+  ~barcode: 
+  ~category: 
+  ~archived: False
+  ~track_stock: 
+  ~stock: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Items
+
+**Summary**: Export Items
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/export`
+
+#### Query Parameters:
+- `q`: 
+- `sku`: 
+- `barcode`: 
+- `category`: 
+- `archived`: 
+- `track_stock`: 
+- `stock`:
+}

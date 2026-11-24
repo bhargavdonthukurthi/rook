@@ -1,0 +1,24 @@
+meta {
+  name: Test Observability Error
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/observability/test-error
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Test Observability Error
+
+**Summary**: Test Observability Error
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/observability/test-error`
+}

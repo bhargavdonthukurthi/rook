@@ -1,0 +1,53 @@
+meta {
+  name: Update Contract
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "project_id": 1,
+  "client_id": {},
+  "contract_number": "Contract Number",
+  "title": "Title",
+  "contract_type": "CLIENT",
+  "billing_model": "FIXED_PRICE",
+  "original_value_minor": 0,
+  "currency": "\u20b9",
+  "retention_percent": 0.0,
+  "status": "ACTIVE",
+  "start_date": "Start Date",
+  "end_date": {},
+  "payment_terms": "",
+  "billing_frequency": "MONTHLY",
+  "notes": ""
+}
+}
+
+docs {
+### Update Contract
+
+**Summary**: Update Contract
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

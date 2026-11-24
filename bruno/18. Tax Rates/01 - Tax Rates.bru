@@ -1,0 +1,24 @@
+meta {
+  name: Tax Rates
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/tax-rates
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Tax Rates
+
+**Summary**: Tax Rates
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/tax-rates`
+}

@@ -1,0 +1,31 @@
+meta {
+  name: Get Contract Unbilled Work
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/unbilled-work
+  body: none
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Contract Unbilled Work
+
+**Summary**: Get Contract Unbilled Work
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/unbilled-work`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

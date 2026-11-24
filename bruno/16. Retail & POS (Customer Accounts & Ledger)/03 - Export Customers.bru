@@ -1,0 +1,37 @@
+meta {
+  name: Export Customers
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~q: 
+  ~only_owing: False
+  ~overdue: False
+  ~include_walk_in: False
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Customers
+
+**Summary**: Export Customers
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/export`
+
+#### Query Parameters:
+- `q`: 
+- `only_owing`: 
+- `overdue`: 
+- `include_walk_in`:
+}

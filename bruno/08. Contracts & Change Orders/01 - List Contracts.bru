@@ -1,0 +1,33 @@
+meta {
+  name: List Contracts
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~project_id: 
+  ~status: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Contracts
+
+**Summary**: List Contracts
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts`
+
+#### Query Parameters:
+- `project_id`: 
+- `status`:
+}

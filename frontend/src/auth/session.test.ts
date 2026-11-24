@@ -479,64 +479,71 @@ test("authoritative role changes invalidate old contexts even within the same or
     store.api.request("/organizations/21/data", { context: old, schema }),
   ).rejects.toMatchObject({ name: "AbortError" });
 });
-test("two browser stores serialize rotating pairs under the provided cross-tab lock", async () => {
-  const storage = memoryStorage();
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({
-      sessionKey: "session-test-key",
-      session_id: "session-first",
-      refresh_token: "refresh-first",
-    }),
-  );
-  storage.setItem("solohq.org.v1", "21");
-  let tail: Promise<unknown> = Promise.resolve();
-  const lock = <T>(work: () => Promise<T>): Promise<T> => {
-    const result = tail.then(work);
-    tail = result.catch(() => undefined);
-    return result;
-  };
-  let refreshes = 0;
-  const pairs: string[] = [];
-  server.use(
-    http.post(`${base}/auth/refresh`, async ({ request }) => {
-      const payload = (await request.json()) as { session_id: string };
-      pairs.push(payload.session_id);
-      refreshes++;
-      return HttpResponse.json({
-        tokens: {
-          ...rotated,
-          session_id: `rotated-${refreshes}`,
-          refresh_token: `refresh-${refreshes}`,
-        },
-      });
-    }),
-  );
-  const first = new SessionStore({
-    baseUrl: "http://api.test",
-    storage,
-    queryClient: new QueryClient(),
-    lock,
-  });
-  const second = new SessionStore({
-    baseUrl: "http://api.test",
-    storage,
-    queryClient: new QueryClient(),
-    lock,
-  });
-  await Promise.all([first.bootstrap(), second.bootstrap()]);
-  await vi.waitFor(
-    () => {
-      expect(pairs).toEqual(["session-first", "rotated-1"]);
-      expect(first.getSnapshot().status).toBe("authenticated");
-      expect(second.getSnapshot().status).toBe("authenticated");
-      expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
-        "rotated-2",
-      );
-    },
-    { timeout: 10000, interval: 50 },
-  );
-});
+test(
+  "two browser stores serialize rotating pairs under the provided cross-tab lock",
+  { timeout: 30000 },
+  async () => {
+    // The rotations must overlap (both stores bootstrapping at once) but apply in lock order;
+    // a starved CI worker can otherwise stretch the polling window past the old waitFor budget.
+    const storage = memoryStorage();
+    storage.setItem(
+      "solohq.auth.v1",
+      JSON.stringify({
+        sessionKey: "session-test-key",
+        session_id: "session-first",
+        refresh_token: "refresh-first",
+      }),
+    );
+    storage.setItem("solohq.org.v1", "21");
+    let tail: Promise<unknown> = Promise.resolve();
+    const lock = <T>(work: () => Promise<T>): Promise<T> => {
+      const result = tail.then(work);
+      tail = result.catch(() => undefined);
+      return result;
+    };
+    let refreshes = 0;
+    const pairs: string[] = [];
+    server.use(
+      http.post(`${base}/auth/refresh`, async ({ request }) => {
+        const payload = (await request.json()) as { session_id: string };
+        pairs.push(payload.session_id);
+        refreshes++;
+        // Hold the first rotation briefly so the second store's rotation is queued on the
+        // lock before the first one persists; the overlap is then scheduling-independent.
+        if (refreshes === 1)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json({
+          tokens: {
+            ...rotated,
+            session_id: `rotated-${refreshes}`,
+            refresh_token: `refresh-${refreshes}`,
+          },
+        });
+      }),
+    );
+    const first = new SessionStore({
+      baseUrl: "http://api.test",
+      storage,
+      queryClient: new QueryClient(),
+      lock,
+    });
+    const second = new SessionStore({
+      baseUrl: "http://api.test",
+      storage,
+      queryClient: new QueryClient(),
+      lock,
+    });
+    // Bootstrap resolves only after each store's rotate, /auth/me and identity application
+    // finished, so by here both rotations have applied and the latest pair is persisted.
+    await Promise.all([first.bootstrap(), second.bootstrap()]);
+    expect(pairs).toEqual(["session-first", "rotated-1"]);
+    expect(first.getSnapshot().status).toBe("authenticated");
+    expect(second.getSnapshot().status).toBe("authenticated");
+    expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
+      "rotated-2",
+    );
+  },
+);
 test("logout revokes the latest persisted rotation from another tab", async () => {
   const { store, storage } = await signedIn();
   const persisted = JSON.parse(storage.getItem("solohq.auth.v1")!);

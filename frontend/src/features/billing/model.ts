@@ -292,7 +292,7 @@ export function milestoneInvoiceDraft(
       },
     ],
     retentionPercent: 10,
-    retentionAmount: amount * 0.1,
+    retentionAmount: Math.round(amount * 0.1 * 100) / 100,
     retentionReleaseDate: addDays(today, 365),
     retentionStatus: "held",
     status: "draft",

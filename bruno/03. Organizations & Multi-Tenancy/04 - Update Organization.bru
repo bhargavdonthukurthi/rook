@@ -1,0 +1,69 @@
+meta {
+  name: Update Organization
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "business_type": "custom",
+  "enabled_modules": {},
+  "timezone": {},
+  "tagline": "",
+  "industry": "",
+  "address": "",
+  "phone": "",
+  "email": "",
+  "website": "",
+  "tax_id": "",
+  "registration_number": "",
+  "founded_year": "",
+  "company_size": "",
+  "logo_url": "",
+  "stamp_url": "",
+  "signature_url": "",
+  "bank_details": "",
+  "currency": "\u20b9",
+  "letterhead_url": "",
+  "name_arabic": "",
+  "brand_color": "0F3284",
+  "default_pdf_template": "letterhead",
+  "quote_number_prefix": "Q-",
+  "invoice_number_prefix": "INV-",
+  "next_quote_number": 1,
+  "next_invoice_number": 1,
+  "default_payment_terms": "",
+  "default_due_days": 15,
+  "fiscal_year_start_month": 1,
+  "account_sales_tax_enabled": {},
+  "account_sales_prices_include_tax": {},
+  "account_sales_tax_rate": {},
+  "account_sales_tax_label": {},
+  "credit_limit_policy": {},
+  "account_sale_prefix": {},
+  "account_receipt_prefix": {},
+  "account_return_prefix": {}
+}
+}
+
+docs {
+### Update Organization
+
+**Summary**: Update Organization
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}`
+}

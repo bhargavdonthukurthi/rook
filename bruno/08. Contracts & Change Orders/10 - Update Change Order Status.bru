@@ -1,0 +1,40 @@
+meta {
+  name: Update Change Order Status
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/change-orders/:change_order_id/status
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+  change_order_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "status": "Status"
+}
+}
+
+docs {
+### Update Change Order Status
+
+**Summary**: Update Change Order Status
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}/status`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+- `change_order_id`: Identifier for change order id
+}

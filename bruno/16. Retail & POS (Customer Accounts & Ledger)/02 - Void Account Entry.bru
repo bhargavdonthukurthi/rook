@@ -1,0 +1,38 @@
+meta {
+  name: Void Account Entry
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/entries/:account_entry_id/void
+  body: json
+  auth: inherit
+}
+
+params:path {
+  account_entry_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "reason": "Reason"
+}
+}
+
+docs {
+### Void Account Entry
+
+**Summary**: Void Account Entry
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/entries/{account_entry_id}/void`
+
+#### Path Variables:
+- `account_entry_id`: Identifier for account entry id
+}

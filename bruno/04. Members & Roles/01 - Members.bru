@@ -1,0 +1,24 @@
+meta {
+  name: Members
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/members
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Members
+
+**Summary**: Members
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/members`
+}

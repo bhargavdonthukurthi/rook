@@ -35,8 +35,8 @@ function formatNum(minor: number, currency: string): string {
   const exp = exponentForCurrency(currency);
   const major = fromMinor(minor, exp);
   return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: exp,
+    maximumFractionDigits: exp,
   }).format(major);
 }
 

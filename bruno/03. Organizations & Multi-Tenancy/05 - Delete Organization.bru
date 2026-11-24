@@ -1,0 +1,33 @@
+meta {
+  name: Delete Organization
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~confirm: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Organization
+
+**Summary**: Delete Organization
+
+Soft delete: the organization disappears at once and is purged after the grace period unless an owner restores it.
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}`
+
+#### Query Parameters:
+- `confirm`:
+}

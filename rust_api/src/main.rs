@@ -1,9 +1,19 @@
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::collapsible_if)]
+#![allow(clippy::type_complexity)]
+#![allow(dead_code)]
+
 mod auth;
+mod backup;
 mod config;
 mod db;
 mod error;
+mod export;
+mod migrations;
 mod routes;
 mod state;
+mod storage;
+mod worker;
 
 use axum::http::HeaderName;
 use std::net::SocketAddr;
@@ -32,18 +42,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("Starting Rust API service on port {}", config.port);
 
-    // 3. Connect to Turso DB
-    let db =
-        libsql::Builder::new_remote(config.database_url.clone(), config.database_token.clone())
-            .build()
-            .await?
-            .connect()?;
+    // 3. Connect to Turso DB (embedded replica or direct remote)
+    let conn = db::init_db(&config).await?;
+
+    // 3b. Run database migrations
+    info!("Running database schema migrations...");
+    migrations::migrate(&conn).await?;
+    info!("Database schema migrations applied successfully.");
 
     let port = config.port;
 
+    let storage = Arc::new(storage::ObjectStorage::new(config.oci_par_url.clone()));
     let state = state::AppState {
-        db: Arc::new(db),
+        db: Arc::new(conn),
         config: Arc::new(config),
+        storage,
     };
 
     // 4. Build router

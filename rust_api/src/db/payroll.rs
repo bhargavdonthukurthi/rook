@@ -1,0 +1,1987 @@
+use std::collections::{HashMap, HashSet};
+
+use chrono::{Datelike, NaiveDate, Utc};
+use libsql::Connection;
+use serde_json::{Value, json};
+
+use crate::db::row::row_to_json;
+use crate::db::timesheets::resolve_worker_rate;
+use crate::db::uow::UnitOfWork;
+use crate::error::AppError;
+
+// =========================================================================
+// Pay Groups
+// =========================================================================
+
+pub fn shape_pay_group(row: Value) -> Value {
+    let mut map = match row {
+        Value::Object(m) => m,
+        _ => return row,
+    };
+    let std_day = map
+        .get("standard_hours_per_day")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(8.0);
+    let std_week = map
+        .get("standard_hours_per_week")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(40.0);
+    map.insert("standard_hours_per_day".to_string(), json!(std_day));
+    map.insert("standard_hours_per_week".to_string(), json!(std_week));
+
+    if let Some(Value::String(s)) = map.get("meta_json") {
+        let parsed: Value = serde_json::from_str(s).unwrap_or(json!({}));
+        map.insert("meta_json".to_string(), parsed);
+    }
+    Value::Object(map)
+}
+
+pub async fn list_pay_groups(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
+    let stmt = db
+        .prepare("SELECT * FROM pay_groups WHERE org_id = ? ORDER BY name ASC")
+        .await?;
+    let mut rows = stmt.query([org_id]).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(shape_pay_group(row_to_json(&r)?));
+    }
+    Ok(out)
+}
+
+pub async fn get_pay_group(db: &Connection, org_id: i64, group_id: i64) -> Result<Value, AppError> {
+    let row = crate::db::verify_child(db, org_id, "pay_groups", group_id).await?;
+    Ok(shape_pay_group(row))
+}
+
+pub async fn save_pay_group(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    group_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let frequency = payload
+        .get("frequency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("MONTHLY");
+    let std_day = payload
+        .get("standard_hours_per_day")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(8.0);
+    let std_week = payload
+        .get("standard_hours_per_week")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(40.0);
+    let description = payload
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let meta_str = match payload.get("meta_json") {
+        Some(Value::Object(m)) => serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()),
+        Some(Value::String(s)) => s.clone(),
+        _ => "{}".to_string(),
+    };
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    let final_id: i64;
+
+    if let Some(gid) = group_id {
+        crate::db::verify_child(db, org_id, "pay_groups", gid).await?;
+        uow.add(
+            "UPDATE pay_groups SET \
+                name = ?, frequency = ?, standard_hours_per_day = ?, \
+                standard_hours_per_week = ?, description = ?, meta_json = ?, updated_at = datetime('now') \
+             WHERE id = ? AND org_id = ?",
+            vec![
+                libsql::Value::Text(name.to_string()),
+                libsql::Value::Text(frequency.to_string()),
+                libsql::Value::Real(std_day),
+                libsql::Value::Real(std_week),
+                libsql::Value::Text(description.to_string()),
+                libsql::Value::Text(meta_str),
+                libsql::Value::Integer(gid),
+                libsql::Value::Integer(org_id),
+            ],
+        );
+        uow.event(
+            "pay_group.updated",
+            "pay_groups",
+            gid,
+            json!({ "name": name, "frequency": frequency }),
+        );
+        uow.commit().await?;
+        final_id = gid;
+    } else {
+        let _step = uow.add(
+            "INSERT INTO pay_groups ( \
+                org_id, name, frequency, standard_hours_per_day, \
+                standard_hours_per_week, description, meta_json \
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(name.to_string()),
+                libsql::Value::Text(frequency.to_string()),
+                libsql::Value::Real(std_day),
+                libsql::Value::Real(std_week),
+                libsql::Value::Text(description.to_string()),
+                libsql::Value::Text(meta_str),
+            ],
+        );
+        uow.event(
+            "pay_group.created",
+            "pay_groups",
+            crate::db::uow::EntityId::Latest("pay_groups"),
+            json!({ "name": name, "frequency": frequency }),
+        );
+        final_id = uow.commit().await?;
+    }
+
+    get_pay_group(db, org_id, final_id).await
+}
+
+pub async fn delete_pay_group(db: &Connection, org_id: i64, group_id: i64) -> Result<(), AppError> {
+    crate::db::verify_child(db, org_id, "pay_groups", group_id).await?;
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "DELETE FROM pay_groups WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Integer(group_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.event("pay_group.deleted", "pay_groups", group_id, json!({}));
+    uow.commit().await?;
+    Ok(())
+}
+
+// =========================================================================
+// Pay Rate Rules
+// =========================================================================
+
+pub fn shape_pay_rate_rule(row: Value) -> Value {
+    let mut map = match row {
+        Value::Object(m) => m,
+        _ => return row,
+    };
+    let rate_m = map.get("rate_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+    let ot_rate_m = map
+        .get("overtime_rate_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    map.insert("rate".to_string(), json!((rate_m as f64) / 100.0));
+    map.insert(
+        "overtime_rate".to_string(),
+        json!((ot_rate_m as f64) / 100.0),
+    );
+
+    if let Some(Value::String(s)) = map.get("meta_json") {
+        let parsed: Value = serde_json::from_str(s).unwrap_or(json!({}));
+        map.insert("meta_json".to_string(), parsed);
+    }
+    Value::Object(map)
+}
+
+pub async fn list_pay_rate_rules(
+    db: &Connection,
+    org_id: i64,
+    employee_id: Option<i64>,
+    project_id: Option<i64>,
+    rule_type: Option<&str>,
+    is_active: Option<bool>,
+) -> Result<Vec<Value>, AppError> {
+    let mut sql = String::from("SELECT * FROM pay_rate_rules WHERE org_id = ?");
+    let mut params = vec![libsql::Value::Integer(org_id)];
+
+    if let Some(emp_id) = employee_id {
+        sql.push_str(" AND (employee_id = ? OR employee_id IS NULL)");
+        params.push(libsql::Value::Integer(emp_id));
+    }
+    if let Some(pid) = project_id {
+        sql.push_str(" AND (project_id = ? OR project_id IS NULL)");
+        params.push(libsql::Value::Integer(pid));
+    }
+    if let Some(rt) = rule_type {
+        sql.push_str(" AND rule_type = ?");
+        params.push(libsql::Value::Text(rt.to_string()));
+    }
+    if let Some(ia) = is_active {
+        sql.push_str(" AND is_active = ?");
+        params.push(libsql::Value::Integer(if ia { 1 } else { 0 }));
+    }
+    sql.push_str(" ORDER BY id DESC");
+
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(params).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(shape_pay_rate_rule(row_to_json(&r)?));
+    }
+    Ok(out)
+}
+
+pub async fn save_pay_rate_rule(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    rule_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let rule_type = payload
+        .get("rule_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("WORKER_PROJECT");
+    let employee_id = payload.get("employee_id").and_then(|v| v.as_i64());
+    let project_id = payload.get("project_id").and_then(|v| v.as_i64());
+    let location = payload
+        .get("location")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let role = payload.get("role").and_then(|v| v.as_str()).unwrap_or("");
+    let curr = payload
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("₹");
+    let effective_from = payload
+        .get("effective_from")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let effective_to = payload.get("effective_to").and_then(|v| v.as_str());
+    let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut rate_m = payload
+        .get("rate_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if rate_m == 0 {
+        if let Some(r) = payload.get("rate").and_then(|v| v.as_f64()) {
+            rate_m = (r * 100.0).round() as i64;
+        }
+    }
+
+    let mut ot_rate_m = payload
+        .get("overtime_rate_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if ot_rate_m == 0 {
+        if let Some(r) = payload.get("overtime_rate").and_then(|v| v.as_f64()) {
+            ot_rate_m = (r * 100.0).round() as i64;
+        } else if rate_m > 0 {
+            ot_rate_m = ((rate_m as f64) * 1.5).round() as i64;
+        }
+    }
+
+    let meta_str = match payload.get("meta_json") {
+        Some(Value::Object(m)) => serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()),
+        Some(Value::String(s)) => s.clone(),
+        _ => "{}".to_string(),
+    };
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    let final_id: i64;
+
+    if let Some(rid) = rule_id {
+        crate::db::verify_child(db, org_id, "pay_rate_rules", rid).await?;
+        uow.add(
+            "UPDATE pay_rate_rules SET \
+                rule_type = ?, employee_id = ?, project_id = ?, location = ?, role = ?, \
+                rate_minor = ?, overtime_rate_minor = ?, currency = ?, \
+                effective_from = ?, effective_to = ?, notes = ?, meta_json = ?, updated_at = datetime('now') \
+             WHERE id = ? AND org_id = ?",
+            vec![
+                libsql::Value::Text(rule_type.to_string()),
+                employee_id.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null),
+                project_id.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null),
+                libsql::Value::Text(location.to_string()),
+                libsql::Value::Text(role.to_string()),
+                libsql::Value::Integer(rate_m),
+                libsql::Value::Integer(ot_rate_m),
+                libsql::Value::Text(curr.to_string()),
+                libsql::Value::Text(effective_from.to_string()),
+                effective_to.map(|s| libsql::Value::Text(s.to_string())).unwrap_or(libsql::Value::Null),
+                libsql::Value::Text(notes.to_string()),
+                libsql::Value::Text(meta_str),
+                libsql::Value::Integer(rid),
+                libsql::Value::Integer(org_id),
+            ],
+        );
+        uow.event(
+            "pay_rate_rule.updated",
+            "pay_rate_rules",
+            rid,
+            json!({ "rule_type": rule_type }),
+        );
+        uow.commit().await?;
+        final_id = rid;
+    } else {
+        let _step = uow.add(
+            "INSERT INTO pay_rate_rules ( \
+                org_id, rule_type, employee_id, project_id, location, role, \
+                rate_minor, overtime_rate_minor, currency, effective_from, effective_to, \
+                notes, meta_json \
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            vec![
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(rule_type.to_string()),
+                employee_id
+                    .map(libsql::Value::Integer)
+                    .unwrap_or(libsql::Value::Null),
+                project_id
+                    .map(libsql::Value::Integer)
+                    .unwrap_or(libsql::Value::Null),
+                libsql::Value::Text(location.to_string()),
+                libsql::Value::Text(role.to_string()),
+                libsql::Value::Integer(rate_m),
+                libsql::Value::Integer(ot_rate_m),
+                libsql::Value::Text(curr.to_string()),
+                libsql::Value::Text(effective_from.to_string()),
+                effective_to
+                    .map(|s| libsql::Value::Text(s.to_string()))
+                    .unwrap_or(libsql::Value::Null),
+                libsql::Value::Text(notes.to_string()),
+                libsql::Value::Text(meta_str),
+            ],
+        );
+        uow.event(
+            "pay_rate_rule.created",
+            "pay_rate_rules",
+            crate::db::uow::EntityId::Latest("pay_rate_rules"),
+            json!({
+                "rule_type": rule_type,
+                "employee_id": employee_id,
+                "project_id": project_id
+            }),
+        );
+        final_id = uow.commit().await?;
+    }
+
+    let stmt = db
+        .prepare("SELECT * FROM pay_rate_rules WHERE org_id = ? AND id = ?")
+        .await?;
+    let mut rows = stmt.query([org_id, final_id]).await?;
+    if let Some(r) = rows.next().await? {
+        Ok(shape_pay_rate_rule(row_to_json(&r)?))
+    } else {
+        Err(AppError::ResourceNotFound)
+    }
+}
+
+pub async fn delete_pay_rate_rule(
+    db: &Connection,
+    org_id: i64,
+    rule_id: i64,
+) -> Result<(), AppError> {
+    crate::db::verify_child(db, org_id, "pay_rate_rules", rule_id).await?;
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "DELETE FROM pay_rate_rules WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Integer(rule_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.event(
+        "pay_rate_rule.deleted",
+        "pay_rate_rules",
+        rule_id,
+        json!({}),
+    );
+    uow.commit().await?;
+    Ok(())
+}
+
+// =========================================================================
+// Payroll Runs & Calculation Engine
+// =========================================================================
+
+pub fn shape_payroll_run(row: Value) -> Value {
+    let mut map = match row {
+        Value::Object(m) => m,
+        _ => return row,
+    };
+    if let Some(Value::String(s)) = map.get("employee_ids_json") {
+        let parsed: Value = serde_json::from_str(s).unwrap_or(Value::Null);
+        map.insert("employee_ids".to_string(), parsed);
+    } else {
+        map.insert("employee_ids".to_string(), Value::Null);
+    }
+
+    if let Some(Value::String(s)) = map.get("meta_json") {
+        let parsed: Value = serde_json::from_str(s).unwrap_or(json!({}));
+        let exceptions = parsed.get("exceptions").cloned().unwrap_or(json!([]));
+        let overrides = parsed.get("overrides").cloned().unwrap_or(json!([]));
+        map.insert("exceptions".to_string(), exceptions);
+        map.insert("overrides".to_string(), overrides);
+        map.insert("meta_json".to_string(), parsed);
+    } else {
+        map.insert("exceptions".to_string(), json!([]));
+        map.insert("overrides".to_string(), json!([]));
+    }
+    Value::Object(map)
+}
+
+pub async fn eligible_employees(
+    db: &Connection,
+    org_id: i64,
+    period_start: &str,
+    period_end: &str,
+) -> Result<Vec<Value>, AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND status = 'Active' \
+             AND joining_date <= ? AND (leaving_date IS NULL OR leaving_date >= ?) ORDER BY id ASC",
+        )
+        .await
+        ?;
+    let mut rows = stmt
+        .query([
+            libsql::Value::Integer(org_id),
+            libsql::Value::Text(period_end.to_string()),
+            libsql::Value::Text(period_start.to_string()),
+        ])
+        .await?;
+
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+pub fn select_eligible_employees(
+    employees: Vec<Value>,
+    employee_ids: Option<&[i64]>,
+) -> Result<Vec<Value>, AppError> {
+    if let Some(ids) = employee_ids {
+        let target_set: HashSet<i64> = ids.iter().copied().collect();
+        let matches: Vec<Value> = employees
+            .into_iter()
+            .filter(|e| {
+                if let Some(id) = e.get("id").and_then(|v| v.as_i64()) {
+                    target_set.contains(&id)
+                } else {
+                    false
+                }
+            })
+            .collect();
+
+        let matched_set: HashSet<i64> = matches
+            .iter()
+            .filter_map(|e| e.get("id").and_then(|v| v.as_i64()))
+            .collect();
+
+        if matched_set != target_set {
+            return Err(AppError::BadRequest(
+                "One or more selected employees are not eligible for this pay period".to_string(),
+            ));
+        }
+        Ok(matches)
+    } else {
+        Ok(employees)
+    }
+}
+
+pub async fn list_payroll_runs(
+    db: &Connection,
+    org_id: i64,
+    status: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
+    let mut sql = String::from("SELECT * FROM payroll_runs WHERE org_id = ?");
+    let mut params = vec![libsql::Value::Integer(org_id)];
+
+    if let Some(st) = status {
+        if !st.trim().is_empty() {
+            sql.push_str(" AND status = ?");
+            params.push(libsql::Value::Text(st.to_string()));
+        }
+    }
+    sql.push_str(" ORDER BY period_end DESC, id DESC");
+
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(params).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(shape_payroll_run(row_to_json(&r)?));
+    }
+    Ok(out)
+}
+
+pub async fn get_payroll_run(db: &Connection, org_id: i64, run_id: i64) -> Result<Value, AppError> {
+    let row = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    Ok(shape_payroll_run(row))
+}
+
+pub async fn save_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    run_id: Option<i64>,
+    _user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let title = payload.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let period_start = payload
+        .get("period_start")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let period_end = payload
+        .get("period_end")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let pay_date = payload
+        .get("pay_date")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let currency = payload
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("₹");
+    let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+
+    let employee_ids: Option<Vec<i64>> = payload.get("employee_ids").and_then(|v| {
+        if let Some(arr) = v.as_array() {
+            let mut ids = Vec::new();
+            for item in arr {
+                if let Some(id) = item.as_i64() {
+                    ids.push(id);
+                }
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            Some(ids)
+        } else {
+            None
+        }
+    });
+
+    if let Some(ref ids) = employee_ids {
+        let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
+        select_eligible_employees(eligible, Some(ids))?;
+    }
+
+    let emp_ids_json = employee_ids
+        .as_ref()
+        .map(|ids| serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string()));
+
+    let meta_str = match payload.get("meta_json") {
+        Some(Value::Object(m)) => serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()),
+        Some(Value::String(s)) => s.clone(),
+        _ => "{}".to_string(),
+    };
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    let final_id: i64;
+
+    if let Some(rid) = run_id {
+        let existing = crate::db::verify_child(db, org_id, "payroll_runs", rid).await?;
+        let ex_status = existing
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if ex_status == "APPROVED" || ex_status == "PAID" {
+            return Err(AppError::BadRequest(
+                "Cannot modify an approved or paid payroll run".to_string(),
+            ));
+        }
+
+        let ex_ps = existing
+            .get("period_start")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let ex_pe = existing
+            .get("period_end")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let ex_curr = existing
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        let changed_inputs = period_start != ex_ps || period_end != ex_pe || currency != ex_curr;
+
+        if changed_inputs {
+            uow.add(
+                "DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?",
+                vec![libsql::Value::Integer(org_id), libsql::Value::Integer(rid)],
+            );
+            uow.add(
+                "UPDATE payroll_runs SET \
+                    title = ?, period_start = ?, period_end = ?, pay_date = ?, currency = ?, \
+                    notes = ?, meta_json = ?, employee_ids_json = ?, \
+                    status = 'DRAFT', total_gross_minor = 0, total_deductions_minor = 0, \
+                    total_reimbursements_minor = 0, total_net_minor = 0, employees_count = 0, \
+                    updated_at = datetime('now') \
+                 WHERE id = ? AND org_id = ?",
+                vec![
+                    libsql::Value::Text(title.to_string()),
+                    libsql::Value::Text(period_start.to_string()),
+                    libsql::Value::Text(period_end.to_string()),
+                    libsql::Value::Text(pay_date.to_string()),
+                    libsql::Value::Text(currency.to_string()),
+                    libsql::Value::Text(notes.to_string()),
+                    libsql::Value::Text(meta_str),
+                    emp_ids_json
+                        .map(libsql::Value::Text)
+                        .unwrap_or(libsql::Value::Null),
+                    libsql::Value::Integer(rid),
+                    libsql::Value::Integer(org_id),
+                ],
+            );
+        } else {
+            uow.add(
+                "UPDATE payroll_runs SET \
+                    title = ?, period_start = ?, period_end = ?, pay_date = ?, currency = ?, \
+                    notes = ?, meta_json = ?, employee_ids_json = ?, updated_at = datetime('now') \
+                 WHERE id = ? AND org_id = ?",
+                vec![
+                    libsql::Value::Text(title.to_string()),
+                    libsql::Value::Text(period_start.to_string()),
+                    libsql::Value::Text(period_end.to_string()),
+                    libsql::Value::Text(pay_date.to_string()),
+                    libsql::Value::Text(currency.to_string()),
+                    libsql::Value::Text(notes.to_string()),
+                    libsql::Value::Text(meta_str),
+                    emp_ids_json
+                        .map(libsql::Value::Text)
+                        .unwrap_or(libsql::Value::Null),
+                    libsql::Value::Integer(rid),
+                    libsql::Value::Integer(org_id),
+                ],
+            );
+        }
+
+        uow.event(
+            "payroll.run_updated",
+            "payroll_runs",
+            rid,
+            json!({ "title": title, "period_start": period_start, "period_end": period_end }),
+        );
+        uow.commit().await?;
+        final_id = rid;
+    } else {
+        let period_prefix = if period_start.len() >= 7 {
+            &period_start[..7]
+        } else {
+            period_start
+        };
+        let run_number = payload
+            .get("run_number")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                format!(
+                    "PAY-{}-{}",
+                    period_prefix,
+                    uuid::Uuid::new_v4().to_string()[..4].to_uppercase()
+                )
+            });
+
+        let _step = uow.add(
+            "INSERT INTO payroll_runs ( \
+                org_id, run_number, title, period_start, period_end, pay_date, \
+                currency, notes, meta_json, employee_ids_json, status \
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')",
+            vec![
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(run_number),
+                libsql::Value::Text(title.to_string()),
+                libsql::Value::Text(period_start.to_string()),
+                libsql::Value::Text(period_end.to_string()),
+                libsql::Value::Text(pay_date.to_string()),
+                libsql::Value::Text(currency.to_string()),
+                libsql::Value::Text(notes.to_string()),
+                libsql::Value::Text(meta_str),
+                emp_ids_json
+                    .map(libsql::Value::Text)
+                    .unwrap_or(libsql::Value::Null),
+            ],
+        );
+        uow.event(
+            "payroll.run_created",
+            "payroll_runs",
+            crate::db::uow::EntityId::Latest("payroll_runs"),
+            payload.clone(),
+        );
+        final_id = uow.commit().await?;
+    }
+
+    get_payroll_run(db, org_id, final_id).await
+}
+
+pub async fn calculate_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    payload: Option<&Value>,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "APPROVED" || status == "PAID" {
+        return Err(AppError::BadRequest(
+            "Cannot recalculate an approved or paid payroll run".to_string(),
+        ));
+    }
+
+    let period_start = run
+        .get("period_start")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let period_end = run.get("period_end").and_then(|v| v.as_str()).unwrap_or("");
+    let run_number = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+    let pay_date = run.get("pay_date").and_then(|v| v.as_str()).unwrap_or("");
+    let currency = run.get("currency").and_then(|v| v.as_str()).unwrap_or("₹");
+
+    // Overrides
+    let override_ids: HashSet<i64> = payload
+        .and_then(|p| p.get("override_entry_ids"))
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+        .unwrap_or_default();
+
+    let override_reason = payload
+        .and_then(|p| p.get("override_reason"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    // Eligible employees
+    let saved_ids: Option<Vec<i64>> = run.get("employee_ids_json").and_then(|v| {
+        if let Some(s) = v.as_str() {
+            serde_json::from_str(s).ok()
+        } else {
+            None
+        }
+    });
+
+    let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
+    let employees = select_eligible_employees(eligible, saved_ids.as_deref())?;
+
+    // Calculate workdays in period
+    let period_workdays = if let (Ok(sd), Ok(ed)) = (
+        NaiveDate::parse_from_str(period_start, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(period_end, "%Y-%m-%d"),
+    ) {
+        let mut curr = sd;
+        let mut count: i64 = 0;
+        while curr <= ed {
+            if curr.weekday() != chrono::Weekday::Sat && curr.weekday() != chrono::Weekday::Sun {
+                count += 1;
+            }
+            curr = curr.succ_opt().unwrap_or(curr);
+        }
+        count.max(1)
+    } else {
+        22
+    };
+
+    // Pre-fetch all supporting tables
+    // 1. Compensations
+    let comp_stmt = db
+        .prepare(
+            "SELECT * FROM employee_compensation WHERE org_id = ? AND effective_from <= ? \
+             AND (effective_to IS NULL OR effective_to >= ?) ORDER BY effective_from DESC",
+        )
+        .await?;
+    let mut comp_rows = comp_stmt
+        .query([
+            libsql::Value::Integer(org_id),
+            libsql::Value::Text(period_end.to_string()),
+            libsql::Value::Text(period_start.to_string()),
+        ])
+        .await?;
+    let mut comp_by_emp: HashMap<i64, Value> = HashMap::new();
+    while let Some(r) = comp_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            comp_by_emp.entry(emp_id).or_insert(val);
+        }
+    }
+
+    // 2. Components
+    let mut comp_ids: Vec<libsql::Value> = comp_by_emp
+        .values()
+        .filter_map(|v| {
+            v.get("id")
+                .and_then(|id| id.as_i64())
+                .map(libsql::Value::Integer)
+        })
+        .collect();
+    let mut components_by_comp_id: HashMap<i64, Vec<Value>> = HashMap::new();
+    if !comp_ids.is_empty() {
+        let placeholders = vec!["?"; comp_ids.len()].join(",");
+        let sql = format!(
+            "SELECT * FROM compensation_components WHERE org_id = ? AND compensation_id IN ({})",
+            placeholders
+        );
+        let mut params = vec![libsql::Value::Integer(org_id)];
+        params.append(&mut comp_ids);
+        let comp_comp_stmt = db.prepare(&sql).await?;
+        let mut c_rows = comp_comp_stmt.query(params).await?;
+        while let Some(r) = c_rows.next().await? {
+            let val = row_to_json(&r)?;
+            if let Some(cid) = val.get("compensation_id").and_then(|v| v.as_i64()) {
+                components_by_comp_id.entry(cid).or_default().push(val);
+            }
+        }
+    }
+
+    // 3. Timesheets
+    let ts_stmt = db
+        .prepare("SELECT * FROM timesheets WHERE org_id = ? AND work_date >= ? AND work_date <= ?")
+        .await?;
+    let mut ts_rows = ts_stmt
+        .query([
+            libsql::Value::Integer(org_id),
+            libsql::Value::Text(period_start.to_string()),
+            libsql::Value::Text(period_end.to_string()),
+        ])
+        .await?;
+    let mut timesheets_by_emp: HashMap<i64, Vec<Value>> = HashMap::new();
+    while let Some(r) = ts_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            timesheets_by_emp.entry(emp_id).or_default().push(val);
+        }
+    }
+
+    // 4. Leaves (unpaid)
+    let lv_stmt = db
+        .prepare("SELECT * FROM employee_leaves WHERE org_id = ? AND status = 'APPROVED' AND leave_type = 'UNPAID' AND start_date <= ? AND end_date >= ?")
+        .await
+        ?;
+    let mut lv_rows = lv_stmt
+        .query([
+            libsql::Value::Integer(org_id),
+            libsql::Value::Text(period_end.to_string()),
+            libsql::Value::Text(period_start.to_string()),
+        ])
+        .await?;
+    let mut leaves_by_emp: HashMap<i64, Vec<Value>> = HashMap::new();
+    while let Some(r) = lv_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            leaves_by_emp.entry(emp_id).or_default().push(val);
+        }
+    }
+
+    // 5. Advances
+    let adv_stmt = db
+        .prepare("SELECT * FROM employee_advances WHERE org_id = ? AND status IN ('DISBURSED', 'PARTIALLY_REPAID') AND (amount_minor - repaid_amount_minor) > 0")
+        .await
+        ?;
+    let mut adv_rows = adv_stmt.query([org_id]).await?;
+    let mut advances_by_emp: HashMap<i64, Vec<Value>> = HashMap::new();
+    while let Some(r) = adv_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            advances_by_emp.entry(emp_id).or_default().push(val);
+        }
+    }
+
+    // 6. Loans
+    let loan_stmt = db
+        .prepare("SELECT * FROM employee_loans WHERE org_id = ? AND status = 'ACTIVE' AND balance_minor > 0")
+        .await
+        ?;
+    let mut loan_rows = loan_stmt.query([org_id]).await?;
+    let mut loans_by_emp: HashMap<i64, Vec<Value>> = HashMap::new();
+    while let Some(r) = loan_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            loans_by_emp.entry(emp_id).or_default().push(val);
+        }
+    }
+
+    // 7. Reimbursements
+    let reim_stmt = db
+        .prepare("SELECT * FROM employee_reimbursements WHERE org_id = ? AND status = 'APPROVED'")
+        .await?;
+    let mut reim_rows = reim_stmt.query([org_id]).await?;
+    let mut reimbursements_by_emp: HashMap<i64, Vec<Value>> = HashMap::new();
+    while let Some(r) = reim_rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(emp_id) = val.get("employee_id").and_then(|v| v.as_i64()) {
+            reimbursements_by_emp.entry(emp_id).or_default().push(val);
+        }
+    }
+
+    let mut tot_gross: i64 = 0;
+    let mut tot_deductions: i64 = 0;
+    let mut tot_reimbursements: i64 = 0;
+    let mut tot_net: i64 = 0;
+    let mut exceptions: Vec<Value> = Vec::new();
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "DELETE FROM payslips WHERE org_id = ? AND payroll_run_id = ?",
+        vec![
+            libsql::Value::Integer(org_id),
+            libsql::Value::Integer(run_id),
+        ],
+    );
+
+    for emp in &employees {
+        let emp_id = emp.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let emp_name = emp.get("name").and_then(|v| v.as_str()).unwrap_or("");
+
+        let comp = comp_by_emp.get(&emp_id);
+        let mut pay_type = "monthly_salary".to_string();
+        let mut base_rate_minor: i64 =
+            ((emp.get("salary").and_then(|v| v.as_f64()).unwrap_or(0.0)) * 100.0).round() as i64;
+        let mut overtime_rate_minor: i64 = 0;
+        let mut std_hours_day: f64 = 8.0;
+        let mut comp_meta: Value = json!({});
+        let mut components: Vec<Value> = Vec::new();
+
+        if let Some(c) = comp {
+            pay_type = c
+                .get("pay_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("monthly_salary")
+                .to_lowercase();
+            base_rate_minor = c.get("rate_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+            if pay_type == "annual_salary" {
+                base_rate_minor = ((base_rate_minor as f64) / 12.0).round() as i64;
+            }
+            overtime_rate_minor = c
+                .get("overtime_rate_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            std_hours_day = c
+                .get("standard_hours_per_day")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(8.0);
+            if let Some(Value::String(s)) = c.get("meta_json") {
+                comp_meta = serde_json::from_str(s).unwrap_or(json!({}));
+            }
+            if let Some(cid) = c.get("id").and_then(|v| v.as_i64()) {
+                components = components_by_comp_id.get(&cid).cloned().unwrap_or_default();
+            }
+        }
+
+        let all_emp_ts = timesheets_by_emp.get(&emp_id).cloned().unwrap_or_default();
+        let payable_ts: Vec<Value> = all_emp_ts
+            .iter()
+            .filter(|t| {
+                let st = t.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                st == "APPROVED" || st == "LOCKED" || override_ids.contains(&tid)
+            })
+            .cloned()
+            .collect();
+
+        let unapproved_ts: Vec<Value> = all_emp_ts
+            .iter()
+            .filter(|t| {
+                let st = t.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                st != "APPROVED" && st != "LOCKED" && !override_ids.contains(&tid)
+            })
+            .cloned()
+            .collect();
+
+        if !unapproved_ts.is_empty() {
+            let unapp_hrs: f64 = unapproved_ts
+                .iter()
+                .map(|t| t.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0))
+                .sum();
+            if unapp_hrs > 0.0 {
+                exceptions.push(json!({
+                    "type": "UNAPPROVED_HOURS",
+                    "employee_id": emp_id,
+                    "employee_name": emp_name,
+                    "message": format!("{} has {:.1} submitted but unapproved hours.", emp_name, unapp_hrs),
+                    "hours": unapp_hrs,
+                    "entry_ids": unapproved_ts.iter().filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
+                }));
+            }
+        }
+
+        let mut line_items: Vec<Value> = Vec::new();
+        let mut basic_pay: i64 = 0;
+        let mut ot_pay: i64 = 0;
+        let mut total_reg_hours: f64 = 0.0;
+        let mut total_ot_hours: f64 = 0.0;
+
+        if pay_type == "hourly" {
+            for t in &payable_ts {
+                let t_reg = t
+                    .get("regular_hours")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let t_ot = t
+                    .get("overtime_hours")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let w_date = t.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
+                let pid = t.get("project_id").and_then(|v| v.as_i64());
+                let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+
+                total_reg_hours += t_reg;
+                total_ot_hours += t_ot;
+
+                let rate_res = resolve_worker_rate(
+                    db,
+                    org_id,
+                    emp_id,
+                    w_date,
+                    pid,
+                    None,
+                    emp.get("role").and_then(|v| v.as_str()),
+                    Some("hourly"),
+                )
+                .await?;
+
+                let entry_rate_m = rate_res
+                    .get("rate_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let entry_source = rate_res
+                    .get("source")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("HOURLY");
+                let entry_rule = rate_res
+                    .get("rule")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Worker Hourly Rate");
+
+                if t_reg > 0.0 {
+                    let reg_amt = ((t_reg * (entry_rate_m as f64)).round()) as i64;
+                    basic_pay += reg_amt;
+                    line_items.push(json!({
+                        "category": "EARNING",
+                        "name": if let Some(p) = pid { format!("Regular Hourly Wages (Project #{})", p) } else { "Regular Hourly Wages".to_string() },
+                        "amount_minor": reg_amt,
+                        "unit": "HOURS",
+                        "quantity": t_reg,
+                        "base_rate_minor": entry_rate_m,
+                        "multiplier": 1.0,
+                        "effective_rate_minor": entry_rate_m,
+                        "rate_source": entry_source,
+                        "rule_used": entry_rule,
+                        "source_type": "timesheet",
+                        "source_ids": [tid],
+                        "work_dates": [w_date],
+                        "reference_type": Value::Null,
+                        "reference_id": Value::Null,
+                    }));
+                }
+
+                if t_ot > 0.0 {
+                    let ot_mult = comp
+                        .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
+                        .unwrap_or(1.5);
+                    let eff_ot_rate = ((entry_rate_m as f64) * ot_mult).round() as i64;
+                    let ot_amt = ((t_ot * (eff_ot_rate as f64)).round()) as i64;
+                    ot_pay += ot_amt;
+                    line_items.push(json!({
+                        "category": "EARNING",
+                        "name": format!("Overtime Pay ({:.1} hrs @ {:.1}x)", t_ot, ot_mult),
+                        "amount_minor": ot_amt,
+                        "unit": "HOURS",
+                        "quantity": t_ot,
+                        "base_rate_minor": entry_rate_m,
+                        "multiplier": ot_mult,
+                        "effective_rate_minor": eff_ot_rate,
+                        "rate_source": entry_source,
+                        "rule_used": format!("Overtime {:.1}x Multiplier", ot_mult),
+                        "source_type": "timesheet",
+                        "source_ids": [tid],
+                        "work_dates": [w_date],
+                        "reference_type": Value::Null,
+                        "reference_id": Value::Null,
+                    }));
+                }
+            }
+        } else if pay_type == "daily" {
+            let mut days_count: f64 = 0.0;
+            for t in &payable_ts {
+                let th = t.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                total_reg_hours += th;
+                if th >= 8.0 {
+                    days_count += 1.0;
+                } else if th >= 4.0 {
+                    days_count += 0.5;
+                }
+            }
+            basic_pay = ((days_count * (base_rate_minor as f64)).round()) as i64;
+            line_items.push(json!({
+                "category": "EARNING",
+                "name": format!("Daily Wages ({:.1} days)", days_count),
+                "amount_minor": basic_pay,
+                "unit": "DAYS",
+                "quantity": days_count,
+                "base_rate_minor": base_rate_minor,
+                "multiplier": 1.0,
+                "effective_rate_minor": base_rate_minor,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Daily Wages",
+                "source_type": "timesheet",
+                "source_ids": payable_ts.iter().filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
+                "work_dates": payable_ts.iter().filter_map(|t| t.get("work_date").and_then(|v| v.as_str())).collect::<Vec<&str>>(),
+                "reference_type": Value::Null,
+                "reference_id": Value::Null,
+            }));
+        } else {
+            // Salaried (monthly, monthly_with_lop, annual, etc.)
+            basic_pay = base_rate_minor;
+            line_items.push(json!({
+                "category": "EARNING",
+                "name": "Basic Monthly Salary",
+                "amount_minor": basic_pay,
+                "unit": "FIXED",
+                "quantity": 1.0,
+                "base_rate_minor": basic_pay,
+                "multiplier": 1.0,
+                "effective_rate_minor": basic_pay,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Monthly Base Salary",
+                "source_type": "agreement",
+                "source_ids": comp.and_then(|c| c.get("id").and_then(|v| v.as_i64())).map(|id| vec![id]).unwrap_or_default(),
+                "work_dates": [],
+                "reference_type": Value::Null,
+                "reference_id": Value::Null,
+            }));
+
+            let emp_ot_h: f64 = payable_ts
+                .iter()
+                .map(|t| {
+                    t.get("overtime_hours")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                })
+                .sum();
+            total_reg_hours = payable_ts
+                .iter()
+                .map(|t| {
+                    t.get("regular_hours")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                })
+                .sum();
+            total_ot_hours = emp_ot_h;
+
+            if emp_ot_h > 0.0 {
+                let hourly_equiv = (base_rate_minor as f64)
+                    / ((period_workdays as f64) * std_hours_day).max(160.0);
+                let (ot_eff_rate, ot_mult) = if overtime_rate_minor > 0 {
+                    (overtime_rate_minor, 1.0)
+                } else {
+                    ((hourly_equiv * 1.5).round() as i64, 1.5)
+                };
+                ot_pay = ((emp_ot_h * (ot_eff_rate as f64)).round()) as i64;
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": format!("Overtime Pay ({:.1} hrs)", emp_ot_h),
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_h,
+                    "base_rate_minor": if overtime_rate_minor > 0 { overtime_rate_minor } else { hourly_equiv.round() as i64 },
+                    "multiplier": ot_mult,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": if overtime_rate_minor > 0 { "AGREEMENT" } else { "DEFAULT_RULE" },
+                    "rule_used": if overtime_rate_minor == 0 { "Overtime 1.5x Multiplier" } else { "Overtime Agreement Rate" },
+                    "source_type": "timesheet",
+                    "source_ids": payable_ts.iter().filter(|t| t.get("overtime_hours").and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0).filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
+                    "work_dates": payable_ts.iter().filter(|t| t.get("overtime_hours").and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0).filter_map(|t| t.get("work_date").and_then(|v| v.as_str())).collect::<Vec<&str>>(),
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+        }
+
+        // Allowances
+        let mut allowances: i64 = 0;
+        for c in &components {
+            let c_type = c
+                .get("component_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let c_name = c.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if c_type == "EARNING" {
+                let name_lower = c_name.trim().to_lowercase();
+                if name_lower == "basic salary"
+                    || name_lower == "basic"
+                    || name_lower == "salary"
+                    || name_lower == "base salary"
+                {
+                    continue;
+                }
+                let amt = c
+                    .get("amount_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or_else(|| {
+                        let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        ((basic_pay as f64) * pct / 100.0).round() as i64
+                    });
+                allowances += amt;
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": c_name,
+                    "amount_minor": amt,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": amt,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": amt,
+                    "rate_source": "AGREEMENT_COMPONENT",
+                    "rule_used": "Compensation Component",
+                    "source_type": "component",
+                    "source_ids": [c.get("id").and_then(|v| v.as_i64()).unwrap_or(0)],
+                    "work_dates": [],
+                    "reference_type": "component",
+                    "reference_id": c.get("id").and_then(|v| v.as_i64()),
+                }));
+            }
+        }
+
+        let gross = basic_pay + allowances + ot_pay;
+
+        // Statutory Deductions
+        let mut statutory: i64 = 0;
+        for c in &components {
+            let c_type = c
+                .get("component_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let c_name = c.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if c_type == "DEDUCTION" {
+                let amt = c
+                    .get("amount_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or_else(|| {
+                        let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        ((basic_pay as f64) * pct / 100.0).round() as i64
+                    });
+                statutory += amt;
+                line_items.push(json!({
+                    "category": "DEDUCTION",
+                    "name": c_name,
+                    "amount_minor": amt,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": amt,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": amt,
+                    "rate_source": "AGREEMENT_COMPONENT",
+                    "rule_used": "Statutory Deduction",
+                    "source_type": "component",
+                    "source_ids": [c.get("id").and_then(|v| v.as_i64()).unwrap_or(0)],
+                    "work_dates": [],
+                    "reference_type": "component",
+                    "reference_id": c.get("id").and_then(|v| v.as_i64()),
+                }));
+            }
+        }
+
+        // Loss of Pay (LOP)
+        let mut lop_ded: i64 = 0;
+        if pay_type == "monthly_with_lop" {
+            let emp_leaves = leaves_by_emp.get(&emp_id).cloned().unwrap_or_default();
+            let mut total_unpaid_days: f64 = 0.0;
+            let mut leave_ids = Vec::new();
+            for lv in &emp_leaves {
+                if let Some(id) = lv.get("id").and_then(|v| v.as_i64()) {
+                    leave_ids.push(id);
+                }
+                let dc = lv.get("days_count").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                total_unpaid_days += dc;
+            }
+            if total_unpaid_days > 0.0 {
+                let lop_divisor = comp_meta
+                    .get("lop_divisor")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(period_workdays as f64);
+                let daily_ded_rate = ((base_rate_minor as f64) / lop_divisor).round() as i64;
+                lop_ded = ((total_unpaid_days * (daily_ded_rate as f64)).round()) as i64;
+                line_items.push(json!({
+                    "category": "DEDUCTION",
+                    "name": format!("Loss of Pay (LOP - {:.1} days / Divisor: {})", total_unpaid_days, lop_divisor as i64),
+                    "amount_minor": lop_ded,
+                    "unit": "DAYS",
+                    "quantity": total_unpaid_days,
+                    "base_rate_minor": daily_ded_rate,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": daily_ded_rate,
+                    "rate_source": "AGREEMENT_LOP",
+                    "rule_used": format!("Configurable LOP Divisor ({})", lop_divisor as i64),
+                    "source_type": "leave",
+                    "source_ids": leave_ids,
+                    "work_dates": [],
+                    "reference_type": "leave",
+                    "reference_id": leave_ids.first().copied(),
+                }));
+            }
+        }
+
+        // Advances
+        let emp_advs = advances_by_emp.get(&emp_id).cloned().unwrap_or_default();
+        let mut adv_ded: i64 = 0;
+        for adv in &emp_advs {
+            let amt_m = adv
+                .get("amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let rep_m = adv
+                .get("repaid_amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let rem = amt_m - rep_m;
+            let method = adv
+                .get("recovery_method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("NEXT_PAYROLL");
+            let adv_num = adv
+                .get("advance_number")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let adv_id = adv.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+
+            let ded = if method == "NEXT_PAYROLL" {
+                rem
+            } else if method == "INSTALLMENTS" {
+                let inst = adv
+                    .get("installments_count")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(1)
+                    .max(1);
+                rem.min(((amt_m as f64) / (inst as f64)).ceil() as i64)
+            } else {
+                0
+            };
+
+            if ded > 0 {
+                adv_ded += ded;
+                line_items.push(json!({
+                    "category": "DEDUCTION",
+                    "name": format!("Advance Repayment ({})", adv_num),
+                    "amount_minor": ded,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": ded,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": ded,
+                    "rate_source": "ADVANCE_RECOVERY",
+                    "rule_used": format!("Recovery Method {}", method),
+                    "source_type": "advance",
+                    "source_ids": [adv_id],
+                    "work_dates": [],
+                    "reference_type": "advance",
+                    "reference_id": adv_id,
+                }));
+            }
+        }
+
+        // Loans
+        let emp_loans = loans_by_emp.get(&emp_id).cloned().unwrap_or_default();
+        let mut loan_ded: i64 = 0;
+        for ln in &emp_loans {
+            let bal = ln
+                .get("balance_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let emi = ln
+                .get("monthly_installment_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let ln_num = ln.get("loan_number").and_then(|v| v.as_str()).unwrap_or("");
+            let ln_id = ln.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+
+            let ded = bal.min(emi);
+            if ded > 0 {
+                loan_ded += ded;
+                line_items.push(json!({
+                    "category": "DEDUCTION",
+                    "name": format!("Loan Installment ({})", ln_num),
+                    "amount_minor": ded,
+                    "unit": "FIXED",
+                    "quantity": 1.0,
+                    "base_rate_minor": ded,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": ded,
+                    "rate_source": "LOAN_RECOVERY",
+                    "rule_used": "Loan Monthly Installment",
+                    "source_type": "loan",
+                    "source_ids": [ln_id],
+                    "work_dates": [],
+                    "reference_type": "loan",
+                    "reference_id": ln_id,
+                }));
+            }
+        }
+
+        let tot_ded = gross.min(statutory + lop_ded + adv_ded + loan_ded);
+
+        // Reimbursements
+        let emp_reims = reimbursements_by_emp
+            .get(&emp_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut reim: i64 = 0;
+        for rm in &emp_reims {
+            let amt = rm.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+            let c_num = rm
+                .get("claim_number")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let desc = rm.get("description").and_then(|v| v.as_str()).unwrap_or("");
+            let r_id = rm.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            reim += amt;
+            line_items.push(json!({
+                "category": "REIMBURSEMENT",
+                "name": format!("Reimbursement ({}): {}", c_num, desc),
+                "amount_minor": amt,
+                "unit": "FIXED",
+                "quantity": 1.0,
+                "base_rate_minor": amt,
+                "multiplier": 1.0,
+                "effective_rate_minor": amt,
+                "rate_source": "REIMBURSEMENT_CLAIM",
+                "rule_used": "Approved Expense Claim",
+                "source_type": "reimbursement",
+                "source_ids": [r_id],
+                "work_dates": [],
+                "reference_type": "reimbursement",
+                "reference_id": r_id,
+            }));
+        }
+
+        let net = gross - tot_ded + reim;
+        let ps_num = format!("PS-{}-{}", run_number, emp_id);
+        let line_items_str =
+            serde_json::to_string(&line_items).unwrap_or_else(|_| "[]".to_string());
+
+        uow.add(
+            "INSERT INTO payslips ( \
+                org_id, payroll_run_id, employee_id, payslip_number, period_start, period_end, pay_date, currency, \
+                basic_salary_minor, allowances_minor, overtime_pay_minor, gross_pay_minor, statutory_deductions_minor, \
+                advance_deduction_minor, loan_deduction_minor, other_deductions_minor, total_deductions_minor, reimbursements_minor, \
+                net_pay_minor, regular_hours, overtime_hours, status, line_items_json, notes, meta_json \
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, '', '{}')",
+            vec![
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(run_id),
+                libsql::Value::Integer(emp_id),
+                libsql::Value::Text(ps_num),
+                libsql::Value::Text(period_start.to_string()),
+                libsql::Value::Text(period_end.to_string()),
+                libsql::Value::Text(pay_date.to_string()),
+                libsql::Value::Text(currency.to_string()),
+                libsql::Value::Integer(basic_pay),
+                libsql::Value::Integer(allowances),
+                libsql::Value::Integer(ot_pay),
+                libsql::Value::Integer(gross),
+                libsql::Value::Integer(statutory),
+                libsql::Value::Integer(adv_ded),
+                libsql::Value::Integer(loan_ded),
+                libsql::Value::Integer(lop_ded),
+                libsql::Value::Integer(tot_ded),
+                libsql::Value::Integer(reim),
+                libsql::Value::Integer(net),
+                libsql::Value::Real(total_reg_hours),
+                libsql::Value::Real(total_ot_hours),
+                libsql::Value::Text(line_items_str),
+            ],
+        );
+
+        tot_gross += gross;
+        tot_deductions += tot_ded;
+        tot_reimbursements += reim;
+        tot_net += net;
+    }
+
+    let mut run_meta = match run.get("meta_json") {
+        Some(Value::Object(m)) => m.clone(),
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_default(),
+        _ => serde_json::Map::new(),
+    };
+    run_meta.insert("exceptions".to_string(), json!(exceptions));
+    if !override_ids.is_empty() {
+        let mut ov_list = run_meta
+            .get("overrides")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        ov_list.push(json!({
+            "user_id": user_id,
+            "timestamp": Utc::now().to_rfc3339(),
+            "reason": if override_reason.is_empty() { "Payroll Admin Override" } else { override_reason },
+            "entry_ids": override_ids.iter().copied().collect::<Vec<i64>>(),
+        }));
+        run_meta.insert("overrides".to_string(), Value::Array(ov_list));
+    }
+
+    let run_meta_str = serde_json::to_string(&run_meta).unwrap_or_else(|_| "{}".to_string());
+
+    uow.add(
+        "UPDATE payroll_runs SET \
+            status = 'CALCULATED', total_gross_minor = ?, total_deductions_minor = ?, \
+            total_reimbursements_minor = ?, total_net_minor = ?, employees_count = ?, \
+            meta_json = ?, updated_at = datetime('now') \
+         WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Integer(tot_gross),
+            libsql::Value::Integer(tot_deductions),
+            libsql::Value::Integer(tot_reimbursements),
+            libsql::Value::Integer(tot_net),
+            libsql::Value::Integer(employees.len() as i64),
+            libsql::Value::Text(run_meta_str),
+            libsql::Value::Integer(run_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+
+    uow.event(
+        "payroll.run_calculated",
+        "payroll_runs",
+        run_id,
+        json!({
+            "total_gross_minor": tot_gross,
+            "total_net_minor": tot_net,
+            "employees_count": employees.len(),
+            "exceptions_count": exceptions.len()
+        }),
+    );
+
+    uow.commit().await?;
+
+    get_payroll_run(db, org_id, run_id).await
+}
+
+pub async fn approve_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status != "CALCULATED" {
+        return Err(AppError::BadRequest(format!(
+            "Cannot approve payroll run in status '{}'; must be 'CALCULATED'",
+            status
+        )));
+    }
+
+    let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), \
+         updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        vec![
+            user_id.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null),
+            libsql::Value::Integer(run_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.add(
+        "UPDATE payslips SET status = 'APPROVED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
+    );
+    uow.event(
+        "payroll.run_approved",
+        "payroll_runs",
+        run_id,
+        json!({ "run_number": run_num }),
+    );
+    uow.commit().await?;
+
+    get_payroll_run(db, org_id, run_id).await
+}
+
+pub async fn pay_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    payload: &Value,
+    _user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status != "APPROVED" {
+        return Err(AppError::BadRequest(format!(
+            "Cannot disburse/pay payroll run in status '{}'; must be 'APPROVED'",
+            status
+        )));
+    }
+
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let paid_date = payload
+        .get("paid_date")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or(today);
+    let payment_ref = payload
+        .get("payment_reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+    let run_curr = run.get("currency").and_then(|v| v.as_str()).unwrap_or("₹");
+    let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+    let title = run.get("title").and_then(|v| v.as_str()).unwrap_or("");
+
+    let stmt = db
+        .prepare("SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?")
+        .await?;
+    let mut rows = stmt
+        .query([
+            libsql::Value::Integer(org_id),
+            libsql::Value::Integer(run_id),
+        ])
+        .await?;
+
+    let mut payslips = Vec::new();
+    while let Some(r) = rows.next().await? {
+        payslips.push(row_to_json(&r)?);
+    }
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, \
+         updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Text(paid_date.clone()),
+            libsql::Value::Text(payment_ref.to_string()),
+            libsql::Value::Text(notes.to_string()),
+            libsql::Value::Integer(run_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.add(
+        "UPDATE payslips SET status = 'PAID', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
+    );
+
+    for ps in payslips {
+        let emp_id = ps.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let ps_id = ps.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let net_pay = ps
+            .get("net_pay_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+
+        let line_items: Vec<Value> = match ps.get("line_items_json") {
+            Some(Value::Array(arr)) => arr.clone(),
+            Some(Value::String(s)) => serde_json::from_str(s).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+
+        for item in line_items {
+            let ref_type = item
+                .get("reference_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let ref_id = item
+                .get("reference_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let amt = item
+                .get("amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+
+            if ref_type == "advance" && ref_id > 0 {
+                uow.add(
+                    "UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor + ?, \
+                     status = CASE WHEN (repaid_amount_minor + ?) >= amount_minor THEN 'REPAID' ELSE 'PARTIALLY_REPAID' END, \
+                     updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                    vec![
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Integer(org_id),
+                    ],
+                );
+                uow.add(
+                    "INSERT INTO employee_ledger ( \
+                        org_id, employee_id, entry_date, entry_type, amount_minor, \
+                        direction, reference_type, reference_id, notes, currency \
+                     ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)",
+                    vec![
+                        libsql::Value::Integer(org_id),
+                        libsql::Value::Integer(emp_id),
+                        libsql::Value::Text(paid_date.clone()),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Text(format!("Deducted in payroll {}", run_num)),
+                        libsql::Value::Text(run_curr.to_string()),
+                    ],
+                );
+            } else if ref_type == "loan" && ref_id > 0 {
+                uow.add(
+                    "UPDATE employee_loans SET total_repaid_minor = total_repaid_minor + ?, \
+                     balance_minor = MAX(0, balance_minor - ?), \
+                     status = CASE WHEN (balance_minor - ?) <= 0 THEN 'PAID_OFF' ELSE 'ACTIVE' END, \
+                     updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                    vec![
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Integer(org_id),
+                    ],
+                );
+                uow.add(
+                    "INSERT INTO employee_ledger ( \
+                        org_id, employee_id, entry_date, entry_type, amount_minor, \
+                        direction, reference_type, reference_id, notes, currency \
+                     ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)",
+                    vec![
+                        libsql::Value::Integer(org_id),
+                        libsql::Value::Integer(emp_id),
+                        libsql::Value::Text(paid_date.clone()),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Text(format!("EMI deducted in payroll {}", run_num)),
+                        libsql::Value::Text(run_curr.to_string()),
+                    ],
+                );
+            } else if ref_type == "reimbursement" && ref_id > 0 {
+                uow.add(
+                    "UPDATE employee_reimbursements SET status = 'PAID', paid_date = ?, updated_at = datetime('now') \
+                     WHERE id = ? AND org_id = ?",
+                    vec![
+                        libsql::Value::Text(paid_date.clone()),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Integer(org_id),
+                    ],
+                );
+                uow.add(
+                    "INSERT INTO employee_ledger ( \
+                        org_id, employee_id, entry_date, entry_type, amount_minor, \
+                        direction, reference_type, reference_id, notes, currency \
+                     ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)",
+                    vec![
+                        libsql::Value::Integer(org_id),
+                        libsql::Value::Integer(emp_id),
+                        libsql::Value::Text(paid_date.clone()),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Integer(ref_id),
+                        libsql::Value::Text(format!("Paid in payroll {}", run_num)),
+                        libsql::Value::Text(run_curr.to_string()),
+                    ],
+                );
+            }
+        }
+
+        if net_pay > 0 {
+            uow.add(
+                "INSERT INTO employee_ledger ( \
+                    org_id, employee_id, entry_date, entry_type, amount_minor, \
+                    direction, reference_type, reference_id, notes, currency \
+                 ) VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'PAYOUT', 'payroll', ?, ?, ?)",
+                vec![
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Integer(emp_id),
+                    libsql::Value::Text(paid_date.clone()),
+                    libsql::Value::Integer(net_pay),
+                    libsql::Value::Integer(ps_id),
+                    libsql::Value::Text(format!("Net salary payout for {}", title)),
+                    libsql::Value::Text(run_curr.to_string()),
+                ],
+            );
+        }
+    }
+
+    uow.event(
+        "payroll.run_paid",
+        "payroll_runs",
+        run_id,
+        json!({
+            "paid_date": paid_date,
+            "payment_reference": payment_ref
+        }),
+    );
+    uow.commit().await?;
+
+    get_payroll_run(db, org_id, run_id).await
+}
+
+pub async fn cancel_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    _user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "PAID" {
+        return Err(AppError::BadRequest(
+            "Cannot cancel an already paid payroll run".to_string(),
+        ));
+    }
+
+    let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "UPDATE payroll_runs SET status = 'CANCELLED', updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
+    );
+    uow.add(
+        "UPDATE payslips SET status = 'CANCELLED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
+    );
+    uow.event(
+        "payroll.run_cancelled",
+        "payroll_runs",
+        run_id,
+        json!({ "run_number": run_num }),
+    );
+    uow.commit().await?;
+
+    get_payroll_run(db, org_id, run_id).await
+}
+
+pub async fn delete_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    _user_id: Option<i64>,
+) -> Result<(), AppError> {
+    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "APPROVED" || status == "PAID" {
+        return Err(AppError::BadRequest(
+            "Cannot delete an approved or paid payroll run; cancel it first if not paid"
+                .to_string(),
+        ));
+    }
+
+    let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "DELETE FROM payslips WHERE payroll_run_id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Integer(run_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.add(
+        "DELETE FROM payroll_runs WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Integer(run_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.event(
+        "payroll.run_deleted",
+        "payroll_runs",
+        run_id,
+        json!({ "run_number": run_num }),
+    );
+    uow.commit().await?;
+    Ok(())
+}
+
+// =========================================================================
+// Payslips
+// =========================================================================
+
+pub fn shape_payslip(row: Value) -> Value {
+    let mut map = match row {
+        Value::Object(m) => m,
+        _ => return row,
+    };
+    let parsed: Value = match map.get("line_items_json") {
+        Some(Value::Array(arr)) => Value::Array(arr.clone()),
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(json!([])),
+        _ => json!([]),
+    };
+    map.insert("line_items".to_string(), parsed);
+    Value::Object(map)
+}
+
+pub async fn list_payslips(
+    db: &Connection,
+    org_id: i64,
+    run_id: Option<i64>,
+    employee_id: Option<i64>,
+) -> Result<Vec<Value>, AppError> {
+    let mut sql = String::from(
+        "SELECT ps.*, e.name AS employee_name, e.employee_code, pr.title AS payroll_title \
+         FROM payslips ps \
+         JOIN employees e ON e.id = ps.employee_id \
+         JOIN payroll_runs pr ON pr.id = ps.payroll_run_id \
+         WHERE ps.org_id = ?",
+    );
+    let mut params = vec![libsql::Value::Integer(org_id)];
+
+    if let Some(rid) = run_id {
+        sql.push_str(" AND ps.payroll_run_id = ?");
+        params.push(libsql::Value::Integer(rid));
+    }
+    if let Some(emp_id) = employee_id {
+        sql.push_str(" AND ps.employee_id = ?");
+        params.push(libsql::Value::Integer(emp_id));
+    }
+    sql.push_str(" ORDER BY ps.period_end DESC, ps.id DESC");
+
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt.query(params).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(shape_payslip(row_to_json(&r)?));
+    }
+    Ok(out)
+}
+
+pub async fn get_payslip(db: &Connection, org_id: i64, payslip_id: i64) -> Result<Value, AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT ps.*, e.name AS employee_name, e.employee_code, e.role AS employee_role, \
+             e.department, pr.title AS payroll_title, pr.run_number \
+             FROM payslips ps \
+             JOIN employees e ON e.id = ps.employee_id \
+             JOIN payroll_runs pr ON pr.id = ps.payroll_run_id \
+             WHERE ps.id = ? AND ps.org_id = ?",
+        )
+        .await?;
+    let mut rows = stmt.query([payslip_id, org_id]).await?;
+    if let Some(r) = rows.next().await? {
+        Ok(shape_payslip(row_to_json(&r)?))
+    } else {
+        Err(AppError::ResourceNotFound)
+    }
+}
+
+pub async fn update_payslip(
+    db: &Connection,
+    org_id: i64,
+    payslip_id: i64,
+    payload: &Value,
+    _user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let ps = crate::db::verify_child(db, org_id, "payslips", payslip_id).await?;
+    let status = ps.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "APPROVED" || status == "PAID" {
+        return Err(AppError::BadRequest(
+            "Cannot edit a payslip in an approved or paid payroll run".to_string(),
+        ));
+    }
+
+    let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+    let ps_num = ps
+        .get("payslip_number")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    uow.add(
+        "UPDATE payslips SET notes = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        vec![
+            libsql::Value::Text(notes.to_string()),
+            libsql::Value::Integer(payslip_id),
+            libsql::Value::Integer(org_id),
+        ],
+    );
+    uow.event(
+        "payslip.updated",
+        "payslips",
+        payslip_id,
+        json!({ "payslip_number": ps_num }),
+    );
+    uow.commit().await?;
+
+    get_payslip(db, org_id, payslip_id).await
+}

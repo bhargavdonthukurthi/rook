@@ -1,0 +1,31 @@
+meta {
+  name: Get Sale
+  type: http
+  seq: 31
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales/:entry_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  entry_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Sale
+
+**Summary**: Get Sale
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales/{entry_id}`
+
+#### Path Variables:
+- `entry_id`: Identifier for entry id
+}

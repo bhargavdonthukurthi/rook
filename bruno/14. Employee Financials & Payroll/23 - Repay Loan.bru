@@ -1,0 +1,42 @@
+meta {
+  name: Repay Loan
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/loans/:loan_id/repay
+  body: json
+  auth: inherit
+}
+
+params:path {
+  loan_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "amount_minor": 1,
+  "repayment_date": {},
+  "repaid_date": {},
+  "payment_reference": "",
+  "notes": ""
+}
+}
+
+docs {
+### Repay Loan
+
+**Summary**: Repay Loan
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/loans/{loan_id}/repay`
+
+#### Path Variables:
+- `loan_id`: Identifier for loan id
+}

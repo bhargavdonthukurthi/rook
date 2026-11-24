@@ -1,0 +1,77 @@
+meta {
+  name: Milestone Invoice
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id/milestones/:milestone_id/invoice
+  body: json
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+  milestone_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "client_id": {},
+  "project_id": {},
+  "kind": "Kind",
+  "reference": "",
+  "recipient": "",
+  "client_email": "",
+  "client_address": "",
+  "status": "draft",
+  "issue_date": "Issue Date",
+  "due_date": {},
+  "notes": "",
+  "tax_percent": 0,
+  "items": [
+    {
+      "description": {},
+      "quantity": {},
+      "unit_price": {},
+      "type": {},
+      "item_id": {}
+    }
+  ],
+  "custom_table": {},
+  "additional_tables": {},
+  "project": "",
+  "payment_terms": "",
+  "bank_details": "",
+  "pdf_layout": "letterhead",
+  "retention_percent": 0,
+  "retention_release_date": {},
+  "retention_status": "held",
+  "discount_value": 0,
+  "discount_is_percent": true,
+  "shipping_charges": 0,
+  "adjustment": 0,
+  "round_off": 0,
+  "expected_updated_at": {},
+  "currency": {}
+}
+}
+
+docs {
+### Milestone Invoice
+
+**Summary**: Milestone Invoice
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}/milestones/{milestone_id}/invoice`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+- `milestone_id`: Identifier for milestone id
+}

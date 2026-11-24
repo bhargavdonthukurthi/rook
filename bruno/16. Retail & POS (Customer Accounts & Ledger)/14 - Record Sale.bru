@@ -1,0 +1,47 @@
+meta {
+  name: Record Sale
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/:client_id/sales
+  body: json
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "entry_date": "Entry Date",
+  "lines": {},
+  "amount_minor": {},
+  "tax_rate": {},
+  "due_date": {},
+  "note": "",
+  "reference_no": {},
+  "paid_now_minor": {},
+  "method": {},
+  "override_credit_limit": false
+}
+}
+
+docs {
+### Record Sale
+
+**Summary**: Record Sale
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/{client_id}/sales`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

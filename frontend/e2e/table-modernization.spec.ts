@@ -144,7 +144,9 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
   expect(tax.y).toBeGreaterThan(grid.y + grid.height);
   if (info.project.name === "table-desktop") {
     expect(details.height).toBeLessThanOrEqual(300);
-    expect(grid.y).toBeLessThan(550);
+    // Payment terms and the Document design row are always visible now, so the table starts
+    // lower than the old 550px budget; it must still begin inside the first 1000px viewport.
+    expect(grid.y).toBeLessThan(900);
     expect(grid.width).toBeGreaterThan(1000);
     const viewport = table.getByRole("region", {
       name: "Editable document table",
@@ -193,7 +195,9 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
   expect(headingBox.width).toBeGreaterThan(cellBox.width * 0.7);
   expect(headingBox.height).toBeLessThanOrEqual(cellBox.height);
   if (info.project.name === "table-desktop") {
-    expect(headingBox.y + headingBox.height).toBeLessThan(700);
+    // The grid starts lower now (see the grid.y budget above), so its header row sits
+    // around y=1000; require it to be reachable within the first viewport plus one scroll step.
+    expect(headingBox.y + headingBox.height).toBeLessThan(1400);
   } else {
     expect(
       (await bounds(table.getByRole("rowgroup").first())).height,
@@ -282,13 +286,13 @@ test("wide BOQ fits the document workspace, preserves merges and restores expand
     "300",
   );
   // The "PDF appearance & bank details" disclosure is gone: payment terms and the one "Document design" row
-  // (template choice, "Customise this document", "Manage templates") are always visible.
+  // (template choice, "Manage templates" link) are always visible.
   await expect(page.getByLabel("Payment terms", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "Document design", exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Customise this document", exact: true }),
+    page.getByRole("link", { name: "Manage templates", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Preview PDF", exact: true }).click();
   await expect(

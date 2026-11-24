@@ -9,10 +9,12 @@ import {
   ErrorState,
   InlineAlert,
   buttonVariants,
+  StatusBadge,
   useOptionalToast,
 } from "../../design-system";
 import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
@@ -21,7 +23,6 @@ import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
 import { ConvertInvoiceDialog } from "./convert-invoice-dialog";
-import { StatusBadge } from "./payment-applications-list-page";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { useStyledSpec } from "../documents/document-style";
 import { safeMessage } from "../../api/errors";
@@ -57,7 +58,7 @@ export function PaymentApplicationDetailPage() {
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
 
   const query = useQuery({
-    queryKey: ["payment-application", context.orgId, currentId],
+    queryKey: queryKey(context, "payment-application", Number(currentId)),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.get(store.api, context, Number(currentId), signal),
     enabled: Boolean(currentId && Number.isSafeInteger(Number(currentId))),
@@ -80,10 +81,10 @@ export function PaymentApplicationDetailPage() {
         title: "Payment application marked as certified.",
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-application", context.orgId, currentId],
+        queryKey: queryKey(context, "payment-application", Number(currentId)),
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-applications", context.orgId],
+        queryKey: queryKey(context, "payment-applications"),
       });
     } catch (err: unknown) {
       toast?.notify({
@@ -230,7 +231,7 @@ export function PaymentApplicationDetailPage() {
         {/* Badges bar */}
         <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
           <Badge tone="neutral">{app.reference}</Badge>
-          <StatusBadge status={app.status} />
+          <StatusBadge domain="payment_application" value={app.status} />
         </div>
 
         {/* Linked Tax Invoice Banner */}

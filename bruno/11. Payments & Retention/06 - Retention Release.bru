@@ -1,0 +1,39 @@
+meta {
+  name: Retention Release
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/invoices/:invoice_id/retention-release
+  body: json
+  auth: inherit
+}
+
+params:path {
+  invoice_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "amount": 25000.0,
+  "notes": "Partial retention release upon defect clearance"
+}
+}
+
+docs {
+### Retention Release
+
+**Summary**: Retention Release
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/invoices/{invoice_id}/retention-release`
+
+#### Path Variables:
+- `invoice_id`: Identifier for invoice id
+}

@@ -1,0 +1,33 @@
+meta {
+  name: Delete Change Order
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/change-orders/:change_order_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+  change_order_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Change Order
+
+**Summary**: Delete Change Order
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders/{change_order_id}`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+- `change_order_id`: Identifier for change order id
+}

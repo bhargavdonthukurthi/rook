@@ -65,6 +65,9 @@ test("real login, tenant shell, role controls and form clearing stay usable on d
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByLabel("Full name").fill("Private Draft");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  // A dirty form asks before closing: confirm the discard, then the dialog closes
+  // and focus returns to the trigger.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Add member", exact: true }),

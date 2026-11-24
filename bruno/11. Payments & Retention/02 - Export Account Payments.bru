@@ -1,0 +1,37 @@
+meta {
+  name: Export Account Payments
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/customer-accounts/payments/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~method: 
+  ~q: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Account Payments
+
+**Summary**: Export Account Payments
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/customer-accounts/payments/export`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `method`: 
+- `q`:
+}

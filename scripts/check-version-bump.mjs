@@ -161,6 +161,28 @@ export const COMPONENTS = [
       return flutterRoots.some((prefix) => filePath.startsWith(prefix));
     },
   },
+  {
+    name: 'Backend (Rust)',
+    id: 'rust_api',
+    versionFile: 'rust_api/Cargo.toml',
+    parseVersion: (content) => {
+      const match = content.match(/^version\s*=\s*["']([^"']+)["']/m);
+      return match ? match[1] : null;
+    },
+    isCodeFile: (filePath) => {
+      if (!filePath.startsWith('rust_api/')) return false;
+      const rel = filePath.slice('rust_api/'.length);
+      if (rel.endsWith('.md') || rel === 'README.md' || rel === '.gitignore') return false;
+      if (rel.startsWith('target/') || rel.startsWith('data/')) return false;
+      if (rel === '.env.example' || rel.startsWith('.env.')) return false;
+      return (
+        rel.startsWith('src/') ||
+        rel.startsWith('tests/') ||
+        rel === 'Dockerfile' ||
+        rel === 'Cargo.lock'
+      );
+    },
+  },
 ];
 
 /**

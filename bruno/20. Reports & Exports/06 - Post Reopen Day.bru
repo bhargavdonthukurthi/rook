@@ -1,0 +1,38 @@
+meta {
+  name: Post Reopen Day
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/daily-close/:close_date/reopen
+  body: json
+  auth: inherit
+}
+
+params:path {
+  close_date: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "reason": "Reason"
+}
+}
+
+docs {
+### Post Reopen Day
+
+**Summary**: Post Reopen Day
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/daily-close/{close_date}/reopen`
+
+#### Path Variables:
+- `close_date`: Identifier for close date
+}

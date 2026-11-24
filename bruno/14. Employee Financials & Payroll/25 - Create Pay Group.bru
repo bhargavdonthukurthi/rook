@@ -1,0 +1,36 @@
+meta {
+  name: Create Pay Group
+  type: http
+  seq: 25
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/pay-groups
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "frequency": "MONTHLY",
+  "standard_hours_per_day": 8.0,
+  "standard_hours_per_week": 40.0,
+  "description": ""
+}
+}
+
+docs {
+### Create Pay Group
+
+**Summary**: Create Pay Group
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/pay-groups`
+}

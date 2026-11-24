@@ -1,0 +1,51 @@
+meta {
+  name: Update Advance
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/advances/:advance_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  advance_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "advance_number": {},
+  "advance_type": "SALARY",
+  "amount_minor": 1,
+  "disbursed_date": {},
+  "status": "REQUESTED",
+  "recovery_method": "NEXT_PAYROLL",
+  "notes": "",
+  "employee_id": {},
+  "currency": {},
+  "request_date": {},
+  "needed_by_date": {},
+  "installments_count": {},
+  "purpose": {}
+}
+}
+
+docs {
+### Update Advance
+
+**Summary**: Update Advance
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/advances/{advance_id}`
+
+#### Path Variables:
+- `advance_id`: Identifier for advance id
+}

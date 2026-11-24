@@ -1,0 +1,35 @@
+meta {
+  name: Create Api Key
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/api-keys
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "name": "Name",
+  "scopes": [
+    "string"
+  ],
+  "expires_in_days": {}
+}
+}
+
+docs {
+### Create Api Key
+
+**Summary**: Create Api Key
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/api-keys`
+}

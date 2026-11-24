@@ -1,0 +1,35 @@
+meta {
+  name: List Reimbursements
+  type: http
+  seq: 45
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reimbursements
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~employee_id: 
+  ~status: 
+  ~project_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Reimbursements
+
+**Summary**: List Reimbursements
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reimbursements`
+
+#### Query Parameters:
+- `employee_id`: 
+- `status`: 
+- `project_id`:
+}

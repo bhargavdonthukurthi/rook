@@ -1,0 +1,40 @@
+meta {
+  name: Release Goods
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger/:goods_entry_id/releases
+  body: json
+  auth: inherit
+}
+
+params:path {
+  goods_entry_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "quantity_milli": 1,
+  "entry_date": {},
+  "note": ""
+}
+}
+
+docs {
+### Release Goods
+
+**Summary**: Release Goods
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger/{goods_entry_id}/releases`
+
+#### Path Variables:
+- `goods_entry_id`: Identifier for goods entry id
+}

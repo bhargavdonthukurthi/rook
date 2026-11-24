@@ -1,0 +1,31 @@
+meta {
+  name: Revoke Api Key
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/api-keys/:key_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  key_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Revoke Api Key
+
+**Summary**: Revoke Api Key
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/api-keys/{key_id}`
+
+#### Path Variables:
+- `key_id`: Identifier for key id
+}

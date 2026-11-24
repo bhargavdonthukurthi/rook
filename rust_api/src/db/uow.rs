@@ -1,18 +1,81 @@
-use libsql::{Connection, Value as LibsqlValue, Builder};
-use serde_json::Value;
+use crate::db::emit_event;
 use crate::error::AppError;
+use libsql::{Connection, Value as LibsqlValue};
+use serde_json::Value;
 
+#[derive(Clone, Debug)]
 pub enum EntityId {
     Integer(i64),
-    // Representing Python's `Latest("clients")` pattern
-    Latest(String),
+    #[allow(dead_code)]
+    Latest(&'static str),
+}
+
+pub trait IntoEntityId {
+    fn into_entity_id(self) -> Option<EntityId>;
+}
+
+impl IntoEntityId for i64 {
+    fn into_entity_id(self) -> Option<EntityId> {
+        Some(EntityId::Integer(self))
+    }
+}
+
+impl IntoEntityId for EntityId {
+    fn into_entity_id(self) -> Option<EntityId> {
+        Some(self)
+    }
+}
+
+impl IntoEntityId for &'static str {
+    fn into_entity_id(self) -> Option<EntityId> {
+        Some(EntityId::Latest(self))
+    }
+}
+
+impl<T: IntoEntityId> IntoEntityId for Option<T> {
+    fn into_entity_id(self) -> Option<EntityId> {
+        self.and_then(|x| x.into_entity_id())
+    }
+}
+
+pub trait IntoEntityType {
+    fn into_entity_type(self) -> Option<String>;
+}
+
+impl IntoEntityType for &str {
+    fn into_entity_type(self) -> Option<String> {
+        Some(self.to_string())
+    }
+}
+
+impl IntoEntityType for Option<&str> {
+    fn into_entity_type(self) -> Option<String> {
+        self.map(|s| s.to_string())
+    }
+}
+
+pub trait IntoPayload {
+    fn into_payload(self) -> Option<Value>;
+}
+
+impl IntoPayload for Value {
+    fn into_payload(self) -> Option<Value> {
+        Some(self)
+    }
+}
+
+impl IntoPayload for Option<Value> {
+    fn into_payload(self) -> Option<Value> {
+        self
+    }
 }
 
 pub struct UnitOfWork<'a> {
     db: &'a Connection,
     org_id: i64,
+    user_id: Option<i64>,
     steps: Vec<(String, Vec<LibsqlValue>)>,
-    events: Vec<(String, Option<String>, Option<EntityId>, Option<Value>, bool)>,
+    events: Vec<(String, Option<String>, Option<EntityId>, Option<Value>)>,
 }
 
 impl<'a> UnitOfWork<'a> {
@@ -20,50 +83,75 @@ impl<'a> UnitOfWork<'a> {
         Self {
             db,
             org_id,
+            user_id: None,
             steps: Vec::new(),
             events: Vec::new(),
         }
     }
 
-    pub fn add(&mut self, sql: String, args: Vec<LibsqlValue>) {
-        self.steps.push((sql, args));
+    #[allow(dead_code)]
+    pub fn with_user(mut self, user_id: i64) -> Self {
+        self.user_id = Some(user_id);
+        self
+    }
+
+    pub fn add(&mut self, sql: impl Into<String>, args: Vec<LibsqlValue>) -> usize {
+        let idx = self.steps.len();
+        self.steps.push((sql.into(), args));
+        idx
     }
 
     pub fn event(
         &mut self,
         event_type: &str,
-        entity_type: Option<&str>,
-        entity_id: Option<EntityId>,
-        payload: Option<Value>,
-        only_if_last_step_changed: bool,
+        entity_type: impl IntoEntityType,
+        entity_id: impl IntoEntityId,
+        payload: impl IntoPayload,
     ) {
         self.events.push((
             event_type.to_string(),
-            entity_type.map(|s| s.to_string()),
-            entity_id,
-            payload,
-            only_if_last_step_changed,
+            entity_type.into_entity_type(),
+            entity_id.into_entity_id(),
+            payload.into_payload(),
         ));
     }
 
-    pub async fn commit(self) -> Result<(), AppError> {
-        // Since we are using libSQL, we should ideally use Batch Execution.
-        // For Phase 3 migrating a single mutating endpoint, we will execute them sequentially
-        // as a simplistic transaction replacement (if local dev), or sequentially.
-
-        let mut last_insert_id = None;
-        let mut last_changes = 0;
+    pub async fn commit(self) -> Result<i64, AppError> {
+        let mut last_id: i64 = 0;
 
         for (sql, args) in self.steps {
-            let mut stmt = self.db.prepare(&sql).await?;
-            let res = stmt.query(args).await?;
-            // Unfortunately libsql API in Rust doesn't currently easily return `last_insert_rowid()`
-            // from the statement directly, but we can query it if needed or assume we're doing a RETURNING block.
-            // For now, let's keep it simple.
+            let stmt = self.db.prepare(&sql).await?;
+            stmt.query(args).await?;
+            let id_stmt = self.db.prepare("SELECT last_insert_rowid() AS id").await?;
+            let mut id_rows = id_stmt.query(libsql::params::Params::None).await?;
+            if let Some(r) = id_rows.next().await? {
+                let id: i64 = r.get(0).unwrap_or(0);
+                if id > 0 {
+                    last_id = id;
+                }
+            }
         }
 
-        // We would map and insert events here.
+        // Emit events via emit_event
+        for (event_type, entity_type, entity_id_opt, payload) in self.events {
+            let resolved_id = match entity_id_opt {
+                Some(EntityId::Integer(id)) => id,
+                Some(EntityId::Latest(_)) => last_id,
+                None => last_id,
+            };
 
-        Ok(())
+            emit_event(
+                self.db,
+                self.org_id,
+                &event_type,
+                entity_type.as_deref().unwrap_or(""),
+                resolved_id,
+                payload.as_ref(),
+                self.user_id,
+            )
+            .await?;
+        }
+
+        Ok(last_id)
     }
 }

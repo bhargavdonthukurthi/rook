@@ -1,0 +1,31 @@
+meta {
+  name: Delete Attachment
+  type: http
+  seq: 1
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/attachments/:attachment_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  attachment_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Attachment
+
+**Summary**: Delete Attachment
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/attachments/{attachment_id}`
+
+#### Path Variables:
+- `attachment_id`: Identifier for attachment id
+}

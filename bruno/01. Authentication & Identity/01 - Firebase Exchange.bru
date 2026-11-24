@@ -1,0 +1,42 @@
+meta {
+  name: Firebase Exchange
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/firebase/exchange
+  body: json
+  auth: none
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "id_token": "YOUR_FIREBASE_ID_TOKEN"
+}
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const data = res.getBody();
+    const token = data?.tokens?.access_token || data?.access_token;
+    if (token) {
+      bru.setVar("token", token);
+      bru.setEnvVar("token", token);
+    }
+  }
+}
+
+docs {
+### Firebase Exchange
+
+**Summary**: Firebase Exchange
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/auth/firebase/exchange`
+}

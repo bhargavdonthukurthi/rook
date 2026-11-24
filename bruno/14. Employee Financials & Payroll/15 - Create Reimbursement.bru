@@ -1,0 +1,51 @@
+meta {
+  name: Create Reimbursement
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/reimbursements
+  body: json
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "claim_number": {},
+  "expense_date": "Expense Date",
+  "category": "TRAVEL",
+  "amount_minor": 1,
+  "description": "",
+  "receipt_url": "",
+  "project_id": {},
+  "contract_id": {},
+  "is_billable": false,
+  "employee_id": {},
+  "title": {},
+  "currency": {},
+  "notes": ""
+}
+}
+
+docs {
+### Create Reimbursement
+
+**Summary**: Create Reimbursement
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/reimbursements`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

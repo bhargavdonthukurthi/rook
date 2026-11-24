@@ -1,0 +1,633 @@
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use rust_api::{config::Config, routes::create_router, state::AppState};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+async fn setup_auth_test_db() -> AppState {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
+            is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE orgs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL,
+            tagline TEXT, industry TEXT, address TEXT, phone TEXT, email TEXT, website TEXT, tax_id TEXT,
+            registration_number TEXT, founded_year TEXT, company_size TEXT, logo_url TEXT,
+            bank_details TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT '₹', status TEXT NOT NULL DEFAULT 'active',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'custom',
+            enabled_modules TEXT NOT NULL DEFAULT '["dashboard", "projects", "clients", "quotes", "invoices", "payments", "employees", "team", "letters", "doc_stamper"]',
+            plan_id TEXT NOT NULL DEFAULT 'trial'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE org_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('owner','admin','member','viewer')), invited_by INTEGER,
+            joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, event_type TEXT NOT NULL,
+            entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
+            created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE auth_sessions (
+            id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    let password_hash = bcrypt::hash("correctpassword", 4).unwrap();
+
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin, status) \
+         VALUES (1, 'owner_user', 'owner@example.com', 'Owner User', ?, 0, 'active')",
+        [password_hash.clone()],
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin, status) \
+         VALUES (2, 'admin_user', 'admin@example.com', 'Admin User', ?, 1, 'active')",
+        [password_hash.clone()],
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin, status) \
+         VALUES (3, 'suspended_user', 'suspended@example.com', 'Suspended User', ?, 0, 'suspended')",
+        [password_hash.clone()],
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, plan_id) VALUES (1, 'test-org', 'Test Org', 'active', 'pro')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 1, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let config = Config {
+        database_url: "libsql://default.turso.io".to_string(),
+        database_token: "test_token".to_string(),
+        local_db_path: None,
+        port: 8081,
+        rust_log: "info".to_string(),
+        jwt_secret: "test_jwt_secret".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
+    };
+
+    AppState {
+        db: Arc::new(conn),
+        config: Arc::new(config),
+        storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
+    }
+}
+
+#[tokio::test]
+async fn test_login_valid_credentials() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "email": "owner@example.com",
+        "password": "correctpassword"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+
+    assert!(body["tokens"]["access_token"].is_string());
+    assert!(body["tokens"]["refresh_token"].is_string());
+    assert_eq!(body["tokens"]["token_type"], "bearer");
+    assert_eq!(body["tokens"]["expires_in"], 900);
+    let session_id = body["tokens"]["session_id"].as_str().unwrap();
+
+    assert_eq!(body["user"]["id"], 1);
+    assert_eq!(body["user"]["email"], "owner@example.com");
+    assert_eq!(body["user"]["username"], "owner_user");
+
+    let orgs = body["organizations"].as_array().unwrap();
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(orgs[0]["id"], 1);
+    assert_eq!(orgs[0]["role"], "owner");
+
+    // Verify session stored in database
+    let mut session_rows = state
+        .db
+        .query(
+            "SELECT id, user_id, revoked_at FROM auth_sessions WHERE id = ?",
+            [session_id.to_string()],
+        )
+        .await
+        .unwrap();
+    let s_row = session_rows.next().await.unwrap().unwrap();
+    let s_id: String = s_row.get(0).unwrap();
+    let u_id: i64 = s_row.get(1).unwrap();
+    assert_eq!(s_id, session_id);
+    assert_eq!(u_id, 1);
+
+    // Verify event recorded (wait briefly for background task)
+    let mut e_row = None;
+    for _ in 0..20 {
+        let mut event_rows = state
+            .db
+            .query(
+                "SELECT event_type, created_by_user_id FROM events WHERE event_type = 'auth.login_success'",
+                (),
+            )
+            .await
+            .unwrap();
+        if let Some(row) = event_rows.next().await.unwrap() {
+            e_row = Some(row);
+            break;
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
+    }
+    let e_row = e_row.expect("Event 'auth.login_success' was not recorded");
+    let event_type: String = e_row.get(0).unwrap();
+    assert_eq!(event_type, "auth.login_success");
+}
+
+#[tokio::test]
+async fn test_login_invalid_password_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "email": "owner@example.com",
+        "password": "wrongpassword"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["detail"], "Invalid username or password");
+
+    // Verify event recorded
+    let mut event_rows = state
+        .db
+        .query(
+            "SELECT event_type, payload_json FROM events WHERE event_type = 'auth.login_failed'",
+            (),
+        )
+        .await
+        .unwrap();
+    let e_row = event_rows.next().await.unwrap().unwrap();
+    let event_type: String = e_row.get(0).unwrap();
+    assert_eq!(event_type, "auth.login_failed");
+}
+
+#[tokio::test]
+async fn test_login_suspended_user_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "email": "suspended@example.com",
+        "password": "correctpassword"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["detail"], "Invalid username or password");
+}
+
+#[tokio::test]
+async fn test_refresh_token_rotation_and_logout() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // 1. Initial Login
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+
+    let session_id = login_body["tokens"]["session_id"].as_str().unwrap();
+    let refresh_token = login_body["tokens"]["refresh_token"].as_str().unwrap();
+
+    // 2. Refresh Token Rotation
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let refresh_resp = app.clone().oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::OK);
+    let refresh_body: Value =
+        serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+
+    let new_access_token = refresh_body["tokens"]["access_token"].as_str().unwrap();
+    let new_session_id = refresh_body["tokens"]["session_id"].as_str().unwrap();
+    let new_refresh_token = refresh_body["tokens"]["refresh_token"].as_str().unwrap();
+
+    assert_ne!(new_session_id, session_id);
+    assert_ne!(new_refresh_token, refresh_token);
+
+    // 3. Re-using old refresh token must be rejected (401)
+    let re_refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let re_refresh_resp = app.clone().oneshot(re_refresh_req).await.unwrap();
+    assert_eq!(re_refresh_resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 4. Logout with new session
+    let logout_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Authorization", format!("Bearer {}", new_access_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": new_session_id
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+
+    // 5. Trying to refresh after logout must fail (401)
+    let post_logout_refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": new_session_id,
+                "refresh_token": new_refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let post_logout_resp = app.oneshot(post_logout_refresh_req).await.unwrap();
+    assert_eq!(post_logout_resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn test_auth_me_returning_user_profile_and_memberships() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // Login User 1
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let token = login_body["tokens"]["access_token"].as_str().unwrap();
+
+    // Call GET /api/v1/auth/me
+    let me_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/auth/me")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+
+    let me_resp = app.clone().oneshot(me_req).await.unwrap();
+    assert_eq!(me_resp.status(), StatusCode::OK);
+
+    let me_body: Value =
+        serde_json::from_slice(&me_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    assert_eq!(me_body["user"]["id"], 1);
+    assert_eq!(me_body["user"]["username"], "owner_user");
+    assert_eq!(me_body["user"]["email"], "owner@example.com");
+    assert_eq!(me_body["user"]["is_super_admin"], 0);
+
+    let orgs = me_body["organizations"].as_array().unwrap();
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(orgs[0]["id"], 1);
+    assert_eq!(orgs[0]["role"], "owner");
+
+    // Login Super Admin (User 2)
+    let sa_login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "admin@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let sa_login_resp = app.clone().oneshot(sa_login_req).await.unwrap();
+    let sa_login_body: Value = serde_json::from_slice(
+        &sa_login_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    let sa_token = sa_login_body["tokens"]["access_token"].as_str().unwrap();
+
+    // Call GET /api/v1/auth/me as Super Admin
+    let sa_me_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/auth/me")
+        .header("Authorization", format!("Bearer {}", sa_token))
+        .body(Body::empty())
+        .unwrap();
+
+    let sa_me_resp = app.oneshot(sa_me_req).await.unwrap();
+    assert_eq!(sa_me_resp.status(), StatusCode::OK);
+
+    let sa_me_body: Value =
+        serde_json::from_slice(&sa_me_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(sa_me_body["user"]["is_super_admin"], 1);
+    let sa_orgs = sa_me_body["organizations"].as_array().unwrap();
+    assert_eq!(sa_orgs[0]["role"], "owner");
+}
+
+#[tokio::test]
+async fn test_login_nonexistent_email_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "email": "nobody@example.com",
+        "password": "correctpassword"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["detail"], "Invalid username or password");
+}
+
+#[tokio::test]
+async fn test_logout_unauthenticated_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    let req_body = json!({
+        "session_id": "test_session_id"
+    });
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&req_body).unwrap()))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let body: Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["detail"], "Authentication is required");
+}
+
+#[tokio::test]
+async fn test_refresh_tampered_token_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // Login first
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let session_id = login_body["tokens"]["session_id"].as_str().unwrap();
+
+    // Call refresh with wrong token
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": "wrong_refresh_token_value"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let refresh_resp = app.oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::UNAUTHORIZED);
+    let err_body: Value =
+        serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(err_body["detail"], "Invalid refresh token");
+}
+
+#[tokio::test]
+async fn test_refresh_revoked_session_returns_401() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+
+    // Login first
+    let login_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": "owner@example.com",
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let login_resp = app.clone().oneshot(login_req).await.unwrap();
+    let login_body: Value =
+        serde_json::from_slice(&login_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let session_id = login_body["tokens"]["session_id"].as_str().unwrap();
+    let refresh_token = login_body["tokens"]["refresh_token"].as_str().unwrap();
+    let access_token = login_body["tokens"]["access_token"].as_str().unwrap();
+
+    // Logout to revoke session
+    let logout_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Authorization", format!("Bearer {}", access_token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "session_id": session_id })).unwrap(),
+        ))
+        .unwrap();
+
+    let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+
+    // Now try to refresh with the revoked session
+    let refresh_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+
+    let refresh_resp = app.oneshot(refresh_req).await.unwrap();
+    assert_eq!(refresh_resp.status(), StatusCode::UNAUTHORIZED);
+    let err_body: Value =
+        serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(err_body["detail"], "Invalid refresh token");
+}

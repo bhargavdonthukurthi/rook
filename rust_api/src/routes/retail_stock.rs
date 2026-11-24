@@ -1,0 +1,73 @@
+use axum::{
+    Json,
+    extract::{Query, State},
+};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{
+    auth::OrgContext,
+    db::retail_stock::{
+        StockMovementPayload, list_stock_movements as db_list_movements,
+        record_stock_movement as db_record_movement, stock_summary as db_stock_summary,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Deserialize)]
+pub struct StockMovementQuery {
+    pub item_id: Option<i64>,
+    pub reason: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
+}
+
+fn default_limit() -> i64 {
+    50
+}
+
+pub async fn list_stock_movements(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<StockMovementQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "inventory").await?;
+    let res = db_list_movements(
+        &state.db,
+        ctx.org_id,
+        ctx.can_see_cost(),
+        query.item_id,
+        query.reason.as_deref(),
+        query.date_from.as_deref(),
+        query.date_to.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn record_stock_movement(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<StockMovementPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "inventory").await?;
+    ctx.require_edit()?;
+    let res = db_record_movement(&state.db, ctx.org_id, ctx.user_id, &ctx.role, payload).await?;
+    Ok(Json(res))
+}
+
+pub async fn stock_summary(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "inventory").await?;
+    let res = db_stock_summary(&state.db, ctx.org_id, ctx.can_see_cost()).await?;
+    Ok(Json(res))
+}

@@ -1,0 +1,40 @@
+meta {
+  name: Update Payslip
+  type: http
+  seq: 44
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payslips/:payslip_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  payslip_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "notes": "",
+  "adjustments": {}
+}
+}
+
+docs {
+### Update Payslip
+
+**Summary**: Update Payslip
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payslips/{payslip_id}`
+
+#### Path Variables:
+- `payslip_id`: Identifier for payslip id
+}

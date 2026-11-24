@@ -1,0 +1,41 @@
+meta {
+  name: List Stock Movements
+  type: http
+  seq: 23
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/stock-movements
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~item_id: 
+  ~reason: 
+  ~date_from: 
+  ~date_to: 
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Stock Movements
+
+**Summary**: List Stock Movements
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/stock-movements`
+
+#### Query Parameters:
+- `item_id`: 
+- `reason`: 
+- `date_from`: 
+- `date_to`: 
+- `limit`: 
+- `offset`:
+}

@@ -1,0 +1,31 @@
+meta {
+  name: Get Project
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/projects/:project_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  project_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Project
+
+**Summary**: Get Project
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/projects/{project_id}`
+
+#### Path Variables:
+- `project_id`: Identifier for project id
+}

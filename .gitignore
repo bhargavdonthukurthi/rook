@@ -55,6 +55,15 @@ certs/
 /web_out/
 
 rust_api/target/
+rust_api/.env
+rust_api/.env.*
+!rust_api/.env.example
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.db-info
 
 
 # Dependencies are installed per package (frontend/), never tracked

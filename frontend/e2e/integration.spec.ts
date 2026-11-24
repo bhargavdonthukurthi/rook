@@ -482,12 +482,19 @@ test("workspace header keeps switching, settings, notifications and account cont
     page.getByRole("heading", { name: "Command Center" }),
   ).toBeVisible();
   // The switcher is a searchable combobox that shows the current organization's name.
+  // On narrow viewports it lives inside the "Open navigation" drawer.
+  const narrow = (page.viewportSize()?.width ?? 1440) < 840;
+  if (narrow)
+    await page
+      .getByRole("button", { name: "Open navigation", exact: true })
+      .click();
   const organization = page.getByRole("combobox", {
     name: "Organization",
     exact: true,
   });
   await expect(organization).toHaveCount(1);
   await expect(organization).toHaveValue("Alpha Workspace");
+  if (narrow) await page.keyboard.press("Escape");
   const settings = page.getByRole("link", {
     name: "Workspace settings",
     exact: true,
@@ -510,6 +517,12 @@ test("workspace header keeps switching, settings, notifications and account cont
     ),
   ).toBe(true);
   expect(notificationRequests.length).toBeGreaterThan(0);
+  // The settings shell replaces the workspace header, so return to the
+  // dashboard before using the workspace "Workspace settings" link.
+  await page.goto("/org/21/dashboard");
+  await expect(
+    page.getByRole("heading", { name: "Command Center" }),
+  ).toBeVisible();
   await settings.click();
   await expect(
     page.getByRole("textbox", { name: "Legal company name", exact: true }),

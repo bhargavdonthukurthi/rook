@@ -102,6 +102,13 @@ export const statusRegistry: Readonly<
     approved: status("Approved", "success", CircleCheck),
     rejected: status("Rejected", "danger", TriangleAlert),
   },
+  payment_application: {
+    draft: status("Draft", "neutral", Clock),
+    submitted: status("Submitted", "warning", Clock),
+    certified: status("Certified", "success", CircleCheck),
+    invoiced: status("Invoiced", "info", Info),
+    void: status("Void", "neutral", Minus),
+  },
   payroll: {
     DRAFT: status("Draft", "neutral", Clock),
     CALCULATED: status("Calculated", "warning", Clock),

@@ -1,0 +1,24 @@
+meta {
+  name: Employees
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Employees
+
+**Summary**: Employees
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees`
+}

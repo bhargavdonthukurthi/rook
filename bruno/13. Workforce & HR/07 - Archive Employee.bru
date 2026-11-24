@@ -1,0 +1,31 @@
+meta {
+  name: Archive Employee
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/employees/:employee_id/archive
+  body: none
+  auth: inherit
+}
+
+params:path {
+  employee_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Archive Employee
+
+**Summary**: Archive Employee
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/employees/{employee_id}/archive`
+
+#### Path Variables:
+- `employee_id`: Identifier for employee id
+}

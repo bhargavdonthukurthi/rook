@@ -1,0 +1,51 @@
+meta {
+  name: List Items
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~q: 
+  ~sku: 
+  ~barcode: 
+  ~category: 
+  ~archived: False
+  ~track_stock: 
+  ~stock: 
+  ~limit: 50
+  ~offset: 0
+  ~price_list_id: 
+  ~client_id: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Items
+
+**Summary**: List Items
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items`
+
+#### Query Parameters:
+- `q`: 
+- `sku`: 
+- `barcode`: 
+- `category`: 
+- `archived`: 
+- `track_stock`: 
+- `stock`: 
+- `limit`: 
+- `offset`: 
+- `price_list_id`: 
+- `client_id`:
+}

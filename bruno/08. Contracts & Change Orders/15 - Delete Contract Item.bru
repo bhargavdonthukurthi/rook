@@ -1,0 +1,33 @@
+meta {
+  name: Delete Contract Item
+  type: http
+  seq: 15
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/items/:item_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+  item_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Contract Item
+
+**Summary**: Delete Contract Item
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/items/{item_id}`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+- `item_id`: Identifier for item id
+}

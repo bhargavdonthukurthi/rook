@@ -1,0 +1,47 @@
+meta {
+  name: Export Sales Daybook
+  type: http
+  seq: 28
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales/export/daybook
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~client_id: 
+  ~status: 
+  ~payment_method: 
+  ~overdue: False
+  ~include_void: False
+  ~q: 
+  ~sort: date_desc
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Sales Daybook
+
+**Summary**: Export Sales Daybook
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales/export/daybook`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `client_id`: 
+- `status`: 
+- `payment_method`: 
+- `overdue`: 
+- `include_void`: 
+- `q`: 
+- `sort`:
+}

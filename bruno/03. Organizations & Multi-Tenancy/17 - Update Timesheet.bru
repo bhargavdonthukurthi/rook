@@ -1,0 +1,59 @@
+meta {
+  name: Update Timesheet
+  type: http
+  seq: 17
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/timesheets/:timesheet_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  timesheet_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "id": {},
+  "employee_id": 1,
+  "project_id": {},
+  "contract_id": {},
+  "work_date": "Work Date",
+  "start_time": {},
+  "end_time": {},
+  "break_minutes": 0,
+  "total_hours": 0.0,
+  "regular_hours": {},
+  "overtime_hours": {},
+  "is_billable": true,
+  "billing_category": "standard",
+  "billing_rate_minor": {},
+  "billing_overtime_rate_minor": {},
+  "cost_rate_minor": {},
+  "cost_overtime_rate_minor": {},
+  "cost_pay_type": {},
+  "notes": "",
+  "location": "",
+  "status": {}
+}
+}
+
+docs {
+### Update Timesheet
+
+**Summary**: Update Timesheet
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/timesheets/{timesheet_id}`
+
+#### Path Variables:
+- `timesheet_id`: Identifier for timesheet id
+}

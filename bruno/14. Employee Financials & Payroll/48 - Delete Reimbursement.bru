@@ -1,0 +1,31 @@
+meta {
+  name: Delete Reimbursement
+  type: http
+  seq: 48
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reimbursements/:claim_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  claim_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Reimbursement
+
+**Summary**: Delete Reimbursement
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reimbursements/{claim_id}`
+
+#### Path Variables:
+- `claim_id`: Identifier for claim id
+}

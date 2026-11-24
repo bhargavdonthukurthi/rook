@@ -1,0 +1,24 @@
+meta {
+  name: Get Org Modules
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/modules
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Org Modules
+
+**Summary**: Get Org Modules
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/modules`
+}

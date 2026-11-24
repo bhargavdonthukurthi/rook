@@ -1,0 +1,47 @@
+meta {
+  name: Update Client
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/clients/:client_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  client_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "name": "Name",
+  "contact_name": "",
+  "email": "",
+  "phone": "",
+  "address": "",
+  "industry": "",
+  "website": "",
+  "notes": "",
+  "status": "Active"
+}
+}
+
+docs {
+### Update Client
+
+**Summary**: Update Client
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/clients/{client_id}`
+
+#### Path Variables:
+- `client_id`: Identifier for client id
+}

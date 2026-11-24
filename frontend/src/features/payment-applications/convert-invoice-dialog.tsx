@@ -9,6 +9,7 @@ import {
   useOptionalToast,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
@@ -87,6 +88,7 @@ function ConvertInvoiceDialogContent({
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (submitting) return;
     if (!reference.trim()) {
       setError("Invoice reference is required.");
       return;
@@ -143,13 +145,13 @@ function ConvertInvoiceDialogContent({
       });
 
       await queryClient.invalidateQueries({
-        queryKey: ["payment-application", context.orgId, application.id],
+        queryKey: queryKey(context, "payment-application", application.id),
       });
       await queryClient.invalidateQueries({
-        queryKey: ["payment-applications", context.orgId],
+        queryKey: queryKey(context, "payment-applications"),
       });
       await queryClient.invalidateQueries({
-        queryKey: ["documents", context.orgId],
+        queryKey: queryKey(context, "documents"),
       });
 
       onOpenChange(false);

@@ -1,0 +1,35 @@
+meta {
+  name: Export Stock
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/stock/export
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~q: 
+  ~category: 
+  ~stock: 
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Stock
+
+**Summary**: Export Stock
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/stock/export`
+
+#### Query Parameters:
+- `q`: 
+- `category`: 
+- `stock`:
+}

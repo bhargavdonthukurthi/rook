@@ -1,0 +1,38 @@
+meta {
+  name: Update Leave Status
+  type: http
+  seq: 17
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/leaves/:leave_id/status
+  body: json
+  auth: inherit
+}
+
+params:path {
+  leave_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "status": "Status"
+}
+}
+
+docs {
+### Update Leave Status
+
+**Summary**: Update Leave Status
+
+- **Method**: `PATCH`
+- **Endpoint**: `/api/v1/organizations/{org_id}/leaves/{leave_id}/status`
+
+#### Path Variables:
+- `leave_id`: Identifier for leave id
+}

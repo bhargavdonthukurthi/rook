@@ -1,0 +1,47 @@
+meta {
+  name: Export Sales Tally
+  type: http
+  seq: 29
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/sales/export/tally
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~date_from: 
+  ~date_to: 
+  ~client_id: 
+  ~status: 
+  ~payment_method: 
+  ~overdue: False
+  ~include_void: False
+  ~q: 
+  ~sort: date_desc
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Export Sales Tally
+
+**Summary**: Export Sales Tally
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/sales/export/tally`
+
+#### Query Parameters:
+- `date_from`: 
+- `date_to`: 
+- `client_id`: 
+- `status`: 
+- `payment_method`: 
+- `overdue`: 
+- `include_void`: 
+- `q`: 
+- `sort`:
+}

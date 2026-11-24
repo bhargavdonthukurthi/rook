@@ -1,0 +1,48 @@
+meta {
+  name: Login
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/auth/login
+  body: json
+  auth: none
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "email": "admin@example.com",
+  "password": "password123"
+}
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const data = res.getBody();
+    const token = data?.tokens?.access_token || data?.access_token;
+    if (token) {
+      bru.setVar("token", token);
+      bru.setEnvVar("token", token);
+      console.log("Updated Bruno collection & environment variable 'token'");
+    }
+    if (data?.tokens?.session_id) {
+      bru.setVar("sessionId", data.tokens.session_id);
+      bru.setEnvVar("sessionId", data.tokens.session_id);
+    }
+  }
+}
+
+docs {
+### Login
+
+**Summary**: Login
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/auth/login`
+}

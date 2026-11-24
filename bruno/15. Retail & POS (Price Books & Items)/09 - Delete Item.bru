@@ -1,0 +1,31 @@
+meta {
+  name: Delete Item
+  type: http
+  seq: 9
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/items/:item_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  item_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Delete Item
+
+**Summary**: Delete Item
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/items/{item_id}`
+
+#### Path Variables:
+- `item_id`: Identifier for item id
+}

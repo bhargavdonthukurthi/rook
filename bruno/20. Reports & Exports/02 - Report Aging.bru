@@ -1,0 +1,43 @@
+meta {
+  name: Report Aging
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/reports/aging
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~as_of: 
+  ~q: 
+  ~min_balance: 
+  ~bucket: 
+  ~limit: 50
+  ~offset: 0
+  ~format: json
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Report Aging
+
+**Summary**: Report Aging
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/reports/aging`
+
+#### Query Parameters:
+- `as_of`: 
+- `q`: 
+- `min_balance`: 
+- `bucket`: 
+- `limit`: 
+- `offset`: 
+- `format`:
+}

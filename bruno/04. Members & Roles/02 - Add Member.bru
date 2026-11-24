@@ -1,0 +1,36 @@
+meta {
+  name: Add Member
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/members
+  body: json
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "email": "engineer@acme.com",
+  "display_name": "Ravi Kumar",
+  "role": "member",
+  "password": "password123",
+  "create_hr_employee": true,
+  "department": "Engineering"
+}
+}
+
+docs {
+### Add Member
+
+**Summary**: Add Member
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/members`
+}

@@ -1,0 +1,40 @@
+meta {
+  name: Create Change Order
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/contracts/:contract_id/change-orders
+  body: json
+  auth: inherit
+}
+
+params:path {
+  contract_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "title": "Additional Pile Reinforcement",
+  "amount": 250000.0,
+  "reason": "Soil testing required deeper penetration"
+}
+}
+
+docs {
+### Create Change Order
+
+**Summary**: Create Change Order
+
+- **Method**: `POST`
+- **Endpoint**: `/api/v1/organizations/{org_id}/contracts/{contract_id}/change-orders`
+
+#### Path Variables:
+- `contract_id`: Identifier for contract id
+}

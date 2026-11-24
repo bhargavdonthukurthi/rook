@@ -1,0 +1,24 @@
+meta {
+  name: Get Payroll Capabilities
+  type: http
+  seq: 34
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payroll-runs/capabilities
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Get Payroll Capabilities
+
+**Summary**: Get Payroll Capabilities
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payroll-runs/capabilities`
+}

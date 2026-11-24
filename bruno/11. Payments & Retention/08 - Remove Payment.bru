@@ -1,0 +1,31 @@
+meta {
+  name: Remove Payment
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payments/:payment_id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  payment_id: 1
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### Remove Payment
+
+**Summary**: Remove Payment
+
+- **Method**: `DELETE`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payments/{payment_id}`
+
+#### Path Variables:
+- `payment_id`: Identifier for payment id
+}

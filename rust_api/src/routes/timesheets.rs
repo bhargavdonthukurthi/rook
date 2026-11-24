@@ -1,0 +1,198 @@
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    auth::OrgContext,
+    db::timesheets::{
+        approve_timesheets, delete_timesheet, get_timesheet, get_timesheets_summary,
+        list_timesheets, lock_timesheets, reject_timesheets, save_timesheet, submit_timesheets,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct TimesheetFilterQuery {
+    pub employee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TimesheetsSummaryQuery {
+    pub employee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TimesheetStatusPayload {
+    pub status: String,
+    pub timesheet_ids: Vec<i64>,
+    pub rejection_reason: Option<String>,
+}
+
+pub async fn list_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<TimesheetFilterQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let rows = list_timesheets(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.project_id,
+        query.start_date.as_deref(),
+        query.end_date.as_deref(),
+        query.status.as_deref(),
+        is_admin,
+    )
+    .await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = save_timesheet(&state.db, ctx.org_id, ctx.user_id, &payload, None, is_admin).await?;
+    Ok(Json(res))
+}
+
+pub async fn get_timesheets_summary_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<TimesheetsSummaryQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = get_timesheets_summary(
+        &state.db,
+        ctx.org_id,
+        query.employee_id,
+        query.project_id,
+        query.start_date.as_deref(),
+        query.end_date.as_deref(),
+        is_admin,
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn get_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, timesheet_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = get_timesheet(&state.db, ctx.org_id, timesheet_id, is_admin).await?;
+    Ok(Json(res))
+}
+
+pub async fn update_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, timesheet_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = save_timesheet(
+        &state.db,
+        ctx.org_id,
+        ctx.user_id,
+        &payload,
+        Some(timesheet_id),
+        is_admin,
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn delete_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, timesheet_id)): Path<(i64, i64)>,
+) -> Result<Response, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    delete_timesheet(&state.db, ctx.org_id, ctx.user_id, timesheet_id, is_admin).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn update_timesheet_status_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<TimesheetStatusPayload>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_module(&state.db, "employees").await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+
+    let count = match payload.status.as_str() {
+        "SUBMITTED" => {
+            submit_timesheets(&state.db, ctx.org_id, ctx.user_id, &payload.timesheet_ids).await?
+        }
+        "APPROVED" => {
+            if !is_admin {
+                return Err(AppError::CustomForbidden(
+                    "Only administrators can approve timesheets".to_string(),
+                ));
+            }
+            approve_timesheets(&state.db, ctx.org_id, ctx.user_id, &payload.timesheet_ids).await?
+        }
+        "REJECTED" => {
+            if !is_admin {
+                return Err(AppError::CustomForbidden(
+                    "Only administrators can reject timesheets".to_string(),
+                ));
+            }
+            let reason = payload.rejection_reason.as_deref().unwrap_or("");
+            reject_timesheets(
+                &state.db,
+                ctx.org_id,
+                ctx.user_id,
+                &payload.timesheet_ids,
+                reason,
+            )
+            .await?
+        }
+        "LOCKED" => {
+            if !is_admin {
+                return Err(AppError::CustomForbidden(
+                    "Only administrators can lock timesheets".to_string(),
+                ));
+            }
+            lock_timesheets(&state.db, ctx.org_id, ctx.user_id, &payload.timesheet_ids).await?
+        }
+        _ => {
+            return Err(AppError::BadRequest(format!(
+                "Unsupported status transition to {}",
+                payload.status
+            )));
+        }
+    };
+
+    Ok(Json(json!({
+        "updated": count,
+        "status": payload.status,
+    })))
+}

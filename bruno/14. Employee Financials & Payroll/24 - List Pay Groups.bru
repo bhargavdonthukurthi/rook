@@ -1,0 +1,24 @@
+meta {
+  name: List Pay Groups
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/pay-groups
+  body: none
+  auth: inherit
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Pay Groups
+
+**Summary**: List Pay Groups
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/pay-groups`
+}

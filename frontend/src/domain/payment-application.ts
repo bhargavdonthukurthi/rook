@@ -275,6 +275,30 @@ export function updateLineCurrentAmount(
 }
 
 /**
+ * Creates a blank editable line for the schedule of values. Item numbers are assigned by
+ * the caller as max(existing numeric item numbers) + 1 so locally added lines never
+ * collide with baseline rows.
+ */
+export function newPaymentApplicationLine(
+  itemNumber: string,
+): PaymentApplicationLine {
+  return {
+    item_number: itemNumber,
+    description: `New Scope Item #${itemNumber}`,
+    quantity: 1,
+    unit_of_measure: "NOS",
+    unit_price_minor: 0,
+    total_amount_minor: 0,
+    previous_progress_percent: 0,
+    current_progress_percent: 0,
+    overall_progress_percent: 0,
+    previous_amount_minor: 0,
+    current_amount_minor: 0,
+    cumulative_amount_minor: 0,
+  };
+}
+
+/**
  * Increments reference code by finding numeric suffix after last '-', '/', or space.
  * If no numeric suffix is found, falls back to appending '-002'.
  */

@@ -6,6 +6,14 @@ on:
       - main
   workflow_dispatch:
     inputs:
+      backend_target:
+        description: 'Backend implementation to deploy to VM'
+        required: true
+        default: 'rust'
+        type: choice
+        options:
+          - rust
+          - python
       frontend_target:
         description: 'Frontend framework to build & deploy to Cloudflare Pages'
         required: true
@@ -20,32 +28,60 @@ jobs:
   # 1. Backend Verification & VM Deploy
   # ==========================================
   verify-backend:
-    name: Backend tests
+    name: Backend tests (${{ github.event.inputs.backend_target || vars.BACKEND_TARGET || 'rust' }})
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
+    env:
+      BACKEND_TARGET: ${{ github.event.inputs.backend_target || vars.BACKEND_TARGET || 'rust' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # Python verification if backend_target == 'python'
       - name: Set up Python
+        if: env.BACKEND_TARGET == 'python'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install dependencies
+      - name: Install Python dependencies
+        if: env.BACKEND_TARGET == 'python'
+        working-directory: backend
         run: pip install -r requirements.txt
 
       - name: Run pytest
+        if: env.BACKEND_TARGET == 'python'
+        working-directory: backend
         run: python -m pytest tests/ -q
+
+      # Rust verification if backend_target == 'rust'
+      - name: Set up Rust
+        if: env.BACKEND_TARGET == 'rust'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        if: env.BACKEND_TARGET == 'rust'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust_api
+
+      - name: Run cargo check
+        if: env.BACKEND_TARGET == 'rust'
+        working-directory: rust_api
+        run: cargo check --all-targets
+
+      - name: Run cargo test
+        if: env.BACKEND_TARGET == 'rust'
+        working-directory: rust_api
+        run: cargo test --all-targets
 
   deploy-vm:
     name: Deploy Backend & Services to Oracle VM
     needs: verify-backend
     runs-on: ubuntu-latest
+    env:
+      BACKEND_TARGET: ${{ github.event.inputs.backend_target || vars.BACKEND_TARGET || 'rust' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -82,27 +118,75 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
-          # Create target app directories on VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/certs ~/rook/scripts"
+          # 1. Create target app directories on VM
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts ~/rook/data/rust_api ~/rook/data/rust_worker"
 
-          # Transfer backend source code using tar over SSH
-          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          # 2. Transfer backend source code based on selected BACKEND_TARGET
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Packaging and transferring rust_api source..."
+            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
+          else
+            echo "Packaging and transferring python backend source..."
+            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
+          fi
 
-          # Transfer scripts directory
+          # 3. Transfer scripts directory
           tar -czf - -C scripts . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/scripts"
 
-          # Transfer root docker-compose.yml, nginx.conf and the Cloudflare real-IP include using scp
-          scp -P $SSH_PORT docker-compose.yml nginx.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+          # 4. Transfer docker-compose.yml, nginx.conf, backend-upstream.conf and cloudflare-real-ip.conf
+          scp -P $SSH_PORT docker-compose.yml nginx.conf backend-upstream.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
 
-          # Safely write the generated production environment configuration
+          # 5. Configure active upstream on VM
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Setting Nginx upstream to rust_api:8081..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.conf
+upstream backend_upstream {
+    server rust_api:8081;
+    keepalive 32;
+}
+EOF'
+          else
+            echo "Setting Nginx upstream to api:8000..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.conf
+upstream backend_upstream {
+    server api:8000;
+    keepalive 32;
+}
+EOF'
+          fi
+
+          # 6. Safely write production environment configuration
           B64_ENV=$(base64 -w 0 < backend/.env.production)
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env && cp ~/rook/backend/.env ~/rook/rust_api/.env 2>/dev/null || true"
 
-          # Ensure SSL certs exist on VM (generate self-signed certs if missing)
+          # 7. Ensure SSL certs exist on VM (generate self-signed certs if missing)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && if [ ! -f certs/rook.crt ]; then bash scripts/generate-certs.sh; fi"
 
-          # Run Docker Compose natively on the Oracle Ampere ARM64 VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build"
+          # 8. Deploy selected backend and stop idle alternative
+          if [ "$BACKEND_TARGET" = "rust" ]; then
+            echo "Starting Rust API and Web proxy..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose stop api worker 2>/dev/null || true; docker compose up -d --build rust_api rust_worker web"
+          else
+            echo "Starting Python FastAPI and Web proxy..."
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose stop rust_api rust_worker 2>/dev/null || true; docker compose up -d --build api worker web"
+          fi
+
+          # 9. Healthcheck verification on VM
+          echo "Verifying backend health on VM..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST '
+            cd ~/rook
+            for i in $(seq 1 30); do
+              if curl -sf -k https://127.0.0.1/ready >/dev/null 2>&1 || curl -sf -k https://127.0.0.1/health >/dev/null 2>&1; then
+                echo "Backend is healthy and serving traffic!"
+                exit 0
+              fi
+              echo "Waiting for backend service to become ready ($i/30)..."
+              sleep 2
+            done
+            echo "ERROR: Backend healthcheck timed out!"
+            docker compose logs --tail=50
+            exit 1
+          '
 
   # ==========================================
   # 2. Frontend Build & Cloudflare Pages Deploy

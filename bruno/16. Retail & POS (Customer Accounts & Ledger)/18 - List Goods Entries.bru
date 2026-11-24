@@ -1,0 +1,39 @@
+meta {
+  name: List Goods Entries
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/goods-ledger
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~client_id: 
+  ~status: held
+  ~q: 
+  ~limit: 50
+  ~offset: 0
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+### List Goods Entries
+
+**Summary**: List Goods Entries
+
+- **Method**: `GET`
+- **Endpoint**: `/api/v1/organizations/{org_id}/goods-ledger`
+
+#### Query Parameters:
+- `client_id`: 
+- `status`: 
+- `q`: 
+- `limit`: 
+- `offset`:
+}

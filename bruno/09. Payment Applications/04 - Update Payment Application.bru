@@ -1,0 +1,71 @@
+meta {
+  name: Update Payment Application
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/api/v1/organizations/{{orgId}}/payment-applications/:app_id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  app_id: 1
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+{
+  "meta_json": {},
+  "project_id": 1,
+  "contract_id": {},
+  "application_number": 1,
+  "reference": "Reference",
+  "issue_date": "Issue Date",
+  "subject": "",
+  "attention": "",
+  "client_name": "Client Name",
+  "client_address": "",
+  "project_name": "Project Name",
+  "retention_percent": 10.0,
+  "tax_percent": 5.0,
+  "currency": "AED",
+  "status": "submitted",
+  "lines": [
+    {
+      "contract_item_id": {},
+      "item_number": {},
+      "description": {},
+      "quantity": {},
+      "unit_of_measure": {},
+      "unit_price_minor": {},
+      "total_amount_minor": {},
+      "previous_progress_percent": {},
+      "current_progress_percent": {},
+      "overall_progress_percent": {},
+      "previous_amount_minor": {},
+      "current_amount_minor": {},
+      "cumulative_amount_minor": {}
+    }
+  ],
+  "payment_terms": "",
+  "bank_details": ""
+}
+}
+
+docs {
+### Update Payment Application
+
+**Summary**: Update Payment Application
+
+- **Method**: `PUT`
+- **Endpoint**: `/api/v1/organizations/{org_id}/payment-applications/{app_id}`
+
+#### Path Variables:
+- `app_id`: Identifier for app id
+}
