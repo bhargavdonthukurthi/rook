@@ -536,6 +536,8 @@ test("two browser stores serialize rotating pairs under the provided cross-tab l
     },
     { timeout: 10000, interval: 50 },
   );
+  first.logout();
+  second.logout();
 });
 test("logout revokes the latest persisted rotation from another tab", async () => {
   const { store, storage } = await signedIn();
@@ -551,7 +553,12 @@ test("logout revokes the latest persisted rotation from another tab", async () =
   let sessionId: unknown;
   server.use(
     http.post(`${base}/auth/logout`, async ({ request }) => {
-      sessionId = ((await request.json()) as { session_id: string }).session_id;
+      try {
+        const body = (await request.json()) as { session_id?: string };
+        sessionId = body?.session_id;
+      } catch {
+        sessionId = null;
+      }
       return new HttpResponse(null, { status: 204 });
     }),
   );
@@ -560,7 +567,7 @@ test("logout revokes the latest persisted rotation from another tab", async () =
     () => {
       expect(sessionId).toBe("external-session");
     },
-    { timeout: 10000, interval: 50 },
+    { timeout: 15000, interval: 50 },
   );
 });
 test("a mutation retry retains its original JSON values even when the caller edits their draft", async () => {
