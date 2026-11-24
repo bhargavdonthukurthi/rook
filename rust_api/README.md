@@ -62,3 +62,20 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `PUT /api/v1/organizations/{org_id}/projects/{project_id}` (Update project)
 * `DELETE /api/v1/organizations/{org_id}/projects/{project_id}` (Delete project)
 * `GET /api/v1/organizations/{org_id}/projects/profitability-summary` (Project profitability summary)
+
+## Database Connection & Statement Lifecycle Rules
+
+To prevent SQLite lock contention, `SQLITE_BUSY`, `SQLITE_NOTADB` pager collisions, and cursor leaks with `libsql`:
+
+1. **Per-Request Connection Isolation**:
+   - `AppState` stores `Arc<libsql::Database>`.
+   - Route handlers and middleware obtain an isolated connection handle via `let conn = state.conn()?;` with a configured busy timeout (`5s`).
+   - Never share a single `Arc<libsql::Connection>` across concurrent Tokio request tasks.
+
+2. **Writes (`INSERT`, `UPDATE`, `DELETE`)**:
+   - Always use `conn.execute(&sql, params).await?` for mutations.
+   - Do NOT use `conn.prepare(...).await?.query(...)` or `conn.query(...)` with `RETURNING` clauses unless the returned `Rows` cursor is fully exhausted to `None` (`while rows.next().await?.is_some() {}`) so the underlying SQLite statement reaches `SQLITE_DONE` and releases write locks.
+
+3. **Single-Row Lookups (`find_by_id`)**:
+   - Use `conn.query(...)` directly.
+   - Ensure the `Rows` cursor drops immediately after extracting `rows.next().await?`, rather than remaining in scope across subsequent `.await` points or mutations in the same handler.
