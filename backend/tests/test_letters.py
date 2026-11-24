@@ -128,7 +128,7 @@ async def test_letter_types_accept_template_category_ids_custom_and_the_existing
     assert (await save(world, {"letter_type": letter_type})).status_code == 200
 
 
-@pytest.mark.parametrize("letter_type", ["", "has space", "offer1", "x" * 41, "a-b", "../etc"])
+@pytest.mark.parametrize("letter_type", ["", "has space", "offer1", "x" * 41, "a-b", "../etc", "offer\n"])
 async def test_letter_types_that_are_not_ids_are_refused(world, letter_type):
     response = await save(world, {"letter_type": letter_type})
     assert response.status_code == 422, letter_type

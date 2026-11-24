@@ -470,7 +470,7 @@ class PaymentPayload(MetaJsonMixin):
 
 
 LETTER_BODY_MAX_BYTES = 64 * 1024  # the rich-text body of a composed letter; roughly 20 pages of ordinary text
-LETTER_TYPE_PATTERN = re.compile(r"^[A-Za-z_]{1,40}$")  # a template category id (salary_revision), 'custom', or a legacy id (salaryRevision)
+LETTER_TYPE_PATTERN = re.compile(r"[A-Za-z_]{1,40}")  # a template category id (salary_revision), 'custom', or a legacy id (salaryRevision)
 
 
 class LetterPayload(MetaJsonMixin):
@@ -495,7 +495,7 @@ class LetterPayload(MetaJsonMixin):
     @field_validator("letter_type")
     @classmethod
     def _letter_type_is_an_id(cls, value: str) -> str:
-        if not LETTER_TYPE_PATTERN.match(value):
+        if not LETTER_TYPE_PATTERN.fullmatch(value):
             raise ValueError("The letter type can only use letters and underscores, up to 40 characters")
         return value
 
