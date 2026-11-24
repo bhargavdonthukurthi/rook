@@ -152,6 +152,7 @@ createServer(async (req, res) => {
     ];
   else if (path.endsWith("/dashboard")) value = dashboard;
   else if (path.endsWith("/documents")) value = [invoice];
+  else if (path.endsWith("/document-templates")) value = { data: [] };
   else if (
     path.endsWith("/deleted-organizations") ||
     /\/(clients|projects|tax-rates|employees)$/.test(path)
