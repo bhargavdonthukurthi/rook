@@ -279,7 +279,8 @@ export default function PayrollPage() {
           },
           {
             id: "actions",
-            header: "",
+            // Visually hidden text: an empty header cell fails the empty-table-header axe rule.
+            header: () => <span className="sr-only">Actions</span>,
             meta: { align: "right", mobileLabel: "Actions" },
             cell: ({ row }) => (
               <RowActions

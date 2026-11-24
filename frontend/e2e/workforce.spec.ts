@@ -169,6 +169,9 @@ test("owner audited reveal, compensation preservation, lifecycle and authenticat
     .getByRole("dialog")
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
+  // The touched form asks "Discard changes?" before closing; confirm so the dialog really closes.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await lifecycle(page, "Terminate employment");
   await page.getByLabel(/^Leaving date/).fill("2026-10-15");
   await page

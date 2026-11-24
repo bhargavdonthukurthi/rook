@@ -912,6 +912,11 @@
   color: var(--brand);
   font-size: var(--font-form);
 }
+/* The brand colour stays org-seeded in dark mode; on the dark surface it is unreadable,
+   so the grand total uses the dark-mode link token (the same readable accent as links). */
+[data-theme="dark"] .document-editor-totals-grand dd {
+  color: var(--link);
+}
 .document-editor-totals-payable {
   padding: var(--space-8) var(--space-12);
   border: 1px solid var(--success-border);

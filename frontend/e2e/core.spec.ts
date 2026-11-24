@@ -22,6 +22,9 @@ test("built core workflows retain scoped secret lifecycle, mixed-currency PDF, k
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByLabel(/^Address/).fill("First\nSecond");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  // Dirty forms ask "Discard changes?" before closing; confirm and focus returns to the row action.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
   await expect(
     page.getByRole("button", { name: "Edit Short Client", exact: true }),
   ).toBeFocused();

@@ -28,35 +28,20 @@ for (const kind of ["invoices", "quotes"]) {
         page.getByRole("combobox", { name: "Document design", exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole("button", {
-          name: "Customise this document",
-          exact: true,
-        }),
-      ).toHaveCount(1);
+        page.getByRole("link", { name: "Manage templates", exact: true }),
+      ).toBeVisible();
       await expect(
         page.getByRole("combobox", { name: "PDF layout", exact: true }),
       ).toHaveCount(0);
-      // The page layout is chosen in the Page section of the customise dialog.
-      await page
-        .getByRole("button", { name: "Customise this document", exact: true })
-        .click();
-      const dialog = page.getByRole("dialog", {
-        name: "Customise this document",
+      // Choosing another built-in design copies its canvas into the document and the row names it.
+      const designRow = page.getByRole("combobox", {
+        name: "Document design",
         exact: true,
       });
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole("button", { name: "Page", exact: true }).click();
-      await chooseOption(
-        dialog.getByRole("combobox", { name: "Paper and margins", exact: true }),
-        "Compact",
-      );
-      await dialog
-        .getByRole("button", { name: "Apply to this document", exact: true })
-        .click();
-      await expect(dialog).toHaveCount(0);
-      await expect(
-        page.getByRole("combobox", { name: "Document design", exact: true }),
-      ).toHaveValue("Custom for this document");
+      const alternateDesign =
+        kind === "invoices" ? "Commercial invoice" : "Proposal";
+      await chooseOption(designRow, alternateDesign);
+      await expect(designRow).toHaveValue(alternateDesign);
 
       if (mode === "new" || kind === "invoices") {
         // The saved-client picker is a combobox: it shows the selected client's name, not the id.

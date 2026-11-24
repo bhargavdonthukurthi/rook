@@ -72,16 +72,18 @@ test("all settings sections fit, scroll normally and retain their accessible con
         .length,
     }));
     expect(geometry.overflow, `${id} overflow`).toBeLessThanOrEqual(1);
-    expect(geometry.headerPosition).toBe("relative");
+    // The global header is pinned (design standard §4.7 sticky header).
+    expect(geometry.headerPosition).toBe("sticky");
     expect(geometry.footers.every((position) => position === "static")).toBe(
       true,
     );
     expect(geometry.nestedCards).toBe(0);
     if (id === "profile") {
       await page.evaluate(() => window.scrollTo(0, 450));
+      // The pinned header stays at the top of the viewport while content scrolls.
       await expect
         .poll(async () => (await page.locator(".app-header").boundingBox())!.y)
-        .toBeLessThan(0);
+        .toBeLessThanOrEqual(0.5);
       const save = page.getByRole("button", {
         name: "Save changes",
         exact: true,
@@ -140,10 +142,8 @@ test("all settings sections fit, scroll normally and retain their accessible con
       .getByRole("link", { name: "Clients", exact: true })
       .click();
   } else {
-    await page
-      .getByRole("navigation", { name: "Workspace", exact: true })
-      .getByRole("link", { name: "Clients", exact: true })
-      .click();
+    // The settings shell has no desktop workspace nav; navigate directly.
+    await page.goto("/org/21/clients");
   }
   await expect(
     page.getByRole("heading", { name: "Clients", exact: true, level: 1 }),

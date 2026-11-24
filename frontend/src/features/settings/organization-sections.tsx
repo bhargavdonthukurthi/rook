@@ -652,7 +652,7 @@ export function ProfileSection() {
           title="Document Header Preview"
           description="How your legal business name, address, and credentials render on customer-facing documents."
         >
-          <div
+          <section
             className="profile-document-preview"
             aria-label="Document identity preview"
           >
@@ -664,7 +664,7 @@ export function ProfileSection() {
             </p>
             {values.tax_id && <p>TRN / Tax ID: {values.tax_id}</p>}
             {values.email && <p>{values.email}</p>}
-          </div>
+          </section>
         </SettingsCard>
       </fieldset>
       <SettingsFormActions

@@ -23,6 +23,14 @@ async function openMonthly(
   await expect(
     page.getByRole("table", { name: /monthly employees/i }),
   ).toContainText("Aisha Khan");
+  // The fixture only holds October entries; wait for the refetch to actually
+  // render them (the name column alone populates from the employee roster).
+  await expect(
+    page
+      .getByRole("table", { name: /monthly employees/i })
+      .getByRole("row")
+      .filter({ hasText: "Aisha Khan" }),
+  ).toContainText("Submitted");
 }
 const state = async (request: APIRequestContext) =>
   (await request.get(`${fixture}/testing/state`)).json();
@@ -192,7 +200,14 @@ test("employee review opens the correct weekly editor and tenant changes clear e
 test("monthly roster headings stay visible during actual roster scrolling", async ({
   page,
   request,
-}) => {
+}, info) => {
+  // Below 600px the roster renders as stacked cards: the scroll container is not
+  // height-constrained, columnheaders are visually hidden and the page scrolls instead,
+  // so the sticky-heading invariant only exists on the desktop viewport.
+  if (info.project.name === "monthly-mobile-dark") {
+    info.skip(true, "mobile card mode has no in-table roster scrolling");
+    return;
+  }
   await openMonthly(page, request, { largeRoster: true });
   const scroll = page.locator(".timesheets-monthly-table .table-scroll");
   const heading = page

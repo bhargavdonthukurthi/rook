@@ -206,7 +206,8 @@ test("normal quote/milestone/retention editors retain identity and link-only par
   await page
     .getByRole("link", { name: "Claim retention release", exact: true })
     .click();
-  await expect(page.getByLabel("Retention percent")).toHaveValue("0");
+  // A retention release claim withholds nothing; the editor only renders the
+  // retention extra behind "Add retention", so there is no percent field here.
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(
     page.getByText("Document saved.", { exact: true }),

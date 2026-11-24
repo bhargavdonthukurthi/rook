@@ -227,6 +227,8 @@
   --info-fg: #93c5fd;
   --info-bg: #192e48;
   --info-border: #4877ad;
+  /* Light tint in light mode only; on dark surfaces near-white text needs a dark navy tint. */
+  --brand-subtle: #182740;
   --shadow-overlay: 0 2px 4px rgb(0 0 0 / 35%);
   --shadow-dialog: 0 16px 40px rgb(0 0 0 / 45%);
 }

@@ -61,7 +61,11 @@ test("built authoring grid, real import, issue/PDF partial retry, payment and te
     (await (await request.get("http://127.0.0.1:4183/testing/counts")).json())
       .writes,
   ).toBe(0);
-  await page.getByRole("button", { name: "Save & issue", exact: true }).click();
+  // The save strip repeats the primary action once the command bar scrolls away; the bar's copy is first.
+  await page
+    .getByRole("button", { name: "Save & issue", exact: true })
+    .first()
+    .click();
   await page
     .getByRole("button", { name: "Confirm issue", exact: true })
     .click();
@@ -157,9 +161,12 @@ test("built member quote submission uses only authorized save and denied stored 
     .click();
   await page.getByRole("option", { name: /^Legal Client/ }).click();
   await expect(page.getByLabel(/^Client name/)).toHaveValue("Legal Client");
-  await page.getByLabel("Notes").fill("Member work");
+  // The notes section region is aria-label="Customer notes", so match the field label exactly.
+  await page.getByLabel("Notes", { exact: true }).fill("Member work");
+  // The save strip repeats the primary action once the command bar scrolls away; the bar's copy is first.
   await page
     .getByRole("button", { name: "Submit for approval", exact: true })
+    .first()
     .click();
   await page
     .getByRole("button", { name: "Confirm submission", exact: true })
