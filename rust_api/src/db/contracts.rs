@@ -526,35 +526,32 @@ pub async fn delete_contract(
         }
     }
 
-    let del_items = db
-        .prepare("DELETE FROM contract_items WHERE org_id = ? AND contract_id = ?")
-        .await?;
-    del_items
-        .query([
+    db.execute(
+        "DELETE FROM contract_items WHERE org_id = ? AND contract_id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(contract_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let del_cos = db
-        .prepare("DELETE FROM contract_change_orders WHERE org_id = ? AND contract_id = ?")
-        .await?;
-    del_cos
-        .query([
+    db.execute(
+        "DELETE FROM contract_change_orders WHERE org_id = ? AND contract_id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(contract_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let del_c = db
-        .prepare("DELETE FROM contracts WHERE org_id = ? AND id = ?")
-        .await?;
-    del_c
-        .query([
+    db.execute(
+        "DELETE FROM contracts WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(contract_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -769,12 +766,11 @@ pub async fn delete_contract_item(
         ));
     }
 
-    let del_stmt = db
-        .prepare("DELETE FROM contract_items WHERE org_id = ? AND id = ?")
-        .await?;
-    del_stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
-        .await?;
+    db.execute(
+        "DELETE FROM contract_items WHERE org_id = ? AND id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -1321,15 +1317,14 @@ pub async fn delete_change_order(
         ));
     }
 
-    let del_stmt = db
-        .prepare("DELETE FROM contract_change_orders WHERE org_id = ? AND id = ?")
-        .await?;
-    del_stmt
-        .query([
+    db.execute(
+        "DELETE FROM contract_change_orders WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(change_order_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,

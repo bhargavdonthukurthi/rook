@@ -17,6 +17,8 @@ async fn setup_doc_test_db() -> AppState {
         .await
         .unwrap();
     let conn = db.connect().unwrap();
+    let _ = conn.query("PRAGMA journal_mode = WAL", ()).await;
+    let _ = conn.query("PRAGMA busy_timeout = 5000", ()).await;
 
     conn.execute(
         r#"CREATE TABLE users (
@@ -756,25 +758,27 @@ async fn test_document_fields_persisted_in_database() {
     assert_eq!(doc["retention_percent"], 5.0);
 
     // Verify directly in SQLite
-    let mut rows = state
-        .query(
-            "SELECT project, payment_terms, bank_details, pdf_layout, retention_percent FROM documents WHERE id = 1",
-            (),
-        )
-        .await
-        .unwrap();
-    let row = rows.next().await.unwrap().unwrap();
-    let proj: String = row.get(0).unwrap();
-    let pt: String = row.get(1).unwrap();
-    let bd: String = row.get(2).unwrap();
-    let pl: String = row.get(3).unwrap();
-    let rp: f64 = row.get(4).unwrap();
+    {
+        let mut rows = state
+            .query(
+                "SELECT project, payment_terms, bank_details, pdf_layout, retention_percent FROM documents WHERE id = 1",
+                (),
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        let proj: String = row.get(0).unwrap();
+        let pt: String = row.get(1).unwrap();
+        let bd: String = row.get(2).unwrap();
+        let pl: String = row.get(3).unwrap();
+        let rp: f64 = row.get(4).unwrap();
 
-    assert_eq!(proj, "Metropolis Tower");
-    assert_eq!(pt, "Net 45");
-    assert_eq!(bd, "IBAN123456789");
-    assert_eq!(pl, "modern_clean");
-    assert_eq!(rp, 5.0);
+        assert_eq!(proj, "Metropolis Tower");
+        assert_eq!(pt, "Net 45");
+        assert_eq!(bd, "IBAN123456789");
+        assert_eq!(pl, "modern_clean");
+        assert_eq!(rp, 5.0);
+    }
 
     // Update with modified fields
     let update_payload = json!({
@@ -804,10 +808,12 @@ async fn test_document_fields_persisted_in_database() {
         .unwrap();
 
     let update_resp = app.oneshot(update_req).await.unwrap();
-    assert_eq!(update_resp.status(), StatusCode::OK);
-    let updated: Value =
-        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
-            .unwrap();
+    let status = update_resp.status();
+    let body = update_resp.into_body().collect().await.unwrap().to_bytes();
+    if status != StatusCode::OK {
+        panic!("UPDATE FAILED with status {}: {}", status, String::from_utf8_lossy(&body));
+    }
+    let updated: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(updated["project"], "Metropolis Tower Phase 2");
     assert_eq!(updated["payment_terms"], "Due on Receipt");
     assert_eq!(updated["bank_details"], "IBAN987654321");

@@ -19,8 +19,7 @@ pub async fn list_by_org(
 
     sql.push_str(" ORDER BY created_at DESC, id DESC");
 
-    let stmt = db.prepare(&sql).await?;
-    let mut rows = stmt.query(args).await?;
+    let mut rows = db.query(&sql, args).await?;
     let mut projects = Vec::new();
 
     while let Some(row) = rows.next().await? {
@@ -35,14 +34,14 @@ pub async fn find_by_id(
     org_id: i64,
     project_id: i64,
 ) -> Result<Option<Value>, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM projects WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut rows = stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(project_id),
-        ])
+    let mut rows = db
+        .query(
+            "SELECT * FROM projects WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(project_id),
+            ],
+        )
         .await?;
 
     if let Some(row) = rows.next().await? {
@@ -270,28 +269,32 @@ pub async fn delete_project(
         return Err(AppError::ResourceNotFound);
     }
 
-    db.prepare("DELETE FROM project_milestones WHERE project_id = ?")
-        .await?
-        .query([LibsqlValue::Integer(project_id)])
-        .await?;
-    db.prepare("DELETE FROM project_expenses WHERE project_id = ?")
-        .await?
-        .query([LibsqlValue::Integer(project_id)])
-        .await?;
-    db.prepare("UPDATE documents SET project_id = NULL WHERE org_id = ? AND project_id = ?")
-        .await?
-        .query([
+    db.execute(
+        "DELETE FROM project_milestones WHERE project_id = ?",
+        [LibsqlValue::Integer(project_id)],
+    )
+    .await?;
+    db.execute(
+        "DELETE FROM project_expenses WHERE project_id = ?",
+        [LibsqlValue::Integer(project_id)],
+    )
+    .await?;
+    db.execute(
+        "UPDATE documents SET project_id = NULL WHERE org_id = ? AND project_id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(project_id),
-        ])
-        .await?;
-    db.prepare("DELETE FROM projects WHERE org_id = ? AND id = ?")
-        .await?
-        .query([
+        ],
+    )
+    .await?;
+    db.execute(
+        "DELETE FROM projects WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(project_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,

@@ -779,14 +779,14 @@ pub async fn find_by_id(
     org_id: i64,
     document_id: i64,
 ) -> Result<Option<Value>, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM documents WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut rows = stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(document_id),
-        ])
+    let mut rows = db
+        .query(
+            "SELECT * FROM documents WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(document_id),
+            ],
+        )
         .await?;
 
     if let Some(row) = rows.next().await? {
@@ -1371,20 +1371,14 @@ pub async fn save_document_with_opts(
         }
 
         let sql = format!(
-            "UPDATE documents SET {} WHERE org_id=? AND id=? RETURNING id",
+            "UPDATE documents SET {} WHERE org_id=? AND id=?",
             set_clauses.join(", ")
         );
         args.push(LibsqlValue::Integer(org_id));
         args.push(LibsqlValue::Integer(id));
 
-        let stmt = db.prepare(&sql).await?;
-        let mut rows = stmt.query(args).await?;
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json.get("id").and_then(|v| v.as_i64()).unwrap_or(id);
-        } else {
-            final_id = id;
-        }
+        db.execute(&sql, args).await?;
+        final_id = id;
     } else {
         let mut cols = vec![
             "org_id".to_string(),

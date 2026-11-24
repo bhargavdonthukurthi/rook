@@ -69,9 +69,7 @@ fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
     ];
     for key in extra_keys {
         if let Some(v) = val.get(key) {
-            if !meta.contains_key(key) {
-                meta.insert(key.to_string(), v.clone());
-            }
+            meta.insert(key.to_string(), v.clone());
         } else if let Some(v) = meta.get(key)
             && let Some(obj) = val.as_object_mut()
             && !obj.contains_key(key)

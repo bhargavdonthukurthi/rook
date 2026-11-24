@@ -320,11 +320,12 @@ pub fn resolve_preset(
 }
 
 pub async fn find_by_id(db: &Connection, org_id: i64) -> Result<Option<JsonValue>, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM orgs WHERE id = ? AND status = 'active'")
+    let mut rows = db
+        .query(
+            "SELECT * FROM orgs WHERE id = ? AND status = 'active'",
+            [LibsqlValue::Integer(org_id)],
+        )
         .await?;
-
-    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
 
     if let Some(row) = rows.next().await? {
         Ok(Some(row_to_json(&row)?))
