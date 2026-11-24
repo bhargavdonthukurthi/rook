@@ -79,17 +79,15 @@ pub async fn issue_tokens(
     let expires = chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
     let expires_iso = expires.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
-    let stmt = db
-        .prepare(
-            "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
-        )
-        .await?;
-    stmt.execute([
-        LibsqlValue::Text(session_id.clone()),
-        LibsqlValue::Integer(user_id),
-        LibsqlValue::Text(hash_refresh_token(&refresh)),
-        LibsqlValue::Text(expires_iso),
-    ])
+    db.execute(
+        "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+        [
+            LibsqlValue::Text(session_id.clone()),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Text(hash_refresh_token(&refresh)),
+            LibsqlValue::Text(expires_iso),
+        ],
+    )
     .await?;
 
     let access_token =
@@ -188,12 +186,11 @@ pub async fn rotate_refresh_token(
     let now = chrono::Utc::now();
     match expiry {
         Ok(exp) if exp <= now => {
-            let update_stmt = db
-                .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
-                .await?;
-            update_stmt
-                .query([LibsqlValue::Text(session_id.to_string())])
-                .await?;
+            db.execute(
+                "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
+                [LibsqlValue::Text(session_id.to_string())],
+            )
+            .await?;
             return Err(AppError::Unauthorized("Refresh token expired".to_string()));
         }
         Err(_) => {
@@ -202,12 +199,11 @@ pub async fn rotate_refresh_token(
         _ => {}
     }
 
-    let revoke_stmt = db
-        .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
-        .await?;
-    revoke_stmt
-        .query([LibsqlValue::Text(session_id.to_string())])
-        .await?;
+    db.execute(
+        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
+        [LibsqlValue::Text(session_id.to_string())],
+    )
+    .await?;
 
     let user_id = session
         .get("user_id")
@@ -218,11 +214,11 @@ pub async fn rotate_refresh_token(
 }
 
 pub async fn revoke_session(db: &Connection, session_id: &str) -> Result<(), AppError> {
-    let stmt = db
-        .prepare("UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?")
-        .await?;
-    stmt.query([LibsqlValue::Text(session_id.to_string())])
-        .await?;
+    db.execute(
+        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
+        [LibsqlValue::Text(session_id.to_string())],
+    )
+    .await?;
     Ok(())
 }
 
