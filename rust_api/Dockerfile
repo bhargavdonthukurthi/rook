@@ -7,9 +7,9 @@ RUN cargo build --release
 # Distroless or slim image for runtime
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y ca-certificates curl && rm -rf /var/lib/apt/lists/*
-RUN groupadd -r app && useradd -r -g app app
+RUN groupadd -g 1000 app && useradd -u 1000 -g app -s /bin/sh -m app
 WORKDIR /app
-RUN mkdir -p /app/data && chown -R app:app /app /app/data
+RUN mkdir -p /app/data && chown -R app:app /app /app/data && chmod 777 /app/data
 COPY --from=builder --chown=app:app /usr/src/app/target/release/rust_api /app/rust_api
 COPY --from=builder --chown=app:app /usr/src/app/target/release/worker /app/worker
 USER app

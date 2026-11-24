@@ -118,8 +118,8 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
-          # 1. Create target app directories on VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts ~/rook/data/rust_api ~/rook/data/rust_worker"
+          # 1. Create target app directories on VM with open permissions for embedded replica SQLite DB
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts ~/rook/data/rust_api ~/rook/data/rust_worker && chmod -R 777 ~/rook/data"
 
           # 2. Transfer backend source code based on selected BACKEND_TARGET
           if [ "$BACKEND_TARGET" = "rust" ]; then
