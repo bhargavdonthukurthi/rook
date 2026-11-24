@@ -110,8 +110,8 @@ pub async fn verify_child(
     }
 }
 
-use std::sync::Arc;
-use tracing::{debug, error, info};
+use crate::error::AppError;
+use tracing::{info, warn};
 
 pub async fn init_db(
     config: &crate::config::Config,
@@ -142,40 +142,54 @@ pub async fn init_db(
             local_path, config.database_url
         );
 
-        let db = libsql::Builder::new_remote_replica(
-            local_path.clone(),
-            config.database_url.clone(),
-            config.database_token.clone(),
-        )
-        .build()
-        .await?;
+        let cleanup_stale_replica = |path: &str| {
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(format!("{}-wal", path));
+            let _ = std::fs::remove_file(format!("{}-shm", path));
+            let _ = std::fs::remove_file(format!("{}-info", path));
+        };
 
-        info!("Performing initial embedded replica sync on boot...");
-        let sync_result = db.sync().await?;
-        info!("Initial replica sync completed: {:?}", sync_result);
+        let build_and_sync = async {
+            let db = libsql::Builder::new_remote_replica(
+                local_path.clone(),
+                config.database_url.clone(),
+                config.database_token.clone(),
+            )
+            .read_your_writes(true)
+            .sync_interval(std::time::Duration::from_secs(60))
+            .build()
+            .await?;
 
-        let db_arc = Arc::new(db);
-        let bg_db = Arc::clone(&db_arc);
+            info!("Performing initial embedded replica sync on boot...");
+            let sync_result = db.sync().await?;
+            info!("Initial replica sync completed: {:?}", sync_result);
+            Ok::<_, AppError>(db)
+        };
 
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Consume the immediate first tick so the background loop waits 60 seconds
-            interval.tick().await;
-            loop {
-                interval.tick().await;
-                match bg_db.sync().await {
-                    Ok(replicated) => {
-                        debug!("Periodic replica sync completed: {:?}", replicated);
-                    }
-                    Err(e) => {
-                        error!("Periodic replica sync failed: {}", e);
-                    }
-                }
+        let db = match build_and_sync.await {
+            Ok(db) => db,
+            Err(err) => {
+                warn!(
+                    "Initial embedded replica sync failed: {}. Clearing stale replica files and retrying clean sync...",
+                    err
+                );
+                cleanup_stale_replica(local_path);
+                let db = libsql::Builder::new_remote_replica(
+                    local_path.clone(),
+                    config.database_url.clone(),
+                    config.database_token.clone(),
+                )
+                .read_your_writes(true)
+                .sync_interval(std::time::Duration::from_secs(60))
+                .build()
+                .await?;
+                let sync_result = db.sync().await?;
+                info!("Clean replica sync completed: {:?}", sync_result);
+                db
             }
-        });
+        };
 
-        let conn = db_arc.connect()?;
+        let conn = db.connect()?;
         Ok(conn)
     } else {
         info!(

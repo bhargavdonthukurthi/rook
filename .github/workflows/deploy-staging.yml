@@ -139,8 +139,8 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
-          # 1. Create target staging directories on VM
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts"
+          # 1. Prepare target staging directories on VM with clean permissions for embedded replica SQLite DB
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api_staging ~/rook/data/rust_worker_staging && sudo rm -f ~/rook/data/rust_api_staging/* ~/rook/data/rust_worker_staging/* && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
 
           # 2. Transfer backend source code based on selected BACKEND_TARGET
           if [ "$BACKEND_TARGET" = "rust" ]; then

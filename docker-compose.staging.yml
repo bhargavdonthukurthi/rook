@@ -44,8 +44,11 @@ services:
     env_file: ./backend/.env.staging
     environment:
       - ENVIRONMENT=staging
+      - LOCAL_DB_PATH=/app/data/rook_replica_staging.db
       - PORT=8081
       - RUST_LOG=info,rust_api=debug,tower_http=debug
+    volumes:
+      - ./data/rust_api_staging:/app/data
     restart: unless-stopped
     expose:
       - "8081"
@@ -58,7 +61,10 @@ services:
     env_file: ./backend/.env.staging
     environment:
       - ENVIRONMENT=staging
+      - LOCAL_DB_PATH=/app/data/rook_replica_worker_staging.db
       - RUST_LOG=info,rust_api=debug
+    volumes:
+      - ./data/rust_worker_staging:/app/data
     healthcheck:
       disable: true
     restart: unless-stopped
