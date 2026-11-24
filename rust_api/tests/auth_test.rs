@@ -9,7 +9,8 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 async fn setup_auth_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_auth_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -130,7 +131,7 @@ async fn setup_auth_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
@@ -176,7 +177,8 @@ async fn test_login_valid_credentials() {
 
     // Verify session stored in database
     let mut session_rows = state
-        .db
+        .conn()
+        .unwrap()
         .query(
             "SELECT id, user_id, revoked_at FROM auth_sessions WHERE id = ?",
             [session_id.to_string()],
@@ -193,7 +195,8 @@ async fn test_login_valid_credentials() {
     let mut e_row = None;
     for _ in 0..20 {
         let mut event_rows = state
-            .db
+            .conn()
+            .unwrap()
             .query(
                 "SELECT event_type, created_by_user_id FROM events WHERE event_type = 'auth.login_success'",
                 (),
@@ -237,7 +240,8 @@ async fn test_login_invalid_password_returns_401() {
 
     // Verify event recorded
     let mut event_rows = state
-        .db
+        .conn()
+        .unwrap()
         .query(
             "SELECT event_type, payload_json FROM events WHERE event_type = 'auth.login_failed'",
             (),

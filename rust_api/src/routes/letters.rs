@@ -40,13 +40,13 @@ pub async fn list_letters(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
-    ctx.require_module(&state.db, "letters").await?;
+    ctx.require_module(&conn, "letters").await?;
 
-    let mut rows = state
-        .db
+    let mut rows = conn
         .query(
             "SELECT * FROM letters WHERE org_id = ? ORDER BY created_at DESC, id DESC",
             [LibsqlValue::Integer(ctx.org_id)],
@@ -66,10 +66,11 @@ pub async fn create_letter_handler(
     ctx: OrgContext,
     mut multipart: Multipart,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_edit() {
         return Err(AppError::Forbidden);
     }
-    ctx.require_module(&state.db, "letters").await?;
+    ctx.require_module(&conn, "letters").await?;
 
     let mut metadata_str: Option<String> = None;
     let mut file_data: Option<Vec<u8>> = None;
@@ -142,7 +143,7 @@ pub async fn create_letter_handler(
         .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
         .unwrap_or_else(|| "{}".to_string());
 
-    let mut uow = UnitOfWork::new(&state.db, ctx.org_id);
+    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
     uow.add(
         r#"INSERT INTO letters (
             org_id, employee_id, candidate_name, letter_type, issue_date, subject,
@@ -181,8 +182,7 @@ pub async fn create_letter_handler(
     // If employee_id is set, also create an attachment record
     if let Some(emp_id) = payload.employee_id {
         let filename = format!("{}.pdf", payload.letter_type);
-        let _ = state
-            .db
+        let _ = conn
             .execute(
                 r#"INSERT INTO attachments (
                 org_id, entity_type, entity_id, filename, content_type, size_bytes, storage_key
@@ -201,8 +201,7 @@ pub async fn create_letter_handler(
             .await;
     }
 
-    let mut rows = state
-        .db
+    let mut rows = conn
         .query(
             "SELECT * FROM letters WHERE id = ? AND org_id = ?",
             [
@@ -226,13 +225,13 @@ pub async fn get_letter_pdf(
     ctx: OrgContext,
     Path((_org_id, letter_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
-    ctx.require_module(&state.db, "letters").await?;
+    ctx.require_module(&conn, "letters").await?;
 
-    let mut rows = state
-        .db
+    let mut rows = conn
         .query(
             "SELECT storage_key FROM letters WHERE id = ? AND org_id = ?",
             [
@@ -278,13 +277,13 @@ pub async fn delete_letter(
     ctx: OrgContext,
     Path((_org_id, letter_id)): Path<(i64, i64)>,
 ) -> Result<impl IntoResponse, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    ctx.require_module(&state.db, "letters").await?;
+    ctx.require_module(&conn, "letters").await?;
 
-    let mut rows = state
-        .db
+    let mut rows = conn
         .query(
             "SELECT storage_key FROM letters WHERE id = ? AND org_id = ?",
             [
@@ -303,7 +302,7 @@ pub async fn delete_letter(
         return Err(AppError::ResourceNotFound);
     };
 
-    let mut uow = UnitOfWork::new(&state.db, ctx.org_id);
+    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
     uow.add(
         "DELETE FROM letters WHERE id = ? AND org_id = ?",
         vec![

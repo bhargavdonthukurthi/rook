@@ -49,7 +49,8 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 }
 
 async fn setup_test_app() -> (AppState, i64, i64, i64, String) {
-    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let db_path = std::env::temp_dir().join(format!("test_proj_sub_{}.db", uuid::Uuid::new_v4()));
+    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
     let conn = db.connect().unwrap();
 
     migrate(&conn).await.unwrap();
@@ -127,7 +128,7 @@ async fn setup_test_app() -> (AppState, i64, i64, i64, String) {
     };
 
     let state = AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(cfg),
         storage: Arc::new(ObjectStorage::new(None)),
     };
@@ -142,7 +143,7 @@ async fn test_client_overview() {
     let router = create_router(state.clone());
 
     // Seed quote and invoice for client
-    state.db.execute(
+    state.execute(
         "INSERT INTO documents (org_id, client_id, project_id, kind, reference, currency, status, total, total_minor, balance_due_minor) \
          VALUES (1, 1, 1, 'quote', 'Q-001', '₹', 'approved', 5000.0, 500000, 0)",
         (),
@@ -150,7 +151,7 @@ async fn test_client_overview() {
     .await
     .unwrap();
 
-    state.db.execute(
+    state.execute(
         "INSERT INTO documents (org_id, client_id, project_id, kind, reference, currency, status, total, total_minor, balance_due_minor) \
          VALUES (1, 1, 1, 'invoice', 'INV-001', '₹', 'sent', 10000.0, 1000000, 1000000)",
         (),
@@ -413,7 +414,7 @@ async fn test_project_and_portfolio_profitability() {
     let router = create_router(state.clone());
 
     // 1. Add direct expenses: Material = 2000.0
-    state.db.execute(
+    state.execute(
         "INSERT INTO project_expenses (project_id, type, amount, amount_minor, date_logged, meta_json) \
          VALUES (1, 'Material', 2000.0, 200000, '2026-01-01', '{}')",
         (),
@@ -422,7 +423,7 @@ async fn test_project_and_portfolio_profitability() {
     .unwrap();
 
     // 2. Add timesheet: 8 hours @ 50 = 400 cost
-    state.db.execute(
+    state.execute(
         "INSERT INTO timesheets (org_id, project_id, employee_id, work_date, regular_hours, overtime_hours, total_hours, cost_amount_minor, billable_amount_minor, status, is_billable) \
          VALUES (1, 1, 1, '2026-01-02', 8.0, 0.0, 8.0, 40000, 80000, 'APPROVED', 1)",
         (),
@@ -431,7 +432,7 @@ async fn test_project_and_portfolio_profitability() {
     .unwrap();
 
     // 3. Add invoice: 8000.0
-    state.db.execute(
+    state.execute(
         "INSERT INTO documents (id, org_id, client_id, project_id, kind, reference, currency, status, total, total_minor, balance_due_minor) \
          VALUES (10, 1, 1, 1, 'invoice', 'INV-100', '₹', 'sent', 8000.0, 800000, 0)",
         (),
@@ -440,7 +441,7 @@ async fn test_project_and_portfolio_profitability() {
     .unwrap();
 
     // 4. Add payment on invoice: 8000.0
-    state.db.execute(
+    state.execute(
         "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method) \
          VALUES (1, 10, 8000.0, 800000, '2026-01-03', 'bank_transfer')",
         (),

@@ -68,9 +68,10 @@ pub async fn list_price_lists(
     ctx: OrgContext,
     Query(query): Query<PriceListQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     let res = db_list_price_lists(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.q.as_deref(),
         query.include_archived,
@@ -86,9 +87,10 @@ pub async fn create_price_list(
     ctx: OrgContext,
     Json(payload): Json<PriceListPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let res = db_create_price_list(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    let res = db_create_price_list(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -97,8 +99,9 @@ pub async fn get_price_list(
     ctx: OrgContext,
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
-    let res = db_get_price_list(&state.db, ctx.org_id, price_list_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    let res = db_get_price_list(&conn, ctx.org_id, price_list_id).await?;
     Ok(Json(res))
 }
 
@@ -108,10 +111,11 @@ pub async fn update_price_list(
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
     Json(payload): Json<PriceListPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
     let res =
-        db_update_price_list(&state.db, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
+        db_update_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -120,9 +124,10 @@ pub async fn archive_price_list(
     ctx: OrgContext,
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let res = db_archive_price_list(&state.db, ctx.org_id, ctx.user_id, price_list_id).await?;
+    let res = db_archive_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id).await?;
     Ok(Json(res))
 }
 
@@ -131,9 +136,10 @@ pub async fn restore_price_list(
     ctx: OrgContext,
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let res = db_restore_price_list(&state.db, ctx.org_id, ctx.user_id, price_list_id).await?;
+    let res = db_restore_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id).await?;
     Ok(Json(res))
 }
 
@@ -142,9 +148,10 @@ pub async fn delete_price_list(
     ctx: OrgContext,
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    db_delete_price_list(&state.db, ctx.org_id, ctx.user_id, price_list_id).await?;
+    db_delete_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -154,9 +161,10 @@ pub async fn list_price_list_items(
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
     Query(query): Query<PriceListItemQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     let res = db_list_pl_items(
-        &state.db,
+        &conn,
         ctx.org_id,
         price_list_id,
         query.q.as_deref(),
@@ -176,10 +184,11 @@ pub async fn update_price_list_items(
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
     Json(payload): Json<PriceListItemsPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
     let res =
-        db_update_pl_items(&state.db, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
+        db_update_pl_items(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -188,9 +197,10 @@ pub async fn list_assignments(
     ctx: OrgContext,
     Query(query): Query<AssignmentQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     let res = db_list_assignments(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.client_id,
         query.price_list_id,
@@ -208,10 +218,11 @@ pub async fn assign_customer_price_list(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<CustomerPriceListPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
     let res = db_assign_customer_pl(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         client_id,

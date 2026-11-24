@@ -36,9 +36,10 @@ pub async fn list_stock_movements(
     ctx: OrgContext,
     Query(query): Query<StockMovementQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "inventory").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "inventory").await?;
     let res = db_list_movements(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.can_see_cost(),
         query.item_id,
@@ -57,9 +58,10 @@ pub async fn record_stock_movement(
     ctx: OrgContext,
     Json(payload): Json<StockMovementPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "inventory").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "inventory").await?;
     ctx.require_edit()?;
-    let res = db_record_movement(&state.db, ctx.org_id, ctx.user_id, &ctx.role, payload).await?;
+    let res = db_record_movement(&conn, ctx.org_id, ctx.user_id, &ctx.role, payload).await?;
     Ok(Json(res))
 }
 
@@ -67,7 +69,8 @@ pub async fn stock_summary(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "inventory").await?;
-    let res = db_stock_summary(&state.db, ctx.org_id, ctx.can_see_cost()).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "inventory").await?;
+    let res = db_stock_summary(&conn, ctx.org_id, ctx.can_see_cost()).await?;
     Ok(Json(res))
 }

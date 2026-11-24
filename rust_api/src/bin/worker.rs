@@ -22,7 +22,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("Starting Rook automation worker daemon...");
 
-    let conn = db::init_db(&config).await?;
+    let db = db::init_db(&config).await?;
+    let conn = db.connect()?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     let conn = Arc::new(conn);
 
     let storage = ObjectStorage::new(config.oci_par_url.clone());

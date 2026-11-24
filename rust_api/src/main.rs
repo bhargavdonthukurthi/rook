@@ -43,7 +43,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting Rust API service on port {}", config.port);
 
     // 3. Connect to Turso DB (embedded replica or direct remote)
-    let conn = db::init_db(&config).await?;
+    let db = db::init_db(&config).await?;
+    let conn = db.connect()?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
     // 3b. Run database migrations
     info!("Running database schema migrations...");
@@ -54,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let storage = Arc::new(storage::ObjectStorage::new(config.oci_par_url.clone()));
     let state = state::AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage,
     };

@@ -19,18 +19,19 @@ pub async fn list_expenses(
     ctx: OrgContext,
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_any_module(&state.db, &["projects", "expenses"])
+    let conn = state.conn()?;
+    ctx.require_any_module(&conn, &["projects", "expenses"])
         .await?;
 
     // Verify project belongs to ctx.org_id (matching FastAPI verify_child)
-    if crate::db::projects::find_by_id(&state.db, ctx.org_id, project_id)
+    if crate::db::projects::find_by_id(&conn, ctx.org_id, project_id)
         .await?
         .is_none()
     {
         return Err(AppError::ResourceNotFound);
     }
 
-    let expenses = list_by_project(&state.db, project_id).await?;
+    let expenses = list_by_project(&conn, project_id).await?;
     Ok(Json(expenses))
 }
 
@@ -40,10 +41,11 @@ pub async fn create_expense(
     Path((_org_id, project_id)): Path<(i64, i64)>,
     Json(payload): Json<ExpensePayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let expense = save_expense(
-        &state.db,
+        &conn,
         ctx.org_id,
         project_id,
         payload,
@@ -60,10 +62,11 @@ pub async fn update_expense(
     Path((_org_id, project_id, expense_id)): Path<(i64, i64, i64)>,
     Json(payload): Json<ExpensePayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let expense = save_expense(
-        &state.db,
+        &conn,
         ctx.org_id,
         project_id,
         payload,
@@ -79,9 +82,10 @@ pub async fn delete_expense(
     ctx: OrgContext,
     Path((_org_id, _project_id, expense_id)): Path<(i64, i64, i64)>,
 ) -> Result<StatusCode, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    db_delete_expense(&state.db, ctx.org_id, expense_id, ctx.user_id).await?;
+    db_delete_expense(&conn, ctx.org_id, expense_id, ctx.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -90,8 +94,9 @@ pub async fn delete_expense_by_id(
     ctx: OrgContext,
     Path((_org_id, expense_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    db_delete_expense(&state.db, ctx.org_id, expense_id, ctx.user_id).await?;
+    db_delete_expense(&conn, ctx.org_id, expense_id, ctx.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

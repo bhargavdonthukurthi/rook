@@ -33,9 +33,10 @@ pub async fn list_contracts(
     ctx: OrgContext,
     Query(query): Query<ContractQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     let contracts = db_list_contracts(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.project_id,
         query.status.as_deref(),
@@ -49,9 +50,10 @@ pub async fn create_contract(
     ctx: OrgContext,
     Json(payload): Json<ContractPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let contract = db_save_contract(&state.db, ctx.org_id, ctx.user_id, payload, None).await?;
+    let contract = db_save_contract(&conn, ctx.org_id, ctx.user_id, payload, None).await?;
     Ok(Json(contract))
 }
 
@@ -60,8 +62,9 @@ pub async fn get_contract(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let contract = db_get_contract(&state.db, ctx.org_id, contract_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let contract = db_get_contract(&conn, ctx.org_id, contract_id).await?;
     match contract {
         Some(data) => Ok(Json(data)),
         None => Err(AppError::CustomNotFound("Contract not found".to_string())),
@@ -74,10 +77,11 @@ pub async fn update_contract(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
     Json(payload): Json<ContractPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let contract = db_save_contract(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         payload,
@@ -92,9 +96,10 @@ pub async fn delete_contract(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    db_delete_contract(&state.db, ctx.org_id, ctx.user_id, contract_id).await?;
+    db_delete_contract(&conn, ctx.org_id, ctx.user_id, contract_id).await?;
     Ok(Json(json!({ "status": "ok" })))
 }
 
@@ -103,8 +108,9 @@ pub async fn list_contract_items(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let items = db_list_contract_items(&state.db, ctx.org_id, contract_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let items = db_list_contract_items(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(items))
 }
 
@@ -114,10 +120,11 @@ pub async fn create_contract_item(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
     Json(payload): Json<ContractItemPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let item = db_save_contract_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -134,10 +141,11 @@ pub async fn update_contract_item(
     Path((_org_id, contract_id, item_id)): Path<(i64, i64, i64)>,
     Json(payload): Json<ContractItemPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let item = db_save_contract_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -153,9 +161,10 @@ pub async fn delete_contract_item(
     ctx: OrgContext,
     Path((_org_id, _contract_id, item_id)): Path<(i64, i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    db_delete_contract_item(&state.db, ctx.org_id, ctx.user_id, item_id).await?;
+    db_delete_contract_item(&conn, ctx.org_id, ctx.user_id, item_id).await?;
     Ok(Json(json!({ "status": "ok" })))
 }
 
@@ -164,8 +173,9 @@ pub async fn list_change_orders(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let orders = db_list_change_orders(&state.db, ctx.org_id, contract_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let orders = db_list_change_orders(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(orders))
 }
 
@@ -175,10 +185,11 @@ pub async fn create_change_order(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
     Json(payload): Json<ChangeOrderPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let order = db_save_change_order(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -195,10 +206,11 @@ pub async fn update_change_order(
     Path((_org_id, contract_id, change_order_id)): Path<(i64, i64, i64)>,
     Json(payload): Json<ChangeOrderPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let order = db_save_change_order(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -215,10 +227,11 @@ pub async fn update_change_order_status(
     Path((_org_id, _contract_id, change_order_id)): Path<(i64, i64, i64)>,
     Json(payload): Json<ChangeOrderStatusPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
     let order = db_update_change_order_status(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         change_order_id,
@@ -233,9 +246,10 @@ pub async fn delete_change_order(
     ctx: OrgContext,
     Path((_org_id, _contract_id, change_order_id)): Path<(i64, i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    db_delete_change_order(&state.db, ctx.org_id, ctx.user_id, change_order_id).await?;
+    db_delete_change_order(&conn, ctx.org_id, ctx.user_id, change_order_id).await?;
     Ok(Json(json!({ "status": "ok" })))
 }
 
@@ -244,8 +258,9 @@ pub async fn get_contract_unbilled_work(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let unbilled = db_get_unbilled_work(&state.db, ctx.org_id, contract_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let unbilled = db_get_unbilled_work(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(unbilled))
 }
 
@@ -255,10 +270,11 @@ pub async fn generate_contract_invoice(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
     Json(mut payload): Json<GenerateContractInvoicePayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    ctx.require_module(&state.db, "invoices").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_module(&conn, "invoices").await?;
     ctx.require_edit()?;
     payload.contract_id = Some(contract_id);
-    let invoice = db_generate_contract_invoice(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    let invoice = db_generate_contract_invoice(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(invoice))
 }

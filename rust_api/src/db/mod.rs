@@ -115,7 +115,7 @@ use tracing::{info, warn};
 
 pub async fn init_db(
     config: &crate::config::Config,
-) -> Result<libsql::Connection, Box<dyn std::error::Error>> {
+) -> Result<libsql::Database, Box<dyn std::error::Error>> {
     if config.database_url.starts_with("file:") {
         let file_path = config.database_url.trim_start_matches("file:");
         if let Some(parent) = std::path::Path::new(file_path)
@@ -126,9 +126,7 @@ pub async fn init_db(
         }
         info!("Initializing local SQLite database from '{}'", file_path);
         let db = libsql::Builder::new_local(file_path).build().await?;
-        let conn = db.connect()?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        return Ok(conn);
+        return Ok(db);
     }
 
     if let Some(local_path) = &config.local_db_path {
@@ -182,12 +180,12 @@ pub async fn init_db(
                 let mut rows = conn.query("SELECT 1 FROM sqlite_master LIMIT 1", ()).await?;
                 let _ = rows.next().await?;
 
-                Ok::<libsql::Connection, AppError>(conn)
+                Ok::<libsql::Database, AppError>(db)
             }
         };
 
-        let conn = match create_and_verify_replica(false).await {
-            Ok(conn) => conn,
+        let db = match create_and_verify_replica(false).await {
+            Ok(db) => db,
             Err(err) => {
                 warn!(
                     "Embedded replica verification failed: {}. Clearing stale replica files and rebuilding clean replica...",
@@ -199,7 +197,7 @@ pub async fn init_db(
             }
         };
 
-        Ok(conn)
+        Ok(db)
     } else {
         info!(
             "Connecting directly to remote Turso database at '{}'",
@@ -210,8 +208,6 @@ pub async fn init_db(
                 .build()
                 .await?;
 
-        let conn = db.connect()?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(conn)
+        Ok(db)
     }
 }

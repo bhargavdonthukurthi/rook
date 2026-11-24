@@ -79,9 +79,10 @@ pub async fn list_customer_accounts(
     ctx: OrgContext,
     Query(query): Query<ListAccountsQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = customer_accounts::list_customer_accounts(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.q.as_deref(),
         query.only_owing,
@@ -100,8 +101,9 @@ pub async fn get_customer_accounts_overview(
     ctx: OrgContext,
     Query(query): Query<OverviewQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
-    let res = customer_accounts::get_customer_accounts_overview(&state.db, ctx.org_id, query.days)
+    let res = customer_accounts::get_customer_accounts_overview(&conn, ctx.org_id, query.days)
         .await?;
     Ok(Json(res).into_response())
 }
@@ -111,9 +113,10 @@ pub async fn list_account_payments(
     ctx: OrgContext,
     Query(query): Query<PaymentsQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = customer_accounts::list_account_payments(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.limit,
         query.offset,
@@ -130,8 +133,9 @@ pub async fn get_walk_in_client(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_counter()?;
-    let res = customer_accounts::get_walk_in_client(&state.db, ctx.org_id).await?;
+    let res = customer_accounts::get_walk_in_client(&conn, ctx.org_id).await?;
     Ok(Json(res).into_response())
 }
 
@@ -140,9 +144,10 @@ pub async fn import_customers(
     ctx: OrgContext,
     Json(payload): Json<Value>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_edit()?;
     let res =
-        customer_accounts::import_customers(&state.db, ctx.org_id, Some(ctx.user_id), payload)
+        customer_accounts::import_customers(&conn, ctx.org_id, Some(ctx.user_id), payload)
             .await?;
     Ok(Json(res).into_response())
 }
@@ -153,9 +158,10 @@ pub async fn get_customer_statement(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Query(query): Query<StatementQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = customer_accounts::get_customer_statement(
-        &state.db,
+        &conn,
         ctx.org_id,
         client_id,
         query.from.as_deref(),
@@ -171,10 +177,11 @@ pub async fn record_sale(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountSalePayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_counter()?;
-    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
+    crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_sale(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -191,10 +198,11 @@ pub async fn record_customer_payment(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountPaymentPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_counter()?;
-    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
+    crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_payment(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -211,9 +219,10 @@ pub async fn preview_settlement(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Query(query): Query<SettlementPreviewQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = customer_accounts::preview_payment_settlement(
-        &state.db,
+        &conn,
         ctx.org_id,
         client_id,
         query.amount_minor,
@@ -229,9 +238,10 @@ pub async fn get_credit_check(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Query(query): Query<CreditCheckQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res =
-        customer_accounts::get_credit_check(&state.db, ctx.org_id, client_id, query.amount_minor)
+        customer_accounts::get_credit_check(&conn, ctx.org_id, client_id, query.amount_minor)
             .await?;
     Ok(Json(res).into_response())
 }
@@ -242,9 +252,10 @@ pub async fn set_credit_terms(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<CreditTermsPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_admin()?;
     let res =
-        customer_accounts::set_credit_terms(&state.db, ctx.org_id, client_id, payload).await?;
+        customer_accounts::set_credit_terms(&conn, ctx.org_id, client_id, payload).await?;
     Ok(Json(res).into_response())
 }
 
@@ -254,10 +265,11 @@ pub async fn record_return(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountReturnPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_counter()?;
-    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
+    crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_return(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -274,9 +286,10 @@ pub async fn set_opening_balance(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountOpeningPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_edit()?;
     let res = customer_accounts::set_opening_balance(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -292,10 +305,11 @@ pub async fn record_account_adjustment(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountAdjustmentPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_admin()?;
-    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
+    crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_account_adjustment(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -311,10 +325,11 @@ pub async fn record_refund(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountRefundPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_admin()?;
-    crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, Some(&payload.entry_date)).await?;
+    crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_refund(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -330,9 +345,9 @@ pub async fn void_account_entry(
     Path((_org_id, entry_id)): Path<(i64, i64)>,
     Json(payload): Json<AccountVoidPayload>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_admin()?;
-    let mut rows = state
-        .db
+    let mut rows = conn
         .query(
             "SELECT entry_date FROM account_entries WHERE org_id = ? AND id = ?",
             [
@@ -343,10 +358,10 @@ pub async fn void_account_entry(
         .await?;
     if let Some(r) = rows.next().await? {
         let ed = r.get_value(0)?.as_text().map(|s| s.to_string());
-        crate::db::day_close::ensure_day_open(&state.db, ctx.org_id, ed.as_deref()).await?;
+        crate::db::day_close::ensure_day_open(&conn, ctx.org_id, ed.as_deref()).await?;
     }
     let res = customer_accounts::void_account_entry(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         entry_id,

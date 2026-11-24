@@ -343,8 +343,16 @@ where
         })?;
 
         // Verify user account exists and is active in users table (matching FastAPI get_user)
-        let stmt = app_state
-            .db
+        let conn = app_state.conn().map_err(|err| {
+            tracing::error!("Database connect error verifying user account: {:?}", err);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"detail": "Internal server error"})),
+            )
+                .into_response()
+        })?;
+
+        let stmt = conn
             .prepare("SELECT is_super_admin, status FROM users WHERE id = ?1")
             .await
             .map_err(|err| {
@@ -875,8 +883,17 @@ where
             }
         };
 
+        let conn = app_state.conn().map_err(|err| {
+            tracing::error!("Database connect error checking org membership: {:?}", err);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"detail": "Internal server error"})),
+            )
+                .into_response()
+        })?;
+
         let membership =
-            check_org_membership(&app_state.db, user.user_id, user.is_super_admin, org_id)
+            check_org_membership(&conn, user.user_id, user.is_super_admin, org_id)
                 .await
                 .map_err(|err| {
                     tracing::error!("Database error checking org membership: {:?}", err);

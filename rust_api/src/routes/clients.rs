@@ -44,8 +44,9 @@ pub async fn list_clients(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "clients").await?;
-    let clients = list_by_org(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
+    let clients = list_by_org(&conn, ctx.org_id).await?;
     Ok(Json(clients))
 }
 
@@ -54,9 +55,10 @@ pub async fn create_client(
     ctx: OrgContext,
     Json(payload): Json<ClientPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "clients").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
     ctx.require_edit()?;
-    let client = save_client(&state.db, ctx.org_id, payload, None, ctx.user_id).await?;
+    let client = save_client(&conn, ctx.org_id, payload, None, ctx.user_id).await?;
     Ok(Json(client))
 }
 
@@ -66,9 +68,10 @@ pub async fn update_client(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<ClientPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "clients").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
     ctx.require_edit()?;
-    let client = save_client(&state.db, ctx.org_id, payload, Some(client_id), ctx.user_id).await?;
+    let client = save_client(&conn, ctx.org_id, payload, Some(client_id), ctx.user_id).await?;
     Ok(Json(client))
 }
 
@@ -77,9 +80,10 @@ pub async fn delete_client(
     ctx: OrgContext,
     Path((_org_id, client_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "clients").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
     ctx.require_manage()?;
-    crate::db::clients::delete_client(&state.db, ctx.org_id, client_id, ctx.user_id).await?;
+    crate::db::clients::delete_client(&conn, ctx.org_id, client_id, ctx.user_id).await?;
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
@@ -88,13 +92,14 @@ pub async fn get_client_overview(
     ctx: OrgContext,
     Path((_org_id, client_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "clients").await?;
-    let client = crate::db::verify_child(&state.db, ctx.org_id, "clients", client_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
+    let client = crate::db::verify_child(&conn, ctx.org_id, "clients", client_id).await?;
     let mut documents = Vec::new();
     for (kind, module_id) in [("quote", "quotes"), ("invoice", "invoices")] {
-        if ctx.has_module(&state.db, module_id).await {
+        if ctx.has_module(&conn, module_id).await {
             let docs = crate::db::documents::list_by_org_and_kind(
-                &state.db,
+                &conn,
                 ctx.org_id,
                 kind,
                 Some(client_id),
@@ -103,8 +108,8 @@ pub async fn get_client_overview(
             documents.extend(docs);
         }
     }
-    let projects = if ctx.has_module(&state.db, "projects").await {
-        crate::db::projects::list_by_org(&state.db, ctx.org_id, Some(client_id)).await?
+    let projects = if ctx.has_module(&conn, "projects").await {
+        crate::db::projects::list_by_org(&conn, ctx.org_id, Some(client_id)).await?
     } else {
         Vec::new()
     };

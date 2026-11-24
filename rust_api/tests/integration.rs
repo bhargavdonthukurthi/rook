@@ -13,7 +13,8 @@ use tower::ServiceExt;
 
 // Helper to set up a local in-memory libsql for testing
 async fn setup_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_integration_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -452,7 +453,7 @@ async fn setup_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
@@ -1054,7 +1055,6 @@ async fn test_cross_tenant_project_delete_returns_404_and_preserves_data() {
 
     // Verify Org 2's project, milestones, and expenses were NOT deleted
     let mut rows = state
-        .db
         .query("SELECT COUNT(*) FROM projects WHERE id = 2", ())
         .await
         .unwrap();
@@ -1070,7 +1070,6 @@ async fn test_cross_tenant_project_delete_returns_404_and_preserves_data() {
     assert_eq!(count, 1, "Project 2 should not be deleted");
 
     let mut rows_exp = state
-        .db
         .query(
             "SELECT COUNT(*) FROM project_expenses WHERE project_id = 2",
             (),
@@ -1089,7 +1088,6 @@ async fn test_cross_tenant_project_delete_returns_404_and_preserves_data() {
     assert_eq!(count_exp, 1, "Org 2 expenses should be preserved");
 
     let mut rows_ms = state
-        .db
         .query(
             "SELECT COUNT(*) FROM project_milestones WHERE project_id = 2",
             (),
@@ -1152,7 +1150,6 @@ async fn test_cross_tenant_client_update_and_delete_returns_404() {
 
     // Verify Client 2 was preserved
     let mut rows = state
-        .db
         .query("SELECT name FROM clients WHERE id = 2", ())
         .await
         .unwrap();
@@ -1273,7 +1270,6 @@ async fn test_owner_can_create_update_and_delete_client_with_events() {
 
     // 4. Verify events recorded
     let mut rows = state
-        .db
         .query(
             "SELECT id, event_type, entity_type, entity_id, payload_json, created_by_user_id FROM events WHERE org_id = 1 AND entity_id = ? ORDER BY id ASC",
             [libsql::Value::Integer(new_id)],
@@ -1422,7 +1418,6 @@ async fn test_event_bus_integer_ids_and_payload_json() {
 
     // Query events table
     let mut rows = state
-        .db
         .query(
             "SELECT id, org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id \
              FROM events WHERE org_id = 1 AND entity_type = 'projects' AND entity_id = ?",
@@ -1597,18 +1592,19 @@ async fn test_org_modules_table_entitlement_enforcement() {
 #[tokio::test]
 async fn test_ctx_require_module_direct_checks() {
     let state = setup_test_db().await;
+    let conn = state.conn().unwrap();
     let ctx = rust_api::auth::OrgContext::new(1, 1, "owner".to_string(), "pro".to_string(), false);
 
     // 1. Base module always enabled
-    assert!(ctx.require_module(&state.db, "team").await.is_ok());
+    assert!(ctx.require_module(&conn, "team").await.is_ok());
 
     // 2. Enabled module in Org 1
-    assert!(ctx.require_module(&state.db, "projects").await.is_ok());
-    assert!(ctx.require_module(&state.db, "clients").await.is_ok());
+    assert!(ctx.require_module(&conn, "projects").await.is_ok());
+    assert!(ctx.require_module(&conn, "clients").await.is_ok());
 
     // 3. Unsubscribed module
     let err = ctx
-        .require_module(&state.db, "timesheets")
+        .require_module(&conn, "timesheets")
         .await
         .unwrap_err();
     match err {
@@ -1621,10 +1617,10 @@ async fn test_ctx_require_module_direct_checks() {
     // 4. Org 4 directly: projects disabled
     let ctx_org4 =
         rust_api::auth::OrgContext::new(4, 1, "owner".to_string(), "trial".to_string(), false);
-    assert!(ctx_org4.require_module(&state.db, "clients").await.is_ok());
-    assert!(ctx_org4.require_module(&state.db, "team").await.is_ok());
+    assert!(ctx_org4.require_module(&conn, "clients").await.is_ok());
+    assert!(ctx_org4.require_module(&conn, "team").await.is_ok());
     let err4 = ctx_org4
-        .require_module(&state.db, "projects")
+        .require_module(&conn, "projects")
         .await
         .unwrap_err();
     match err4 {
@@ -1638,6 +1634,7 @@ async fn test_ctx_require_module_direct_checks() {
 #[tokio::test]
 async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
     let state = setup_test_db().await;
+    let conn = state.conn().unwrap();
     // Project 1 belongs to Org 1 (seeded in setup_test_db)
     // Create an expense and a milestone on Project 1
     let exp_payload = rust_api::db::expenses::ExpensePayload {
@@ -1647,7 +1644,7 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
         date_logged: Some("2026-11-22".to_string()),
         meta_json: serde_json::json!({}),
     };
-    let exp = rust_api::db::expenses::save_expense(&state.db, 1, 1, exp_payload, None, 1)
+    let exp = rust_api::db::expenses::save_expense(&conn, 1, 1, exp_payload, None, 1)
         .await
         .unwrap();
     let exp_id = exp["id"].as_i64().unwrap();
@@ -1660,13 +1657,13 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
         invoice_id: None,
         meta_json: serde_json::json!({}),
     };
-    let ms = rust_api::db::milestones::save_milestone(&state.db, 1, 1, ms_payload, None, 1)
+    let ms = rust_api::db::milestones::save_milestone(&conn, 1, 1, ms_payload, None, 1)
         .await
         .unwrap();
     let ms_id = ms["id"].as_i64().unwrap();
 
     // Org 2 user tries to delete Org 1's expense -> Must fail with ResourceNotFound
-    let err_exp = rust_api::db::expenses::delete_expense(&state.db, 2, exp_id, 2)
+    let err_exp = rust_api::db::expenses::delete_expense(&conn, 2, exp_id, 2)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -1676,14 +1673,14 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
 
     // Expense in Org 1 still exists
     assert!(
-        rust_api::db::expenses::find_by_id(&state.db, 1, exp_id)
+        rust_api::db::expenses::find_by_id(&conn, 1, exp_id)
             .await
             .unwrap()
             .is_some()
     );
 
     // Org 2 user tries to delete Org 1's milestone -> Must fail with ResourceNotFound
-    let err_ms = rust_api::db::milestones::delete_milestone(&state.db, 2, ms_id, 2)
+    let err_ms = rust_api::db::milestones::delete_milestone(&conn, 2, ms_id, 2)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -1693,7 +1690,7 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
 
     // Milestone in Org 1 still exists
     assert!(
-        rust_api::db::milestones::find_by_id(&state.db, 1, ms_id)
+        rust_api::db::milestones::find_by_id(&conn, 1, ms_id)
             .await
             .unwrap()
             .is_some()
@@ -1703,9 +1700,9 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
 #[tokio::test]
 async fn test_empty_enabled_modules_disables_all_optional_modules() {
     let state = setup_test_db().await;
+    let conn = state.conn().unwrap();
     // Insert Org 6 with enabled_modules = '[]' (explicit empty list)
     state
-        .db
         .execute(
             "INSERT INTO orgs (id, slug, name, status, business_type, enabled_modules) VALUES (6, 'org-6', 'Org Six', 'active', 'subcontractor', '[]')",
             (),
@@ -1717,17 +1714,17 @@ async fn test_empty_enabled_modules_disables_all_optional_modules() {
         rust_api::auth::OrgContext::new(6, 1, "owner".to_string(), "trial".to_string(), false);
 
     // Base module 'team' is always enabled
-    assert!(ctx.require_module(&state.db, "team").await.is_ok());
+    assert!(ctx.require_module(&conn, "team").await.is_ok());
 
     // 'projects' is in subcontractor preset, BUT org 6 explicitly set enabled_modules to '[]'
     // It must NOT fall back to subcontractor preset!
-    let err = ctx.require_module(&state.db, "projects").await.unwrap_err();
+    let err = ctx.require_module(&conn, "projects").await.unwrap_err();
     assert!(matches!(
         err,
         rust_api::error::AppError::ModuleNotEnabled(ref m) if m == "projects"
     ));
 
-    let err2 = ctx.require_module(&state.db, "clients").await.unwrap_err();
+    let err2 = ctx.require_module(&conn, "clients").await.unwrap_err();
     assert!(matches!(
         err2,
         rust_api::error::AppError::ModuleNotEnabled(ref m) if m == "clients"
@@ -1818,7 +1815,8 @@ async fn test_all_modules_write_operations_emit_domain_events() {
             "status": "Active"
         }))
         .unwrap();
-    let emp = rust_api::db::employees::save_employee(&state.db, 1, Some(1), emp_payload, None)
+    let conn = state.conn().unwrap();
+    let emp = rust_api::db::employees::save_employee(&conn, 1, Some(1), emp_payload, None)
         .await
         .unwrap();
     let emp_id = emp["id"].as_i64().unwrap();
@@ -1843,14 +1841,13 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         meta_json: serde_json::json!({}),
         ..Default::default()
     };
-    let doc = rust_api::db::documents::save_document(&state.db, 1, doc_payload, None, 1)
+    let doc = rust_api::db::documents::save_document(&conn, 1, doc_payload, None, 1)
         .await
         .unwrap();
     let doc_id = doc["id"].as_i64().unwrap();
 
     // 3. Verify events recorded with autoincrement integer ID and payload_json
     let mut rows = state
-        .db
         .query(
             "SELECT id, org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id \
              FROM events WHERE org_id = 1 AND entity_type IN ('employees', 'documents') ORDER BY id ASC",
@@ -1883,15 +1880,14 @@ async fn test_all_modules_write_operations_emit_domain_events() {
     )));
 
     // 4. Test delete events
-    rust_api::db::employees::delete_employee(&state.db, 1, Some(1), emp_id)
+    rust_api::db::employees::delete_employee(&conn, 1, Some(1), emp_id)
         .await
         .unwrap();
-    rust_api::db::documents::delete_document(&state.db, 1, doc_id, 1)
+    rust_api::db::documents::delete_document(&conn, 1, doc_id, 1)
         .await
         .unwrap();
 
     let mut del_rows = state
-        .db
         .query(
             "SELECT event_type, entity_type, entity_id FROM events WHERE event_type IN ('employee.deleted', 'document.deleted')",
             (),
@@ -1911,7 +1907,8 @@ async fn test_all_modules_write_operations_emit_domain_events() {
 #[tokio::test]
 async fn test_unit_of_work_emits_events_with_user_id_and_integer_id() {
     let state = setup_test_db().await;
-    let mut uow = rust_api::db::uow::UnitOfWork::new(&state.db, 1).with_user(42);
+    let conn = state.conn().unwrap();
+    let mut uow = rust_api::db::uow::UnitOfWork::new(&conn, 1).with_user(42);
 
     uow.add(
         "INSERT INTO clients (org_id, name, status) VALUES (1, 'UOW Client', 'Active') RETURNING id"
@@ -1927,7 +1924,6 @@ async fn test_unit_of_work_emits_events_with_user_id_and_integer_id() {
     uow.commit().await.unwrap();
 
     let mut rows = state
-        .db
         .query(
             "SELECT id, org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id \
              FROM events WHERE org_id = 1 AND event_type = 'client.created'",

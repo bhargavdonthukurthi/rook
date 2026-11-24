@@ -7,7 +7,8 @@ pub async fn health_check() -> Json<Value> {
 }
 
 pub async fn readiness_check(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let stmt = state.db.prepare("SELECT 1 AS healthy").await?;
+    let conn = state.conn()?;
+    let stmt = conn.prepare("SELECT 1 AS healthy").await?;
     let params: [libsql::Value; 0] = [];
     let mut rows = stmt.query(params).await?;
 

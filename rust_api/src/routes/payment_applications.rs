@@ -32,9 +32,10 @@ pub async fn list_payment_applications(
     ctx: OrgContext,
     Query(query): Query<PaymentApplicationQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     let items =
-        db_list_pay_apps(&state.db, ctx.org_id, query.project_id, query.contract_id).await?;
+        db_list_pay_apps(&conn, ctx.org_id, query.project_id, query.contract_id).await?;
     Ok(Json(items))
 }
 
@@ -43,8 +44,9 @@ pub async fn get_payment_application(
     ctx: OrgContext,
     Path((_org_id, app_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let app = db_get_pay_app(&state.db, ctx.org_id, app_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let app = db_get_pay_app(&conn, ctx.org_id, app_id).await?;
     match app {
         Some(data) => Ok(Json(data)),
         None => Err(AppError::CustomNotFound(
@@ -58,8 +60,9 @@ pub async fn get_payment_application_baseline(
     ctx: OrgContext,
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let baseline = db_get_baseline(&state.db, ctx.org_id, contract_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let baseline = db_get_baseline(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(baseline))
 }
 
@@ -68,9 +71,10 @@ pub async fn create_payment_application(
     ctx: OrgContext,
     Json(payload): Json<PaymentApplicationPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let app = db_save_pay_app(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    let app = db_save_pay_app(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(app))
 }
 
@@ -80,9 +84,10 @@ pub async fn update_payment_application(
     Path((_org_id, app_id)): Path<(i64, i64)>,
     Json(payload): Json<PaymentApplicationPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let app = db_update_pay_app(&state.db, ctx.org_id, ctx.user_id, app_id, payload).await?;
+    let app = db_update_pay_app(&conn, ctx.org_id, ctx.user_id, app_id, payload).await?;
     Ok(Json(app))
 }
 
@@ -92,9 +97,10 @@ pub async fn update_payment_application_status(
     Path((_org_id, app_id)): Path<(i64, i64)>,
     Json(payload): Json<PaymentApplicationStatusPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let app = db_update_status(&state.db, ctx.org_id, ctx.user_id, app_id, &payload.status).await?;
+    let app = db_update_status(&conn, ctx.org_id, ctx.user_id, app_id, &payload.status).await?;
     Ok(Json(app))
 }
 
@@ -104,8 +110,9 @@ pub async fn convert_payment_application_to_invoice(
     Path((_org_id, app_id)): Path<(i64, i64)>,
     Json(payload): Json<DocumentPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "invoices").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "invoices").await?;
     ctx.require_edit()?;
-    let res = db_convert_pay_app(&state.db, ctx.org_id, ctx.user_id, app_id, payload).await?;
+    let res = db_convert_pay_app(&conn, ctx.org_id, ctx.user_id, app_id, payload).await?;
     Ok(Json(res))
 }

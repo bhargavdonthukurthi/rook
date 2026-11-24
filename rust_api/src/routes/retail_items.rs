@@ -50,11 +50,12 @@ pub async fn list_items(
     ctx: OrgContext,
     Query(query): Query<ItemListQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
 
     let mut res = db_list_items(
-        &state.db,
+        &conn,
         ctx.org_id,
         inventory_enabled,
         query.q.as_deref(),
@@ -86,8 +87,9 @@ pub async fn list_categories(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<String>>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
-    let cats = db_list_categories(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    let cats = db_list_categories(&conn, ctx.org_id).await?;
     Ok(Json(cats))
 }
 
@@ -96,8 +98,9 @@ pub async fn suggest_sku(
     ctx: OrgContext,
     Query(query): Query<SkuQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
-    let sku = db_suggest_sku(&state.db, ctx.org_id, query.category.as_deref()).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    let sku = db_suggest_sku(&conn, ctx.org_id, query.category.as_deref()).await?;
     Ok(Json(json!({ "sku": sku })))
 }
 
@@ -106,9 +109,10 @@ pub async fn get_item(
     ctx: OrgContext,
     Path((_org_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
-    let mut item = db_get_item(&state.db, ctx.org_id, item_id, inventory_enabled).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
+    let mut item = db_get_item(&conn, ctx.org_id, item_id, inventory_enabled).await?;
 
     if !ctx.can_see_cost()
         && let Value::Object(ref mut map) = item
@@ -124,11 +128,12 @@ pub async fn create_item(
     ctx: OrgContext,
     Json(payload): Json<ItemPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
     let item = db_create_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         payload,
@@ -144,11 +149,12 @@ pub async fn update_item(
     Path((_org_id, item_id)): Path<(i64, i64)>,
     Json(payload): Json<ItemPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
     let item = db_update_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         item_id,
@@ -164,11 +170,12 @@ pub async fn archive_item(
     ctx: OrgContext,
     Path((_org_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
     let item = db_archive_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         item_id,
@@ -183,11 +190,12 @@ pub async fn restore_item(
     ctx: OrgContext,
     Path((_org_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let inventory_enabled = ctx.is_module_enabled(&state.db, "inventory").await?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
     let item = db_restore_item(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         item_id,
@@ -202,8 +210,9 @@ pub async fn delete_item(
     ctx: OrgContext,
     Path((_org_id, item_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
-    ctx.require_module(&state.db, "price_book").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    db_delete_item(&state.db, ctx.org_id, ctx.user_id, item_id).await?;
+    db_delete_item(&conn, ctx.org_id, ctx.user_id, item_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

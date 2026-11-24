@@ -11,7 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
 async fn setup_domain4_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_domain4_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -218,7 +219,7 @@ async fn setup_domain4_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }

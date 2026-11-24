@@ -14,10 +14,11 @@ pub async fn get_dashboard(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
-    ctx.require_modules(&state.db, &["dashboard"]).await?;
+    ctx.require_modules(&conn, &["dashboard"]).await?;
 
-    let dash = analytics::dashboard(&state.db, ctx.org_id).await?;
+    let dash = analytics::dashboard(&conn, ctx.org_id).await?;
     Ok(Json(dash))
 }
 
@@ -35,10 +36,11 @@ pub async fn list_events(
     ctx: OrgContext,
     Query(params): Query<EventsQuery>,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
 
     let events = analytics::list_events(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.event_type.as_deref(),
         params.created_by_user_id,

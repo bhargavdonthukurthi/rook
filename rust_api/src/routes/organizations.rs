@@ -214,7 +214,8 @@ pub async fn list_organizations(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    let orgs = organizations_for_user(&state.db, user.user_id, user.is_super_admin).await?;
+    let conn = state.conn()?;
+    let orgs = organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
     Ok(Json(orgs))
 }
 
@@ -223,13 +224,14 @@ pub async fn create_organization(
     user: CurrentUser,
     Json(payload): Json<OrganizationPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if payload.name.trim().is_empty() {
         return Err(AppError::UnprocessableEntity(
             "Organization name cannot be empty".to_string(),
         ));
     }
     let input = payload.to_org_input();
-    let org = db_create_organization(&state.db, user.user_id, &input).await?;
+    let org = db_create_organization(&conn, user.user_id, &input).await?;
     Ok(Json(org))
 }
 
@@ -237,7 +239,8 @@ pub async fn get_organization(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    let org = find_by_id(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    let org = find_by_id(&conn, ctx.org_id).await?;
     match org {
         Some(data) => Ok(Json(data)),
         None => Err(AppError::NotFound),
@@ -249,11 +252,12 @@ pub async fn update_organization(
     ctx: OrgContext,
     Json(payload): Json<OrganizationPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
     let input = payload.to_org_input();
-    let org = db_update_organization(&state.db, ctx.org_id, &input).await?;
+    let org = db_update_organization(&conn, ctx.org_id, &input).await?;
     Ok(Json(org))
 }
 
@@ -265,10 +269,11 @@ pub async fn list_members(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
-    let members = db_list_members(&state.db, ctx.org_id).await?;
+    let members = db_list_members(&conn, ctx.org_id).await?;
     Ok(Json(members))
 }
 
@@ -277,11 +282,12 @@ pub async fn add_member(
     ctx: OrgContext,
     Json(payload): Json<MemberPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
     let res = db_add_member(
-        &state.db,
+        &conn,
         ctx.org_id,
         &ctx.role,
         ctx.user_id,
@@ -304,10 +310,11 @@ pub async fn update_member_role(
     Path((_org_id, user_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateMemberRolePayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    let res = db_set_member_role(&state.db, ctx.org_id, &ctx.role, user_id, &payload.role).await?;
+    let res = db_set_member_role(&conn, ctx.org_id, &ctx.role, user_id, &payload.role).await?;
     Ok(Json(res))
 }
 
@@ -318,11 +325,12 @@ pub async fn reset_member_password(
     Path((_org_id, user_id)): Path<(i64, i64)>,
     Json(payload): Json<ResetPasswordPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
     let res = db_reset_member_password(
-        &state.db,
+        &conn,
         ctx.org_id,
         &ctx.role,
         user_id,
@@ -338,10 +346,11 @@ pub async fn remove_member(
     ctx: OrgContext,
     Path((_org_id, user_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    db_remove_member(&state.db, ctx.org_id, &ctx.role, user_id).await?;
+    db_remove_member(&conn, ctx.org_id, &ctx.role, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -353,7 +362,8 @@ pub async fn get_org_modules(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<String>>, AppError> {
-    let modules = db_list_org_modules(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    let modules = db_list_org_modules(&conn, ctx.org_id).await?;
     Ok(Json(modules))
 }
 
@@ -362,10 +372,11 @@ pub async fn update_org_modules(
     ctx: OrgContext,
     Json(payload): Json<ModuleUpdatePayload>,
 ) -> Result<Json<Vec<String>>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    let modules = db_update_org_modules(&state.db, ctx.org_id, &payload.enabled_modules).await?;
+    let modules = db_update_org_modules(&conn, ctx.org_id, &payload.enabled_modules).await?;
     Ok(Json(modules))
 }
 
@@ -374,11 +385,12 @@ pub async fn apply_preset(
     ctx: OrgContext,
     Json(payload): Json<ApplyPresetPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
     let res = db_apply_preset(
-        &state.db,
+        &conn,
         ctx.org_id,
         &payload.business_type,
         payload.enabled_modules.as_deref(),

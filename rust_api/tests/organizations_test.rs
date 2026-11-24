@@ -49,7 +49,8 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 }
 
 async fn setup_test_app() -> (AppState, i64, i64, String) {
-    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let db_path = std::env::temp_dir().join(format!("test_orgs_{}.db", uuid::Uuid::new_v4()));
+    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
     let conn = db.connect().unwrap();
 
     migrate(&conn).await.unwrap();
@@ -100,7 +101,7 @@ async fn setup_test_app() -> (AppState, i64, i64, String) {
     };
 
     let state = AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(ObjectStorage::new(None)),
     };

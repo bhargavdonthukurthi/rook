@@ -23,8 +23,9 @@ pub async fn list_invoice_payments(
     ctx: OrgContext,
     Path((_org_id, invoice_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "payments").await?;
-    let payments = db_list_payments(&state.db, ctx.org_id, Some(invoice_id)).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "payments").await?;
+    let payments = db_list_payments(&conn, ctx.org_id, Some(invoice_id)).await?;
     Ok(Json(payments))
 }
 
@@ -34,9 +35,10 @@ pub async fn record_payment(
     Path((_org_id, invoice_id)): Path<(i64, i64)>,
     Json(payload): Json<PaymentPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "payments").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "payments").await?;
     ctx.require_edit()?;
-    let payment = db_add_payment(&state.db, ctx.org_id, ctx.user_id, invoice_id, payload).await?;
+    let payment = db_add_payment(&conn, ctx.org_id, ctx.user_id, invoice_id, payload).await?;
     Ok(Json(payment))
 }
 
@@ -45,9 +47,10 @@ pub async fn remove_payment(
     ctx: OrgContext,
     Path((_org_id, payment_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
-    ctx.require_module(&state.db, "payments").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "payments").await?;
     ctx.require_manage()?;
-    db_delete_payment(&state.db, ctx.org_id, ctx.user_id, payment_id).await?;
+    db_delete_payment(&conn, ctx.org_id, ctx.user_id, payment_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -55,8 +58,9 @@ pub async fn list_all_payments(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "payments").await?;
-    let payments = db_list_payments(&state.db, ctx.org_id, None).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "payments").await?;
+    let payments = db_list_payments(&conn, ctx.org_id, None).await?;
     Ok(Json(payments))
 }
 
@@ -66,9 +70,10 @@ pub async fn retention_release(
     Path((_org_id, invoice_id)): Path<(i64, i64)>,
     Json(payload): Json<DocumentPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "invoices").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "invoices").await?;
     ctx.require_edit()?;
-    let res = db_release_retention(&state.db, ctx.org_id, ctx.user_id, invoice_id, payload).await?;
+    let res = db_release_retention(&conn, ctx.org_id, ctx.user_id, invoice_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -76,7 +81,8 @@ pub async fn invoice_summary(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "invoices").await?;
-    let summary = db_get_summary(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "invoices").await?;
+    let summary = db_get_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
 }

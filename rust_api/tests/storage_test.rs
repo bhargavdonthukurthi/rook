@@ -62,7 +62,8 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 }
 
 async fn setup_storage_test_db(oci_url: Option<String>) -> (AppState, i64, i64, String) {
-    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let db_path = std::env::temp_dir().join(format!("test_storage_{}.db", uuid::Uuid::new_v4()));
+    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
     let conn = db.connect().unwrap();
 
     // Run all schema migrations
@@ -114,7 +115,7 @@ async fn setup_storage_test_db(oci_url: Option<String>) -> (AppState, i64, i64, 
     };
 
     let state = AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(ObjectStorage::new(oci_url)),
     };
@@ -258,7 +259,7 @@ fn test_seal_unseal_roundtrip() {
 async fn test_dump_database() {
     let (state, _, _, _) = setup_storage_test_db(None).await;
     let now = chrono::Utc::now();
-    let dump = dump_database(&state.db, now)
+    let dump = dump_database(&state.conn().unwrap(), now)
         .await
         .expect("dump should succeed");
 
@@ -276,12 +277,11 @@ async fn test_backup_due_and_prune() {
     let interval_hours = 24;
 
     // Never backed up -> due
-    let due = backup_due(&state.db, now, interval_hours).await.unwrap();
+    let due = backup_due(&state.conn().unwrap(), now, interval_hours).await.unwrap();
     assert!(due);
 
     // Record a recent successful backup
     state
-        .db
         .execute(
             "INSERT INTO backup_runs (object_key, size_bytes, row_counts_json, status, created_at) VALUES ('backups/test.enc', 1000, '{}', 'ok', datetime('now'))",
             (),
@@ -289,11 +289,11 @@ async fn test_backup_due_and_prune() {
         .await
         .unwrap();
 
-    let due_recent = backup_due(&state.db, now, interval_hours).await.unwrap();
+    let due_recent = backup_due(&state.conn().unwrap(), now, interval_hours).await.unwrap();
     assert!(!due_recent);
 
     // Prune backups with unconfigured storage
-    let pruned = prune_backups(&state.db, &state.storage, now, 7)
+    let pruned = prune_backups(&state.conn().unwrap(), &state.storage, now, 7)
         .await
         .unwrap();
     assert_eq!(pruned, 0);
@@ -398,7 +398,6 @@ async fn test_document_pdf_upload_and_download() {
 
     // Create a document first
     state
-        .db
         .execute(
             "INSERT INTO documents (id, org_id, kind, reference, recipient, total) VALUES (101, 1, 'invoice', 'INV-001', 'Test Client', 110)",
             (),

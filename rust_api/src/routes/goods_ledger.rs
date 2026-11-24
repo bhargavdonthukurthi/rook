@@ -39,9 +39,10 @@ pub async fn list_goods_ledger(
     ctx: OrgContext,
     Query(query): Query<GoodsQuery>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
     let res = db_list_goods(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.client_id,
         query.status.as_deref(),
@@ -57,8 +58,9 @@ pub async fn goods_ledger_summary(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
-    let res = db_goods_summary(&state.db, ctx.org_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
+    let res = db_goods_summary(&conn, ctx.org_id).await?;
     Ok(Json(res))
 }
 
@@ -67,9 +69,10 @@ pub async fn record_goods_receipt(
     ctx: OrgContext,
     Json(payload): Json<GoodsReceiptPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
     ctx.require_counter()?;
-    let res = db_record_receipt(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    let res = db_record_receipt(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -79,10 +82,11 @@ pub async fn record_goods_release(
     Path((_org_id, parent_entry_id)): Path<(i64, i64)>,
     Json(payload): Json<GoodsReleasePayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
     ctx.require_counter()?;
     let res =
-        db_record_release(&state.db, ctx.org_id, ctx.user_id, parent_entry_id, payload).await?;
+        db_record_release(&conn, ctx.org_id, ctx.user_id, parent_entry_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -92,9 +96,10 @@ pub async fn update_goods_entry(
     Path((_org_id, goods_entry_id)): Path<(i64, i64)>,
     Json(payload): Json<GoodsUpdatePayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
     ctx.require_counter()?;
-    let res = db_update_goods(&state.db, ctx.org_id, ctx.user_id, goods_entry_id, payload).await?;
+    let res = db_update_goods(&conn, ctx.org_id, ctx.user_id, goods_entry_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -103,8 +108,9 @@ pub async fn delete_goods_entry(
     ctx: OrgContext,
     Path((_org_id, goods_entry_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
-    ctx.require_module(&state.db, "goods_ledger").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
     ctx.require_manage()?;
-    db_delete_goods(&state.db, ctx.org_id, ctx.user_id, goods_entry_id).await?;
+    db_delete_goods(&conn, ctx.org_id, ctx.user_id, goods_entry_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

@@ -30,7 +30,8 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 }
 
 async fn setup_domain6_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_domain6_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -386,7 +387,7 @@ async fn setup_domain6_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }

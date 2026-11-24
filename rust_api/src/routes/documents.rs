@@ -97,6 +97,7 @@ pub async fn list_documents(
     ctx: OrgContext,
     Query(query): Query<DocumentQueryWithKind>,
 ) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
@@ -110,9 +111,9 @@ pub async fn list_documents(
         }
     };
 
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
-    let documents = list_by_org_and_kind(&state.db, ctx.org_id, kind, query.client_id).await?;
+    let documents = list_by_org_and_kind(&conn, ctx.org_id, kind, query.client_id).await?;
     Ok(Json(documents))
 }
 
@@ -121,11 +122,12 @@ pub async fn get_document(
     ctx: OrgContext,
     Path((_org_id, document_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
 
-    let document = match find_by_id_with_client(&state.db, ctx.org_id, document_id).await? {
+    let document = match find_by_id_with_client(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -134,7 +136,7 @@ pub async fn get_document(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     Ok(Json(document))
 }
@@ -144,6 +146,7 @@ pub async fn create_document(
     ctx: OrgContext,
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_edit() {
         return Err(AppError::Forbidden);
     }
@@ -156,11 +159,11 @@ pub async fn create_document(
         ));
     }
 
-    ctx.require_module(&state.db, document_module(&payload.kind))
+    ctx.require_module(&conn, document_module(&payload.kind))
         .await?;
 
     let doc = save_document_with_opts(
-        &state.db,
+        &conn,
         ctx.org_id,
         payload,
         None,
@@ -178,11 +181,12 @@ pub async fn update_document(
     Path((_org_id, document_id)): Path<(i64, i64)>,
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_edit() {
         return Err(AppError::Forbidden);
     }
 
-    let previous = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+    let previous = match find_by_id(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -191,12 +195,12 @@ pub async fn update_document(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     let payload = value_to_payload(raw)?;
 
     let doc = save_document_with_opts(
-        &state.db,
+        &conn,
         ctx.org_id,
         payload,
         Some(document_id),
@@ -214,11 +218,12 @@ pub async fn update_document_status(
     Path((_org_id, document_id)): Path<(i64, i64)>,
     Json(payload): Json<StatusPayload>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
 
-    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+    let document = match find_by_id(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -227,10 +232,10 @@ pub async fn update_document_status(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     let doc = set_document_status(
-        &state.db,
+        &conn,
         ctx.org_id,
         document_id,
         &payload.status,
@@ -247,11 +252,12 @@ pub async fn get_document_transitions(
     ctx: OrgContext,
     Path((_org_id, document_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
 
-    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+    let document = match find_by_id(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -260,10 +266,10 @@ pub async fn get_document_transitions(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     let transitions =
-        db_document_transitions(&state.db, ctx.org_id, document_id, ctx.can_manage()).await?;
+        db_document_transitions(&conn, ctx.org_id, document_id, ctx.can_manage()).await?;
 
     Ok(Json(transitions))
 }
@@ -274,16 +280,17 @@ pub async fn convert_quote_to_invoice(
     Path((_org_id, quote_id)): Path<(i64, i64)>,
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
 
-    ctx.require_module(&state.db, "quotes").await?;
-    ctx.require_module(&state.db, "invoices").await?;
+    ctx.require_module(&conn, "quotes").await?;
+    ctx.require_module(&conn, "invoices").await?;
 
     let payload = value_to_payload(raw)?;
 
-    let res = db_convert_quote(&state.db, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    let res = db_convert_quote(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
 
     Ok(Json(res))
 }
@@ -294,11 +301,12 @@ pub async fn upload_document_pdf(
     Path((_org_id, document_id)): Path<(i64, i64)>,
     mut multipart: Multipart,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_edit() {
         return Err(AppError::Forbidden);
     }
 
-    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+    let document = match find_by_id(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -307,7 +315,7 @@ pub async fn upload_document_pdf(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     let mut file_data: Option<Vec<u8>> = None;
     let mut content_type = "application/pdf".to_string();
@@ -362,7 +370,7 @@ pub async fn upload_document_pdf(
         None
     };
 
-    let mut uow = UnitOfWork::new(&state.db, ctx.org_id);
+    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
     uow.add(
         "UPDATE documents SET storage_key = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
         vec![
@@ -387,7 +395,7 @@ pub async fn upload_document_pdf(
         delete_replaced_object(&state.storage, Some(old), key.as_deref()).await;
     }
 
-    let updated = find_by_id(&state.db, ctx.org_id, document_id)
+    let updated = find_by_id(&conn, ctx.org_id, document_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     Ok(Json(updated))
@@ -398,11 +406,12 @@ pub async fn get_document_pdf(
     ctx: OrgContext,
     Path((_org_id, document_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
     }
 
-    let document = match find_by_id(&state.db, ctx.org_id, document_id).await? {
+    let document = match find_by_id(&conn, ctx.org_id, document_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -411,7 +420,7 @@ pub async fn get_document_pdf(
         .get("kind")
         .and_then(|v| v.as_str())
         .unwrap_or("invoice");
-    ctx.require_module(&state.db, document_module(kind)).await?;
+    ctx.require_module(&conn, document_module(kind)).await?;
 
     let storage_key = match document.get("storage_key").and_then(|v| v.as_str()) {
         Some(k) if !k.is_empty() => k,

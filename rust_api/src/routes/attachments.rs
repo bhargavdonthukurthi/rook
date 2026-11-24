@@ -24,9 +24,10 @@ pub async fn upload_attachment(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
     mut multipart: Multipart,
 ) -> Result<Json<JsonValue>, AppError> {
-    ctx.require_module(&state.db, "employees").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
     ctx.require_edit()?;
-    verify_child(&state.db, ctx.org_id, "employees", employee_id).await?;
+    verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
 
     let mut filename = "attachment".to_string();
     let mut mime_type = "application/octet-stream".to_string();
@@ -85,7 +86,7 @@ pub async fn upload_attachment(
             filename, mime_type, content_type, size_bytes, bytes, data, storage_key
         ) VALUES (?, 'employee', ?, 'employee', ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let ins_stmt = state.db.prepare(ins_sql).await?;
+    let ins_stmt = conn.prepare(ins_sql).await?;
     ins_stmt
         .query([
             LibsqlValue::Integer(ctx.org_id),
@@ -110,7 +111,7 @@ pub async fn upload_attachment(
         ])
         .await?;
 
-    let last_id_stmt = state.db.prepare("SELECT last_insert_rowid()").await?;
+    let last_id_stmt = conn.prepare("SELECT last_insert_rowid()").await?;
     let mut last_id_rows = last_id_stmt.query(()).await?;
     let att_id = match last_id_rows.next().await? {
         Some(r) => r.get_value(0)?.as_integer().copied().unwrap_or(0),
@@ -130,7 +131,7 @@ pub async fn upload_attachment(
             status, file_url, attachment_id, notes, meta_json, created_at, updated_at
         ) VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))
     "#;
-    if let Ok(stmt) = state.db.prepare(emp_doc_sql).await {
+    if let Ok(stmt) = conn.prepare(emp_doc_sql).await {
         let file_url = format!(
             "/api/v1/organizations/{}/attachments/{}/content",
             ctx.org_id, att_id
@@ -150,7 +151,7 @@ pub async fn upload_attachment(
     }
 
     emit_event(
-        &state.db,
+        &conn,
         ctx.org_id,
         "attachment.created",
         "attachments",
@@ -164,8 +165,7 @@ pub async fn upload_attachment(
     )
     .await?;
 
-    let get_stmt = state
-        .db
+    let get_stmt = conn
         .prepare("SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id = ? AND org_id = ?")
         .await?;
     let mut get_rows = get_stmt
@@ -184,8 +184,9 @@ pub async fn get_attachment_content(
     ctx: OrgContext,
     Path((_org_id, attachment_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
-    ctx.require_module(&state.db, "employees").await?;
-    let row = verify_child(&state.db, ctx.org_id, "attachments", attachment_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
 
     let filename = row
         .get("filename")
@@ -217,8 +218,7 @@ pub async fn get_attachment_content(
         }
     }
 
-    let stmt = state
-        .db
+    let stmt = conn
         .prepare("SELECT bytes, data FROM attachments WHERE id = ? AND org_id = ?")
         .await?;
     let mut rows = stmt
@@ -254,10 +254,11 @@ pub async fn delete_attachment(
     ctx: OrgContext,
     Path((_org_id, attachment_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
-    ctx.require_module(&state.db, "employees").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
     ctx.require_manage()?;
 
-    let row = verify_child(&state.db, ctx.org_id, "attachments", attachment_id).await?;
+    let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
     let storage_key = row.get("storage_key").and_then(|v| v.as_str());
 
     if let Some(key) = storage_key {
@@ -266,8 +267,7 @@ pub async fn delete_attachment(
         }
     }
 
-    let del_att = state
-        .db
+    let del_att = conn
         .prepare("DELETE FROM attachments WHERE id = ? AND org_id = ?")
         .await?;
     del_att
@@ -277,8 +277,7 @@ pub async fn delete_attachment(
         ])
         .await?;
 
-    let del_doc = state
-        .db
+    let del_doc = conn
         .prepare("DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?")
         .await?;
     let _ = del_doc
@@ -289,7 +288,7 @@ pub async fn delete_attachment(
         .await;
 
     emit_event(
-        &state.db,
+        &conn,
         ctx.org_id,
         "attachment.deleted",
         "attachments",

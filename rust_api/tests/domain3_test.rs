@@ -11,7 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
 async fn setup_domain3_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_domain3_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -281,7 +282,7 @@ async fn setup_domain3_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
@@ -1040,7 +1041,7 @@ async fn test_quote_to_project_and_milestone_invoice_workflows() {
     let new_project_id = conv_p_body["project"]["id"].as_i64().unwrap();
 
     // 3. Create milestone under new project
-    state.db.execute(
+    state.execute(
         "INSERT INTO project_milestones (id, project_id, title, billing_percentage, amount, status) VALUES (101, ?, 'Mobilization', 20.0, 15000.0, 'Pending')",
         [libsql::Value::Integer(new_project_id)],
     ).await.unwrap();

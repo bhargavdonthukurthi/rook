@@ -25,10 +25,11 @@ pub async fn export_organization(
     ctx: OrgContext,
     Query(params): Query<ExportOrgQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner"])?;
 
     let export = tenant::export_org(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.include_files,
         Some(ctx.user_id),
@@ -63,9 +64,10 @@ pub async fn delete_organization(
     ctx: OrgContext,
     Query(params): Query<DeleteOrgQuery>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner"])?;
     let res =
-        tenant::request_deletion(&state.db, ctx.org_id, ctx.user_id, &params.confirm, 30).await?;
+        tenant::request_deletion(&conn, ctx.org_id, ctx.user_id, &params.confirm, 30).await?;
     Ok(Json(res))
 }
 
@@ -73,8 +75,9 @@ pub async fn list_deleted_organizations(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
     let res =
-        tenant::list_pending_deletion(&state.db, user.user_id, user.is_super_admin, 30).await?;
+        tenant::list_pending_deletion(&conn, user.user_id, user.is_super_admin, 30).await?;
     Ok(Json(res))
 }
 
@@ -83,8 +86,9 @@ pub async fn restore_deleted_organization(
     user: CurrentUser,
     Path(deleted_org_id): Path<i64>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     let res =
-        tenant::restore_org(&state.db, user.user_id, user.is_super_admin, deleted_org_id).await?;
+        tenant::restore_org(&conn, user.user_id, user.is_super_admin, deleted_org_id).await?;
     Ok(Json(res))
 }
 
@@ -99,8 +103,9 @@ pub async fn list_api_keys(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let keys = apikeys::list_api_keys(&state.db, ctx.org_id).await?;
+    let keys = apikeys::list_api_keys(&conn, ctx.org_id).await?;
     Ok(Json(keys))
 }
 
@@ -109,8 +114,9 @@ pub async fn create_api_key(
     ctx: OrgContext,
     Json(payload): Json<ApiKeyPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let key = apikeys::create_api_key(&state.db, ctx.org_id, ctx.user_id, payload).await?;
+    let key = apikeys::create_api_key(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(key))
 }
 
@@ -119,8 +125,9 @@ pub async fn revoke_api_key(
     ctx: OrgContext,
     Path((_org_id, key_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    apikeys::revoke_api_key(&state.db, ctx.org_id, key_id, Some(ctx.user_id)).await?;
+    apikeys::revoke_api_key(&conn, ctx.org_id, key_id, Some(ctx.user_id)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -184,9 +191,10 @@ pub async fn list_notification_drafts(
     ctx: OrgContext,
     Query(params): Query<DraftsQuery>,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     let drafts = automation::list_drafts(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.status.as_deref().or(Some("pending")),
         params.limit.unwrap_or(100),
@@ -200,9 +208,10 @@ pub async fn approve_notification_draft(
     ctx: OrgContext,
     Path((_org_id, draft_id)): Path<(i64, i64)>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     let draft =
-        automation::decide_draft(&state.db, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
     Ok(Json(draft))
 }
 
@@ -211,8 +220,9 @@ pub async fn dismiss_notification_draft(
     ctx: OrgContext,
     Path((_org_id, draft_id)): Path<(i64, i64)>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     let draft =
-        automation::decide_draft(&state.db, ctx.org_id, ctx.user_id, draft_id, "dismissed").await?;
+        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "dismissed").await?;
     Ok(Json(draft))
 }

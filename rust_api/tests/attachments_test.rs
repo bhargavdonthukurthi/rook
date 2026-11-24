@@ -68,7 +68,8 @@ fn build_multipart_file(
 }
 
 async fn setup_test_app() -> (AppState, i64, i64, String) {
-    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let db_path = std::env::temp_dir().join(format!("test_attach_{}.db", uuid::Uuid::new_v4()));
+    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
     let conn = db.connect().unwrap();
 
     migrate(&conn).await.unwrap();
@@ -125,7 +126,7 @@ async fn setup_test_app() -> (AppState, i64, i64, String) {
     };
 
     let state = AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(cfg),
         storage: Arc::new(ObjectStorage::new(None)),
     };
@@ -290,14 +291,14 @@ async fn test_attachment_rbac_and_tenancy() {
     let (state, org_id, emp_id, _owner_token) = setup_test_app().await;
 
     // Seed viewer user 2
-    state.db.execute(
-        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (2, 'viewer_user', 'viewer@example.com', 'Viewer', 'hash', 0)",
-        (),
-    )
-    .await
-    .unwrap();
     state
-        .db
+        .execute(
+            "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (2, 'viewer_user', 'viewer@example.com', 'Viewer', 'hash', 0)",
+            (),
+        )
+        .await
+        .unwrap();
+    state
         .execute(
             "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 2, 'viewer')",
             (),

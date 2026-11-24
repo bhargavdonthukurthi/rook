@@ -20,10 +20,11 @@ pub async fn quote_to_project(
     ctx: OrgContext,
     Path((_org_id, quote_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "quotes").await?;
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "quotes").await?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let res = db_create_project_from_quote(&state.db, ctx.org_id, ctx.user_id, quote_id).await?;
+    let res = db_create_project_from_quote(&conn, ctx.org_id, ctx.user_id, quote_id).await?;
     Ok(Json(res))
 }
 
@@ -33,11 +34,12 @@ pub async fn milestone_invoice(
     Path((_org_id, project_id, milestone_id)): Path<(i64, i64, i64)>,
     Json(payload): Json<DocumentPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    ctx.require_module(&state.db, "invoices").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_module(&conn, "invoices").await?;
     ctx.require_edit()?;
     let res = db_create_milestone_invoice(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.user_id,
         project_id,

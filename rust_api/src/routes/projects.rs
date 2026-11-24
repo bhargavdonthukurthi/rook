@@ -17,8 +17,9 @@ pub async fn list_projects(
     ctx: OrgContext,
     Query(query): Query<ProjectQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let projects = list_by_org(&state.db, ctx.org_id, query.client_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let projects = list_by_org(&conn, ctx.org_id, query.client_id).await?;
     Ok(Json(projects))
 }
 
@@ -40,8 +41,9 @@ pub async fn get_project(
     ctx: OrgContext,
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    let project = crate::db::projects::find_by_id(&state.db, ctx.org_id, project_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    let project = crate::db::projects::find_by_id(&conn, ctx.org_id, project_id).await?;
     match project {
         Some(data) => Ok(Json(data)),
         None => Err(AppError::ResourceNotFound),
@@ -53,10 +55,11 @@ pub async fn create_project(
     ctx: OrgContext,
     Json(payload): Json<ProjectPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let project =
-        crate::db::projects::save_project(&state.db, ctx.org_id, payload, None, ctx.user_id)
+        crate::db::projects::save_project(&conn, ctx.org_id, payload, None, ctx.user_id)
             .await?;
     Ok(Json(project))
 }
@@ -67,10 +70,11 @@ pub async fn update_project(
     Path((_org_id, project_id)): Path<(i64, i64)>,
     Json(payload): Json<ProjectPayload>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let project = crate::db::projects::save_project(
-        &state.db,
+        &conn,
         ctx.org_id,
         payload,
         Some(project_id),
@@ -85,9 +89,10 @@ pub async fn delete_project(
     ctx: OrgContext,
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
-    crate::db::projects::delete_project(&state.db, ctx.org_id, project_id, ctx.user_id).await?;
+    crate::db::projects::delete_project(&conn, ctx.org_id, project_id, ctx.user_id).await?;
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
@@ -95,9 +100,10 @@ pub async fn get_portfolio_profitability_summary(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
     let summary =
-        crate::db::projects::portfolio_profitability_summary(&state.db, ctx.org_id).await?;
+        crate::db::projects::portfolio_profitability_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
 }
 
@@ -106,8 +112,9 @@ pub async fn get_project_profitability(
     ctx: OrgContext,
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
-    ctx.require_module(&state.db, "projects").await?;
-    crate::db::verify_child(&state.db, ctx.org_id, "projects", project_id).await?;
-    let res = crate::db::projects::project_profitability(&state.db, ctx.org_id, project_id).await?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    crate::db::verify_child(&conn, ctx.org_id, "projects", project_id).await?;
+    let res = crate::db::projects::project_profitability(&conn, ctx.org_id, project_id).await?;
     Ok(Json(res))
 }

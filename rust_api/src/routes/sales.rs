@@ -46,9 +46,10 @@ pub async fn list_sales(
     ctx: OrgContext,
     Query(query): Query<ListSalesQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = db_sales::list_sales(
-        &state.db,
+        &conn,
         ctx.org_id,
         query.date_from.as_deref(),
         query.date_to.as_deref(),
@@ -71,9 +72,10 @@ pub async fn get_sales_summary(
     ctx: OrgContext,
     Query(query): Query<SalesSummaryQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
     let res = db_sales::get_sales_summary(
-        &state.db,
+        &conn,
         ctx.org_id,
         ctx.can_see_cost(),
         query.date_from.as_deref(),
@@ -88,7 +90,8 @@ pub async fn get_sale(
     ctx: OrgContext,
     Path((_org_id, entry_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_read()?;
-    let res = db_sales::get_sale(&state.db, ctx.org_id, entry_id).await?;
+    let res = db_sales::get_sale(&conn, ctx.org_id, entry_id).await?;
     Ok(Json(res).into_response())
 }

@@ -17,7 +17,7 @@ fn can_see_cost(role: &str) -> bool {
 }
 
 async fn deliver_export(
-    state: &AppState,
+    conn: &libsql::Connection,
     ctx: &OrgContext,
     res: ExportResult,
 ) -> Result<Response, AppError> {
@@ -28,7 +28,7 @@ async fn deliver_export(
     });
 
     emit_event_full(
-        &state.db,
+        conn,
         Some(ctx.org_id),
         "data.exported",
         Some("orgs"),
@@ -72,13 +72,14 @@ pub async fn export_customers(
     ctx: OrgContext,
     Query(params): Query<CustomersExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["customer_accounts", "clients"])
+    ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
-    let has_price_book = ctx.has_module(&state.db, "price_book").await;
+    let has_price_book = ctx.has_module(&conn, "price_book").await;
     let res = exports::export_customers(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.q.as_deref(),
         params.only_owing,
@@ -88,7 +89,7 @@ pub async fn export_customers(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -104,12 +105,13 @@ pub async fn export_account_payments(
     ctx: OrgContext,
     Query(params): Query<PaymentsExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["customer_accounts", "clients"])
+    ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
     let res = exports::export_account_payments(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -118,7 +120,7 @@ pub async fn export_account_payments(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -135,12 +137,13 @@ pub async fn export_customer_statement(
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Query(params): Query<StatementExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["customer_accounts", "clients"])
+    ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
     let res = exports::export_customer_statement(
-        &state.db,
+        &conn,
         ctx.org_id,
         client_id,
         params.date_from.as_deref(),
@@ -148,7 +151,7 @@ pub async fn export_customer_statement(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -171,12 +174,13 @@ pub async fn export_sales_daybook(
     ctx: OrgContext,
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = exports::export_sales_daybook(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -190,7 +194,7 @@ pub async fn export_sales_daybook(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 pub async fn export_sales_tally(
@@ -198,12 +202,13 @@ pub async fn export_sales_tally(
     ctx: OrgContext,
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = exports::export_sales_tally(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -217,7 +222,7 @@ pub async fn export_sales_tally(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 pub async fn export_sales(
@@ -225,12 +230,13 @@ pub async fn export_sales(
     ctx: OrgContext,
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = exports::export_sales(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -244,7 +250,7 @@ pub async fn export_sales(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -264,14 +270,15 @@ pub async fn export_items(
     ctx: OrgContext,
     Query(params): Query<ItemsExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["price_book"]).await?;
+    ctx.require_modules(&conn, &["price_book"]).await?;
 
     let show_cost = can_see_cost(&ctx.role);
-    let inventory_enabled = ctx.has_module(&state.db, "inventory").await;
+    let inventory_enabled = ctx.has_module(&conn, "inventory").await;
 
     let res = exports::export_items(
-        &state.db,
+        &conn,
         ctx.org_id,
         show_cost,
         inventory_enabled,
@@ -285,7 +292,7 @@ pub async fn export_items(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -300,14 +307,15 @@ pub async fn export_stock(
     ctx: OrgContext,
     Query(params): Query<StockExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["inventory", "price_book"])
+    ctx.require_modules(&conn, &["inventory", "price_book"])
         .await?;
 
     let show_cost = can_see_cost(&ctx.role);
 
     let res = exports::export_stock(
-        &state.db,
+        &conn,
         ctx.org_id,
         show_cost,
         params.q.as_deref(),
@@ -316,7 +324,7 @@ pub async fn export_stock(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -335,11 +343,12 @@ pub async fn export_price_list_prices(
     Path((_org_id, price_list_id)): Path<(i64, i64)>,
     Query(params): Query<PriceListExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["price_book"]).await?;
+    ctx.require_modules(&conn, &["price_book"]).await?;
 
     let res = exports::export_price_list(
-        &state.db,
+        &conn,
         ctx.org_id,
         price_list_id,
         params.q.as_deref(),
@@ -349,7 +358,7 @@ pub async fn export_price_list_prices(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -364,12 +373,13 @@ pub async fn export_goods_held(
     ctx: OrgContext,
     Query(params): Query<GoodsExportQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["goods_ledger", "clients"])
+    ctx.require_modules(&conn, &["goods_ledger", "clients"])
         .await?;
 
     let res = exports::export_goods(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.client_id,
         params.status.as_deref(),
@@ -377,5 +387,5 @@ pub async fn export_goods_held(
     )
     .await?;
 
-    deliver_export(&state, &ctx, res).await
+    deliver_export(&conn, &ctx, res).await
 }

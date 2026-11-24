@@ -19,6 +19,7 @@ pub async fn upload_branding_asset(
     Path((_org_id, asset_type)): Path<(i64, String)>,
     mut multipart: Multipart,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
@@ -92,8 +93,7 @@ pub async fn upload_branding_asset(
 
     // Fetch previous url
     let q_prev = format!("SELECT {} FROM orgs WHERE id = ?", column);
-    let mut prev_rows = state
-        .db
+    let mut prev_rows = conn
         .query(&q_prev, [LibsqlValue::Integer(ctx.org_id)])
         .await?;
     let previous_url = if let Some(r) = prev_rows.next().await? {
@@ -103,7 +103,7 @@ pub async fn upload_branding_asset(
     };
 
     // Update orgs column
-    let mut uow = UnitOfWork::new(&state.db, ctx.org_id);
+    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
     uow.add(
         format!(
             "UPDATE orgs SET {} = ?, updated_at = datetime('now') WHERE id = ?",
@@ -129,7 +129,7 @@ pub async fn upload_branding_asset(
         }
     }
 
-    let org = find_by_id(&state.db, ctx.org_id)
+    let org = find_by_id(&conn, ctx.org_id)
         .await?
         .ok_or(AppError::NotFound)?;
     Ok(Json(org))

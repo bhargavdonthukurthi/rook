@@ -11,7 +11,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
 async fn setup_doc_test_db() -> AppState {
-    let db = libsql::Builder::new_local(":memory:")
+    let db_path = std::env::temp_dir().join(format!("test_doc_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
         .unwrap();
@@ -220,7 +221,7 @@ async fn setup_doc_test_db() -> AppState {
     };
 
     AppState {
-        db: Arc::new(conn),
+        db: Arc::new(db),
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
@@ -515,7 +516,6 @@ async fn test_document_status_transitions_and_events() {
 
     // 7. Verify events recorded in database
     let mut rows = state
-        .db
         .query(
             "SELECT event_type, payload_json FROM events WHERE org_id = 1 AND entity_type = 'documents' ORDER BY id ASC",
             (),
@@ -757,7 +757,6 @@ async fn test_document_fields_persisted_in_database() {
 
     // Verify directly in SQLite
     let mut rows = state
-        .db
         .query(
             "SELECT project, payment_terms, bank_details, pdf_layout, retention_percent FROM documents WHERE id = 1",
             (),
@@ -948,7 +947,6 @@ async fn test_paid_invoice_cannot_be_voided() {
 
     // 2. Record partial payment in invoice_payments table
     state
-        .db
         .execute(
             "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor) VALUES (1, ?, 250.0, 25000)",
             [libsql::Value::Integer(doc_id)],

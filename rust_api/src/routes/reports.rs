@@ -35,12 +35,13 @@ pub async fn report_aging(
     ctx: OrgContext,
     Query(params): Query<AgingQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = reports::aging(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.as_of.as_deref(),
         params.q.as_deref(),
@@ -78,7 +79,7 @@ pub async fn report_aging(
         });
 
         emit_event_full(
-            &state.db,
+            &conn,
             Some(ctx.org_id),
             "data.exported",
             Some("orgs"),
@@ -126,15 +127,16 @@ pub async fn report_sales_by(
     ctx: OrgContext,
     Query(params): Query<SalesByQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let group_by = params.group_by.as_deref().unwrap_or("item");
     let see_cost = can_see_cost(&ctx.role);
 
     let res = reports::sales_by(
-        &state.db,
+        &conn,
         ctx.org_id,
         group_by,
         params.date_from.as_deref(),
@@ -167,7 +169,7 @@ pub async fn report_sales_by(
         });
 
         emit_event_full(
-            &state.db,
+            &conn,
             Some(ctx.org_id),
             "data.exported",
             Some("orgs"),
@@ -214,15 +216,16 @@ pub async fn report_stock_valuation(
     ctx: OrgContext,
     Query(params): Query<StockValuationQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts", "inventory"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts", "inventory"])
         .await?;
 
     let group_by = params.group_by.as_deref().unwrap_or("item");
     let see_cost = can_see_cost(&ctx.role);
 
     let res = reports::stock_valuation(
-        &state.db,
+        &conn,
         ctx.org_id,
         group_by,
         see_cost,
@@ -244,7 +247,7 @@ pub async fn report_stock_valuation(
         });
 
         emit_event_full(
-            &state.db,
+            &conn,
             Some(ctx.org_id),
             "data.exported",
             Some("orgs"),
@@ -289,12 +292,13 @@ pub async fn report_tax_summary(
     ctx: OrgContext,
     Query(params): Query<TaxSummaryQuery>,
 ) -> Result<Response, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = reports::tax_summary(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -318,7 +322,7 @@ pub async fn report_tax_summary(
         });
 
         emit_event_full(
-            &state.db,
+            &conn,
             Some(ctx.org_id),
             "data.exported",
             Some("orgs"),
@@ -367,12 +371,13 @@ pub async fn list_daily_closes(
     ctx: OrgContext,
     Query(params): Query<DailyCloseHistoryQuery>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = day_close::list_closes(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date_from.as_deref(),
         params.date_to.as_deref(),
@@ -394,12 +399,13 @@ pub async fn get_daily_close(
     ctx: OrgContext,
     Query(params): Query<DailyCloseQuery>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = day_close::get_daily_close(
-        &state.db,
+        &conn,
         ctx.org_id,
         params.date.as_deref(),
         Some(&ctx.role),
@@ -414,11 +420,12 @@ pub async fn post_daily_close(
     ctx: OrgContext,
     Json(payload): Json<DayClosePayload>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
-    let res = day_close::close_day(&state.db, ctx.org_id, Some(ctx.user_id), payload).await?;
+    let res = day_close::close_day(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
     Ok(Json(res))
 }
 
@@ -428,12 +435,13 @@ pub async fn post_reopen_day(
     Path((_org_id, close_date)): Path<(i64, String)>,
     Json(payload): Json<DayReopenPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    ctx.require_modules(&state.db, &["sales", "customer_accounts"])
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
     let res = day_close::reopen_day(
-        &state.db,
+        &conn,
         ctx.org_id,
         Some(ctx.user_id),
         &close_date,

@@ -34,12 +34,13 @@ pub async fn login(
     State(state): State<AppState>,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     let t0 = std::time::Instant::now();
-    let user = match authenticate_password(&state.db, &payload.email, &payload.password).await? {
+    let user = match authenticate_password(&conn, &payload.email, &payload.password).await? {
         Some(u) => u,
         None => {
             let _ = emit_event_full(
-                &state.db,
+                &conn,
                 None,
                 "auth.login_failed",
                 None,
@@ -62,30 +63,27 @@ pub async fn login(
         .map(|i| i == 1)
         .unwrap_or(false);
 
-    let db_clone = std::sync::Arc::clone(&state.db);
-    tokio::spawn(async move {
-        let _ = db_clone
-            .execute(
-                "UPDATE users SET last_login_at = datetime('now') WHERE id = ?",
-                [libsql::Value::Integer(user_id)],
-            )
-            .await;
-        let _ = emit_event_full(
-            &db_clone,
-            None,
-            "auth.login_success",
-            None,
-            None,
-            None,
-            Some(user_id),
+    let _ = conn
+        .execute(
+            "UPDATE users SET last_login_at = datetime('now') WHERE id = ?",
+            [libsql::Value::Integer(user_id)],
         )
         .await;
-    });
+    let _ = emit_event_full(
+        &conn,
+        None,
+        "auth.login_success",
+        None,
+        None,
+        None,
+        Some(user_id),
+    )
+    .await;
     let t2 = std::time::Instant::now();
 
-    let tokens = issue_tokens(&state.config, &state.db, user_id).await?;
+    let tokens = issue_tokens(&state.config, &conn, user_id).await?;
     let t3 = std::time::Instant::now();
-    let organizations = organizations_for_user(&state.db, user_id, is_super_admin).await?;
+    let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
     let t4 = std::time::Instant::now();
 
     tracing::info!(
@@ -108,16 +106,16 @@ pub async fn refresh(
     State(state): State<AppState>,
     Json(payload): Json<RefreshRequest>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     let tokens = rotate_refresh_token(
         &state.config,
-        &state.db,
+        &conn,
         &payload.session_id,
         &payload.refresh_token,
     )
     .await?;
 
-    let stmt = state
-        .db
+    let stmt = conn
         .prepare("SELECT user_id FROM auth_sessions WHERE id = ?")
         .await?;
     let mut rows = stmt
@@ -131,7 +129,7 @@ pub async fn refresh(
     };
 
     let _ = emit_event_full(
-        &state.db,
+        &conn,
         None,
         "auth.token_refreshed",
         None,
@@ -151,9 +149,10 @@ pub async fn logout(
     user: CurrentUser,
     Json(payload): Json<LogoutRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    revoke_session(&state.db, &payload.session_id).await?;
+    let conn = state.conn()?;
+    revoke_session(&conn, &payload.session_id).await?;
     let _ = emit_event_full(
-        &state.db,
+        &conn,
         None,
         "auth.logout",
         None,
@@ -167,7 +166,8 @@ pub async fn logout(
 }
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json<Value>, AppError> {
-    let stmt = state.db.prepare("SELECT * FROM users WHERE id = ?").await?;
+    let conn = state.conn()?;
+    let stmt = conn.prepare("SELECT * FROM users WHERE id = ?").await?;
     let mut rows = stmt.query([LibsqlValue::Integer(user.user_id)]).await?;
     let user_row = match rows.next().await? {
         Some(r) => row_to_json(&r)?,
@@ -189,7 +189,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json
     }
 
     let organizations =
-        organizations_for_user(&state.db, user.user_id, user.is_super_admin).await?;
+        organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
 
     Ok(Json(json!({
         "user": serialize_user(&user_row),
@@ -206,6 +206,7 @@ pub async fn firebase_exchange(
     State(state): State<AppState>,
     Json(payload): Json<FirebaseExchangeRequest>,
 ) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
     let token = payload.id_token.trim();
     if token.is_empty() {
         return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
@@ -248,8 +249,7 @@ pub async fn firebase_exchange(
         ));
     }
 
-    let stmt = state
-        .db
+    let stmt = conn
         .prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1")
         .await?;
     let mut rows = stmt.query([LibsqlValue::Text(email.clone())]).await?;
@@ -281,7 +281,7 @@ pub async fn firebase_exchange(
         .unwrap_or(false);
 
     let _ = emit_event_full(
-        &state.db,
+        &conn,
         None,
         "auth.login_success",
         None,
@@ -291,8 +291,8 @@ pub async fn firebase_exchange(
     )
     .await;
 
-    let tokens = issue_tokens(&state.config, &state.db, user_id).await?;
-    let organizations = organizations_for_user(&state.db, user_id, is_super_admin).await?;
+    let tokens = issue_tokens(&state.config, &conn, user_id).await?;
+    let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
 
     Ok(Json(json!({
         "tokens": tokens,
