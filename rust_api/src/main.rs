@@ -2,8 +2,15 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod letter_payload;
+mod multipart;
+mod org_context;
+mod pyjson;
 mod routes;
 mod state;
+mod template_payloads;
+mod template_validation;
+mod validation;
 
 use axum::http::HeaderName;
 use std::net::SocketAddr;
@@ -38,6 +45,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .build()
             .await?
             .connect()?;
+
+    // 3b. Schema for the document-template and composed-letter endpoints (migrations 39-43): applied only for versions that
+    // `schema_migrations` does not list yet, with the same SQL as the Python service, so both can share one database. A failure is
+    // logged loudly but does not stop the service: the endpoints that do not need the new tables keep working.
+    match db::migrations::run(&db).await {
+        Ok(applied) if applied.is_empty() => info!("schema migrations 39-43 already applied"),
+        Ok(applied) => info!("applied schema migrations {:?}", applied),
+        Err(err) => tracing::error!("schema migrations 39-43 were not applied: {}", err),
+    }
 
     let port = config.port;
 

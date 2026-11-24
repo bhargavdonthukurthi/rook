@@ -62,3 +62,32 @@ Currently, the following read-only endpoints are served by this Rust API:
 * `PUT /api/v1/organizations/{org_id}/projects/{project_id}` (Update project)
 * `DELETE /api/v1/organizations/{org_id}/projects/{project_id}` (Delete project)
 * `GET /api/v1/organizations/{org_id}/projects/profitability-summary` (Project profitability summary)
+
+### Document templates, customer template defaults, client `tax_id` and composed letters
+
+Rust parity for the React document-template work (FastAPI source of truth: `backend/app/routes_document_templates.py`,
+`document_templates.py`, `template_validation.py` and the letter routes in `main.py`). Authorization is the Rust twin of
+`org_context` (membership, role, module); see [docs/rust-parity-templates-letters.md](../docs/rust-parity-templates-letters.md) for the
+route table, the exact differences from FastAPI and the unverified-compile risks.
+
+* `GET|POST /api/v1/organizations/{org_id}/document-templates` (list `{data,total,limit,offset}`; create, owner/admin)
+* `GET /api/v1/organizations/{org_id}/document-templates/usage`
+* `PUT /api/v1/organizations/{org_id}/document-templates/defaults/{kind}` (set or clear the default of a kind and category)
+* `GET|PUT|DELETE /api/v1/organizations/{org_id}/document-templates/{template_id}` (optimistic `version`; `DELETE ?version=N`)
+* `GET /api/v1/organizations/{org_id}/document-templates/{template_id}/versions`
+* `GET /api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}`
+* `POST /api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}/restore`
+* `GET|PUT /api/v1/organizations/{org_id}/clients/{client_id}/template-defaults` (module `clients`)
+* `tax_id` on the existing clients routes: `GET|POST /clients`, `PUT /clients/{client_id}` (and `DELETE /clients/{client_id}` now also clears the customer's default templates)
+* `GET|POST /api/v1/organizations/{org_id}/letters` (list with `employee_id`, `client_id`, `letter_type`, `q`, `limit`, `offset`; save is multipart `metadata` + `file`)
+* `GET|PUT|DELETE /api/v1/organizations/{org_id}/letters/{letter_id}` (edit and delete: owner/admin)
+
+Not served here: `GET /letters/{id}/pdf`, the attachment routes (incl. the `DELETE /attachments/{id}` guard that keeps a PDF a letter still
+points at) and object-storage upload. **While `OCI_PAR_URL` is set, `POST` and `PUT /letters` that carry a PDF answer 501 (`TODO(storage)`):
+keep those two routes on the Python service.** If you route the whole `/api/v1/organizations/` prefix here, the new paths above are served by Rust;
+route `/letters` writes back to FastAPI in that case.
+
+At startup the service applies schema migrations 39 to 43 (templates, template versions, category + customer defaults, `clients.tax_id`,
+letters columns) when `schema_migrations` does not list them yet. The database token must therefore allow writes (the read-only token
+above is no longer enough), and the Python service must have created the baseline schema first. Extra environment variables:
+`MODULE_ENFORCEMENT` (`log` default, or `enforce`), `OCI_PAR_URL` (empty = storage not configured), `MAX_ATTACHMENT_BYTES` (default 5242880).

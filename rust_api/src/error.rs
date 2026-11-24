@@ -3,7 +3,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tracing::error;
 
 #[derive(thiserror::Error, Debug)]
@@ -16,6 +16,40 @@ pub enum AppError {
 
     #[error("Internal server error")]
     Internal(String),
+
+    /// Any other FastAPI-shaped error: the status plus the exact `detail`
+    /// (a string, or a list of strings / objects).
+    #[error("{status}: {detail}")]
+    Api { status: StatusCode, detail: Value },
+}
+
+impl AppError {
+    pub fn api(status: StatusCode, detail: impl Into<Value>) -> Self {
+        AppError::Api {
+            status,
+            detail: detail.into(),
+        }
+    }
+
+    pub fn unauthorized(detail: &str) -> Self {
+        Self::api(StatusCode::UNAUTHORIZED, detail)
+    }
+
+    pub fn forbidden(detail: &str) -> Self {
+        Self::api(StatusCode::FORBIDDEN, detail)
+    }
+
+    pub fn not_found(detail: &str) -> Self {
+        Self::api(StatusCode::NOT_FOUND, detail)
+    }
+
+    pub fn conflict(detail: &str) -> Self {
+        Self::api(StatusCode::CONFLICT, detail)
+    }
+
+    pub fn unprocessable(detail: impl Into<Value>) -> Self {
+        Self::api(StatusCode::UNPROCESSABLE_ENTITY, detail)
+    }
 }
 
 impl IntoResponse for AppError {
@@ -41,6 +75,7 @@ impl IntoResponse for AppError {
                     json!({ "detail": "Internal server error" }),
                 )
             }
+            AppError::Api { status, detail } => (status, json!({ "detail": detail })),
         };
 
         (status, Json(error_message)).into_response()

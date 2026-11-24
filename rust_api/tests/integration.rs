@@ -48,6 +48,9 @@ async fn setup_test_db() -> AppState {
         port: 8081,
         rust_log: "".to_string(),
         jwt_secret: "test_secret".to_string(),
+        module_enforcement: "log".to_string(),
+        oci_par_url: "".to_string(),
+        max_attachment_bytes: 5 * 1024 * 1024,
     };
 
     AppState {

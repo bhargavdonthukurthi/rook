@@ -1,7 +1,12 @@
+pub mod atomic;
 pub mod clients;
+pub mod document_templates;
 pub mod documents;
 pub mod employees;
 pub mod expenses;
+pub mod letters;
+pub mod migrations;
 pub mod milestones;
 pub mod organizations;
 pub mod projects;
+pub mod rows;

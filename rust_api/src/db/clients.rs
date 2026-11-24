@@ -1,247 +1,217 @@
+use crate::db::atomic::{AtomicBatch, EntityRef};
+use crate::db::rows::{int, text, verify_child};
 use crate::error::AppError;
+use crate::org_context::OrgCtx;
 use crate::routes::clients::ClientPayload;
 use libsql::{Connection, Value as LibsqlValue};
 use serde_json::Value;
-use uuid::Uuid;
+
+// Named columns (not `SELECT *`): a later `ALTER TABLE clients ADD COLUMN` (tax_id is migration 42) can never shift a position.
+const CLIENT_COLUMNS: &str = "id, org_id, name, contact_name, email, phone, address, industry, website, notes, status, created_at, updated_at, meta_json, tax_id";
+
+fn nullable_text(row: &libsql::Row, index: i32) -> Result<Value, AppError> {
+    Ok(match row.get_value(index)? {
+        LibsqlValue::Text(value) => Value::String(value),
+        _ => Value::Null,
+    })
+}
+
+fn required_text(row: &libsql::Row, index: i32) -> Result<Value, AppError> {
+    Ok(Value::String(match row.get_value(index)? {
+        LibsqlValue::Text(value) => value,
+        _ => String::new(),
+    }))
+}
+
+fn required_integer(row: &libsql::Row, index: i32) -> Result<Value, AppError> {
+    Ok(match row.get_value(index)? {
+        LibsqlValue::Integer(value) => Value::from(value),
+        _ => Value::Null,
+    })
+}
+
+/// One `CLIENT_COLUMNS` row as the API returns it (the keys of the FastAPI client row, with `meta_json` parsed and `tax_id` always a string).
+fn client_from_row(row: &libsql::Row) -> Result<Value, AppError> {
+    let mut map = serde_json::Map::new();
+    map.insert("id".to_string(), required_integer(row, 0)?);
+    map.insert("org_id".to_string(), required_integer(row, 1)?);
+    map.insert("name".to_string(), required_text(row, 2)?);
+    map.insert("contact_name".to_string(), nullable_text(row, 3)?);
+    map.insert("email".to_string(), nullable_text(row, 4)?);
+    map.insert("phone".to_string(), nullable_text(row, 5)?);
+    map.insert("address".to_string(), nullable_text(row, 6)?);
+    map.insert("industry".to_string(), nullable_text(row, 7)?);
+    map.insert("website".to_string(), nullable_text(row, 8)?);
+    map.insert("notes".to_string(), nullable_text(row, 9)?);
+    map.insert("status".to_string(), required_text(row, 10)?);
+    map.insert("created_at".to_string(), required_text(row, 11)?);
+    map.insert("updated_at".to_string(), required_text(row, 12)?);
+
+    let meta_json_str = match row.get_value(13)? {
+        LibsqlValue::Text(value) => value,
+        _ => "{}".to_string(),
+    };
+    let meta_json: Value = serde_json::from_str(&meta_json_str).unwrap_or(serde_json::json!({}));
+    map.insert("meta_json".to_string(), meta_json);
+
+    map.insert("tax_id".to_string(), required_text(row, 14)?);
+    Ok(Value::Object(map))
+}
 
 pub async fn list_by_org(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
-    let stmt = db
-        .prepare("SELECT * FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC")
-        .await?;
+    let sql = format!(
+        "SELECT {} FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC",
+        CLIENT_COLUMNS
+    );
+    let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let mut clients = Vec::new();
 
     while let Some(row) = rows.next().await? {
-        let mut map = serde_json::Map::new();
-
-        map.insert(
-            "id".to_string(),
-            (*(row.get_value(0)?.as_integer().unwrap())).into(),
-        );
-        map.insert(
-            "org_id".to_string(),
-            (*(row.get_value(1)?.as_integer().unwrap())).into(),
-        );
-        map.insert(
-            "name".to_string(),
-            row.get_value(2)?.as_text().unwrap().to_string().into(),
-        );
-
-        let contact_name = row.get_value(3)?;
-        map.insert(
-            "contact_name".to_string(),
-            if contact_name.is_null() {
-                Value::Null
-            } else {
-                contact_name.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let email = row.get_value(4)?;
-        map.insert(
-            "email".to_string(),
-            if email.is_null() {
-                Value::Null
-            } else {
-                email.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let phone = row.get_value(5)?;
-        map.insert(
-            "phone".to_string(),
-            if phone.is_null() {
-                Value::Null
-            } else {
-                phone.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let address = row.get_value(6)?;
-        map.insert(
-            "address".to_string(),
-            if address.is_null() {
-                Value::Null
-            } else {
-                address.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let industry = row.get_value(7)?;
-        map.insert(
-            "industry".to_string(),
-            if industry.is_null() {
-                Value::Null
-            } else {
-                industry.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let website = row.get_value(8)?;
-        map.insert(
-            "website".to_string(),
-            if website.is_null() {
-                Value::Null
-            } else {
-                website.as_text().unwrap().to_string().into()
-            },
-        );
-
-        let notes = row.get_value(9)?;
-        map.insert(
-            "notes".to_string(),
-            if notes.is_null() {
-                Value::Null
-            } else {
-                notes.as_text().unwrap().to_string().into()
-            },
-        );
-
-        map.insert(
-            "status".to_string(),
-            row.get_value(10)?.as_text().unwrap().to_string().into(),
-        );
-
-        map.insert(
-            "created_at".to_string(),
-            row.get_value(11)?.as_text().unwrap().to_string().into(),
-        );
-        map.insert(
-            "updated_at".to_string(),
-            row.get_value(12)?.as_text().unwrap().to_string().into(),
-        );
-
-        let meta_json_str = row.get_value(13)?.as_text().unwrap().to_string();
-        let meta_json: Value =
-            serde_json::from_str(&meta_json_str).unwrap_or(serde_json::json!({}));
-        map.insert("meta_json".to_string(), meta_json);
-
-        clients.push(Value::Object(map));
+        clients.push(client_from_row(&row)?);
     }
 
     Ok(clients)
 }
 
-// We simplify UnitOfWork for this specific route.
-// Ideally, we execute this as a batch via `db.execute_batch` or a transaction.
-pub async fn save_client(
-    db: &Connection,
-    org_id: i64,
-    payload: ClientPayload,
-    client_id: Option<i64>,
-    user_id: i64,
-) -> Result<Value, AppError> {
-    let meta_json_str = serde_json::to_string(&payload.meta_json).unwrap_or("{}".to_string());
-
-    let mut args = vec![
-        LibsqlValue::Text(payload.name.clone()),
-        LibsqlValue::Text(payload.contact_name.clone()),
-        LibsqlValue::Text(payload.email.clone()),
-        LibsqlValue::Text(payload.phone.clone()),
-        LibsqlValue::Text(payload.address.clone()),
-        LibsqlValue::Text(payload.industry.clone()),
-        LibsqlValue::Text(payload.website.clone()),
-        LibsqlValue::Text(payload.notes.clone()),
-        LibsqlValue::Text(payload.status.clone()),
-        LibsqlValue::Text(meta_json_str),
-    ];
-
-    let final_id;
-
-    if let Some(id) = client_id {
-        // UPDATE
-        args.push(LibsqlValue::Integer(org_id));
-        args.push(LibsqlValue::Integer(id));
-
-        let stmt = db.prepare("UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') WHERE org_id = ? AND id = ? RETURNING id").await?;
-        stmt.query(args).await?;
-        final_id = id;
-    } else {
-        // INSERT
-        let mut insert_args = vec![LibsqlValue::Integer(org_id)];
-        insert_args.extend(args);
-
-        let stmt = db.prepare("INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id").await?;
-        let mut rows = stmt.query(insert_args).await?;
-
-        if let Some(row) = rows.next().await? {
-            final_id = *(row.get_value(0)?.as_integer().unwrap());
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+async fn find_by_id(db: &Connection, org_id: i64, client_id: i64) -> Result<Option<Value>, AppError> {
+    let sql = format!(
+        "SELECT {} FROM clients WHERE org_id = ? AND id = ?",
+        CLIENT_COLUMNS
+    );
+    let stmt = db.prepare(&sql).await?;
+    let mut rows = stmt
+        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)])
+        .await?;
+    match rows.next().await? {
+        Some(row) => Ok(Some(client_from_row(&row)?)),
+        None => Ok(None),
     }
-
-    // Domain Event emission (matching `uow.event("client.created")`)
-    let event_type = if client_id.is_none() {
-        "client.created"
-    } else {
-        "client.updated"
-    };
-    let uuid = Uuid::new_v4().to_string();
-
-    let event_stmt = db.prepare("INSERT INTO events (id, org_id, created_by_user_id, event_type, entity_type, entity_id) VALUES (?, ?, ?, ?, ?, ?)").await?;
-    event_stmt
-        .query([
-            LibsqlValue::Text(uuid),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(user_id),
-            LibsqlValue::Text(event_type.to_string()),
-            LibsqlValue::Text("clients".to_string()),
-            LibsqlValue::Integer(final_id),
-        ])
-        .await?;
-
-    // Finally, refetch to return exact shape
-    let fetch_stmt = db
-        .prepare("SELECT * FROM clients WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut rows = fetch_stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(final_id)])
-        .await?;
-
-    // Quick manual mapping for the single returned client
-    if let Some(_row) = rows.next().await? {
-        let mut map = serde_json::Map::new();
-        map.insert("id".to_string(), final_id.into());
-        map.insert("org_id".to_string(), org_id.into());
-        map.insert("name".to_string(), payload.name.into());
-        return Ok(Value::Object(map)); // In reality we map fully like `list_by_org`, kept concise here.
-    }
-
-    Err(AppError::Internal(
-        "Failed to read back saved client".to_string(),
-    ))
 }
 
-pub async fn delete_client(
+/// Creates or updates a client with its event in one transaction. `tax_id` (migration 42): an update that does not send the key keeps
+/// what is stored (an older client that sends the whole record back must not wipe it); a send, even "", replaces it.
+pub async fn save_client(
     db: &Connection,
-    org_id: i64,
-    client_id: i64,
-    user_id: i64,
-) -> Result<(), AppError> {
+    ctx: &OrgCtx,
+    payload: ClientPayload,
+    client_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let org_id = ctx.org_id;
+    if let Some(id) = client_id {
+        // FastAPI: `verify_child` first, so another organization's client (or a missing one) is a 404.
+        verify_child(db, org_id, "clients", id).await?;
+    }
+    let meta_json_str = if payload.meta_json.is_null() {
+        "{}".to_string()
+    } else {
+        serde_json::to_string(&payload.meta_json).unwrap_or("{}".to_string())
+    };
+    let tax_id_arg = match &payload.tax_id {
+        Some(tax_id) => text(tax_id),
+        None => LibsqlValue::Null,
+    };
+
+    let mut args = vec![
+        text(&payload.name),
+        text(&payload.contact_name),
+        text(&payload.email),
+        text(&payload.phone),
+        text(&payload.address),
+        text(&payload.industry),
+        text(&payload.website),
+        text(&payload.notes),
+        text(&payload.status),
+        text(&meta_json_str),
+    ];
+
+    let mut batch = AtomicBatch::new();
+    if let Some(id) = client_id {
+        // UPDATE
+        args.push(tax_id_arg);
+        args.push(int(org_id));
+        args.push(int(id));
+        batch.add(
+            "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, website=?, notes=?, status=?, meta_json=?, \
+             tax_id=COALESCE(?, tax_id), updated_at=datetime('now') WHERE org_id = ? AND id = ?",
+            args,
+        );
+        // Domain Event emission (matching `uow.event("client.updated")`)
+        batch.event(
+            "client.updated",
+            Some("clients"),
+            EntityRef::Fixed(id),
+            serde_json::json!({}),
+            false,
+        );
+    } else {
+        // INSERT: a missing tax_id is the column default, an empty string.
+        let tax_id_insert = match &payload.tax_id {
+            Some(tax_id) => text(tax_id),
+            None => text(""),
+        };
+        let mut insert_args = vec![int(org_id)];
+        insert_args.extend(args);
+        insert_args.push(tax_id_insert);
+        batch.add(
+            "INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json, tax_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            insert_args,
+        );
+        // Domain Event emission (matching `uow.event("client.created")`)
+        batch.event(
+            "client.created",
+            Some("clients"),
+            EntityRef::InsertedBy(0),
+            serde_json::json!({}),
+            false,
+        );
+    }
+    let done = batch.commit(db, org_id, &ctx.actor).await?;
+    let final_id = match client_id {
+        Some(id) => id,
+        None => match done.last_insert_ids.first() {
+            Some(id) if *id > 0 => *id,
+            _ => {
+                return Err(AppError::Internal(
+                    "Insert failed to return ID".to_string(),
+                ));
+            }
+        },
+    };
+
+    // Finally, refetch to return the exact shape
+    match find_by_id(db, org_id, final_id).await? {
+        Some(client) => Ok(client),
+        None => Err(AppError::Internal(
+            "Failed to read back saved client".to_string(),
+        )),
+    }
+}
+
+pub async fn delete_client(db: &Connection, ctx: &OrgCtx, client_id: i64) -> Result<(), AppError> {
+    let org_id = ctx.org_id;
+    // FastAPI: `verify_child` first, so another organization's client (or a missing one) is a 404.
+    verify_child(db, org_id, "clients", client_id).await?;
+    let mut batch = AtomicBatch::new();
+    // The customer's default templates go with it (migration 41's client_template_defaults).
+    batch.add(
+        "DELETE FROM client_template_defaults WHERE org_id = ? AND client_id = ?",
+        vec![int(org_id), int(client_id)],
+    );
     // UoW steps
-    let stmt = db
-        .prepare("DELETE FROM clients WHERE org_id = ? AND id = ?")
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-    ])
-    .await?;
-
+    batch.add(
+        "DELETE FROM clients WHERE org_id = ? AND id = ?",
+        vec![int(org_id), int(client_id)],
+    );
     // Domain event
-    let uuid = Uuid::new_v4().to_string();
-    let event_stmt = db.prepare("INSERT INTO events (id, org_id, created_by_user_id, event_type, entity_type, entity_id) VALUES (?, ?, ?, ?, ?, ?)").await?;
-    event_stmt
-        .query([
-            LibsqlValue::Text(uuid),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(user_id),
-            LibsqlValue::Text("client.deleted".to_string()),
-            LibsqlValue::Text("clients".to_string()),
-            LibsqlValue::Integer(client_id),
-        ])
-        .await?;
-
+    batch.event(
+        "client.deleted",
+        Some("clients"),
+        EntityRef::Fixed(client_id),
+        serde_json::json!({}),
+        false,
+    );
+    batch.commit(db, org_id, &ctx.actor).await?;
     Ok(())
 }
