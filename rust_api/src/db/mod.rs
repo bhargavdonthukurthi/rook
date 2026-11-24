@@ -126,7 +126,9 @@ pub async fn init_db(
         }
         info!("Initializing local SQLite database from '{}'", file_path);
         let db = libsql::Builder::new_local(file_path).build().await?;
-        return Ok(db.connect()?);
+        let conn = db.connect()?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        return Ok(conn);
     }
 
     if let Some(local_path) = &config.local_db_path {
@@ -143,53 +145,60 @@ pub async fn init_db(
         );
 
         let cleanup_stale_replica = |path: &str| {
+            info!("Removing stale replica files at '{}' for clean resync", path);
             let _ = std::fs::remove_file(path);
             let _ = std::fs::remove_file(format!("{}-wal", path));
             let _ = std::fs::remove_file(format!("{}-shm", path));
             let _ = std::fs::remove_file(format!("{}-info", path));
         };
 
-        let build_and_sync = async {
-            let db = libsql::Builder::new_remote_replica(
-                local_path.clone(),
-                config.database_url.clone(),
-                config.database_token.clone(),
-            )
-            .read_your_writes(true)
-            .sync_interval(std::time::Duration::from_secs(60))
-            .build()
-            .await?;
+        let create_and_verify_replica = |clean_first: bool| {
+            let local_path = local_path.clone();
+            let database_url = config.database_url.clone();
+            let database_token = config.database_token.clone();
+            async move {
+                if clean_first {
+                    cleanup_stale_replica(&local_path);
+                }
 
-            info!("Performing initial embedded replica sync on boot...");
-            let sync_result = db.sync().await?;
-            info!("Initial replica sync completed: {:?}", sync_result);
-            Ok::<_, AppError>(db)
-        };
-
-        let db = match build_and_sync.await {
-            Ok(db) => db,
-            Err(err) => {
-                warn!(
-                    "Initial embedded replica sync failed: {}. Clearing stale replica files and retrying clean sync...",
-                    err
-                );
-                cleanup_stale_replica(local_path);
                 let db = libsql::Builder::new_remote_replica(
                     local_path.clone(),
-                    config.database_url.clone(),
-                    config.database_token.clone(),
+                    database_url,
+                    database_token,
                 )
                 .read_your_writes(true)
-                .sync_interval(std::time::Duration::from_secs(60))
+                .sync_interval(std::time::Duration::from_secs(120))
                 .build()
                 .await?;
+
+                info!("Performing embedded replica sync on boot...");
                 let sync_result = db.sync().await?;
-                info!("Clean replica sync completed: {:?}", sync_result);
-                db
+                info!("Embedded replica sync completed: {:?}", sync_result);
+
+                let conn = db.connect()?;
+                conn.busy_timeout(std::time::Duration::from_secs(5))?;
+
+                // Verification query: ensure local SQLite can actually read from replica
+                let mut rows = conn.query("SELECT 1 FROM sqlite_master LIMIT 1", ()).await?;
+                let _ = rows.next().await?;
+
+                Ok::<libsql::Connection, AppError>(conn)
             }
         };
 
-        let conn = db.connect()?;
+        let conn = match create_and_verify_replica(false).await {
+            Ok(conn) => conn,
+            Err(err) => {
+                warn!(
+                    "Embedded replica verification failed: {}. Clearing stale replica files and rebuilding clean replica...",
+                    err
+                );
+                create_and_verify_replica(true).await.map_err(|e| {
+                    AppError::Internal(format!("Failed to rebuild clean replica: {}", e))
+                })?
+            }
+        };
+
         Ok(conn)
     } else {
         info!(
@@ -202,6 +211,7 @@ pub async fn init_db(
                 .await?;
 
         let conn = db.connect()?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(conn)
     }
 }

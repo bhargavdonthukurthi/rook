@@ -50,12 +50,9 @@ services:
     command: ["/app/worker"]
     env_file: ./backend/.env
     environment:
-      - LOCAL_DB_PATH=/app/data/rook_replica_worker.db
       - RUST_LOG=info,rust_api=debug
-    volumes:
-      - ./data/rust_worker:/app/data
     healthcheck:
-      disable: true
+      test: ["NONE"]
     restart: unless-stopped
     depends_on:
       - rust_api

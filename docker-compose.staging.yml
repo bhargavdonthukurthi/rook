@@ -61,12 +61,9 @@ services:
     env_file: ./backend/.env.staging
     environment:
       - ENVIRONMENT=staging
-      - LOCAL_DB_PATH=/app/data/rook_replica_worker_staging.db
       - RUST_LOG=info,rust_api=debug
-    volumes:
-      - ./data/rust_worker_staging:/app/data
     healthcheck:
-      disable: true
+      test: ["NONE"]
     restart: unless-stopped
     depends_on:
       - rust_api
