@@ -11,6 +11,7 @@ The Document Engine specification ([`docs/document-engine-spec.md`](file:///home
 * **`frontend/src/document-engine/`**:
   - Low-level PDF rendering and geometry primitives (`renderer.ts`, `table-layout.ts`, `text-shaping.ts`, `browser-text-shaper.ts`, `types.ts`).
   - Core entry points: `renderPdf(spec)` and `mergePdfs(sources)` in `index.ts`.
+  - Off-main-thread rendering (`render-client.ts`, `render-worker.ts`, `render-handler.ts`, `render-protocol.ts`, `worker-text-shaper.ts`, `canvas-text-shaper.ts`): a pure-compute Web Worker over bytes the caller already fetched; it never fetches, never touches tenant state and has the main-thread engine as its fallback (see the engine README, "Rendering off the main thread").
 * **`frontend/src/features/documents/templates/`**:
   - The 2D Template Studio UI (`template-editor-page.tsx`, `template-gallery-page.tsx`, `studio/*`, `dnd/*`, `canvas/*`).
   - The AST and schema definitions (`types/template-schema.ts`).

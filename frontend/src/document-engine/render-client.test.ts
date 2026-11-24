@@ -1,0 +1,370 @@
+// @vitest-environment node
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  WORKER_IDLE_MS,
+  canUseRenderWorker,
+  renderPdf,
+  resetRenderClient,
+  setRenderWorkerFactory,
+  type RenderProgress,
+  type RenderWorkerLike,
+} from "./render-client";
+import type { RenderRequest, WorkerReply } from "./render-protocol";
+import { DocumentEngineError, type PdfDocumentSpec } from "./types";
+
+/** A worker the test drives by hand: it records what was posted and answers when told to. */
+function manualWorker() {
+  const worker = {
+    posted: [] as RenderRequest[],
+    terminated: false,
+    onmessage: null as RenderWorkerLike["onmessage"],
+    onerror: null as RenderWorkerLike["onerror"],
+    onmessageerror: null as RenderWorkerLike["onmessageerror"],
+    postMessage(message: RenderRequest) {
+      worker.posted.push(message);
+    },
+    terminate() {
+      worker.terminated = true;
+    },
+    reply(message: WorkerReply) {
+      worker.onmessage?.({ data: message });
+    },
+    done(id: number, text: string) {
+      worker.reply({
+        type: "done",
+        id,
+        bytes: new TextEncoder().encode(text).buffer as ArrayBuffer,
+      });
+    },
+  };
+  return worker;
+}
+
+const specOf = (title: string, extra: Partial<PdfDocumentSpec> = {}): PdfDocumentSpec => ({
+  orgId: 1,
+  title,
+  reference: "R",
+  branding: { orgId: 1, name: "Org" },
+  blocks: [],
+  ...extra,
+});
+const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const mainThread = async (spec: PdfDocumentSpec) =>
+  new TextEncoder().encode(`main:${spec.title}`);
+
+afterEach(() => {
+  resetRenderClient();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("without a worker", () => {
+  test("tests and runtimes without Worker render on the main thread", async () => {
+    expect(canUseRenderWorker()).toBe(false);
+    const progress: RenderProgress[] = [];
+    const bytes = await renderPdf(specOf("a"), {}, {
+      mainThread,
+      onProgress: (p) => progress.push(p),
+    });
+    expect(text(bytes)).toBe("main:a");
+    expect(progress.map((p) => `${p.stage}/${p.where}`)).toEqual([
+      "queued/worker",
+      "rendering/main",
+      "done/main",
+    ]);
+  });
+
+  test("forceMainThread skips an available worker", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const bytes = await renderPdf(specOf("a"), {}, { forceMainThread: true, mainThread });
+    expect(text(bytes)).toBe("main:a");
+    expect(worker.posted).toHaveLength(0);
+  });
+
+  test("an already aborted signal rejects with an AbortError", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      renderPdf(specOf("a"), {}, { signal: controller.signal, mainThread }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("protocol", () => {
+  test("sends the spec without fonts or shaper, the assets beside it, and resolves with the reply's bytes", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const fonts = { regular: new Uint8Array([1, 2, 3]) };
+    const progress: RenderProgress[] = [];
+    const promise = renderPdf(
+      specOf("a", { fonts, shaper: { measure: () => 1, rasterize: vi.fn() } }),
+      { fonts, arabic: new Uint8Array([9]) },
+      { onProgress: (p) => progress.push(p), mainThread },
+    );
+    expect(worker.posted).toHaveLength(1);
+    const sent = worker.posted[0]!;
+    expect(sent.spec).not.toHaveProperty("fonts");
+    expect(sent.spec).not.toHaveProperty("shaper");
+    expect(sent.assets.fonts).toBe(fonts);
+    expect([...sent.assets.arabic!]).toEqual([9]);
+    // Inputs are copied, not transferred: the caller's bytes stay usable.
+    expect(fonts.regular.byteLength).toBe(3);
+    worker.reply({ type: "started", id: sent.id });
+    worker.done(sent.id, "pdf-a");
+    expect(text(await promise)).toBe("pdf-a");
+    expect(progress.map((p) => `${p.stage}/${p.where}`)).toEqual([
+      "queued/worker",
+      "rendering/worker",
+      "done/worker",
+    ]);
+  });
+
+  test("renders one spec at a time, in the order requested, each reply matched by its id", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const first = renderPdf(specOf("one"), {}, { mainThread });
+    const second = renderPdf(specOf("two"), {}, { mainThread });
+    const third = renderPdf(specOf("three"), {}, { mainThread });
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["one"]);
+    // A reply for an id nobody waits for is ignored.
+    worker.done(9999, "stray");
+    worker.done(worker.posted[0]!.id, "pdf-one");
+    expect(text(await first)).toBe("pdf-one");
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["one", "two"]);
+    worker.done(worker.posted[1]!.id, "pdf-two");
+    expect(text(await second)).toBe("pdf-two");
+    worker.done(worker.posted[2]!.id, "pdf-three");
+    expect(text(await third)).toBe("pdf-three");
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["one", "two", "three"]);
+  });
+
+  test("one worker serves every render", async () => {
+    const make = vi.fn(() => manualWorker());
+    const created: ReturnType<typeof manualWorker>[] = [];
+    setRenderWorkerFactory(() => {
+      const worker = make();
+      created.push(worker);
+      return worker;
+    });
+    for (const title of ["a", "b"]) {
+      const promise = renderPdf(specOf(title), {}, { mainThread });
+      const worker = created[0]!;
+      worker.done(worker.posted.at(-1)!.id, title);
+      await promise;
+    }
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  test("an engine error keeps its code; any other error keeps its message", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const engine = renderPdf(specOf("a"), {}, { mainThread });
+    worker.reply({
+      type: "error",
+      id: worker.posted[0]!.id,
+      error: { name: "DocumentEngineError", message: "Too wide", code: "invalid-layout" },
+    });
+    const error = await engine.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DocumentEngineError);
+    expect(error).toMatchObject({ code: "invalid-layout", message: "Too wide" });
+    const other = renderPdf(specOf("b"), {}, { mainThread });
+    worker.reply({
+      type: "error",
+      id: worker.posted[1]!.id,
+      error: { name: "TypeError", message: "boom" },
+    });
+    await expect(other).rejects.toMatchObject({ name: "TypeError", message: "boom" });
+    // An error is the render's answer, not a reason to give up on the worker.
+    expect(canUseRenderWorker()).toBe(true);
+  });
+});
+
+describe("coalescing and cancellation", () => {
+  test("latestKey keeps only the newest waiting render of a key", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const running = renderPdf(specOf("running"), {}, { latestKey: "live", mainThread });
+    const dropped1 = renderPdf(specOf("d1"), {}, { latestKey: "live", mainThread });
+    const dropped2 = renderPdf(specOf("d2"), {}, { latestKey: "live", mainThread });
+    const other = renderPdf(specOf("other"), {}, { latestKey: "thumb", mainThread });
+    const newest = renderPdf(specOf("newest"), {}, { latestKey: "live", mainThread });
+    await expect(dropped1).rejects.toMatchObject({ name: "AbortError" });
+    await expect(dropped2).rejects.toMatchObject({ name: "AbortError" });
+    // The running render is never replaced: it finishes, then the queue continues with the newest.
+    worker.done(worker.posted[0]!.id, "r");
+    expect(text(await running)).toBe("r");
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["running", "other"]);
+    worker.done(worker.posted[1]!.id, "o");
+    await other;
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["running", "other", "newest"]);
+    worker.done(worker.posted[2]!.id, "n");
+    expect(text(await newest)).toBe("n");
+  });
+
+  test("a waiting render whose signal aborts is never sent", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const running = renderPdf(specOf("running"), {}, { mainThread });
+    const controller = new AbortController();
+    const waiting = renderPdf(specOf("waiting"), {}, { signal: controller.signal, mainThread });
+    const last = renderPdf(specOf("last"), {}, { mainThread });
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    worker.done(worker.posted[0]!.id, "r");
+    await running;
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["running", "last"]);
+    worker.done(worker.posted[1]!.id, "l");
+    await last;
+  });
+
+  test("aborting the running render rejects at once; its late reply is discarded and the next render still runs", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const controller = new AbortController();
+    const running = renderPdf(specOf("old"), {}, { signal: controller.signal, mainThread });
+    const next = renderPdf(specOf("new"), {}, { mainThread });
+    controller.abort();
+    await expect(running).rejects.toMatchObject({ name: "AbortError" });
+    // The worker is still busy with the old spec, so the new one waits for it.
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["old"]);
+    worker.done(worker.posted[0]!.id, "late");
+    expect(worker.posted.map((m) => m.spec.title)).toEqual(["old", "new"]);
+    worker.done(worker.posted[1]!.id, "fresh");
+    expect(text(await next)).toBe("fresh");
+  });
+
+  test("a signal that aborts after the render finished changes nothing", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const controller = new AbortController();
+    const promise = renderPdf(specOf("a"), {}, { signal: controller.signal, mainThread });
+    worker.done(worker.posted[0]!.id, "ok");
+    expect(text(await promise)).toBe("ok");
+    expect(() => controller.abort()).not.toThrow();
+  });
+});
+
+describe("fallback to the main thread", () => {
+  test("a worker that cannot be created falls back, logs once, and is not tried again", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const factory = vi.fn((): RenderWorkerLike => {
+      throw new Error("no module workers");
+    });
+    setRenderWorkerFactory(factory);
+    expect(text(await renderPdf(specOf("a"), {}, { mainThread }))).toBe("main:a");
+    expect(text(await renderPdf(specOf("b"), {}, { mainThread }))).toBe("main:b");
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(canUseRenderWorker()).toBe(false);
+  });
+
+  test("a worker error event renders the running spec on the main thread, queued ones too, and disables the worker", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const worker = manualWorker();
+    const make = vi.fn(() => worker);
+    setRenderWorkerFactory(make);
+    const first = renderPdf(specOf("first"), {}, { mainThread });
+    const second = renderPdf(specOf("second"), {}, { mainThread });
+    worker.onerror?.(new Error("script failed to load"));
+    expect(text(await first)).toBe("main:first");
+    expect(text(await second)).toBe("main:second");
+    expect(worker.terminated).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(text(await renderPdf(specOf("third"), {}, { mainThread }))).toBe("main:third");
+    expect(make).toHaveBeenCalledTimes(1);
+  });
+
+  test("a message that cannot be cloned falls back for that spec only", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const worker = manualWorker();
+    let reject = true;
+    worker.postMessage = (message: RenderRequest) => {
+      if (reject) {
+        reject = false;
+        throw new DOMException("could not be cloned", "DataCloneError");
+      }
+      worker.posted.push(message);
+    };
+    setRenderWorkerFactory(() => worker);
+    expect(text(await renderPdf(specOf("a"), {}, { mainThread }))).toBe("main:a");
+    expect(canUseRenderWorker()).toBe(true);
+    const next = renderPdf(specOf("b"), {}, { mainThread });
+    worker.done(worker.posted[0]!.id, "w");
+    expect(text(await next)).toBe("w");
+  });
+
+  test("a worker that cannot shape Arabic hands that spec, and later shaping specs, to the main thread", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const arabicSpec = (title: string) =>
+      specOf(title, { blocks: [{ type: "text", text: "مرحبا" }] });
+    const assets = { arabic: new Uint8Array([1]) };
+    const first = renderPdf(arabicSpec("ar1"), assets, { mainThread });
+    worker.reply({
+      type: "error",
+      id: worker.posted[0]!.id,
+      error: { name: "ShaperUnavailableError", message: "no canvas", shaperUnavailable: true },
+    });
+    expect(text(await first)).toBe("main:ar1");
+    // Later: Arabic goes straight to the main thread, Latin still uses the worker.
+    expect(text(await renderPdf(arabicSpec("ar2"), assets, { mainThread }))).toBe("main:ar2");
+    expect(worker.posted).toHaveLength(1);
+    const latin = renderPdf(specOf("latin"), {}, { mainThread });
+    expect(worker.posted).toHaveLength(2);
+    worker.done(worker.posted[1]!.id, "w");
+    expect(text(await latin)).toBe("w");
+  });
+
+  test("a main-thread failure is the render's error", async () => {
+    await expect(
+      renderPdf(specOf("a"), {}, {
+        mainThread: async () => {
+          throw new DocumentEngineError("invalid-layout", "bad");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid-layout" });
+  });
+});
+
+describe("idle worker", () => {
+  test("is terminated after 60 s without work and started again by the next render", async () => {
+    vi.useFakeTimers();
+    const workers: ReturnType<typeof manualWorker>[] = [];
+    setRenderWorkerFactory(() => {
+      const worker = manualWorker();
+      workers.push(worker);
+      return worker;
+    });
+    expect(WORKER_IDLE_MS).toBe(60_000);
+    const first = renderPdf(specOf("a"), {}, { mainThread });
+    workers[0]!.done(workers[0]!.posted[0]!.id, "a");
+    await first;
+    vi.advanceTimersByTime(59_000);
+    expect(workers[0]!.terminated).toBe(false);
+    vi.advanceTimersByTime(2_000);
+    expect(workers[0]!.terminated).toBe(true);
+    const second = renderPdf(specOf("b"), {}, { mainThread });
+    expect(workers).toHaveLength(2);
+    workers[1]!.done(workers[1]!.posted[0]!.id, "b");
+    expect(text(await second)).toBe("b");
+  });
+
+  test("new work restarts the idle clock", async () => {
+    vi.useFakeTimers();
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const run = async (title: string) => {
+      const promise = renderPdf(specOf(title), {}, { mainThread });
+      worker.done(worker.posted.at(-1)!.id, title);
+      await promise;
+    };
+    await run("a");
+    vi.advanceTimersByTime(50_000);
+    await run("b");
+    vi.advanceTimersByTime(50_000);
+    expect(worker.terminated).toBe(false);
+    vi.advanceTimersByTime(11_000);
+    expect(worker.terminated).toBe(true);
+  });
+});
