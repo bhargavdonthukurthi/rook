@@ -145,3 +145,23 @@ test("PDF spec honors hideTableHeaders option for standard line items and custom
   const customTableBlock = customSpec.blocks.find((b) => b.type === "table");
   expect(customTableBlock?.table.hideHeaders).toBe(true);
 });
+test("fixed-layout PDF prints the client's tax number in the recipient block, and nothing when the client has none", () => {
+  const d = newDocument(
+    { id: 21, currency: "AED", meta_json: {} },
+    "invoice",
+    "2026-10-10",
+  );
+  d.clientName = "Acme LLC";
+  const texts = (draft: typeof d) =>
+    documentPdfSpec({ id: 21, name: "Alpha" }, draft).blocks.flatMap((b) =>
+      b.type === "text" ? [b.text] : [],
+    );
+  expect(texts(d).some((t) => t.startsWith("TRN:"))).toBe(false);
+  expect(texts({ ...d, clientTaxId: "   " }).some((t) => t.startsWith("TRN:"))).toBe(false);
+  const printed = texts({ ...d, clientTaxId: " 100999888777003 " });
+  expect(printed).toContain("TRN: 100999888777003");
+  // It sits in the client block: right after the recipient line, before the date/scope blocks that follow it.
+  expect(printed.indexOf("TRN: 100999888777003")).toBe(
+    printed.findIndex((t) => t.includes("Acme LLC")) + 1,
+  );
+});

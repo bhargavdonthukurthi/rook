@@ -54,6 +54,7 @@ export function sampleDraft(
     clientName: isLetter ? "Sample Recipient LLC" : "Sample Client",
     clientEmail: isLetter ? "recipient@example.com" : "sample.client@example.com",
     clientAddress: "Sample address, Sample city",
+    clientTaxId: "100000000000003",
     project: "Sample project",
     subject: isLetter ? "Official Notice & Handover Agreement" : "Sample subject",
     notes: isLetter
@@ -92,6 +93,10 @@ export function previewDraft(
       orgDefaultLayout(org) ??
       base.pdfLayout,
     hideTableHeaders: config.hideTableHeaders,
+    // A preview of a canvas design prints ONLY that design's own blocks. The sample note and the organization's default
+    // payment terms would otherwise appear under an empty Notes or terms block (a Blank starter would not be blank).
+    // A block with its own text still prints it, and a design with no such block prints neither (see `schema-to-pdf`).
+    ...(layout ? { notes: "", paymentTerms: "" } : {}),
     // `documentPdfSpec` reads the document's own flag for the subtotal line, so the template's choice is copied into it
     // exactly as the old studio did on apply (a quote otherwise defaults to no subtotal whatever the template says).
     showSubtotal: config.showSubtotal,

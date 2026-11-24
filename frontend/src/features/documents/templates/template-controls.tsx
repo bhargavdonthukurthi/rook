@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { Input } from "../../../design-system";
 import "./templates.css";
 
@@ -44,4 +45,28 @@ export function Toggle({
 /** Fields that exist only while their switch is on. */
 export function Revealed({ children }: { children: ReactNode }) {
   return <div className="tpl-revealed">{children}</div>;
+}
+
+/** The settings pages the editor points people to when company details or the letterhead are missing. */
+export type SettingsSection = "profile" | "branding";
+
+/**
+ * A link to one of the organization's settings pages (Organization Profile, Branding & Assets). Plain text where there
+ * is no router, so a panel can be shown on its own.
+ */
+export function SettingsLink({
+  orgId,
+  section,
+  children,
+}: {
+  orgId: number;
+  section: SettingsSection;
+  children: ReactNode;
+}) {
+  const inRouter = useInRouterContext();
+  return inRouter ? (
+    <Link to={`/org/${orgId}/settings/${section}`}>{children}</Link>
+  ) : (
+    <>{children}</>
+  );
 }

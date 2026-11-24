@@ -146,6 +146,9 @@ export const handlers = [
   http.get(`${base}/organizations/:id/tax-rates`, () =>
     HttpResponse.json([{ id: 1, name: "VAT", percent: 5, is_default: 1 }]),
   ),
+  http.get(`${base}/organizations/:id/document-templates`, () =>
+    HttpResponse.json({ data: [] }),
+  ),
   http.get(`${base}/organizations/:id/documents`, ({ request, params }) =>
     HttpResponse.json(
       [...records.values()].filter(

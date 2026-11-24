@@ -37,3 +37,5 @@ export * from "./select";
 export * from "./card";
 export * from "./sheet";
 export * from "./separator";
+export * from "./rich-text-editor";
+export { sanitizeRichText } from "./rich-text-sanitize";

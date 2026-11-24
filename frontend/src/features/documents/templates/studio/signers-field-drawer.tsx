@@ -22,6 +22,9 @@ import "./studio.css";
 export type SignerDef = TemplateSigner;
 export type StudioFieldType = TemplateFieldType;
 
+/** Where a new field's row goes: at the end of the page, or right after the row that is selected on the sheet. */
+export type FieldPlacement = "end" | "after";
+
 export interface SignersFieldDrawerProps {
   signers: SignerDef[];
   selectedSignerId: string;
@@ -35,6 +38,13 @@ export interface SignersFieldDrawerProps {
   ) => void;
   onRemoveSigner?: (signerId: string) => void;
   onClose?: () => void;
+  /** A viewer (or a starter): everything is shown, nothing can be changed. */
+  readOnly?: boolean;
+  /** Where new fields go. Without `onPlacementChange` the choice is not offered and fields go to the end. */
+  placement?: FieldPlacement;
+  onPlacementChange?: (placement: FieldPlacement) => void;
+  /** Name of the selected row, for "After the selected row"; `null` when no row is selected (the choice is off). */
+  selectedRowLabel?: string | null;
 }
 
 interface FieldItem {
@@ -106,6 +116,10 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
   onUpdateSigner,
   onRemoveSigner,
   onClose,
+  readOnly = false,
+  placement = "end",
+  onPlacementChange,
+  selectedRowLabel = null,
 }) => {
   const selected = signers.find((s) => s.id === selectedSignerId);
   return (
@@ -141,6 +155,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
               type="button"
               className="signers-add-signer-btn"
               onClick={() => onAddSigner?.()}
+              disabled={readOnly}
               aria-label="Add or edit signers"
             >
               <Plus size={13} aria-hidden="true" />
@@ -175,6 +190,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                   type="text"
                   value={selected.name}
                   maxLength={80}
+                  disabled={readOnly}
                   onChange={(e: ChangeEvent<HTMLInputElement>) =>
                     onUpdateSigner(selected.id, { name: e.target.value })
                   }
@@ -185,6 +201,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                   type="text"
                   value={selected.role}
                   maxLength={80}
+                  disabled={readOnly}
                   onChange={(e: ChangeEvent<HTMLInputElement>) =>
                     onUpdateSigner(selected.id, { role: e.target.value })
                   }
@@ -194,7 +211,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={signers.length <= 1}
+                  disabled={readOnly || signers.length <= 1}
                   onClick={() => onRemoveSigner(selected.id)}
                 >
                   Remove signer
@@ -203,6 +220,34 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
             </div>
           )}
         </div>
+
+        {readOnly && (
+          <p className="field-hint">
+            You can look at the signers and fields. Only owners and admins can
+            change them.
+          </p>
+        )}
+        {onPlacementChange && (
+          <FormField
+            label="Add new fields"
+            hint="Each field is a row on the page. Move it afterwards by dragging or from the Outline."
+          >
+            <Select
+              value={placement === "after" && selectedRowLabel ? "after" : "end"}
+              disabled={readOnly}
+              onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                onPlacementChange(e.target.value === "after" ? "after" : "end")
+              }
+            >
+              <option value="end">At the end of the page</option>
+              <option value="after" disabled={!selectedRowLabel}>
+                {selectedRowLabel
+                  ? `After the selected row (${selectedRowLabel})`
+                  : "After the selected row (select a row first)"}
+              </option>
+            </Select>
+          </FormField>
+        )}
 
         {/* Field Groups */}
         <div className="signers-fields-list">
@@ -215,6 +260,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
+                  disabled={readOnly}
                   onClick={() => onAddField(field.type, selectedSignerId)}
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>
@@ -233,6 +279,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
+                  disabled={readOnly}
                   onClick={() => onAddField(field.type, selectedSignerId)}
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>
@@ -251,6 +298,7 @@ export const SignersFieldDrawer: FC<SignersFieldDrawerProps> = ({
                   key={field.type}
                   type="button"
                   className="studio-field-token-btn"
+                  disabled={readOnly}
                   onClick={() => onAddField(field.type, selectedSignerId)}
                 >
                   <span className="studio-field-icon-wrap">{field.icon}</span>

@@ -353,6 +353,55 @@ test("a new document without a default template starts from the built-in design 
   expect(snapshotOf(saves).brandConfig.accentColor.toUpperCase()).toBe("#0F3284");
 });
 
+/** A quote design that a document cannot keep a copy of (over the 9 KB snapshot cap). */
+function largeQuote(id: string, name: string, text = 9500): TemplateItem {
+  const big = designSchema("quotation");
+  big.rows.push({
+    id: "row_big",
+    visible: true,
+    columns: [
+      {
+        id: "col_big",
+        widthPct: 100,
+        block: { type: "rich_text_section", id: "rich_text_big", contentHtml: `<p>${"x".repeat(text)}</p>` },
+      },
+    ],
+  });
+  return createTemplate(name, "quote", "quotation", { id, layoutSchemaV2: big });
+}
+
+test("a new document that starts from a default template too large to keep says so instead of silently printing the standard layout", async () => {
+  const saves = newDocument("quote");
+  const world = worldWith([largeQuote("big", "Large")], { quote: "big" });
+  const { user } = await setupTemplates("/org/21/quotes/new?clientId=4", { world });
+  await designSelect();
+  expect(await screen.findByText(TOO_LARGE_NOTICE)).toBeVisible();
+  expect(TOO_LARGE_NOTICE).toBe(
+    "Documents cannot keep a copy of this design: they will print the standard layout. Remove blocks or shorten text.",
+  );
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(metaOf(saves)).not.toHaveProperty(LAYOUT_SNAPSHOT_KEY);
+  expect(metaOf(saves)).toMatchObject({ template_ref: "big" });
+});
+
+test("no notice when the default template fits, or when the document keeps its own design", async () => {
+  newDocument("quote");
+  const fits = worldWith([plainQuote], { quote: "q2" });
+  await setupTemplates("/org/21/quotes/new?clientId=4", { world: fits });
+  expect(await designSelect()).toHaveValue("Plain quote");
+  expect(screen.queryByText(TOO_LARGE_NOTICE)).toBeNull();
+  cleanup();
+  // A saved document that holds its own design: the template it came from has since grown, which changes nothing for it.
+  const large = largeQuote("q1", "Site quote");
+  savedDocument(
+    row("quote", { template_ref: "q1", ...taken(siteQuote, "quote") }),
+  );
+  await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([large]) });
+  await designSelect();
+  expect(screen.queryByText(TOO_LARGE_NOTICE)).toBeNull();
+});
+
 test("an organization with no library at all starts an invoice from the Tax invoice design", async () => {
   const saves = newDocument("invoice");
   const { user } = await setupTemplates("/org/21/invoices/new?clientId=4", {});

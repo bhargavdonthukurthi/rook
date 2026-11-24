@@ -23,6 +23,7 @@ import { PaymentApplicationSummaryCard } from "./payment-application-summary-car
 import { ConvertInvoiceDialog } from "./convert-invoice-dialog";
 import { StatusBadge } from "./payment-applications-list-page";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { useStyledSpec } from "../documents/document-style";
 import { safeMessage } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
 import {
@@ -48,6 +49,7 @@ export function PaymentApplicationDetailPage() {
   const { context, organization } = useWorkspace();
   const queryClient = useQueryClient();
   const toast = useOptionalToast();
+  const styledSpec = useStyledSpec();
 
   const [convertOpen, setConvertOpen] = useState(false);
   const [certifying, setCertifying] = useState(false);
@@ -103,7 +105,8 @@ export function PaymentApplicationDetailPage() {
     if (!app) return;
     try {
       setDownloading(true);
-      const spec = paymentApplicationSpec(organization, app);
+      // The organization's header look, footer line and letterhead (A4, only when its default invoice template sets them).
+      const spec = await styledSpec(paymentApplicationSpec(organization, app));
       const blob = await renderDocumentPdf(spec, () => true);
       const { saveLocalPdf } = await import("../../api/render-branded");
       const filename = `${app.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
@@ -116,7 +119,7 @@ export function PaymentApplicationDetailPage() {
     } finally {
       setDownloading(false);
     }
-  }, [app, organization, toast]);
+  }, [app, organization, toast, styledSpec]);
 
   const listPath = `/org/${context.orgId}/payment-applications`;
 

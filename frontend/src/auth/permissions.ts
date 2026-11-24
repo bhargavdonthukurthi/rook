@@ -58,6 +58,8 @@ const ACTION_LEVEL = {
   closeDay: "manage",
   // The organization's document template library (Settings and the document editor): owner and admin only.
   editTemplates: "manage",
+  // Saving a composed letter to the records (POST /letters): owner, admin, member. Updating or deleting a saved letter is owner / admin only (`canManage`).
+  saveLetters: "edit",
   refund: "manage",
   voidEntry: "manage",
   adjustAccount: "manage",

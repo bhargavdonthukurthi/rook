@@ -4,11 +4,14 @@ import type { Organization } from "../../../api/contracts";
 import {
   LAYOUT_SNAPSHOT_KEY,
   LAYOUT_SNAPSHOT_MAX_BYTES,
+  LAYOUT_SNAPSHOT_WARN_BYTES,
   designState,
   layoutSnapshot,
   minimalLayout,
   readLayoutSnapshot,
   sameLayout,
+  snapshotBytes,
+  snapshotFit,
   sourceName,
 } from "./document-design";
 import {
@@ -183,5 +186,48 @@ describe("designState", () => {
     expect(
       designState(input({ snapshot: held(layoutSnapshot(designSchema("noc_letter"))) })),
     ).toEqual({ kind: "custom", source: null });
+  });
+});
+
+describe("snapshot size", () => {
+  /** A quote design with one more text block of about `chars` characters. */
+  function withText(chars: number) {
+    const schema = designSchema("quotation");
+    schema.rows.push({
+      id: "row_big",
+      visible: true,
+      columns: [
+        {
+          id: "col_big",
+          widthPct: 100,
+          block: { type: "rich_text_section", id: "rich_text_big", contentHtml: `<p>${"x".repeat(chars)}</p>` },
+        },
+      ],
+    });
+    return schema;
+  }
+
+  test("is the size of the stored snapshot, sample rows left out", () => {
+    const schema = designSchema("quotation");
+    expect(snapshotBytes(schema)).toBe(schemaBytes(layoutSnapshot(schema)!));
+    expect(snapshotBytes(null)).toBe(0);
+    expect(snapshotBytes(undefined)).toBe(0);
+  });
+
+  test("ok below the warning, warn up to the cap, over beyond it, matching what layoutSnapshot keeps", () => {
+    expect(LAYOUT_SNAPSHOT_WARN_BYTES).toBeLessThan(LAYOUT_SNAPSHOT_MAX_BYTES);
+    expect(snapshotFit(snapshotBytes(designSchema("quotation")))).toBe("ok");
+    const base = snapshotBytes(designSchema("quotation"));
+    const warn = withText(LAYOUT_SNAPSHOT_WARN_BYTES - base + 300);
+    expect(snapshotFit(snapshotBytes(warn))).toBe("warn");
+    expect(layoutSnapshot(warn)).not.toBeNull();
+    const over = withText(LAYOUT_SNAPSHOT_MAX_BYTES - base + 300);
+    expect(snapshotFit(snapshotBytes(over))).toBe("over");
+    expect(layoutSnapshot(over)).toBeNull();
+    // The boundaries themselves.
+    expect(snapshotFit(LAYOUT_SNAPSHOT_WARN_BYTES)).toBe("ok");
+    expect(snapshotFit(LAYOUT_SNAPSHOT_WARN_BYTES + 1)).toBe("warn");
+    expect(snapshotFit(LAYOUT_SNAPSHOT_MAX_BYTES)).toBe("warn");
+    expect(snapshotFit(LAYOUT_SNAPSHOT_MAX_BYTES + 1)).toBe("over");
   });
 });

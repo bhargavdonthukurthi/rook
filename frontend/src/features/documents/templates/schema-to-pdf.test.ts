@@ -2,6 +2,13 @@
 /* eslint-disable local/feature-policy -- a document design carries user-chosen brand colours as data */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  PDFArray,
+  PDFDocument,
+  PDFRawStream,
+  decodePDFRawStream,
+  type PDFPage,
+} from "pdf-lib";
 import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
 import { renderPdfBytes } from "../../../document-engine/renderer";
 import { newDocument } from "../model";
@@ -15,11 +22,13 @@ import {
 } from "./document-design";
 import { schemaToPdfBlocks } from "./schema-to-pdf";
 import { migrateLegacyTemplateToV2 } from "./template-migration";
+import { designSchema } from "./template-model";
 import {
   DOCUMENT_KINDS,
   createCommercialTaxInvoiceSchema,
   createDefaultTemplateSchema,
   type LayoutGridRow,
+  type TemplateBlock,
   type TemplateLayoutSchema,
 } from "./types/template-schema";
 import { buildVariableContext } from "./variables";
@@ -164,7 +173,7 @@ describe("schemaToPdfBlocks", () => {
     ...createDefaultTemplateSchema("quote"),
     rows,
   });
-  // No document notes or payment terms: those print on their own when the design has no block for them.
+  // No document notes or payment terms: none of these designs has a notes or terms block, so they would not print anyway.
   const run = (
     schema: TemplateLayoutSchema,
     d = { ...draft(schema), notes: "", paymentTerms: "" },
@@ -191,14 +200,16 @@ describe("schemaToPdfBlocks", () => {
         ],
       },
     ]);
-    const out = run(schema).blocks.map((b) => (b.type === "text" ? b.text : b.type));
+    const out = run(schema).blocks.map((b) =>
+      b.type === "rich" ? b.runs.map((r) => r.text).join("") : b.type,
+    );
     expect(out).toEqual(["First", "page-break", "columns"]);
     const columns = run(schema).blocks.at(-1);
     expect(columns).toMatchObject({
       type: "columns",
       cells: [
-        { widthPct: 50, blocks: [{ text: "Left" }] },
-        { widthPct: 50, blocks: [{ text: "Right" }] },
+        { widthPct: 50, blocks: [{ type: "rich", runs: [{ text: "Left" }] }] },
+        { widthPct: 50, blocks: [{ type: "rich", runs: [{ text: "Right" }] }] },
       ],
     });
   });
@@ -223,10 +234,11 @@ describe("schemaToPdfBlocks", () => {
     const out = run(schema).blocks;
     expect(out[0]).toMatchObject({ text: "Ref: DOC-1 / Tower" });
     expect(out[1]).toMatchObject({ text: "Scope for Client Co", bold: true, keepWithNext: true });
-    expect(out[2]).toMatchObject({ text: "Heading", bold: true });
-    expect(out[3]).toMatchObject({ text: "• one\n• two" });
-    expect(out[4]).toMatchObject({ text: "Dear Client Co" });
-    expect(out).toHaveLength(5);
+    expect(out[2]).toMatchObject({ type: "rich", heading: 2, runs: [{ text: "Heading" }] });
+    expect(out[3]).toMatchObject({ type: "rich", list: { type: "bullet", level: 0 }, runs: [{ text: "one" }] });
+    expect(out[4]).toMatchObject({ type: "rich", list: { type: "bullet", level: 0 }, runs: [{ text: "two" }] });
+    expect(out[5]).toMatchObject({ type: "rich", runs: [{ text: "Dear Client Co" }] });
+    expect(out).toHaveLength(6);
   });
 
   it("shapes the item table to the canvas columns and widths", () => {
@@ -361,5 +373,284 @@ describe("the stored design", () => {
     invalid.metaJson = { ...invalid.metaJson, [LAYOUT_SNAPSHOT_KEY]: { version: 9 } };
     expect(documentPdfSpec(org, invalid)).toEqual(legacy);
     expect(printed(legacy)).toContain("TABLE:#|Description|Quantity|Rate|Amount");
+  });
+});
+
+const inputs = (schema: TemplateLayoutSchema) => {
+  // No document notes or payment terms: none of these designs has a notes or terms block, so they would not print anyway.
+  const d = { ...draft(schema), notes: "", paymentTerms: "" };
+  return {
+    draft: d,
+    org,
+    tmpl: getTemplateConfig(d.metaJson, null, "invoice"),
+    ctx: buildVariableContext(org, d),
+  };
+};
+/** Text runs of a page (origin and text) read from its content stream; Helvetica draws hex strings. */
+function pageRuns(page: PDFPage) {
+  const contents = page.node.Contents();
+  const streams =
+    contents instanceof PDFArray
+      ? contents.asArray().map((ref) => page.doc.context.lookup(ref))
+      : [contents];
+  const stream = streams
+    .filter((s): s is PDFRawStream => s instanceof PDFRawStream)
+    .map((s) => Buffer.from(decodePDFRawStream(s).decode()).toString("latin1"))
+    .join("\n");
+  return [
+    ...stream.matchAll(/1 0 0 1 ([-\d.]+) ([-\d.]+) Tm[\s\S]*?<([0-9A-Fa-f]*)> Tj/g),
+  ].map((m) => ({
+    x: Number(m[1]),
+    y: Number(m[2]),
+    text: Buffer.from(m[3]!, "hex").toString("latin1"),
+  }));
+}
+
+/* ------------------------------------------------- print correctness: alignment and signers */
+
+function schemaWithRows(kind: "tax_invoice" | "quote", rows: LayoutGridRow[]) {
+  const schema = createDefaultTemplateSchema(kind);
+  return { ...schema, rows };
+}
+const soloRow = (id: string, block: TemplateBlock): LayoutGridRow => ({
+  id,
+  visible: true,
+  columns: [{ id: `${id}-c`, widthPct: 100, block }],
+});
+const signers = (count: number): TemplateBlock => ({
+  type: "signature_matrix",
+  id: "sig",
+  columns: Array.from({ length: count }, (_, i) => ({
+    label: `Signer ${i + 1}`,
+    name: `Name ${i + 1}`,
+    designation: `Title ${i + 1}`,
+    date: true,
+  })),
+});
+const column = (
+  key: string,
+  label: string,
+  align: "left" | "center" | "right",
+  visible = true,
+) => ({ id: key, key, label, widthPct: 20, align, visible });
+const tableOf = (spec: PdfDocumentSpec) =>
+  spec.blocks.find((b) => b.type === "table") as Extract<PdfBlock, { type: "table" }>;
+
+describe("table column alignment", () => {
+  it("prints the canvas alignment of every column it shows", () => {
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    const block = schema.rows
+      .flatMap((r) => r.columns)
+      .map((c) => c.block)
+      .find((b) => b.type === "dynamic_table");
+    if (block?.type !== "dynamic_table") throw Error("fixture");
+    block.columns = [
+      column("sn", "#", "center"),
+      column("description", "Description", "left"),
+      column("quantity", "Qty", "right"),
+      column("rate", "Rate", "left", false),
+      column("amount", "Amount", "right"),
+    ];
+    const table = tableOf(documentPdfSpec(org, draft(schema)));
+    expect(table.table.headers).toEqual(["#", "Description", "Qty", "Amount"]);
+    expect(table.columnAlign).toEqual(["center", "left", "right", "right"]);
+  });
+
+  it("right-aligns the Amount column of the fixed-section table (it was centred outside rates-only quotes)", () => {
+    const invoice = tableOf(documentPdfSpec(org, draft(null)));
+    expect(invoice.table.headers).toEqual([
+      "#",
+      "Description",
+      "Quantity",
+      "Rate",
+      "Amount",
+    ]);
+    expect(invoice.columnAlign).toEqual([null, null, null, null, "right"]);
+    const quote = draft(null, "quote");
+    quote.metaJson = { ...quote.metaJson, quote_pricing_mode: "rates_only" };
+    // The Amount column is not printed at all in rates-only mode: nothing to align.
+    expect(tableOf(documentPdfSpec(org, quote)).columnAlign).toBeUndefined();
+  });
+
+  it("right-aligns Total-type headings of custom tables, and only those", async () => {
+    const { moneyColumnAlign } = await import("../pdf-parts");
+    expect(
+      moneyColumnAlign(["Item", "Total", "Line total", "Net\nAmount", "Amount (AED)", "Totals", "Amount due"]),
+    ).toEqual([null, "right", "right", "right", "right", null, null]);
+    expect(moneyColumnAlign(["Item", "Qty"])).toBeUndefined();
+  });
+});
+
+describe("signature matrix", () => {
+  const texts = (blocks: PdfBlock[]) =>
+    blocks.flatMap((b) => (b.type === "text" ? [b.text] : []));
+
+  it("prints several signers side by side, one cell per signer, with the same lines of text", () => {
+    const schema = schemaWithRows("tax_invoice", [soloRow("r", signers(3))]);
+    const { blocks } = schemaToPdfBlocks({ schema, ...inputs(schema) });
+    expect(blocks).toHaveLength(1);
+    const columns = blocks[0]!;
+    if (columns.type !== "columns") throw Error("expected a columns block");
+    expect(columns.cells).toHaveLength(3);
+    for (const [i, cell] of columns.cells.entries()) {
+      expect(cell.widthPct).toBeCloseTo(100 / 3);
+      const lines = texts(cell.blocks as PdfBlock[]);
+      expect(lines[0]).toBe(`Signer ${i + 1}`);
+      expect(lines[1]).toMatch(/^\n\n_+$/);
+      expect(lines[2]).toBe(`Name ${i + 1}\nTitle ${i + 1}`);
+      expect(lines[3]).toMatch(/^Date: _+$/);
+    }
+  });
+
+  it("keeps one signer as plain lines and wraps more than four into rows", () => {
+    const one = schemaWithRows("tax_invoice", [soloRow("r", signers(1))]);
+    expect(schemaToPdfBlocks({ schema: one, ...inputs(one) }).blocks.map((b) => b.type)).toEqual([
+      "text",
+      "text",
+      "text",
+      "text",
+    ]);
+    const six = schemaWithRows("tax_invoice", [soloRow("r", signers(6))]);
+    const rows = schemaToPdfBlocks({ schema: six, ...inputs(six) }).blocks;
+    expect(rows.map((b) => b.type)).toEqual(["columns", "columns"]);
+    expect(rows.map((b) => (b.type === "columns" ? b.cells.length : 0))).toEqual([3, 3]);
+    const five = schemaWithRows("tax_invoice", [soloRow("r", signers(5))]);
+    expect(
+      schemaToPdfBlocks({ schema: five, ...inputs(five) }).blocks.map((b) =>
+        b.type === "columns" ? b.cells.length : 0,
+      ),
+    ).toEqual([3, 2]);
+  });
+
+  for (const count of [2, 3, 4]) {
+    it(`${count} signers print on one line of the page, not stacked`, async () => {
+      const schema = schemaWithRows("tax_invoice", [soloRow("r", signers(count))]);
+      const spec = documentPdfSpec(org, draft(schema));
+      const doc = await PDFDocument.load(await renderPdfBytes({ ...spec, fonts }));
+      // Embedded fonts draw glyph ids, so rows are found by position: a line of text that every signer has (label,
+      // signature line, name, title, date) is one run per signer at the same height, in left to right order.
+      const byHeight = new Map<number, number[]>();
+      for (const run of pageRuns(doc.getPage(0)))
+        byHeight.set(run.y, [...(byHeight.get(run.y) ?? []), run.x]);
+      const rows = [...byHeight.values()].filter((xs) => xs.length === count);
+      expect(rows.length).toBeGreaterThanOrEqual(5);
+      for (const xs of rows) expect(xs).toEqual([...xs].sort((a, b) => a - b));
+    });
+  }
+});
+
+describe("payment terms and notes print only where the design has a terms or notes block", () => {
+  const headerRow = soloRow("h", { type: "company_header", id: "company_header_1" });
+  const grid = soloRow("g", {
+    type: "key_value_grid",
+    id: "g1",
+    pairs: [{ label: "Project", value: "{{project.name}}" }],
+  });
+  const termsBlock: TemplateBlock = {
+    type: "payment_terms",
+    id: "payment_terms_1",
+    title: "Terms",
+    terms: ["{{doc.payment_terms}}"],
+  };
+  const sectionBlock = (id: string, title: string): TemplateBlock => ({
+    type: "rich_text_section",
+    id,
+    title,
+    contentHtml: "",
+  });
+  const linesOf = (rows: LayoutGridRow[], kind: "tax_invoice" | "quote" = "tax_invoice") =>
+    printed(documentPdfSpec(org, draft(schemaWithRows(kind, rows))));
+
+  it("a design with no terms or notes block prints neither, whatever the document holds", () => {
+    const lines = linesOf([headerRow, grid]);
+    expect(at(lines, "Project: Tower")).toBeGreaterThan(-1);
+    for (const held of ["Net 30", "Note one", "Commercial & Payment Terms", "Notes & Remarks"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+  });
+
+  it("a design with a terms block prints the document's terms under the block's title", () => {
+    const lines = linesOf([headerRow, soloRow("t", termsBlock)]);
+    expect(lines).toEqual(expect.arrayContaining(["Terms", "Net 30"]));
+    // ... and still prints no notes, which the design has no block for
+    expect(lines.some((l) => l.includes("Note one"))).toBe(false);
+  });
+
+  it("a terms block prints its own text when the document holds none", () => {
+    const schema = schemaWithRows("tax_invoice", [
+      headerRow,
+      soloRow("t", { ...termsBlock, terms: ["Due on receipt"] } as TemplateBlock),
+    ]);
+    const d = { ...draft(schema), paymentTerms: "" };
+    expect(printed(documentPdfSpec(org, d))).toContain("Due on receipt");
+  });
+
+  it("an empty-body terms or notes section prints what the document holds for it", () => {
+    const lines = linesOf([
+      headerRow,
+      soloRow("n", sectionBlock("rich_text_notes", "Notes")),
+      soloRow("t", sectionBlock("rich_text_terms", "Terms of the offer")),
+    ]);
+    expect(lines).toEqual(expect.arrayContaining(["Notes", "Note one", "Terms of the offer", "Net 30"]));
+  });
+
+  it("an empty-body notes section does not print the terms, and the reverse", () => {
+    const notesOnly = linesOf([headerRow, soloRow("n", sectionBlock("rich_text_notes", "Notes"))]);
+    expect(notesOnly).toContain("Note one");
+    expect(notesOnly.some((l) => l.includes("Net 30"))).toBe(false);
+    const termsOnly = linesOf([headerRow, soloRow("t", sectionBlock("rich_text_terms", "Terms"))]);
+    expect(termsOnly).toContain("Net 30");
+    expect(termsOnly.some((l) => l.includes("Note one"))).toBe(false);
+  });
+
+  it("a hidden terms or notes block stays hidden", () => {
+    const lines = linesOf([
+      headerRow,
+      { ...soloRow("t", termsBlock), visible: false },
+      { ...soloRow("n", sectionBlock("rich_text_notes", "Notes")), visible: false },
+    ]);
+    for (const held of ["Net 30", "Note one", "Terms", "Notes"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+  });
+
+  it("the Blank invoice and quote starters print no terms; their notes block prints only the document's notes", () => {
+    for (const [id, kind] of [
+      ["blank_invoice", "invoice"],
+      ["blank_quote", "quote"],
+    ] as const) {
+      const d = draft(designSchema(id), kind);
+      const lines = printed(documentPdfSpec(org, d));
+      expect(lines.some((l) => l.includes("Net 30")), id).toBe(false);
+      expect(lines.some((l) => l.includes("Commercial & Payment Terms")), id).toBe(false);
+      expect(lines, id).toContain("Note one");
+      const bare = printed(documentPdfSpec(org, { ...d, notes: "" }));
+      expect(bare, id).toEqual([]);
+    }
+  });
+
+  it("the built-in invoice and quote designs with a terms block still print the document's terms", () => {
+    for (const [id, kind] of [
+      ["tax_invoice", "invoice"],
+      ["commercial_invoice", "invoice"],
+      ["quotation", "quote"],
+    ] as const) {
+      const lines = printed(documentPdfSpec(org, draft(designSchema(id), kind)));
+      expect(lines.some((l) => l.includes("Net 30")), id).toBe(true);
+    }
+  });
+
+  it("the interim payment application design has no terms block and never prints payment terms", () => {
+    const schema = designSchema("ipc_payment_application");
+    expect(schema.kind).toBe("ipc_payment_app");
+    expect(
+      schema.rows.flatMap((r) => r.columns).some((c) => c.block.type === "payment_terms"),
+    ).toBe(false);
+    const d = draft(schema);
+    expect(d.paymentTerms).toBe("Net 30");
+    const spec = documentPdfSpec(org, d);
+    const lines = printed(spec);
+    expect(at(lines, /^Net certified/)).toBeGreaterThan(-1);
+    for (const held of ["Net 30", "Commercial & Payment Terms", "Valuation notes", "Note one"])
+      expect(lines.some((l) => l.includes(held)), held).toBe(false);
+    expect(JSON.stringify(spec.blocks)).not.toMatch(/Net 30|Payment Terms|Valuation notes/);
   });
 });

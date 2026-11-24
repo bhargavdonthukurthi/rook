@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 
@@ -1026,7 +1027,8 @@ async def delete_attachment(org_id: int, attachment_id: int, request: Request, u
     db, storage = db_for(request), storage_for(request)
     row = await domain.delete_attachment(db, org_id, attachment_id)
     storage_key = row.get("storage_key")
-    if storage_key and storage.configured:
+    # The object stays while a saved letter of this organization still points at it (the original letter save attaches the same PDF).
+    if storage_key and storage.configured and not await db.one("SELECT 1 AS x FROM letters WHERE org_id = ? AND storage_key = ? LIMIT 1", [org_id, storage_key]):
         try:
             await storage.delete(str(storage_key))
         except Exception:
@@ -1723,17 +1725,38 @@ async def list_payments(org_id: int, request: Request, user: dict[str, Any] = De
 # ----- Letters and analytics ----------------------------------------------
 
 @app.get("/api/v1/organizations/{org_id}/letters", tags=["letters"])
-async def letters(org_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',)))) -> list[dict[str, Any]]:
-    return await domain.list_letters(db_for(request), org_id)
+async def letters(
+    org_id: int, request: Request, employee_id: int | None = Query(default=None), client_id: int | None = Query(default=None),
+    letter_type: str | None = Query(default=None, max_length=40), q: str | None = Query(default=None, max_length=100),
+    limit: int | None = Query(default=None, ge=1, le=500), offset: int = Query(default=0, ge=0),
+    user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',))),
+) -> list[dict[str, Any]]:
+    """A bare list, newest first, without each letter's body (`has_body` says whether it has one). With `limit` set, a shorter page is the last."""
+    return await domain.list_letters(db_for(request), org_id, employee_id=employee_id, client_id=client_id, letter_type=letter_type,
+                                     q=q, limit=limit, offset=offset)
+
+
+@app.get("/api/v1/organizations/{org_id}/letters/{letter_id}", tags=["letters"])
+async def get_letter(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',)))) -> dict[str, Any]:
+    return await domain.verify_child(db_for(request), org_id, "letters", letter_id)
+
+
+def _letter_metadata(metadata: str) -> LetterPayload:
+    """The multipart `metadata` field as a payload. A refusal from one of the payload's own checks (body too long, who the letter is for,
+    template) is passed on in plain words; anything else (broken JSON, an unknown field) stays the generic message."""
+    try:
+        return LetterPayload.model_validate_json(metadata)
+    except ValidationError as exc:
+        for error in exc.errors():
+            if error["type"] == "value_error":
+                raise HTTPException(status_code=422, detail=str(error["msg"]).removeprefix("Value error, ")) from exc
+        raise HTTPException(status_code=422, detail="Invalid letter metadata") from exc
 
 
 @app.post("/api/v1/organizations/{org_id}/letters", tags=["letters"])
 async def upload_letter(org_id: int, request: Request, metadata: str = Form(...), file: UploadFile = File(...), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.EDIT_ROLES, modules=('letters',)))) -> dict[str, Any]:
     db, storage = db_for(request), storage_for(request)
-    try:
-        payload = LetterPayload.model_validate_json(metadata)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid letter metadata") from exc
+    payload = _letter_metadata(metadata)
     content = await file.read()
     if not content:
         raise HTTPException(status_code=422, detail="Letter PDF is empty")
@@ -1754,6 +1777,34 @@ async def upload_letter(org_id: int, request: Request, metadata: str = Form(...)
         raise
 
 
+@app.put("/api/v1/organizations/{org_id}/letters/{letter_id}", tags=["letters"])
+async def update_letter(org_id: int, letter_id: int, request: Request, metadata: str = Form(...), file: UploadFile | None = File(default=None), user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('letters',)))) -> dict[str, Any]:
+    """Edit a saved letter (owner or admin: an issued letter is a record). The metadata replaces the editable fields; a `file` is the
+    re-generated PDF and replaces the stored one. Last write wins."""
+    db, storage = db_for(request), storage_for(request)
+    existing = await domain.verify_child(db, org_id, "letters", letter_id)
+    payload = _letter_metadata(metadata)
+    key = None
+    if file is not None:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=422, detail="Letter PDF is empty")
+        key = object_key(org_id, "letters", f"{payload.letter_type}_{payload.candidate_name}") if storage.configured else None
+        if storage.configured and key:
+            await storage.upload(key, content, file.content_type or "application/pdf")
+    try:
+        letter = await domain.update_letter(db, org_id, letter_id, payload, key)
+    except Exception:
+        if key:
+            await storage.delete(key)
+        raise
+    old_key = existing.get("storage_key")
+    # The old PDF goes, unless it is also the copy kept on an employee's file (the original save attaches it there).
+    if key and old_key and not await db.one("SELECT 1 AS x FROM attachments WHERE org_id = ? AND storage_key = ? LIMIT 1", [org_id, old_key]):
+        await _delete_replaced_object(storage, old_key, keep=key)
+    return letter
+
+
 @app.get("/api/v1/organizations/{org_id}/letters/{letter_id}/pdf", tags=["letters"])
 async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.READ_ROLES, modules=('letters',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
@@ -1768,8 +1819,10 @@ async def letter_pdf(org_id: int, letter_id: int, request: Request, user: dict[s
 async def delete_letter(org_id: int, letter_id: int, request: Request, user: dict[str, Any] = Depends(current_user), ctx: OrgContext = Depends(org_context(roles=domain.MANAGE_ROLES, modules=('letters',)))) -> Response:
     db, storage = db_for(request), storage_for(request)
     letter = await domain.delete_letter(db, org_id, letter_id)
-    if letter.get("storage_key"):
-        await storage.delete(str(letter["storage_key"]))
+    key = letter.get("storage_key")
+    # The PDF goes, unless it is also the copy kept on an employee's file (the original save attaches it there).
+    if key and not await db.one("SELECT 1 AS x FROM attachments WHERE org_id = ? AND storage_key = ? LIMIT 1", [org_id, key]):
+        await storage.delete(str(key))
     return Response(status_code=204)
 
 

@@ -41,8 +41,27 @@ describe("template variables", () => {
     const sample = sampleVariableContext("quote");
     for (const v of TEMPLATE_VARIABLES) {
       expect(sample[v.key], v.key).toBeTruthy();
-      expect(ctx[v.key], v.key).toBeDefined();
+      // A generic entry (custom.<label>) is a pattern: a document holds a value only for the labels it has.
+      if (!v.generic) expect(ctx[v.key], v.key).toBeDefined();
     }
+  });
+  it("has the client tax number: listed, real when the document holds one, empty otherwise", () => {
+    expect(TEMPLATE_VARIABLES).toContainEqual({
+      key: "client.tax_id",
+      label: "Client tax number",
+      group: "Client",
+    });
+    expect(buildVariableContext(org, draft)["client.tax_id"]).toBe("");
+    const withNumber = documentDraft({
+      orgId: 1,
+      kind: "invoice",
+      issueDate: "2026-11-01",
+      clientTaxId: "29ABCDE1234F1Z5",
+    });
+    const ctx = buildVariableContext(org, withNumber);
+    expect(ctx["client.tax_id"]).toBe("29ABCDE1234F1Z5");
+    expect(resolveVariables("Client GSTIN {{client.tax_id}}", ctx)).toBe("Client GSTIN 29ABCDE1234F1Z5");
+    expect(sampleVariableContext("invoice")["client.tax_id"]).toBeTruthy();
   });
   it("keeps the legacy canvas tokens", () => {
     const keys = TEMPLATE_VARIABLES.map((v) => v.key);

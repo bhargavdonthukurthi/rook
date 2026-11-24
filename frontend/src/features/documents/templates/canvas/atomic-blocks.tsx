@@ -1,6 +1,13 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type FC } from "react";
+import { splitGstTax } from "../../../../domain/discount-math";
+import {
+  exponentForCurrency,
+  formatMoney,
+  toMinor,
+} from "../../../../domain/money";
 import { formatNumber } from "../../../../domain/number-format";
+import { formatTaxRate } from "../../../../domain/sales-tax";
 import type { Organization } from "../../../../api/contracts";
 import type {
   BankDetailsBlock,
@@ -24,18 +31,22 @@ import type {
   WaterfallItem,
   WaterfallTotalsBlock,
 } from "../types/template-schema";
+import { Badge } from "../../../../design-system";
+import { amountInWords } from "../amount-in-words";
+import { resolveHeader } from "../header-model";
 import { sanitizeRichText } from "./sanitize-html";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
   calculateWaterfallTotals,
   evaluateTableFormula,
-  numberToWords,
 } from "../formula-engine";
 
 export interface BlockRenderContext {
   brand: BrandConfig;
   sampleMode?: boolean;
   organization?: Organization;
+  /** A letterhead page is in effect and the design does not print the company header on it: the header is shown dimmed. */
+  headerNotPrinted?: boolean;
   /** Document kind, which picks the sample values for {{variables}}. */
   kind?: string;
   onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
@@ -89,170 +100,129 @@ export const AtomicBlockRenderer: FC<{
 };
 
 /* 1. CompanyHeaderBlockView */
+
+/** The header colour choices as the sheet's own colour variables (the PDF's accent, dark and muted inks). */
+const HEADER_INK = {
+  accent: "var(--doc-accent-color)",
+  dark: "var(--doc-text-color)",
+  muted: "var(--doc-muted-color)",
+} as const;
+
+/**
+ * The company header, drawn from `resolveHeader`: the same function the PDF reads, so the canvas shows exactly the
+ * logo, name and detail lines the PDF prints (design sizes in points scaled by the page's base font size, which the
+ * sheet's own font size already carries, hence `em`). Nothing is invented: an element the organization has not set is
+ * left out, and a header with nothing to show says so in editor-only chrome. When a letterhead page is in effect and
+ * the design does not print the header on it, the block is dimmed and says so.
+ */
 export const CompanyHeaderBlockView: FC<{
   block: CompanyHeaderBlock;
   context: BlockRenderContext;
 }> = ({ block, context }) => {
-  const { brand, organization } = context;
-  const s = block.settings ?? {};
-  const showLogo = s.showLogo ?? brand.showLogo;
-  const showArabic = s.showArabicName ?? brand.showArabicName;
-  const showContact = s.showContactDetails ?? brand.showContactDetails;
-  const showTrn = s.showTrn ?? brand.showTrn;
-  const showCrn = s.showCrn ?? brand.showCrn;
+  const header = resolveHeader({
+    organization: context.organization,
+    settings: block.settings,
+    brand: context.brand,
+  });
+  const { style } = header;
+  const notPrinted = context.headerNotPrinted === true;
+  const offsetMm = block.settings?.offsetTopMm ?? 0;
+  const nameInk = style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
+  const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
+  // Details in the order the PDF prints them: Arabic name, address, email, phone, tagline, tax line, registration line.
+  const rows: { text: string; arabic: boolean }[] = [
+    { text: header.arabicName, arabic: true },
+    ...header.contactLines.map((text) => ({ text, arabic: false })),
+    ...[header.tagline, header.taxLine, header.regLine].map((text) => ({ text, arabic: false })),
+  ].filter((row) => row.text !== "");
+  const empty = header.name === "" && rows.length === 0 && header.logoUrl === null;
+  const beside = style.logoPosition !== "above";
+  const flexAlign = style.align === "right" ? "flex-end" : style.align === "center" ? "center" : "flex-start";
 
-  const layout = brand.headerLayout ?? "bilingual_3col";
+  const logo = header.logoUrl ? (
+    <img
+      src={header.logoUrl}
+      alt={header.name || "Company logo"}
+      className="doc-header-logo-img"
+      style={{
+        maxWidth: `${style.logoMaxWidthPt}pt`,
+        maxHeight: `${style.logoMaxHeightPt}pt`,
+      }}
+    />
+  ) : header.showLogo && !empty ? (
+    <div
+      className="doc-header-logo-placeholder"
+      title="Upload a logo in Settings > Branding & Assets"
+      data-editor-only="true"
+    >
+      <span>LOGO</span>
+    </div>
+  ) : null;
 
-  const orgMeta = (organization?.meta_json ?? {}) as Record<string, unknown>;
-  const orgRecord = organization as Record<string, unknown> | undefined;
-  const companyName = organization?.name || "Company Name";
-  const arabicName =
-    (orgMeta.arabic_name as string) ||
-    (orgRecord?.arabic_name as string) ||
-    "";
-  const tagline =
-    (orgRecord?.tagline as string) ||
-    (orgMeta.tagline as string) ||
-    "";
-  const trn =
-    (orgRecord?.tax_id as string) ||
-    (orgMeta.tax_id as string) ||
-    (orgMeta.trn as string) ||
-    "";
-  const crn =
-    (orgRecord?.registration_number as string) ||
-    (orgMeta.registration_number as string) ||
-    (orgMeta.crn as string) ||
-    "";
-  const address =
-    (orgRecord?.address as string) ||
-    (orgMeta.address as string) ||
-    "";
-  const email =
-    (orgRecord?.billing_email as string) ||
-    (orgRecord?.email as string) ||
-    (orgMeta.email as string) ||
-    "";
-  const phone =
-    (orgRecord?.phone as string) ||
-    (orgMeta.phone as string) ||
-    "";
-  const contactParts = [address, email, phone].filter(Boolean);
-  const contactLine = contactParts.length > 0 ? contactParts.join(" • ") : (showContact ? "Headquarters • info@company.com" : "");
-  const logoUrl =
-    (orgRecord?.logo_url as string) ||
-    (orgMeta.logo_url as string) ||
-    null;
-
-  const renderLogo = () => {
-    if (!showLogo) return null;
-    if (logoUrl) {
-      return (
-        <img
-          src={logoUrl}
-          alt={companyName}
+  const text = (
+    <div
+      className="doc-header-text"
+      style={{ textAlign: style.align, flex: beside ? "1 1 0" : undefined, minWidth: 0 }}
+    >
+      {header.name !== "" && (
+        <div
+          className="doc-header-name"
           style={{
-            maxHeight: "56px",
-            maxWidth: "140px",
-            objectFit: "contain",
-            display: "block",
+            fontSize: `${style.nameSizePt / 10}em`,
+            lineHeight: 18 / 14,
+            fontWeight: 700,
+            color: nameInk,
           }}
-        />
-      );
-    }
-    return (
-      <div
-        className="doc-header-logo-placeholder"
-        title="Upload a logo in Settings > Branding"
-      >
-        <svg
-          width="20"
-          height="16"
-          viewBox="0 0 20 16"
-          fill="none"
-          aria-hidden="true"
-          style={{ display: "block", marginBottom: "3px", opacity: 0.5 }}
         >
-          <rect x="1" y="1" width="18" height="14" rx="2" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="6.5" cy="5.5" r="1.5" fill="currentColor" />
-          <path d="M1 11l5-4 3 3 3-2 7 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-        <span style={{ fontSize: "9px", letterSpacing: "0.06em" }}>LOGO</span>
-      </div>
-    );
-  };
-
-  if (layout === "bilingual_3col") {
-    return (
-      <div className="doc-header-bilingual">
-        <div className="doc-header-en">
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
-          {brand.showTagline && tagline && (
-            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-              {tagline}
-            </div>
-          )}
-          {showContact && contactLine && (
-            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-              {contactLine}
-            </div>
-          )}
-          {showTrn && trn && (
-            <div className="doc-trn-badge">
-              {brand.trnLabel || "TRN:"} {trn}
-            </div>
-          )}
+          {header.name}
         </div>
-
-        <div className="doc-header-logo">
-          {renderLogo()}
+      )}
+      {rows.map((row, index) => (
+        <div
+          key={`${index}-${row.text}`}
+          className={row.arabic ? "doc-header-detail doc-header-ar-line" : "doc-header-detail"}
+          dir={row.arabic ? "rtl" : undefined}
+          style={{
+            fontSize: `${style.detailSizePt / 10}em`,
+            lineHeight: 12 / 9,
+            color: detailInk,
+            fontFamily: row.arabic ? "var(--doc-font-ar)" : undefined,
+          }}
+        >
+          {row.text}
         </div>
+      ))}
+    </div>
+  );
 
-        <div className="doc-header-ar">
-          {showArabic && (
-            <>
-              {arabicName && (
-                <div style={{ fontSize: "14px", fontWeight: 800 }}>{arabicName}</div>
-              )}
-              {brand.showTagline && tagline && (
-                <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-                  {tagline}
-                </div>
-              )}
-              {showCrn && crn && (
-                <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "3px" }}>
-                  {brand.crnLabel || "License / CRN:"} {crn}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Split 2 col or Minimal
   return (
-    <div className={layout === "minimal_left" ? "doc-header-minimal" : "doc-header-split"}>
-      <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-        {renderLogo()}
-        <div>
-          <div style={{ fontSize: "14px", fontWeight: 800 }}>{companyName}</div>
-          {brand.showTagline && tagline && (
-            <div style={{ fontSize: "10px", color: "var(--doc-muted-color)" }}>
-              {tagline}
-            </div>
-          )}
-          {showContact && contactLine && (
-            <div style={{ fontSize: "9.5px", color: "var(--doc-muted-color)", marginTop: "2px" }}>
-              {contactLine}
-            </div>
-          )}
+    <div
+      className="doc-header"
+      data-testid="company-header"
+      data-not-printed={notPrinted ? "true" : undefined}
+      style={{
+        paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined,
+        opacity: notPrinted ? 0.45 : undefined,
+      }}
+    >
+      {notPrinted && (
+        <div className="doc-header-notice" data-editor-only="true">
+          <Badge tone="neutral">Not printed: your letterhead provides these</Badge>
         </div>
-      </div>
-      {showTrn && trn && (
-        <div className="doc-trn-badge">
-          {brand.trnLabel || "TRN:"} {trn}
+      )}
+      {empty ? (
+        <p className="doc-header-empty" data-editor-only="true">
+          Company details are not set
+        </p>
+      ) : beside ? (
+        <div className="doc-header-row" style={{ display: "flex", gap: "10pt", alignItems: "flex-start", flexDirection: style.logoPosition === "right" ? "row-reverse" : "row" }}>
+          {logo && <div style={{ flex: "none" }}>{logo}</div>}
+          {text}
+        </div>
+      ) : (
+        <div className="doc-header-stack" style={{ display: "flex", flexDirection: "column", alignItems: flexAlign, gap: "8pt" }}>
+          {logo}
+          {text}
         </div>
       )}
     </div>
@@ -338,6 +308,50 @@ export const PartyCardBlockView: FC<{
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const r = useResolver(context);
+  // The client's tax number prints on a client card only, when it is on and the document has one: the canvas shows the
+  // sample client's, labelled like the PDF does (the design's tax label). Never a made-up number on any other card.
+  const clientTaxId =
+    block.partyType === "client" && block.showTaxId !== false
+      ? r("{{client.tax_id}}").trim()
+      : "";
+  const taxLabel = context.brand.trnLabel.replace(/:?\s*$/, "") || "Tax number";
+  if (block.partyType !== "client") {
+    // Any other card is the organization's own, exactly as the PDF prints it (schema-to-pdf `partyBlocks`): a custom
+    // name alone, else the organization's name, address, email, phone and (when "show tax number" is on) its tax
+    // number. Only values the organization has are shown; nothing is invented and no sample client appears here.
+    const org = (context.organization ?? {}) as Record<string, unknown>;
+    const orgText = (key: string) => {
+      const value = org[key];
+      return typeof value === "string" ? value.trim() : "";
+    };
+    const custom = r(block.customPartyName).trim();
+    const name = custom || orgText("name");
+    const details = custom
+      ? []
+      : [
+          block.showAddress !== false && orgText("address"),
+          block.showEmail !== false && orgText("email"),
+          block.showPhone !== false && orgText("phone"),
+        ].filter((line): line is string => !!line);
+    const orgTaxId =
+      !custom && block.showTrn !== false ? orgText("tax_id") : "";
+    return (
+      <div className="party-card-container">
+        {r(block.title) && <div className="party-card-title">{r(block.title)}</div>}
+        <div className="party-card-name">{name || "Your company name"}</div>
+        {details.map((line) => (
+          <div key={line} style={{ color: "var(--doc-muted-color)", marginBottom: "2px" }}>
+            {line}
+          </div>
+        ))}
+        {orgTaxId && (
+          <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
+            {`${taxLabel}: ${orgTaxId}`}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="party-card-container">
       <div className="party-card-title">{r(block.title) || "Billed To / Recipient"}</div>
@@ -354,9 +368,9 @@ export const PartyCardBlockView: FC<{
           sample.client@example.com
         </div>
       )}
-      {block.showTrn !== false && (
+      {clientTaxId && (
         <div className="doc-trn-badge" style={{ marginTop: "4px" }}>
-          TRN: 100482910300003
+          {`${taxLabel}: ${clientTaxId}`}
         </div>
       )}
     </div>
@@ -592,6 +606,25 @@ export const DynamicTableBlockView: FC<{
   );
 };
 
+/** The tax rate (percent) of the sample totals the canvas shows. */
+const SAMPLE_TAX_PERCENT = 5;
+
+/**
+ * A sample money line spelled as the PDF spells one (`formatMoney` in en-US, with the currency's own number of decimals:
+ * KWD 3, JPY 0). Text that is not a currency keeps the plain two-decimal form.
+ */
+function sampleMoneyMinor(minor: number, currency: string): string {
+  try {
+    return formatMoney(minor, currency, "en-US").replaceAll(" ", " ");
+  } catch {
+    const scale = 10 ** exponentForCurrency(currency);
+    return `${minor < 0 ? "-" : ""}${currency} ${formatNumber(Math.abs(minor) / scale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+}
+
 /* 7. WaterfallTotalsBlockView */
 export const WaterfallTotalsBlockView: FC<{
   block: WaterfallTotalsBlock;
@@ -618,7 +651,7 @@ export const WaterfallTotalsBlockView: FC<{
       ? {
           subtotal: 713,
           discountPercent: 5,
-          taxPercent: 5,
+          taxPercent: SAMPLE_TAX_PERCENT,
           shippingCharges: 78,
           adjustment: 78,
           roundOff: 78,
@@ -630,16 +663,21 @@ export const WaterfallTotalsBlockView: FC<{
             previouslyCertified: 100000,
             advanceRecoveryPercent: 10,
             retentionPercent: 10,
-            vatPercent: 5,
+            vatPercent: SAMPLE_TAX_PERCENT,
             isProgressiveValuation: true,
           }
         : {
             subtotal: 10000,
-            vatPercent: 5,
+            vatPercent: SAMPLE_TAX_PERCENT,
           },
   );
 
   const curr = block.currency || "AED";
+  // The sample grand total in minor units (exact for the currency's decimal places), spelled out as the PDF spells a total.
+  const sampleWords = amountInWords(
+    Math.round(totals.grandTotal * 10 ** exponentForCurrency(curr)),
+    curr,
+  );
 
   const getAmount = (item: WaterfallItem): { val: number; isNegative: boolean } => {
     if (typeof item.customValue === "number") {
@@ -695,15 +733,38 @@ export const WaterfallTotalsBlockView: FC<{
           item.kind === "balance_due" ||
           item.label.toLowerCase().includes("balance due");
 
-        const formattedAmt = `${isNegative ? "-" : ""}${curr} ${formatNumber(Math.abs(val), {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        })}`;
+        const formattedAmt = sampleMoneyMinor(
+          (isNegative ? -1 : 1) *
+            toMinor(Math.abs(val), exponentForCurrency(curr)),
+          curr,
+        );
 
         const releaseText =
           item.releaseDate && !item.label.includes(item.releaseDate)
             ? ` (Release: ${item.releaseDate})`
             : "";
+
+        // `taxDisplay: cgst_sgst` shows the tax as two lines at half the rate, split by the same function as the PDF
+        // (CGST takes the ceiling half), so the two always add up to the tax line.
+        if (
+          (item.kind === "tax" || item.kind === "vat") &&
+          block.taxDisplay === "cgst_sgst"
+        ) {
+          const scale = 10 ** exponentForCurrency(curr);
+          const split = splitGstTax(Math.round(Math.abs(val) * scale), false);
+          const half = formatTaxRate(SAMPLE_TAX_PERCENT / 2);
+          return [
+            ["cgst", `CGST (${half})`, split.cgstMinor],
+            ["sgst", `SGST (${half})`, split.sgstMinor],
+          ].map(([key, label, minor]) => (
+            <div key={`${item.id}-${key}`} className="waterfall-item-row">
+              <span className="waterfall-item-label">{label}</span>
+              <span className="waterfall-item-value">
+                {sampleMoneyMinor(minor as number, curr)}
+              </span>
+            </div>
+          ));
+        }
 
         return (
           <div
@@ -719,9 +780,10 @@ export const WaterfallTotalsBlockView: FC<{
         );
       })}
 
-      {block.showAmountInWords !== false && (
+      {/* Off unless exactly true, like the inspector toggle and the PDF; the sample total is spelled by the PDF's own module. */}
+      {block.showAmountInWords === true && sampleWords && (
         <div className="waterfall-amount-words">
-          Amount in words: {numberToWords(totals.grandTotal, curr)}
+          Amount in words: {sampleWords}
         </div>
       )}
     </div>
@@ -842,14 +904,6 @@ export const SignatureMatrixBlockView: FC<{
                   opacity="0.5"
                 />
               </svg>
-              {isActive && (
-                <>
-                  <span className="sig-box-handle sig-box-handle-nw" />
-                  <span className="sig-box-handle sig-box-handle-ne" />
-                  <span className="sig-box-handle sig-box-handle-se" />
-                  <span className="sig-box-handle sig-box-handle-sw" />
-                </>
-              )}
             </div>
 
             <div className="sig-col-line" />

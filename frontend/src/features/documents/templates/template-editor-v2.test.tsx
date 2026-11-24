@@ -198,7 +198,7 @@ describe("Review Findings Fixes Verification", () => {
     render(<TableColumnManager block={tableBlock} onChange={onChange} />);
 
     const moveDownBtns = screen.getAllByRole("button", {
-      name: /move column down/i,
+      name: /^move .+ down$/i,
     });
     expect(moveDownBtns.length).toBeGreaterThan(0);
     fireEvent.click(moveDownBtns[0]!);

@@ -1,14 +1,19 @@
 import type { CustomTable } from "../../../domain/custom-table";
 import type { DocumentDraft } from "../../../domain/document";
+import { splitGstTax } from "../../../domain/discount-math";
 import { exponentForCurrency, toMinor } from "../../../domain/money";
 import { isRatesOnly } from "../../../domain/quote-pricing";
+import { formatTaxRate } from "../../../domain/sales-tax";
 import type {
   PdfBlock,
+  PdfBranding,
   PdfCellBlock,
+  PdfColumnAlign,
   PdfTableStyle,
+  PdfText,
 } from "../../../document-engine/types";
 import { orgBrandHex } from "../../../api/org-pdf-branding";
-import type { DocumentRow } from "../model";
+import { extraFields, type DocumentRow } from "../model";
 import {
   breakdownWithSaved,
   documentTables,
@@ -16,7 +21,15 @@ import {
   totalsGate,
 } from "../pdf-parts";
 import type { DocumentTemplateConfig } from "../template-customization";
-import { htmlToLines } from "./html-text";
+import {
+  hasHeaderStyle,
+  headerDetailLines,
+  resolveHeader,
+} from "./header-model";
+import { amountInWords } from "./amount-in-words";
+import { htmlToRichBlocks } from "./html-text";
+import { fixedText, fixedTexts, labelLanguageOf } from "./label-dictionary";
+import { headerPrintsOnLetterhead } from "./letterhead-rules";
 import { sectionOfBlock } from "./section-order";
 import type {
   CompanyHeaderBlock,
@@ -24,13 +37,19 @@ import type {
   DynamicTableBlock,
   ImageBlockSource,
   PartyCardBlock,
+  SignatureColumn,
+  SignatureMatrixBlock,
   TableColumnDef,
   TemplateBlock,
   TemplateLayoutSchema,
   TextBlock,
   WaterfallTotalsBlock,
 } from "./types/template-schema";
-import { resolveVariables, type VariableContext } from "./variables";
+import {
+  resolveDroppingEmptyLines,
+  resolveVariables,
+  type VariableContext,
+} from "./variables";
 
 /**
  * Prints a document from the canvas design (`TemplateLayoutSchema`): rows top to bottom, one `PdfBlock` run per canvas
@@ -38,9 +57,12 @@ import { resolveVariables, type VariableContext } from "./variables";
  * `COLUMN_PRINT_NOTE`); a row holding a table, a picture, a rule or a spacer reads as one section after the other and
  * is listed in `flattenedRowIds`. Pure: all document data arrives as arguments.
  *
- * What the canvas can say that the engine cannot print is dropped, not approximated: column alignment of a table,
- * italic text, party phone and tax number (a document holds none), progress-claim totals (advance recovery,
- * previously certified) and amount in words. The header (company name, logo, title) is drawn by the engine above the
+ * Rich text prints as the editor shows it (bold / italic / underline, alignment, headings, nested lists). What the
+ * canvas can say that the engine cannot print is dropped, not approximated: party phone,
+ * progress-claim totals (advance recovery, previously certified). The client's tax number prints in a client party card
+ * (`showTaxId`), the amount in words under the totals (`showAmountInWords`, from the total in minor units), and the tax
+ * line can split into CGST and SGST (`taxDisplay`); each is off or unchanged by default.
+ * Table column alignment is printed (`columnAlign`). The signers of a lone signature block print side by side. The header (company name, logo, title) is drawn by the engine above the
  * blocks, so it always comes first whatever row it sits in.
  */
 
@@ -61,7 +83,7 @@ const CELL_TYPES = new Set<TemplateBlock["type"]>([
 ]);
 
 const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
-  block.type === "text" || block.type === "money";
+  block.type === "text" || block.type === "money" || block.type === "rich";
 
 export interface SchemaPdfInput {
   schema: TemplateLayoutSchema;
@@ -86,12 +108,21 @@ export interface SchemaPdf {
   /** Page size in points when it is not the engine's A4 default. */
   pageSize?: { width: number; height: number };
   watermark?: { text: string; opacity: number };
-  /** Pre-printed stationery: pass `page.preprinted` to the engine (the company header and logo are not printed). */
+  /**
+   * Pre-printed stationery that keeps its printed header: pass `page.preprinted` to the engine (the company header and
+   * logo are not printed and 35 mm stays clear). False when the design prints its header on the stationery.
+   */
   preprinted: boolean;
+  /** The header look the block asks for; absent when it asks for none (the engine then draws its original header). */
+  headerStyle?: PdfBranding["header"];
+  /** Pass `page.headerOverBackground` to the engine: the company header prints on top of a letterhead page. */
+  headerOverBackground?: boolean;
   /** Organization pictures the design prints inline; the caller must load them into `branding`. */
   imageSources: ImageBlockSource[];
   /** Ids of multi-column rows that could not print side by side and read one column under the other. */
   flattenedRowIds: string[];
+  /** The page footer line (variables resolved) the design asks for; absent when it has none or it resolved to nothing. */
+  footerText?: string;
 }
 
 const MM_TO_PT = 72 / 25.4;
@@ -133,9 +164,13 @@ function aliasOf(value: string): string | null {
 /**
  * The standard item table shaped by the canvas columns: the visible columns that name something the document holds,
  * in canvas order, with the canvas headings and widths. Columns that name data a line item does not have are left
- * out rather than printed empty. When none matches, the table is printed as it is.
+ * out rather than printed empty. When none matches, the table is printed as it is. `align` is the canvas alignment of each
+ * printed column (absent when the table is printed as it is).
  */
-function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
+function shapeItemTable(
+  table: CustomTable,
+  columns: TableColumnDef[],
+): { table: CustomTable; align?: PdfColumnAlign[] } {
   const sources = table.headers.map((h) => aliasOf(h));
   const picked: { source: number; column: TableColumnDef }[] = [];
   for (const column of columns) {
@@ -145,7 +180,7 @@ function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
     if (source >= 0 && !picked.some((p) => p.source === source))
       picked.push({ source, column });
   }
-  if (picked.length === 0) return table;
+  if (picked.length === 0) return { table };
   const position = (index: number | null) => {
     if (index === null) return null;
     const at = picked.findIndex((p) => p.source === index);
@@ -153,13 +188,18 @@ function shapeItemTable(table: CustomTable, columns: TableColumnDef[]) {
   };
   const total = picked.reduce((sum, p) => sum + Math.max(1, p.column.widthPct), 0);
   return {
-    ...table,
-    headers: picked.map((p) => p.column.header?.trim() || p.column.label),
-    rows: table.rows.map((row) => picked.map((p) => row[p.source] ?? "")),
-    columnWidths: picked.map((p) => (Math.max(1, p.column.widthPct) / total) * 100),
-    amountColumnIndex: position(table.amountColumnIndex),
-    quantityColumnIndex: position(table.quantityColumnIndex),
-    rateColumnIndex: position(table.rateColumnIndex),
+    table: {
+      ...table,
+      headers: picked.map((p) => p.column.header?.trim() || p.column.label),
+      rows: table.rows.map((row) => picked.map((p) => row[p.source] ?? "")),
+      columnWidths: picked.map(
+        (p) => (Math.max(1, p.column.widthPct) / total) * 100,
+      ),
+      amountColumnIndex: position(table.amountColumnIndex),
+      quantityColumnIndex: position(table.quantityColumnIndex),
+      rateColumnIndex: position(table.rateColumnIndex),
+    },
+    align: picked.map((p) => p.column.align),
   };
 }
 
@@ -200,12 +240,17 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   const isCorporate = layout === "classic_corporate";
   const isSubcontractor = layout === "construction_subcontractor";
   const brand = schema.brandConfig;
+  // The language of the fixed labels; every design saved before the choice existed prints English.
+  const lang = labelLanguageOf(schema.pageConfig);
 
   let header: CompanyHeaderBlock | null = null;
   let title: DocumentTitleBlock | null = null;
   let tableStyle: PdfTableStyle | null = null;
   let tablesPrinted = false;
-  const preprinted = schema.pageConfig.isPreprintedLetterhead;
+  // The page is pre-printed stationery; `headerOnPage` says whether the company header still prints on it.
+  const preprintedPage = schema.pageConfig.isPreprintedLetterhead;
+  const headerOnPage = headerPrintsOnLetterhead(schema.pageConfig, preprintedPage);
+  const preprinted = preprintedPage && !headerOnPage;
   const imageSources: ImageBlockSource[] = [];
   const flattenedRowIds: string[] = [];
   const leading: PdfBlock[] = [];
@@ -220,6 +265,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       details = [
         block.showAddress !== false && d.clientAddress,
         block.showEmail !== false && d.clientEmail,
+        // The client's tax number, labelled like the organization's own ("TRN: ..."); nothing when the document has none.
+        block.showTaxId !== false &&
+          !!d.clientTaxId.trim() &&
+          `${brand.trnLabel.replace(/:?\s*$/, "") || "Tax number"}: ${d.clientTaxId.trim()}`,
       ];
     } else if (custom) {
       name = custom;
@@ -285,8 +334,17 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "tax":
         case "vat":
-          if (d.taxPercent && once("tax"))
-            money(withPercent(label, d.taxPercent), b.tax);
+          if (d.taxPercent && once("tax")) {
+            if (block.taxDisplay === "cgst_sgst") {
+              // The document's tax amount is split, never recomputed: CGST takes the ceiling half and SGST the rest (the
+              // retail receipt's rule, `splitGstTax`), so the two lines always add up to the printed tax.
+              const half = formatTaxRate(d.taxPercent / 2);
+              const split = splitGstTax(Math.abs(b.tax), false);
+              const sign = b.tax < 0 ? -1 : 1;
+              money(`CGST (${half})`, sign * split.cgstMinor);
+              money(`SGST (${half})`, sign * split.sgstMinor);
+            } else money(withPercent(label, d.taxPercent), b.tax);
+          }
           break;
         case "shipping":
           if (b.shipping && once("shipping")) money(label, b.shipping);
@@ -309,7 +367,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
               isSubcontractor || boxTotal,
             );
             if (d.retentionReleaseDate)
-              out.push(text(`Retention release: ${d.retentionReleaseDate}`));
+              out.push(
+                text(
+                  `${fixedText(lang, "retention_release")}: ${d.retentionReleaseDate}`,
+                ),
+              );
           }
           break;
         case "balance_due":
@@ -325,12 +387,19 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
       }
     }
+    // The document's total (saved server amount when there is one) in words, under the totals; nothing for a total that
+    // is not positive or a currency the words cannot name.
+    if (block.showAmountInWords === true && b.total > 0) {
+      const words = amountInWords(b.total, currency, exponent);
+      if (words) out.push(text(`${fixedText(lang, "amount_in_words")}: ${words}`));
+    }
     return out;
   };
 
   const sizeFactor = schema.pageConfig.baseFontSizePt / 10;
   const textBlocks = (block: TextBlock): PdfBlock[] => {
-    const value = resolveVariables(block.text, ctx).trim();
+    // A line whose every variable is empty would print a dangling label, so it is left out.
+    const value = resolveDroppingEmptyLines(block.text, ctx).trim();
     if (!value) return [];
     const level = block.level ?? "paragraph";
     const heading = level !== "paragraph";
@@ -347,7 +416,71 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     ];
   };
 
-  const blockToPdf = (block: TemplateBlock): PdfBlock[] => {
+  /** The text lines of one signer: label, signature line, name and title, date line, stamp box. */
+  const signerCell = (
+    column: SignatureColumn,
+    lineLength: number,
+    dateLength: number,
+  ): PdfCellBlock[] => {
+    const out: PdfCellBlock[] = [];
+    const label = resolveVariables(column.label, ctx).trim();
+    const name = resolveVariables(column.name ?? "", ctx).trim();
+    const designation = resolveVariables(column.designation ?? "", ctx).trim();
+    if (label) out.push(text(label, { bold: true, keepWithNext: true }) as PdfText);
+    out.push(
+      text(`\n\n${"_".repeat(lineLength)}`, { keepWithNext: true }) as PdfText,
+    );
+    const who = [name, designation].filter(Boolean);
+    if (who.length)
+      out.push(
+        text(who.join("\n"), {
+          keepWithNext: Boolean(column.date || column.stamp),
+        }) as PdfText,
+      );
+    if (column.date)
+      out.push(
+        text(`${fixedText(lang, "date")}: ${"_".repeat(dateLength)}`, {
+          keepWithNext: Boolean(column.stamp),
+        }) as PdfText,
+      );
+    if (column.stamp)
+      out.push(text(`[ ${tmpl.stampBoxLabel} ]`, { align: "right" }) as PdfText);
+    return out;
+  };
+  /** Signature line and date line lengths (underscores) that fit a cell when 1 to 4 signers share a row. */
+  const SIGNER_LINES: Record<number, [number, number]> = {
+    1: [36, 20],
+    2: [36, 20],
+    3: [26, 20],
+    4: [18, 12],
+  };
+  /**
+   * The signers side by side like the editor shows them (up to 4 to a row, more wrap into further rows); one signer
+   * prints as plain lines. `solo` is false when the matrix shares its row with other blocks: those cells are text lines.
+   */
+  const signatureBlocks = (
+    block: SignatureMatrixBlock,
+    solo: boolean,
+  ): PdfBlock[] => {
+    const count = block.columns.length;
+    if (!solo || count < 2)
+      return block.columns.flatMap((column) => signerCell(column, 36, 20));
+    const rows = Math.ceil(count / 4),
+      perRow = Math.ceil(count / rows),
+      [lineLength, dateLength] = SIGNER_LINES[perRow]!;
+    const out: PdfBlock[] = [];
+    for (let at = 0; at < count; at += perRow)
+      out.push({
+        type: "columns",
+        cells: block.columns.slice(at, at + perRow).map((column) => ({
+          widthPct: 100 / perRow,
+          blocks: signerCell(column, lineLength, dateLength),
+        })),
+      });
+    return out;
+  };
+
+  const blockToPdf = (block: TemplateBlock, solo = false): PdfBlock[] => {
     switch (block.type) {
       case "company_header":
         header ??= block;
@@ -355,11 +488,17 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       case "document_title":
         if (!title) {
           title = block;
-          if (block.subtitle?.trim())
-            leading.push(text(resolveVariables(block.subtitle, ctx).trim()));
+          if (block.subtitle?.trim()) {
+            // A subtitle whose every variable is empty is dropped rather than printed as a dangling label.
+            const line = resolveDroppingEmptyLines(block.subtitle, ctx).trim();
+            if (line || !resolveVariables(block.subtitle, ctx).trim())
+              leading.push(text(line));
+          }
           if (block.showDate)
             leading.push(
-              text(`${block.dateLabel?.trim() || "Date:"} ${d.issueDate}`.trim()),
+              text(
+                `${block.dateLabel?.trim() || `${fixedText(lang, "date")}:`} ${d.issueDate}`.trim(),
+              ),
             );
         }
         return [];
@@ -376,18 +515,15 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         return lines.length ? [text(lines.join("\n"))] : [];
       }
       case "rich_text_section": {
-        let lines = htmlToLines(block.contentHtml).map((line) => ({
-          ...line,
-          text: resolveVariables(line.text, ctx),
-        }));
-        if (lines.length === 0) {
-          // An empty body of a notes / terms section prints what the document itself holds for it.
-          const section = sectionOfBlock(block);
-          const own = section === "notes" ? d.notes : section === "terms" ? d.paymentTerms : "";
-          lines = own
-            ? own.split(/\r?\n/).filter((l) => l.trim()).map((t) => ({ text: t, bold: false }))
-            : [];
-        }
+        // Styled paragraphs: bold / italic / underline runs, alignment, headings and lists with a hanging indent.
+        const rich = htmlToRichBlocks(block.contentHtml, ctx);
+        if (rich.length > 0) return [...heading(block.title, ctx), ...rich];
+        // An empty body of a notes / terms section prints what the document itself holds for it.
+        const section = sectionOfBlock(block);
+        const own = section === "notes" ? d.notes : section === "terms" ? d.paymentTerms : "";
+        const lines = own
+          ? own.split(/\r?\n/).filter((l) => l.trim()).map((t) => ({ text: t, bold: false }))
+          : [];
         if (lines.length === 0) return [];
         return [...heading(block.title, ctx), ...richTextBlocks(lines)];
       }
@@ -399,17 +535,27 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         };
         if (tablesPrinted) return [];
         tablesPrinted = true;
-        const shaped = d.isCustomTable
-          ? tables
-          : tables.map((t) => shapeItemTable(t, (block as DynamicTableBlock).columns));
-        return tableBlocks(d, shaped);
+        const shaped = tables.map((t) =>
+          d.isCustomTable
+            ? { table: t }
+            : shapeItemTable(t, (block as DynamicTableBlock).columns),
+        );
+        // The canvas column alignment is printed as the editor shows it; a table printed as it is keeps the engine's.
+        return tableBlocks(
+          d,
+          shaped.map((s) => s.table),
+        ).map((printed, i) =>
+          printed.type === "table" && shaped[i]!.align
+            ? { ...printed, columnAlign: shaped[i]!.align }
+            : printed,
+        );
       }
       case "waterfall_totals":
         return totalsBlocks(block);
       case "text":
         return textBlocks(block);
       case "image":
-        if (preprinted && (block.source === "logo" || block.source === "letterhead"))
+        if (preprintedPage && (block.source === "logo" || block.source === "letterhead"))
           return [];
         if (!imageSources.includes(block.source)) imageSources.push(block.source);
         return [
@@ -431,43 +577,18 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         ];
       case "spacer":
         return [{ type: "spacer", height: block.heightMm * MM_TO_PT }];
-      case "signature_matrix": {
-        const out: PdfBlock[] = [];
-        for (const column of block.columns) {
-          const label = resolveVariables(column.label, ctx).trim();
-          const name = resolveVariables(column.name ?? "", ctx).trim();
-          const designation = resolveVariables(column.designation ?? "", ctx).trim();
-          if (label)
-            out.push(text(label, { bold: true, keepWithNext: true }));
-          out.push(
-            text("\n\n____________________________________", { keepWithNext: true }),
-          );
-          const who = [name, designation].filter(Boolean);
-          if (who.length)
-            out.push(
-              text(who.join("\n"), {
-                keepWithNext: Boolean(column.date || column.stamp),
-              }),
-            );
-          if (column.date)
-            out.push(
-              text("Date: ____________________", { keepWithNext: Boolean(column.stamp) }),
-            );
-          if (column.stamp)
-            out.push(text(`[ ${tmpl.stampBoxLabel} ]`, { align: "right" }));
-        }
-        return out;
-      }
+      case "signature_matrix":
+        return signatureBlocks(block, solo);
       case "bank_details": {
         // The settings panel's Bank details switch has no block of its own: off hides every bank block.
         if (tmpl.showBankDetails === false) return [];
         const own = [
-          ["Account name", block.accountName],
-          ["Account number", block.accountNumber],
-          ["IBAN", block.iban],
-          ["Bank", block.bankName],
-          ["Branch", block.branch ?? ""],
-          ["SWIFT", block.swiftCode ?? ""],
+          [fixedText(lang, "account_name"), block.accountName],
+          [fixedText(lang, "account_number"), block.accountNumber],
+          [fixedText(lang, "iban"), block.iban],
+          [fixedText(lang, "bank"), block.bankName],
+          [fixedText(lang, "branch"), block.branch ?? ""],
+          [fixedText(lang, "swift"), block.swiftCode ?? ""],
         ]
           .filter(([, v]) => v?.trim())
           .map(([k, v]) => `${k}: ${v}`)
@@ -475,7 +596,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         const body = d.bankDetails.trim() || own;
         if (!body) return [];
         return [
-          text(resolveVariables(block.title?.trim() || "Bank Details", ctx), {
+          text(resolveVariables(block.title?.trim() || fixedText(lang, "bank_details"), ctx), {
             bold: true,
             keepWithNext: true,
           }),
@@ -504,11 +625,21 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   };
 
   let signaturesAt: number | null = null;
+  // Where the document's additional details print: after the last details grid, else before the notes.
+  let detailsGridEnd: number | null = null;
+  let notesAt: number | null = null;
   for (const row of schema.rows) {
     if (row.visible === false) continue;
-    const perColumn = row.columns.map((column) => blockToPdf(column.block));
+    const perColumn = row.columns.map((column) =>
+      blockToPdf(column.block, row.columns.length === 1),
+    );
     let rowBlocks: PdfBlock[] = perColumn.flat();
     if (rowBlocks.length === 0) continue;
+    if (
+      notesAt === null &&
+      row.columns.some((column) => sectionOfBlock(column.block) === "notes")
+    )
+      notesAt = blocks.length;
     if (row.columns.length > 1) {
       const sideBySide =
         row.columns.every((column) => CELL_TYPES.has(column.block.type)) &&
@@ -532,51 +663,30 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     )
       signaturesAt = blocks.length;
     blocks.push(...rowBlocks);
+    if (row.columns.some((column) => column.block.type === "key_value_grid"))
+      detailsGridEnd = blocks.length;
   }
-  // What the document itself holds (its notes, its payment terms) must not vanish because the design has no block for
-  // it. It prints before the signatures. A design that has the block, even hidden, is left as the design says.
-  const designed = new Set(
-    schema.rows.flatMap((row) =>
-      row.columns.map((column) => sectionOfBlock(column.block)),
-    ),
-  );
-  const own: PdfBlock[] = [];
-  const listHidden = new Set(tmpl.hiddenBlocks ?? []);
-  if (!designed.has("notes") && !listHidden.has("notes") && d.notes.trim())
-    own.push(
-      text(tmpl.notesTitle, { bold: true, keepWithNext: true }),
-      text(d.notes),
-    );
-  if (!designed.has("terms") && !listHidden.has("terms") && d.paymentTerms.trim())
-    own.push(
-      text(tmpl.termsTitle, { bold: true, keepWithNext: true }),
-      text(d.paymentTerms),
-    );
-  if (own.length) blocks.splice(signaturesAt ?? blocks.length, 0, ...own);
+  // The document's own additional details (custom fields) are part of what it holds: they print as a short block of
+  // "label: value" lines unless the design switches them off.
+  const customFields = schema.pageConfig.printCustomFields === false ? [] : extraFields(d.metaJson);
+  if (customFields.length) {
+    const details: PdfBlock[] = [
+      text(fixedText(lang, "additional_details"), { bold: true, keepWithNext: true }),
+      text(customFields.map((field) => `${field.label}: ${field.value}`).join("\n")),
+    ];
+    const at = detailsGridEnd ?? notesAt ?? signaturesAt ?? blocks.length;
+    blocks.splice(at, 0, ...details);
+  }
+  // The document's own notes and payment terms print only where the design has a notes or terms block (see the
+  // `rich_text_section` and `payment_terms` cases above): a design without one prints neither, whatever the document holds.
   const headerBlock = header as CompanyHeaderBlock | null;
-  const flags = headerBlock?.settings ?? {};
-  const showArabic = flags.showArabicName ?? brand.showArabicName;
-  const showContact = flags.showContactDetails ?? brand.showContactDetails;
-  const showTagline = flags.showTagline ?? brand.showTagline;
-  const showTrn = flags.showTrn ?? brand.showTrn;
-  const showCrn = flags.showCrn ?? brand.showCrn;
-  const tax = str(org.tax_id);
-  const registration = str(org.registration_number);
-  const brandDetails = (
-    headerBlock && !preprinted
-      ? [
-          showArabic ? str(org.name_arabic) : "",
-          showContact ? str(org.address) : "",
-          showContact ? str(org.email) : "",
-          showContact ? str(org.phone) : "",
-          showTagline ? str(org.tagline) : "",
-          showTrn && tax ? `${brand.trnLabel.replace(/:?\s*$/, "")}: ${tax}` : "",
-          showCrn && registration
-            ? `${brand.crnLabel.replace(/:?\s*$/, "")}: ${registration}`
-            : "",
-        ]
-      : []
-  ).filter(Boolean);
+  const resolved = resolveHeader({
+    organization: org,
+    settings: headerBlock?.settings,
+    brand,
+  });
+  const brandDetails =
+    headerBlock && headerOnPage ? headerDetailLines(resolved) : [];
 
   const titleBlock = title as DocumentTitleBlock | null;
   const titleText = titleBlock
@@ -591,10 +701,15 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
 
   const intro: PdfBlock[] = ratesOnly
     ? [
-        text("Rates only", { bold: true }),
-        text("Final value depends on measured quantities."),
+        text(fixedText(lang, "rates_only"), { bold: true }),
+        text(fixedText(lang, "rates_final_value")),
         text(
-          `Unit rates in ${currency}. ${d.taxPercent ? `Rates exclude tax (${d.taxPercent}%).` : "No tax applied to rates."}`,
+          fixedTexts(lang, [
+            ["rates_unit", { currency }],
+            d.taxPercent
+              ? ["rates_exclude_tax", { percent: d.taxPercent }]
+              : ["rates_no_tax"],
+          ]),
         ),
       ]
     : [];
@@ -604,13 +719,14 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   const sizePt =
     page.size === "LETTER" ? { width: 612, height: 792 } : undefined;
   const watermarkText = page.watermark?.enabled ? str(page.watermark.text) : "";
+  const footerText = resolveDroppingEmptyLines(page.footerText ?? "", ctx).trim();
   return {
     blocks: [...intro, ...leading, ...blocks],
     title: titleText,
     reference,
     brandColor: orgBrandHex({ brand_color: brand.accentColor }),
     brandDetails,
-    showLogo: preprinted ? false : (flags.showLogo ?? brand.showLogo),
+    showLogo: preprinted ? false : resolved.showLogo,
     tableStyle: (tableStyle as PdfTableStyle | null) ?? {
       header: tmpl.tableHeaderStyle,
       grid: tmpl.tableGridStyle,
@@ -621,8 +737,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       ? { ...page.marginsMm, top: Math.max(page.marginsMm.top, 35) }
       : page.marginsMm,
     preprinted,
+    ...(headerBlock && hasHeaderStyle(headerBlock.settings)
+      ? { headerStyle: resolved.style }
+      : {}),
+    ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,
     flattenedRowIds,
+    ...(footerText ? { footerText } : {}),
     orientation: landscape ? "landscape" : "portrait",
     ...(sizePt
       ? {

@@ -1,0 +1,238 @@
+import { exponentForCurrency, formatMoney, toMinor } from "../../../domain/money";
+import type { DocumentKind } from "./types/template-schema";
+import type { TemplateVariable } from "./variables";
+
+/**
+ * The `{{key}}` merge fields of a letter: the person it is for, the letter itself, the organization, pay and role (offers,
+ * promotions, salary changes) and three free fields. They are offered, and known to the unknown-variable warning, only
+ * for the letter canvas kinds (`variablesForSchemaKind`); quotes and invoices never see them.
+ *
+ * Values come from `resolveLetterVariables(values)`, which a letter print merges over the common document context.
+ * Nothing is invented: a value that was not given is an empty string.
+ */
+
+export const LETTER_VARIABLES: readonly TemplateVariable[] = [
+  { key: "employee.name", label: "Employee name", group: "Person" },
+  { key: "employee.first_name", label: "Employee first name", group: "Person" },
+  { key: "employee.designation", label: "Designation", group: "Person" },
+  { key: "employee.department", label: "Department", group: "Person" },
+  { key: "employee.id", label: "Document ID (passport or national ID)", group: "Person" },
+  { key: "employee.joining_date", label: "Joining date", group: "Person" },
+  { key: "employee.exit_date", label: "Last working day", group: "Person" },
+  { key: "letter.date", label: "Letter date", group: "Letter" },
+  { key: "letter.subject", label: "Letter subject", group: "Letter" },
+  { key: "letter.signatory_name", label: "Signatory name", group: "Letter" },
+  { key: "letter.signatory_title", label: "Signatory title", group: "Letter" },
+  { key: "letter.reference", label: "Letter reference", group: "Letter" },
+  { key: "org.name", label: "Organization name", group: "Organization" },
+  { key: "org.address", label: "Organization address", group: "Organization" },
+  { key: "org.email", label: "Organization email", group: "Organization" },
+  { key: "org.phone", label: "Organization phone", group: "Organization" },
+  { key: "org.tax_id", label: "Organization tax number", group: "Organization" },
+  { key: "offer.role", label: "Offered role", group: "Pay and role" },
+  { key: "offer.salary", label: "Offered annual salary", group: "Pay and role" },
+  { key: "offer.start_date", label: "Offer start date", group: "Pay and role" },
+  { key: "offer.currency", label: "Offer currency", group: "Pay and role" },
+  { key: "promotion.new_role", label: "New role (promotion)", group: "Pay and role" },
+  { key: "promotion.new_salary", label: "New salary (promotion)", group: "Pay and role" },
+  { key: "salary.new_amount", label: "New annual salary", group: "Pay and role" },
+  { key: "salary.effective_date", label: "Effective date of the change", group: "Pay and role" },
+  { key: "custom.1", label: "Custom field", group: "Custom fields" },
+  { key: "custom.2", label: "Custom field (second)", group: "Custom fields" },
+  { key: "custom.3", label: "Custom field (third)", group: "Custom fields" },
+];
+
+/** The canvas kinds that print letters (the `letter` template kind); only they get the letter variables. */
+const LETTER_SCHEMA_KINDS: readonly string[] = [
+  "offer_letter",
+  "noc_letter",
+  "subcontract_agreement",
+  "completion_certificate",
+] satisfies DocumentKind[];
+
+/** True for the letter template kind (`"letter"`) and for every letter canvas kind. */
+export function isLetterSchemaKind(kind: string | null | undefined): boolean {
+  return kind === "letter" || (!!kind && LETTER_SCHEMA_KINDS.includes(kind));
+}
+
+/** What a letter is made from. Dates are `YYYY-MM-DD` (other text is printed as given); pay is in major units. */
+export interface LetterValues {
+  employeeName?: string;
+  designation?: string;
+  department?: string;
+  /** The person's passport or national ID; empty when it is hidden. */
+  documentId?: string;
+  joiningDate?: string;
+  /** The last working day. */
+  exitDate?: string;
+  letterDate?: string;
+  subject?: string;
+  signatoryName?: string;
+  signatoryTitle?: string;
+  reference?: string;
+  orgName?: string;
+  orgAddress?: string;
+  orgEmail?: string;
+  orgPhone?: string;
+  orgTaxId?: string;
+  /** The currency of every amount below (ISO code). */
+  currency?: string;
+  offerRole?: string;
+  offerSalary?: number;
+  offerStartDate?: string;
+  promotionNewRole?: string;
+  promotionNewSalary?: number;
+  salaryNewAmount?: number;
+  salaryEffectiveDate?: string;
+  /** The three free fields, in order. */
+  custom?: readonly string[];
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+/** "Jan 5, 2026" for an ISO date (the way the letters page writes dates); any other text as it is; nothing for nothing. */
+function dateText(value: string | undefined): string {
+  const text = (value ?? "").trim();
+  if (!text) return "";
+  return ISO_DATE.test(text)
+    ? DATE_FORMAT.format(new Date(`${text.slice(0, 10)}T12:00:00Z`))
+    : text;
+}
+
+function moneyText(amount: number | undefined, currency: string): string {
+  if (amount === undefined || !Number.isFinite(amount)) return "";
+  return formatMoney(toMinor(amount, exponentForCurrency(currency)), currency);
+}
+
+const text = (value: string | undefined): string => (value ?? "").trim();
+
+/**
+ * Every letter variable (`LETTER_VARIABLES`) mapped to its text, plus the `company.*` spellings of the organization's
+ * details so a design written with either reads the same. A value that was not given is `""`, never a made-up one.
+ * "Dear {{employee.first_name}}" falls back to "Sir/Madam" as the letters page does.
+ */
+export function resolveLetterVariables(
+  values: LetterValues,
+): Record<string, string> {
+  const currency = text(values.currency);
+  const name = text(values.employeeName);
+  const org = {
+    name: text(values.orgName),
+    address: text(values.orgAddress),
+    email: text(values.orgEmail),
+    phone: text(values.orgPhone),
+    tax_id: text(values.orgTaxId),
+  };
+  const custom = values.custom ?? [];
+  return {
+    "employee.name": name,
+    "employee.first_name": name.split(/\s+/)[0] || "Sir/Madam",
+    "employee.designation": text(values.designation),
+    "employee.department": text(values.department),
+    "employee.id": text(values.documentId),
+    "employee.joining_date": dateText(values.joiningDate),
+    "employee.exit_date": dateText(values.exitDate),
+    "letter.date": dateText(values.letterDate),
+    "letter.subject": text(values.subject),
+    "letter.signatory_name": text(values.signatoryName),
+    "letter.signatory_title": text(values.signatoryTitle),
+    "letter.reference": text(values.reference),
+    "org.name": org.name,
+    "org.address": org.address,
+    "org.email": org.email,
+    "org.phone": org.phone,
+    "org.tax_id": org.tax_id,
+    "company.name": org.name,
+    "company.address": org.address,
+    "company.email": org.email,
+    "company.phone": org.phone,
+    "company.tax_id": org.tax_id,
+    "offer.role": text(values.offerRole),
+    "offer.salary": moneyText(values.offerSalary, currency),
+    "offer.start_date": dateText(values.offerStartDate),
+    "offer.currency": currency,
+    "promotion.new_role": text(values.promotionNewRole),
+    "promotion.new_salary": moneyText(values.promotionNewSalary, currency),
+    "salary.new_amount": moneyText(values.salaryNewAmount, currency),
+    "salary.effective_date": dateText(values.salaryEffectiveDate),
+    "custom.1": text(custom[0]),
+    "custom.2": text(custom[1]),
+    "custom.3": text(custom[2]),
+  };
+}
+
+const VARIABLE = /\{\{\s*([\w.]+)\s*\}\}/g;
+
+const ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** The text made safe to sit inside HTML. */
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ESCAPES[char]!);
+}
+
+/** `{{key}}` in HTML replaced by the escaped value of the map; a key the map does not hold stays as written. */
+export function fillLetterHtml(
+  html: string,
+  map: Readonly<Record<string, string>>,
+): string {
+  return html.replace(VARIABLE, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(map, key) ? escapeHtml(map[key]!) : whole,
+  );
+}
+
+/** A letter body (rich-text HTML with `{{variables}}`) filled with the letter's values. Pure. */
+export function renderLetterHtml(
+  bodyHtml: string,
+  values: LetterValues,
+): string {
+  return fillLetterHtml(bodyHtml, resolveLetterVariables(values));
+}
+
+/** Sample values for the canvas: made-up people and amounts, with the organization's own details where it has them. */
+export function letterSampleValues(
+  company: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  const sample = resolveLetterVariables({
+    employeeName: "Sample Employee",
+    designation: "Sample role",
+    department: "Sample department",
+    documentId: "000000000000000",
+    joiningDate: "2024-01-15",
+    exitDate: "2026-11-30",
+    letterDate: "2026-11-30",
+    subject: "Sample subject",
+    signatoryName: "Sample Signatory",
+    signatoryTitle: "Human Resources",
+    reference: "LTR-2026-001",
+    orgName: company["company.name"] || "Sample Company LLC",
+    orgAddress: company["company.address"] || "Sample company address",
+    orgEmail: company["company.email"] || "info@example.com",
+    orgPhone: company["company.phone"] || "+000 000 0000",
+    orgTaxId: company["company.tax_id"] || "000000000000000",
+    currency: "AED",
+    offerRole: "Sample role",
+    offerSalary: 120000,
+    offerStartDate: "2026-12-01",
+    promotionNewRole: "Sample senior role",
+    promotionNewSalary: 150000,
+    salaryNewAmount: 150000,
+    salaryEffectiveDate: "2026-12-01",
+    custom: ["Sample detail", "Sample detail", "Sample detail"],
+  });
+  // The company.* spellings are already part of the common sample context.
+  for (const key of Object.keys(sample))
+    if (key.startsWith("company.")) delete sample[key];
+  return sample;
+}

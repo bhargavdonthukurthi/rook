@@ -11,6 +11,7 @@ import { withOrgBranding } from "../../api/org-pdf-branding";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { useDocumentStyle } from "../documents/document-style";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { buildWhatsAppUrl } from "../../domain/whatsapp";
 import { whatsappLink } from "./model";
@@ -37,6 +38,7 @@ export function usePdfPreview() {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const action = useResourceAction();
+  const style = useDocumentStyle();
   const [preview, setPreview] = useState<PdfPreview | null>(null);
   const abort = useRef(new AbortController());
   const urlRef = useRef<string | null>(null);
@@ -60,13 +62,15 @@ export function usePdfPreview() {
   async function render(spec: PdfDocumentSpec, meta: PdfPreviewMeta) {
     const owner = abort.current;
     const current = () => store.isCurrent(context) && !owner.signal.aborted;
-    // Statements and receipts carry the organization's brand colour and logo like its invoices do.
+    // Statements and receipts carry the organization's brand colour and logo like its invoices do, and (A4 only) the
+    // header look, footer line and letterhead of its default invoice template.
     const branded = await withOrgBranding(
       spec,
       organization,
       context,
       () => current(),
       owner.signal,
+      style,
     );
     const blob = await renderDocumentPdf(branded, current, owner.signal);
     if (!current()) return;

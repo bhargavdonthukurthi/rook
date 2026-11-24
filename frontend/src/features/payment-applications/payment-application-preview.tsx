@@ -3,6 +3,7 @@ import { Button, Dialog } from "../../design-system";
 import type { PdfDocumentSpec } from "../../document-engine";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { safeMessage } from "../../api/errors";
+import { useStyledSpec } from "../documents/document-style";
 import "./payment-applications.css";
 
 export function PaymentApplicationPreviewDialog({
@@ -16,6 +17,7 @@ export function PaymentApplicationPreviewDialog({
 }) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
+  const styledSpec = useStyledSpec();
 
   if (!open || !spec) return null;
 
@@ -23,7 +25,7 @@ export function PaymentApplicationPreviewDialog({
     try {
       setDownloading(true);
       setError("");
-      const blob = await renderDocumentPdf(spec, () => true);
+      const blob = await renderDocumentPdf(await styledSpec(spec), () => true);
       const { saveLocalPdf } = await import("../../api/render-branded");
       const filename = `${spec.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
       await saveLocalPdf(blob, filename);

@@ -67,6 +67,7 @@ test("source form validation preserves client strings and rejects missing legal 
       industry: "",
       website: "",
       notes: "",
+      tax_id: "",
       status: "Active",
     },
     { meta_json: { unknown: 1 } },

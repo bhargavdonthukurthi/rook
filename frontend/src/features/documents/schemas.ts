@@ -26,6 +26,7 @@ export const documentFormSchema = z.object({
   clientName: z.string().trim().min(1, "Client name is required"),
   clientEmail: z.string(),
   clientAddress: z.string(),
+  clientTaxId: z.string().max(50, "Use 50 characters or fewer"),
   project: z.string(),
   issueDate: calendar,
   dueDate: z.union([calendar, z.literal("")]),
@@ -150,6 +151,10 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
       v.templateCustomization ?? base.metaJson.template_customization ?? null,
   };
   // A key that was never stored is not written (a document without a template reference stays as it is).
+  // The client's tax number is kept in the document (a snapshot, like the name and address); empty removes the key.
+  const clientTaxId = (v.clientTaxId ?? "").trim();
+  if (clientTaxId) metaJson.client_tax_id = clientTaxId;
+  else delete metaJson.client_tax_id;
   if (v.templateRef) metaJson[TEMPLATE_REF_KEY] = v.templateRef;
   else delete metaJson[TEMPLATE_REF_KEY];
   // A design copied into the document is written as is; a form that holds none removes any stored one.
@@ -158,6 +163,7 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
   return documentDraft({
     ...base,
     ...v,
+    clientTaxId,
     clientId: v.clientId ? Number(v.clientId) : null,
     projectId: v.projectId ? Number(v.projectId) : null,
     currencyCode: normalizeCurrency(v.currencyCode),

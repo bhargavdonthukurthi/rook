@@ -1,5 +1,5 @@
 import type { PdfDocumentSpec } from "../document-engine/types";
-import { requiresShaping } from "../document-engine/text-shaping";
+import { specNeedsShaping } from "../document-engine/spec-text";
 import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
 /** Shared native raster shaping boundary. Caller retains record/session ownership;
  * this adapter owns fonts/shaper lifetime and never adds branding assets. */
@@ -23,18 +23,8 @@ export async function renderDocumentPdf(
     | undefined;
   try {
     check();
-    // All renderer text surfaces, including nested table labels, headers and cells.
-    if (
-      requiresShaping(
-        JSON.stringify([
-          spec.title,
-          spec.reference,
-          spec.branding.name,
-          spec.branding.details,
-          spec.blocks,
-        ]),
-      )
-    ) {
+    // Every text surface of the spec (footer note, watermark, nested cells and all), not a hand-picked few.
+    if (specNeedsShaping(prepared)) {
       const { createBrowserTextShaper } =
         await import("../document-engine/browser-text-shaper");
       const arabic = await loadArabicDocumentFont(signal);

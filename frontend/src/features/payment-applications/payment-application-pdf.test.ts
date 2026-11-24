@@ -180,10 +180,20 @@ test("generates complete 11-column payment application PDF spec", () => {
     expect(summaryTexts.some((r) => r.includes("TOTAL") && r.includes("49,372.47"))).toBe(true);
   }
 
-  // Verify payment terms and bank details
-  expect(textBlocks.some((t) => t.includes("Payment Terms:"))).toBe(true);
-  expect(textBlocks.some((t) => t.includes("90% Payment is due within 30 days"))).toBe(true);
+  // The bank details print; the payment terms never do (owner decision: a payment application prints no terms block).
   expect(textBlocks.some((t) => t.includes("AE62 0030 0144 6221 4920 001"))).toBe(true);
+  expect(textBlocks.some((t) => /payment terms/i.test(t))).toBe(false);
+  expect(textBlocks.some((t) => t.includes("90% Payment is due within 30 days"))).toBe(false);
+  expect(textBlocks.some((t) => t.includes("Retention upon final inspection"))).toBe(false);
+});
+
+test("a payment application with no terms of its own prints no default terms either", () => {
+  const spec = paymentApplicationSpec(org, { ...sampleApp, payment_terms: "" });
+  const printed = spec.blocks
+    .filter((b) => b.type === "text")
+    .map((b) => (b as { text: string }).text)
+    .join("\n");
+  expect(printed).not.toMatch(/payment terms|commercial & payment|retention upon final/i);
 });
 
 test("renders valid binary PDF document bytes without layout errors", async () => {

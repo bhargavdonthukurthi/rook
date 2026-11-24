@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ColorField,
   FormField,
@@ -6,33 +6,36 @@ import {
   Select,
 } from "../../../../design-system";
 import type { Organization } from "../../../../api/contracts";
-import { Revealed, Toggle } from "../template-controls";
-import type {
-  BrandConfig,
-  PageConfig,
-  TemplateLayoutSchema,
+import type { LabelLanguage } from "../label-dictionary";
+import { Revealed, SettingsLink, Toggle } from "../template-controls";
+import {
+  FOOTER_TEXT_LIMIT,
+  type BrandConfig,
+  type HeaderOnLetterhead,
+  type PageConfig,
+  type TemplateLayoutSchema,
 } from "../types/template-schema";
+import { VariableField } from "../variable-field";
 import { NumberField } from "./number-field";
 
-const HEADER_LAYOUTS: { value: BrandConfig["headerLayout"]; label: string }[] =
-  [
-    { value: "bilingual_3col", label: "Standard (bilingual, 3 columns)" },
-    { value: "split_2col", label: "Split (name left, details right)" },
-    { value: "banner_full", label: "Banner (full width)" },
-    { value: "minimal_left", label: "Minimal (left aligned)" },
-  ];
+/** The two ways a letterhead page can treat the company details (stored as `pageConfig.headerOnLetterhead`). */
+const LETTERHEAD_DETAILS: { value: HeaderOnLetterhead; label: string }[] = [
+  { value: "print", label: "Print them" },
+  {
+    value: "hide",
+    label: "Leave empty (letterhead has them)",
+  },
+];
 
-const EN_FONTS: PageConfig["fontFamilyEn"][] = [
-  "Inter",
-  "Plus Jakarta Sans",
-  "Roboto",
-  "Times New Roman",
+/** The language of the fixed labels the app prints (stored as `pageConfig.labelLanguage`; absent is English). */
+const LABEL_LANGUAGE_CHOICES: { value: LabelLanguage; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "ar", label: "Arabic" },
+  { value: "both", label: "English and Arabic" },
 ];
-const AR_FONTS: PageConfig["fontFamilyAr"][] = [
-  "Cairo",
-  "Tajawal",
-  "Noto Naskh Arabic",
-];
+
+// Not offered here, because the PDF never reads them: the secondary tint colour and the English / Arabic font families
+// (the PDF has one fixed typeface). They stay in the stored design untouched, so older templates still round-trip.
 const FONT_SIZES: PageConfig["baseFontSizePt"][] = [9, 10, 11];
 const MARGIN_SIDES = [
   { side: "top", label: "Top" },
@@ -44,6 +47,19 @@ const MARGIN_SIDES = [
 const DEFAULT_MARGINS = { top: 15, right: 15, bottom: 15, left: 15 };
 export const WATERMARK_TEXT_LIMIT = 40;
 
+/**
+ * The PDF draws a watermark in English or Arabic (Arabic is shaped like every other Arabic text). Any other script
+ * (Cyrillic, Chinese, Devanagari, symbols) has no glyphs in the document fonts and would print nothing, so the
+ * input refuses it with this message instead of letting it save silently.
+ */
+export const WATERMARK_SCRIPT_MESSAGE =
+  "The watermark can use English or Arabic letters, numbers and punctuation only.";
+export function watermarkTextProblem(value: string): string | undefined {
+  return /^[\p{Script=Latin}\p{Script=Arabic}\p{N}\p{P}\p{Zs}\p{M}]*$/u.test(value)
+    ? undefined
+    : WATERMARK_SCRIPT_MESSAGE;
+}
+
 function orgHas(org: Organization, key: string): boolean {
   const field = (org as Record<string, unknown>)[key];
   return typeof field === "string" && field.trim() !== "";
@@ -52,7 +68,7 @@ function orgHas(org: Organization, key: string): boolean {
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="studio-section" aria-label={title}>
-      <h3 className="studio-section-title">{title}</h3>
+      <h2 className="studio-section-title">{title}</h2>
       <div className="studio-fields">{children}</div>
     </section>
   );
@@ -78,6 +94,7 @@ export function DocumentPanel({
   onBrandConfig: (patch: Partial<BrandConfig>, source?: string) => void;
 }) {
   const { pageConfig: page, brandConfig: brand } = schema;
+  const [watermarkProblem, setWatermarkProblem] = useState<string>();
   const margins = page.marginsMm ?? DEFAULT_MARGINS;
   const watermark = page.watermark ?? { enabled: false, opacityPct: 6 };
   const setWatermark = (
@@ -95,6 +112,13 @@ export function DocumentPanel({
       },
       source,
     );
+  const detailsChoice: HeaderOnLetterhead =
+    page.headerOnLetterhead === "print" ? "print" : "hide";
+  const effect = !page.isPreprintedLetterhead
+    ? "No letterhead: your company details print at the top of the first page."
+    : detailsChoice === "print"
+      ? "The PDF shows your letterhead on every page and prints your company details on top of it."
+      : "The PDF shows your letterhead on every page and leaves the space for company details empty.";
   const notSet = (key: string) =>
     orgHas(organization, key)
       ? undefined
@@ -111,31 +135,9 @@ export function DocumentPanel({
           onChange={(hex) => onBrandConfig({ accentColor: hex }, "accent")}
           hint="Colours the title, rules and solid table headings."
         />
-        <ColorField
-          label="Secondary tint"
-          value={brand.secondaryTintColor}
-          onChange={(hex) => onBrandConfig({ secondaryTintColor: hex }, "tint")}
-          hint="A light shade behind cards and table stripes."
-        />
       </Group>
 
       <Group title="Header">
-        <FormField label="Header layout">
-          <Select
-            value={brand.headerLayout}
-            onChange={(event) =>
-              onBrandConfig({
-                headerLayout: event.target.value as BrandConfig["headerLayout"],
-              })
-            }
-          >
-            {HEADER_LAYOUTS.map((layout) => (
-              <option key={layout.value} value={layout.value}>
-                {layout.label}
-              </option>
-            ))}
-          </Select>
-        </FormField>
         <Toggle
           label="Show logo"
           checked={brand.showLogo}
@@ -252,49 +254,54 @@ export function DocumentPanel({
             />
           ))}
         </div>
+      </Group>
+
+      <Group title="Letterhead">
         <Toggle
-          label="Printed on preprinted letterhead"
+          label="Print on my letterhead"
           checked={page.isPreprintedLetterhead}
           onChange={(checked) =>
             onPageConfig({ isPreprintedLetterhead: checked })
           }
-          hint="Leaves the header area empty so your own stationery shows through."
+          hint={
+            orgHas(organization, "letterhead_url") ? (
+              "Shows the letterhead you uploaded behind the page, as it prints."
+            ) : (
+              <>
+                No letterhead uploaded yet:{" "}
+                <SettingsLink orgId={organization.id} section="branding">
+                  add it in Settings &gt; Branding &amp; Assets
+                </SettingsLink>
+              </>
+            )
+          }
         />
+        {page.isPreprintedLetterhead && (
+          <Revealed>
+            <FormField label="Company details on the letterhead page">
+              <Select
+                value={detailsChoice}
+                onChange={(event) =>
+                  onPageConfig({
+                    headerOnLetterhead: event.target.value as HeaderOnLetterhead,
+                  })
+                }
+              >
+                {LETTERHEAD_DETAILS.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          </Revealed>
+        )}
+        <p className="field-hint" data-testid="letterhead-effect">
+          {effect}
+        </p>
       </Group>
 
       <Group title="Typography">
-        <FormField label="English font">
-          <Select
-            value={page.fontFamilyEn}
-            onChange={(event) =>
-              onPageConfig({
-                fontFamilyEn: event.target.value as PageConfig["fontFamilyEn"],
-              })
-            }
-          >
-            {EN_FONTS.map((font) => (
-              <option key={font} value={font}>
-                {font}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField label="Arabic font">
-          <Select
-            value={page.fontFamilyAr}
-            onChange={(event) =>
-              onPageConfig({
-                fontFamilyAr: event.target.value as PageConfig["fontFamilyAr"],
-              })
-            }
-          >
-            {AR_FONTS.map((font) => (
-              <option key={font} value={font}>
-                {font}
-              </option>
-            ))}
-          </Select>
-        </FormField>
         <FormField label="Base font size">
           <Select
             value={String(page.baseFontSizePt)}
@@ -315,6 +322,46 @@ export function DocumentPanel({
         </FormField>
       </Group>
 
+      <Group title="Printed text">
+        <Toggle
+          label="Print the document's additional details"
+          checked={page.printCustomFields !== false}
+          onChange={(checked) => onPageConfig({ printCustomFields: checked })}
+          hint="The extra label and value lines typed on a quote or invoice print as an Additional details block. The sample preview has none."
+        />
+        <VariableField
+          label="Footer text on every page"
+          value={page.footerText ?? ""}
+          onChange={(next) =>
+            onPageConfig(
+              { footerText: next.slice(0, FOOTER_TEXT_LIMIT) },
+              "footer-text",
+            )
+          }
+          hint={`Printed at the foot of every page next to the page number, up to ${FOOTER_TEXT_LIMIT} characters.`}
+          disabled={readOnly}
+        />
+        <FormField
+          label="Language of the fixed labels"
+          hint="Labels the app adds itself (Date, Account name, Retention release and so on). Your own titles, column names and notes print as you typed them."
+        >
+          <Select
+            value={page.labelLanguage ?? "en"}
+            onChange={(event) =>
+              onPageConfig({
+                labelLanguage: event.target.value as LabelLanguage,
+              })
+            }
+          >
+            {LABEL_LANGUAGE_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      </Group>
+
       <Group title="Watermark">
         <Toggle
           label="Show watermark"
@@ -324,15 +371,19 @@ export function DocumentPanel({
         />
         {watermark.enabled && (
           <Revealed>
-            <FormField label="Watermark text">
+            <FormField label="Watermark text" error={watermarkProblem}>
               <Input
                 type="text"
                 value={watermark.text ?? ""}
                 maxLength={WATERMARK_TEXT_LIMIT}
                 placeholder="DRAFT"
-                onChange={(event) =>
-                  setWatermark({ text: event.target.value }, "watermark-text")
-                }
+                onChange={(event) => {
+                  const problem = watermarkTextProblem(event.target.value);
+                  setWatermarkProblem(problem);
+                  // Refused text is not stored: the field keeps what it had.
+                  if (!problem)
+                    setWatermark({ text: event.target.value }, "watermark-text");
+                }}
               />
             </FormField>
             <NumberField

@@ -1,3 +1,11 @@
+/** What the backend answers (409) when a template was saved by someone else after the caller loaded it. */
+const TEMPLATE_STALE_DETAIL =
+  "This template was changed elsewhere; reload it and try again";
+/** What a person reads for that 409; the template editor offers "Reload latest" and "Save my copy" for it. */
+export const TEMPLATE_CHANGED_MESSAGE =
+  "This template was changed by someone else.";
+/** What the backend answers (422) when a default is set for a category the template is not in. */
+const TEMPLATE_CATEGORY_DETAIL = "This template is in another category";
 const messages: Record<number, string> = {
   0: "Unable to connect. Check your connection and try again.",
   400: "Check the entered information.",
@@ -88,11 +96,36 @@ const publicDetails = new Set([
   "Quantity is out of range",
   "related_entry_id belongs to another customer",
   "These credit terms were just changed; reload and try again",
+  // Document templates (backend/app/document_templates.py): fixed business-rule messages, no template content in them.
+  TEMPLATE_STALE_DETAIL,
+  "A template with this name already exists",
+  "You can keep up to 100 templates. Delete one to add another.",
+  "A template with this id already exists",
+  "Another template just became the default for this kind; reload and try again",
+  "This template is for the other document type",
+  TEMPLATE_CATEGORY_DETAIL,
 ]);
+// A stale template (409) is worded for people instead of repeating the server's "reload it and try again".
+const rewrittenDetails = new Map<string, string>([
+  [TEMPLATE_STALE_DETAIL, TEMPLATE_CHANGED_MESSAGE],
+  [
+    TEMPLATE_CATEGORY_DETAIL,
+    "This template is for a different letter type. Change its letter type first.",
+  ],
+]);
+// A template that fails the backend's structure check answers 422 with `detail` as a plain list of at most 10 strings
+// ("rows[2].columns[0].widthPct must be a number from 5 to 100"; backend/app/template_validation.py). Each entry is a
+// property path of the design plus one fixed sentence, so each is matched against this anchored pattern and nothing else is shown.
+const TEMPLATE_PROBLEM =
+  /^[A-Za-z0-9_$-]{1,60}(?:\.[A-Za-z0-9_$-]{1,60}|\[\d{1,4}\])* (?:is a data: link that is not an image|is an embedded image larger than \d{1,4} KB|must be an http\(s\) link or a relative path|is longer than \d{1,6} characters|must be a number from \d{1,3} to \d{1,3}|must be a list of 1 to \d{1,2} columns|must be one of [A-Za-z0-9_, ]{1,200}|can hold at most \d{1,4} rows \(got \d{1,6}\)|is nested more than \d{1,3} levels deep|must be (?:text|an object|a list|true or false|2)|is (?:not a known block type|required))$/;
 // The sign rule of a stock movement. FastAPI reports it as a validation list entry ("Value error, a purchase must ..."),
 // so the same anchored pattern is also applied to the `msg` of a 422 list entry (see ApiError.from).
 const STOCK_SIGN =
   /^(?:Value error, )?an? (?:opening|purchase|return) must add stock \(a positive quantity\); use an adjustment to take stock out$/;
+// A template over the backend's size limit: "schema must be at most 65536 bytes when serialized (got 70000)". Also a 422
+// list entry (pydantic prefixes "Value error, "). Only the numbers vary; the part in brackets may be absent.
+const TEMPLATE_SIZE =
+  /^(?:Value error, )?schema must be at most \d{1,9} bytes(?: when serialized \(got \d{1,9}\))?$/;
 // Retail messages that carry one value (a SKU, a reference number, a quantity). Anchored patterns, never free text.
 const publicDetailPatterns = [
   /^(SKU|Barcode) '[^'\n]{1,100}' is already used by another item$/,
@@ -107,19 +140,32 @@ const publicDetailPatterns = [
   /^Module '[a-z][a-z_]{0,39}' requires: \['[a-z][a-z_]{0,39}'(?:, '[a-z][a-z_]{0,39}')*\]$/,
   // Stock movement sign: "a purchase must add stock (a positive quantity); use an adjustment to take stock out".
   STOCK_SIGN,
+  TEMPLATE_SIZE,
 ];
-/** The `msg` of a 422 validation-list entry that is the stock sign rule, else undefined. Nothing else is read from the list. */
-function stockSignMessage(detail: unknown): string | undefined {
+// The only 422 list entries whose `msg` is ever shown: fixed rules whose text carries no user data.
+const listedPatterns = [STOCK_SIGN, TEMPLATE_SIZE];
+/** The `msg` of a 422 validation-list entry that is one of the fixed rules above, else undefined. Nothing else is read from the list. */
+function listedMessage(detail: unknown): string | undefined {
   if (!Array.isArray(detail)) return undefined;
   for (const entry of detail)
     if (
       entry &&
       typeof entry === "object" &&
       typeof (entry as { msg?: unknown }).msg === "string" &&
-      STOCK_SIGN.test((entry as { msg: string }).msg)
+      listedPatterns.some((pattern) =>
+        pattern.test((entry as { msg: string }).msg),
+      )
     )
       return (entry as { msg: string }).msg;
   return undefined;
+}
+/** The entries of a template validation list joined for one alert, or undefined when any entry is not a known sentence. */
+function templateProblems(detail: unknown): string | undefined {
+  if (!Array.isArray(detail) || detail.length === 0 || detail.length > 10)
+    return undefined;
+  if (!detail.every((entry) => typeof entry === "string" && TEMPLATE_PROBLEM.test(entry)))
+    return undefined;
+  return `This template has problems: ${(detail as string[]).join("; ")}.`;
 }
 export class ApiError extends Error {
   readonly status: number;
@@ -171,13 +217,15 @@ export class ApiError extends Error {
                 ? "Enter a shorter value."
                 : "Check this value.";
       }
-    const text = typeof detail === "string" ? detail : stockSignMessage(detail);
+    const problems = status === 422 ? templateProblems(detail) : undefined;
+    if (problems !== undefined) return new ApiError(status, problems, fields);
+    const text = typeof detail === "string" ? detail : listedMessage(detail);
     return new ApiError(
       status,
       text !== undefined &&
         (publicDetails.has(text) ||
           publicDetailPatterns.some((pattern) => pattern.test(text)))
-        ? text.replace(/^Value error, /, "")
+        ? (rewrittenDetails.get(text) ?? text.replace(/^Value error, /, ""))
         : undefined,
       fields,
     );

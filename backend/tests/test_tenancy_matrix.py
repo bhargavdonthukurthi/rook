@@ -168,11 +168,17 @@ _ROUTES: list[R] = [
     R("DELETE", "/items/{item_id}", "admin", ("price_book",)),
     # ---- price lists (price_book; a customer's default list also needs the customer modules) ----
     R("GET", "/document-templates", "viewer"),
+    R("GET", "/document-templates/usage", "viewer"),
     R("POST", "/document-templates", "admin", body="document_template"),
     R("PUT", "/document-templates/defaults/{kind}", "admin", body="document_template_default"),
     R("GET", "/document-templates/{template_id}", "viewer"),
     R("PUT", "/document-templates/{template_id}", "admin", body="document_template_update"),
     R("DELETE", "/document-templates/{template_id}", "admin"),
+    R("GET", "/document-templates/{template_id}/versions", "viewer"),
+    R("GET", "/document-templates/{template_id}/versions/{version}", "viewer"),
+    R("POST", "/document-templates/{template_id}/versions/{version}/restore", "admin", body="document_template_restore"),
+    R("GET", "/clients/{client_id}/template-defaults", "viewer", ("clients",)),
+    R("PUT", "/clients/{client_id}/template-defaults", "admin", ("clients",), body="client_template_default"),
     R("GET", "/price-lists", "viewer", ("price_book",)),
     R("POST", "/price-lists", "admin", ("price_book",), body="price_list"),
     R("GET", "/price-lists/assignments", "viewer", ("price_book", "customer_accounts", "clients")),
@@ -254,6 +260,8 @@ _ROUTES: list[R] = [
     # ---- letters & analytics ----
     R("GET", "/letters", "viewer", ("letters",)),
     R("POST", "/letters", "member", ("letters",), files="letter"),
+    R("GET", "/letters/{letter_id}", "viewer", ("letters",)),
+    R("PUT", "/letters/{letter_id}", "admin", ("letters",), files="letter"),
     R("GET", "/letters/{letter_id}/pdf", "viewer", ("letters",), not_found_ok=True),
     R("DELETE", "/letters/{letter_id}", "admin", ("letters",)),
     R("GET", "/dashboard", "viewer", ("dashboard",)),
@@ -420,6 +428,7 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/invoices/{invoice_id}/payments"): ("payment.recorded",),
     ("DELETE", "/payments/{payment_id}"): ("payment.deleted",),
     ("POST", "/letters"): ("letter.created",),
+    ("PUT", "/letters/{letter_id}"): ("letter.updated",),
     ("DELETE", "/letters/{letter_id}"): ("letter.deleted",),
     ("POST", "/goods-ledger/receipts"): ("goods.received",),
     ("POST", "/goods-ledger/{goods_entry_id}/releases"): ("goods.released",),
@@ -446,6 +455,8 @@ EVENTS: dict[tuple[str, str], tuple[str, ...]] = {
     ("PUT", "/document-templates/defaults/{kind}"): ("document_template.default_changed",),
     ("PUT", "/document-templates/{template_id}"): ("document_template.updated",),
     ("DELETE", "/document-templates/{template_id}"): ("document_template.deleted",),
+    ("POST", "/document-templates/{template_id}/versions/{version}/restore"): ("document_template.restored",),
+    ("PUT", "/clients/{client_id}/template-defaults"): ("client.template_default_set",),
     ("POST", "/price-lists"): ("price_list.created",),
     ("PUT", "/price-lists/{price_list_id}"): ("price_list.updated",),
     ("POST", "/price-lists/{price_list_id}/archive"): ("price_list.archived",),
@@ -632,9 +643,11 @@ BODIES: dict[str, Callable[[Any], dict[str, Any]]] = {
     "item_update": lambda ids: {"name": "Matrix Item Renamed", "sku": "MX-SKU-2", "price_minor": 1750},
     "item_import": lambda ids: {"dry_run": False, "rows": [{"name": "Matrix Imported", "sku": "MX-IMP-1", "price_minor": 100}]},
     "customer_import": lambda ids: {"dry_run": False, "rows": [{"name": "Matrix Imported Customer", "phone": "90000 12345", "opening_balance_minor": 500}]},
-    "document_template": lambda ids: {"kind": "quote", "name": "Matrix Template", "schema": {"pageConfig": {}}},
+    "document_template": lambda ids: {"kind": "quote", "name": "Matrix Template", "schema": {"version": 2, "kind": "quote", "pageConfig": {}, "brandConfig": {}, "rows": []}},
     "document_template_default": lambda ids: {"template_id": ids.template_id},
     "document_template_update": lambda ids: {"version": 1, "name": "Matrix Renamed"},
+    "document_template_restore": lambda ids: {"version": 1},
+    "client_template_default": lambda ids: {"kind": "invoice", "template_id": ids.template_id},
     "price_list": lambda ids: {"name": "Matrix Staff", "description": "Matrix list"},
     "price_list_items": lambda ids: {"dry_run": False, "rows": [{"item_id": ids.retail_item_id, "price_minor": 1800}]},
     "price_list_assign": lambda ids: {"price_list_id": ids.price_list_id},
@@ -705,7 +718,7 @@ FILES = {
         "data": {"metadata": json.dumps({"letter_type": "offer", "issue_date": "2026-01-01"})},
     },
 }
-NON_CHILD_PARAMS = {"org_id", "user_id", "asset_type", "close_date", "kind"}
+NON_CHILD_PARAMS = {"org_id", "user_id", "asset_type", "close_date", "kind", "version"}
 
 
 def _url(r: R, path_org, ids) -> str:
@@ -736,7 +749,7 @@ def _url(r: R, path_org, ids) -> str:
         payment_id=ids.payment_id, employee_id=emp_id, doc_id=ids.doc_id, comp_id=ids.comp_id, timesheet_id=ids.timesheet_id, attachment_id=ids.attachment_id,
         letter_id=ids.letter_id, tax_rate_id=ids.tax_rate_id, key_id=ids.api_key_id, draft_id=ids.draft_id, slug=ids.slug, user_id=ids.member_id, asset_type="logo",
         contract_id=ids.contract_id, item_id=ids.retail_item_id if r.suffix.startswith("/items") else ids.item_id,
-        change_order_id=ids.change_order_id, price_list_id=ids.price_list_id, template_id=ids.template_id, kind="invoice",
+        change_order_id=ids.change_order_id, price_list_id=ids.price_list_id, template_id=ids.template_id, version=1, kind="invoice",
         advance_id=adv_id, loan_id=l_id, claim_id=cl_id,
         run_id=p_run_id, payslip_id=ids.payslip_id,
         group_id=ids.group_id, rule_id=ids.rule_id, leave_id=ids.leave_id, goods_entry_id=ids.goods_entry_id,

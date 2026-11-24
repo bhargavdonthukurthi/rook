@@ -5,18 +5,20 @@ import {
   KeyboardSensor,
   PointerSensor,
   closestCenter,
+  useDndContext,
   useDroppable,
   useSensor,
   useSensors,
+  type Active,
   type Announcements,
   type DragEndEvent,
   type DragStartEvent,
-  type Modifier,
+  type Over,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { blockLabel, rowLabel } from "./block-catalog";
-import { dropIndex } from "./studio-actions";
+import { dropLineIndex, type DropOver, type DropSource } from "./studio-actions";
 
 /** What a palette item adds: one block type, or a ready-made two-column row. */
 export type PaletteItem =
@@ -49,10 +51,65 @@ export function EndDropZone({ children }: { children?: ReactNode }) {
   );
 }
 
+type DragData = { kind?: string; item?: PaletteItem } | undefined;
+
+/** Where a drag would land if released now, and what it is. `null` while it is over nothing useful. */
+export interface DropPlan {
+  /** Row position: 0 above the first row, `rows.length` below the last. */
+  index: number;
+  source: DropSource;
+}
+
+/** The centre of the dragged thing on screen, which decides "above or below the row it is over". */
+function pointerOf(active: Active): number | null {
+  const moved = active.rect.current.translated;
+  return moved ? moved.top + moved.height / 2 : null;
+}
+
+/**
+ * What releasing `active` over `over` would do, from the rows' ids. Pure apart from reading the rects dnd-kit hands out,
+ * so the insertion line, the announcement and the drop all use this one answer.
+ */
+export function planDrop(
+  rowIds: readonly string[],
+  active: Active,
+  over: Over | null,
+): DropPlan | null {
+  if (!over) return null;
+  const data = active.data.current as DragData;
+  const palette = data?.kind === "palette" && !!data.item;
+  const sourceIndex = rowIds.indexOf(String(active.id));
+  if (!palette && sourceIndex < 0) return null;
+  const source: DropSource = palette
+    ? { kind: "palette" }
+    : { kind: "row", index: sourceIndex };
+  const target: DropOver | null =
+    over.id === END_DROP_ID
+      ? { kind: "end" }
+      : rowIds.includes(String(over.id))
+        ? {
+            kind: "row",
+            index: rowIds.indexOf(String(over.id)),
+            top: over.rect.top,
+            height: over.rect.height,
+          }
+        : null;
+  if (!target) return null;
+  const index = dropLineIndex(rowIds.length, source, target, pointerOf(active));
+  return index === null ? null : { index, source };
+}
+
+/**
+ * The row position (0..rows) the current drag would drop at, for drawing an insertion line, or `null` when nothing is
+ * dragged or dropping would change nothing. Rows re-render while the pointer moves, so the line follows it.
+ */
+export function useDropLine(rowIds: readonly string[]): number | null {
+  const { active, over } = useDndContext();
+  return active ? (planDrop(rowIds, active, over)?.index ?? null) : null;
+}
+
 export interface StudioDndProviderProps {
   schema: TemplateLayoutSchema | undefined;
-  /** Zoom of the sheet: a dragged row follows the pointer on screen, so its movement is divided by this. */
-  scale: number;
   readOnly?: boolean;
   onMoveRow: (fromIndex: number, toIndex: number) => void;
   onPaletteDrop: (item: PaletteItem, index: number) => void;
@@ -61,17 +118,18 @@ export interface StudioDndProviderProps {
 
 /**
  * One drag-and-drop context for the whole studio, so a block dragged from the Add tab can land on the sheet and a row
- * can be reordered by pointer or keyboard (Space to lift, arrow keys to move, Space to drop).
+ * can be reordered by pointer or keyboard (Space to lift, arrow keys to move, Space to drop). Every measurement stays in
+ * screen pixels; the canvas rows divide what they apply by the zoom of the sheet (see `SortableRow`).
  */
 export function StudioDndProvider({
   schema,
-  scale,
   readOnly = false,
   onMoveRow,
   onPaletteDrop,
   children,
 }: StudioDndProviderProps) {
-  const [carrying, setCarrying] = useState<PaletteItem | null>(null);
+  // What the floating label shows while something is dragged: a palette block, or the row being moved.
+  const [carrying, setCarrying] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, {
@@ -79,12 +137,7 @@ export function StudioDndProvider({
     }),
   );
   const rows = schema?.rows ?? [];
-
-  const followScale: Modifier = ({ transform, active }) => {
-    if (active?.data.current?.kind === "palette" || scale === 1 || scale <= 0)
-      return transform;
-    return { ...transform, x: transform.x / scale, y: transform.y / scale };
-  };
+  const rowIds = rows.map((row) => row.id);
 
   const describe = (id: string | number | undefined): string => {
     if (id === undefined) return "";
@@ -98,59 +151,75 @@ export function StudioDndProvider({
     return at >= 0 ? `row ${at + 1}, ${rowLabel(rows[at]!)}` : "";
   };
 
+  /** "between row 2, Document title and row 3, Item table" in words. */
+  const spot = (index: number): string => {
+    const before = rows[index - 1];
+    const after = rows[index];
+    if (!before && !after) return "on the empty page";
+    if (!before) return `at the top, above row 1, ${rowLabel(after!)}`;
+    if (!after) return `at the end, below row ${index}, ${rowLabel(before)}`;
+    return `between row ${index}, ${rowLabel(before)} and row ${index + 1}, ${rowLabel(after)}`;
+  };
+
+  const place = (active: Active, over: Over | null): string => {
+    const plan = planDrop(rowIds, active, over);
+    if (!plan) return "";
+    if (plan.source.kind === "palette")
+      return `Drop position: row ${plan.index + 1} of ${rows.length + 1}, ${spot(plan.index)}.`;
+    // Moving a row down lands it one place above the line; moving it up, on it.
+    const to = plan.index > plan.source.index ? plan.index : plan.index + 1;
+    return `Drop position: row ${to} of ${rows.length}.`;
+  };
+
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${describe(active.id)}.`,
-    onDragOver: ({ active, over }) =>
-      over ? `${describe(active.id)} is over ${describe(over.id)}.` : undefined,
-    onDragEnd: ({ active, over }) =>
-      over
-        ? `Dropped ${describe(active.id)} at ${describe(over.id)}.`
-        : `Dropped ${describe(active.id)}.`,
+    onDragOver: ({ active, over }) => {
+      const where = place(active, over);
+      return where
+        ? `${describe(active.id)}. ${where}`
+        : over
+          ? `${describe(active.id)} is over ${describe(over.id)}.`
+          : undefined;
+    },
+    onDragEnd: ({ active, over }) => {
+      const where = place(active, over);
+      return where
+        ? `Dropped ${describe(active.id)}. ${where.replace("Drop position", "Placed")}`
+        : `Dropped ${describe(active.id)}; nothing changed.`;
+    },
     onDragCancel: ({ active }) => `Cancelled moving ${describe(active.id)}.`,
   };
 
   const start = (event: DragStartEvent) => {
-    const data = event.active.data.current as
-      { kind?: string; item?: PaletteItem } | undefined;
-    setCarrying(data?.kind === "palette" && data.item ? data.item : null);
+    const data = event.active.data.current as DragData;
+    if (data?.kind === "palette" && data.item) {
+      setCarrying(paletteLabel(data.item));
+      return;
+    }
+    // A row is moved in the sheet's own (zoomed) space and only jumps from slot to slot; the label follows the pointer.
+    const at = rows.findIndex((row) => row.id === event.active.id);
+    setCarrying(at >= 0 ? `Row ${at + 1}: ${rowLabel(rows[at]!)}` : null);
   };
 
   const end = (event: DragEndEvent) => {
     setCarrying(null);
     if (readOnly) return;
     const { active, over } = event;
-    if (!over) return;
-    const data = active.data.current as
-      { kind?: string; item?: PaletteItem } | undefined;
-    if (data?.kind === "palette" && data.item) {
-      if (over.id === END_DROP_ID) {
-        onPaletteDrop(data.item, rows.length);
-        return;
-      }
-      const overIndex = rows.findIndex((row) => row.id === over.id);
-      if (overIndex < 0) return;
-      const moved = active.rect.current.translated;
-      onPaletteDrop(
-        data.item,
-        dropIndex(
-          overIndex,
-          moved ? moved.top + moved.height / 2 : null,
-          over.rect,
-        ),
-      );
+    const plan = planDrop(rowIds, active, over);
+    if (!plan) return;
+    if (plan.source.kind === "palette") {
+      const data = active.data.current as DragData;
+      if (data?.item) onPaletteDrop(data.item, plan.index);
       return;
     }
-    if (active.id === over.id) return;
-    const from = rows.findIndex((row) => row.id === active.id);
-    const to = rows.findIndex((row) => row.id === over.id);
-    if (from >= 0 && to >= 0) onMoveRow(from, to);
+    const from = plan.source.index;
+    onMoveRow(from, plan.index > from ? plan.index - 1 : plan.index);
   };
 
   return (
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
-      modifiers={[followScale]}
       accessibility={{ announcements }}
       onDragStart={start}
       onDragEnd={end}
@@ -158,9 +227,7 @@ export function StudioDndProvider({
     >
       {children}
       <DragOverlay dropAnimation={null}>
-        {carrying ? (
-          <div className="studio-drag-ghost">{paletteLabel(carrying)}</div>
-        ) : null}
+        {carrying ? <div className="studio-drag-ghost">{carrying}</div> : null}
       </DragOverlay>
     </DndContext>
   );

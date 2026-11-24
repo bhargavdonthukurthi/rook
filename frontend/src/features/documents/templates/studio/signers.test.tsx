@@ -225,3 +225,37 @@ describe("signer editing in the drawer", () => {
     ).toBeDisabled();
   });
 });
+
+describe("where a new field's row goes", () => {
+  const rowIdsOf = (schema: TemplateLayoutSchema) => schema.rows.map((r) => r.id);
+
+  it("goes to the end by default, and after a chosen row when given a position", () => {
+    const base = createDefaultTemplateSchema("quote");
+    const atEnd = addField(base, "signature", "s1");
+    expect(atEnd.rows).toHaveLength(base.rows.length + 1);
+    expect(rowIdsOf(atEnd).slice(0, base.rows.length)).toEqual(rowIdsOf(base));
+    expect(fieldColumns({ ...atEnd, rows: [atEnd.rows.at(-1)!] })).toHaveLength(1);
+
+    const after = addField(base, "signature", "s1", 2);
+    expect(after.rows).toHaveLength(base.rows.length + 1);
+    expect(rowIdsOf(after).filter((id) => !rowIdsOf(base).includes(id))).toEqual([
+      after.rows[2]!.id,
+    ]);
+    expect(rowIdsOf(after).slice(0, 2)).toEqual(rowIdsOf(base).slice(0, 2));
+    expect(rowIdsOf(after).slice(3)).toEqual(rowIdsOf(base).slice(2));
+    expect(fieldColumns(after)).toHaveLength(1);
+  });
+
+  it("clamps a position outside the page", () => {
+    const base = createDefaultTemplateSchema("quote");
+    expect(addField(base, "title", "s1", -5).rows[0]!.columns[0]!.block.type).toBe(
+      "signature_matrix",
+    );
+    expect(addField(base, "title", "s1", 999).rows.at(-1)!.columns[0]!.block.type).toBe(
+      "signature_matrix",
+    );
+    expect(addField(base, "title", "s1", Number.NaN).rows).toHaveLength(
+      base.rows.length + 1,
+    );
+  });
+});

@@ -7,7 +7,7 @@ import {
   lineTotalMinor,
   exponentForCurrency,
 } from "../../domain/money";
-import type { PdfBlock } from "../../document-engine/types";
+import type { PdfBlock, PdfTable } from "../../document-engine/types";
 import { savedMinor, type DocumentRow } from "./model";
 import { getColumnWidth } from "./table-editor";
 
@@ -116,23 +116,45 @@ export function documentTables(
     : sourceTables;
 }
 
+/** Headings of a money column: "Amount", "Total", "Line total", "Net amount", "Total amount", optionally "(AED)". */
+const MONEY_HEADING =
+  /^(?:(?:line|net|gross|total)\s+)?(?:amount|total)(?:\s*\([^)]*\))?$/i;
+
+/**
+ * Right-aligns the amount/total columns of a table by heading, whether or not the table flags an amount column (the
+ * standard item table of an invoice or quote does not outside rates-only mode, so its Amount column used to be centred).
+ * Other columns keep the engine default; `undefined` when no column is a money column.
+ */
+export function moneyColumnAlign(
+  headers: readonly string[],
+): PdfTable["columnAlign"] {
+  const align = headers.map((h) =>
+    MONEY_HEADING.test(h.replace(/\s+/g, " ").trim()) ? ("right" as const) : null,
+  );
+  return align.some(Boolean) ? align : undefined;
+}
+
 /** The table blocks of the "items" section: the totals are separate money blocks, so the tables carry none. */
 export function tableBlocks(
   d: DocumentDraft,
   tables: CustomTable[],
 ): PdfBlock[] {
-  return tables.map((t, i) => ({
-    type: "table" as const,
-    currency: d.currencyCode,
-    table: {
-      ...t,
-      showTotal: false,
-      showSubtotal:
-        d.showSubtotal &&
-        t.showSubtotal &&
-        !(i === tables.length - 1 && t.showTotal),
-    },
-  }));
+  return tables.map((t, i) => {
+    const columnAlign = moneyColumnAlign(t.headers);
+    return {
+      type: "table" as const,
+      currency: d.currencyCode,
+      table: {
+        ...t,
+        showTotal: false,
+        showSubtotal:
+          d.showSubtotal &&
+          t.showSubtotal &&
+          !(i === tables.length - 1 && t.showTotal),
+      },
+      ...(columnAlign ? { columnAlign } : {}),
+    };
+  });
 }
 
 /** Whether the totals print at all, and whether the Subtotal line is part of them. */

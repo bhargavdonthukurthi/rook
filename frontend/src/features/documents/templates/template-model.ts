@@ -7,6 +7,7 @@ import {
 } from "../template-customization";
 import { withoutSampleRows } from "./design-compact";
 import { deriveLegacyConfig } from "./derive-legacy-config";
+import { LETTER_STARTERS } from "./letter-starters";
 import { isPdfLayoutId } from "./pdf-layouts";
 import {
   DEFAULT_DESIGN_FOR_KIND,
@@ -44,6 +45,14 @@ export function isTemplateKind(value: unknown): value is TemplateKind {
   );
 }
 
+/** The backend's rule for a category: 1 to 40 characters of letters, digits, underscore and dash. */
+export const CATEGORY_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** A category as stored: the string when it is valid, otherwise `null` (uncategorised). */
+export function readCategory(value: unknown): string | null {
+  return typeof value === "string" && CATEGORY_PATTERN.test(value) ? value : null;
+}
+
 /** Key inside the document `meta_json` that remembers which template a document was started from (display only). */
 export const TEMPLATE_REF_KEY = "template_ref";
 
@@ -72,17 +81,37 @@ export interface TemplateItem {
   layoutSchemaV2: TemplateLayoutSchema;
   /** Internal: the `pdf_layout` a template stored before canvas designs implies; absent leaves the document's own. */
   pdfLayout?: string;
+  /** What the template is for inside its kind (a letter type such as `offer`). Absent or `null`: uncategorised. */
+  category?: string | null;
   updatedAt: string;
+}
+
+/**
+ * A stored template the app cannot open (its design is unreadable). It still holds a name and one of the template
+ * slots, so the library keeps its raw row: the gallery shows it as "Needs repair" and can delete it (with `version`).
+ */
+export interface BrokenTemplate {
+  id: string;
+  /** The stored name; empty when the row has none. */
+  name: string;
+  /** The stored kind as it came (may not be a known kind). */
+  kind: string;
+  version: number;
 }
 
 export interface TemplateLibrary {
   v: 1;
+  /** The default of each kind for templates WITHOUT a category (the only default quotes and invoices have). */
   defaultByKind: {
     quote?: string | null;
     invoice?: string | null;
     letter?: string | null;
   };
+  /** The default of each (kind, category): one per letter type. Absent when there is none. Read with `defaultIdFor`. */
+  defaultByCategory?: Partial<Record<TemplateKind, Record<string, string>>>;
   items: TemplateItem[];
+  /** Rows that could not be read; absent when there are none. They count towards `MAX_TEMPLATES` and block their name. */
+  broken?: BrokenTemplate[];
 }
 
 export type TemplateError =
@@ -90,7 +119,9 @@ export type TemplateError =
   | "name"
   | "duplicate-name"
   | "not-found"
-  | "kind-mismatch";
+  | "kind-mismatch"
+  | "category-mismatch"
+  | "category";
 
 export type LibraryResult =
   | { ok: true; library: TemplateLibrary }
@@ -113,6 +144,8 @@ export interface Design {
   blank: boolean;
   /** Always `null`: a design never selects a page layout (letterhead is `pageConfig.isPreprintedLetterhead`). */
   pdfLayout: string | null;
+  /** Letter starters only: the letter type a template made from it is filed under (its category). */
+  category?: string;
 }
 
 export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
@@ -126,8 +159,29 @@ export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
   pdfLayout: null,
 }));
 
+/**
+ * The built-in letter starters, one per letter type (`letter-starters.ts`), as designs with a `category`. Kept apart from
+ * `DESIGNS` so the document design picker and `designsForKind` are unchanged; `designById` still finds them.
+ */
+export const LETTER_STARTER_DESIGNS: readonly Design[] = LETTER_STARTERS.map(
+  (starter) => ({
+    id: starter.id,
+    name: starter.name,
+    description: starter.description,
+    icon: starter.icon,
+    kind: "letter" as const,
+    readOnly: true as const,
+    blank: false,
+    pdfLayout: null,
+    category: starter.category,
+  }),
+);
+
 export function designById(id: string): Design | undefined {
-  return DESIGNS.find((d) => d.id === id);
+  return (
+    DESIGNS.find((d) => d.id === id) ??
+    LETTER_STARTER_DESIGNS.find((d) => d.id === id)
+  );
 }
 
 export function designsForKind(kind: TemplateKind): Design[] {
@@ -292,6 +346,8 @@ export function readTemplate(raw: unknown): TemplateItem | null {
     layoutSchemaV2: schema,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
   };
+  const category = readCategory(raw.category);
+  if (category) item.category = category;
   if (isPdfLayoutId(raw.pdfLayout)) {
     item.pdfLayout = raw.pdfLayout;
     // The letterhead page layout is a document-level canvas setting now.
@@ -304,18 +360,91 @@ export function readTemplate(raw: unknown): TemplateItem | null {
   return item;
 }
 
-/** Drops a default that points at nothing, or at a template of the other kind. */
+/** The category a template counts under for defaults: `null` when it has none. */
+export function categoryOf(item: Pick<TemplateItem, "category">): string | null {
+  return item.category ?? null;
+}
+
+type Defaults = Pick<TemplateLibrary, "defaultByKind" | "defaultByCategory">;
+
+/** The default template id of (kind, category); `category` `null` is the uncategorised default (the only one quotes and invoices have). */
+export function defaultIdFor(
+  library: Defaults,
+  kind: TemplateKind,
+  category: string | null = null,
+): string | null {
+  if (category === null) return library.defaultByKind[kind] ?? null;
+  return library.defaultByCategory?.[kind]?.[category] ?? null;
+}
+
+/** True when the template is the default of its own (kind, category). */
+export function isDefaultTemplate(
+  library: Defaults,
+  item: Pick<TemplateItem, "id" | "kind" | "category">,
+): boolean {
+  return defaultIdFor(library, item.kind, categoryOf(item)) === item.id;
+}
+
+/** Every (kind, category) that has a default, with its template id. */
+export function defaultScopes(
+  library: Defaults,
+): { kind: TemplateKind; category: string | null; id: string }[] {
+  const out: { kind: TemplateKind; category: string | null; id: string }[] = [];
+  for (const kind of TEMPLATE_KINDS) {
+    const plain = library.defaultByKind[kind];
+    if (plain) out.push({ kind, category: null, id: plain });
+    for (const [category, id] of Object.entries(
+      library.defaultByCategory?.[kind] ?? {},
+    ))
+      out.push({ kind, category, id });
+  }
+  return out;
+}
+
+/** The defaults with one (kind, category) set or, with `id` `null`, cleared. */
+function withDefault(
+  library: Defaults,
+  kind: TemplateKind,
+  category: string | null,
+  id: string | null,
+): Defaults {
+  const defaultByKind = { ...library.defaultByKind };
+  const defaultByCategory = { ...(library.defaultByCategory ?? {}) };
+  if (category === null) {
+    if (id === null) delete defaultByKind[kind];
+    else defaultByKind[kind] = id;
+  } else {
+    const scoped = { ...(defaultByCategory[kind] ?? {}) };
+    if (id === null) delete scoped[category];
+    else scoped[category] = id;
+    if (Object.keys(scoped).length) defaultByCategory[kind] = scoped;
+    else delete defaultByCategory[kind];
+  }
+  return Object.keys(defaultByCategory).length
+    ? { defaultByKind, defaultByCategory }
+    : { defaultByKind };
+}
+
+/** The library with these defaults in place of its own (an empty `defaultByCategory` is left out, not kept from the old one). */
+function withDefaults(library: TemplateLibrary, defaults: Defaults): TemplateLibrary {
+  const { defaultByCategory, ...rest } = library;
+  void defaultByCategory;
+  return { ...rest, ...defaults };
+}
+
+/** Drops a default that points at nothing, at a template of another kind, or at one in another category. */
 function normalizeDefaults(
   items: readonly TemplateItem[],
-  raw: unknown,
-): TemplateLibrary["defaultByKind"] {
-  const out: TemplateLibrary["defaultByKind"] = {};
-  if (!isRecord(raw)) return out;
-  for (const kind of TEMPLATE_KINDS) {
-    const id = raw[kind];
-    if (typeof id === "string" && items.some((i) => i.id === id && i.kind === kind))
-      out[kind] = id;
-  }
+  raw: Defaults,
+): Defaults {
+  let out: Defaults = { defaultByKind: {} };
+  for (const { kind, category, id } of defaultScopes(raw))
+    if (
+      items.some(
+        (i) => i.id === id && i.kind === kind && categoryOf(i) === category,
+      )
+    )
+      out = withDefault(out, kind, category, id);
   return out;
 }
 
@@ -328,19 +457,22 @@ export interface TemplateRow {
   schema: unknown;
   legacy: { basePreset?: unknown; overrides?: unknown } | null;
   pdf_layout: string | null;
+  /** The template's category (a letter type); absent or `null` when it has none. */
+  category?: string | null;
   is_default: boolean;
   version: number;
   updated_at: string | null;
 }
 
 /**
- * The library out of the backend rows. Never throws: one broken template is skipped without losing the others, and a
- * default that points at nothing (or at another kind) is dropped.
+ * The library out of the backend rows. Never throws: one broken template does not hide the others (it is kept in
+ * `broken`, never in `items`), and a default that points at nothing (or at another kind) is dropped.
  */
 export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
   const items: TemplateItem[] = [];
+  const broken: BrokenTemplate[] = [];
   const seen = new Set<string>();
-  const wanted: Record<string, string> = {};
+  let wanted: Defaults = { defaultByKind: {} };
   for (const row of rows) {
     const item = readTemplate({
       id: row.id,
@@ -350,14 +482,39 @@ export function libraryFromRows(rows: readonly TemplateRow[]): TemplateLibrary {
       basePreset: row.legacy?.basePreset,
       overrides: row.legacy?.overrides,
       pdfLayout: row.pdf_layout ?? undefined,
+      category: row.category ?? undefined,
       updatedAt: row.updated_at ?? "",
     });
-    if (!item || seen.has(item.id)) continue;
+    if (!item) {
+      // Unreadable, yet stored: it keeps its name and slot, so it is listed to be deleted rather than hidden.
+      if (!seen.has(row.id)) {
+        seen.add(row.id);
+        broken.push({
+          id: row.id,
+          name: typeof row.name === "string" ? row.name.trim() : "",
+          kind: String(row.kind),
+          version: row.version,
+        });
+      }
+      continue;
+    }
+    if (seen.has(item.id)) continue;
     seen.add(item.id);
     items.push(item);
-    if (row.is_default) wanted[row.kind] = row.id;
+    if (row.is_default)
+      wanted = withDefault(wanted, item.kind, categoryOf(item), item.id);
   }
-  return { v: 1, defaultByKind: normalizeDefaults(items, wanted), items };
+  return {
+    v: 1,
+    ...normalizeDefaults(items, wanted),
+    items,
+    ...(broken.length ? { broken } : {}),
+  };
+}
+
+/** Templates that take a slot: the readable ones and the ones that need repair. */
+export function templateCount(library: TemplateLibrary): number {
+  return library.items.length + (library.broken?.length ?? 0);
 }
 
 /** What the backend stores for a template's design: its canvas without the sample rows of its tables (they only fill the editor canvas). */
@@ -388,8 +545,14 @@ function nameTaken(
   exceptId?: string,
 ): boolean {
   const key = name.trim().toLowerCase();
-  return library.items.some(
-    (i) => i.kind === kind && i.id !== exceptId && i.name.toLowerCase() === key,
+  return (
+    library.items.some(
+      (i) => i.kind === kind && i.id !== exceptId && i.name.toLowerCase() === key,
+    ) ||
+    // A template that needs repair still holds its name until it is deleted.
+    (library.broken ?? []).some(
+      (b) => b.kind === kind && b.id !== exceptId && b.name.toLowerCase() === key,
+    )
   );
 }
 
@@ -401,6 +564,8 @@ export interface CreateOptions {
   /** The canvas to store (a copy of another template's, say). Defaults to the design's own. */
   layoutSchemaV2?: TemplateLayoutSchema;
   pdfLayout?: string | null;
+  /** The template's category (a letter type); an invalid or `null` one leaves it uncategorised. */
+  category?: string | null;
   id?: string;
   now?: string;
 }
@@ -428,10 +593,15 @@ export function createTemplate(
     updatedAt: options.now ?? new Date().toISOString(),
   };
   if (isPdfLayoutId(options.pdfLayout)) item.pdfLayout = options.pdfLayout;
+  // An explicit category (even `null`) wins; otherwise a letter starter files the template under its letter type.
+  const category = readCategory(
+    options.category !== undefined ? options.category : source.category,
+  );
+  if (category) item.category = category;
   return item;
 }
 
-/** A copy with a free name ("Name copy", "Name copy 2" ...) in the same kind. Not yet in a library. */
+/** A copy with a free name ("Name copy", "Name copy 2" ...) in the same kind; it keeps the category. Not yet in a library. */
 export function duplicateTemplate(
   item: TemplateItem,
   library: TemplateLibrary,
@@ -460,7 +630,7 @@ export function addTemplate(
   library: TemplateLibrary,
   item: TemplateItem,
 ): LibraryResult {
-  if (library.items.length >= MAX_TEMPLATES)
+  if (templateCount(library) >= MAX_TEMPLATES)
     return fail(
       "limit",
       `You can keep up to ${MAX_TEMPLATES} templates. Delete one to add another.`,
@@ -483,9 +653,11 @@ export interface TemplatePatch {
   /** @deprecated Ignored: the flat settings are derived from the canvas (`deriveLegacyConfig`), never stored. */
   config?: DocumentTemplateConfig;
   pdfLayout?: string | null;
+  /** The category (a letter type); `null` makes the template uncategorised. A default it held is given up (it belongs to the old category). */
+  category?: string | null;
 }
 
-/** Changes one template (name, design). Existing documents are not touched: they hold their own copy. */
+/** Changes one template (name, design, category). Existing documents are not touched: they hold their own copy. */
 export function updateTemplate(
   library: TemplateLibrary,
   id: string,
@@ -509,8 +681,22 @@ export function updateTemplate(
     if (isPdfLayoutId(patch.pdfLayout)) next.pdfLayout = patch.pdfLayout;
     else delete next.pdfLayout;
   }
+  let defaults: Defaults | null = null;
+  if (patch.category !== undefined) {
+    const category =
+      patch.category === null ? null : readCategory(patch.category);
+    if (patch.category !== null && category === null)
+      return fail("category", "This type is not valid.");
+    if (category !== categoryOf(current)) {
+      if (category) next.category = category;
+      else delete next.category;
+      // A default belongs to its category: moving the template out of it gives the default up (as the server does).
+      if (isDefaultTemplate(library, current))
+        defaults = withDefault(library, current.kind, categoryOf(current), null);
+    }
+  }
   const lib: TemplateLibrary = {
-    ...library,
+    ...(defaults ? withDefaults(library, defaults) : library),
     items: library.items.map((i) => (i.id === id ? next : i)),
   };
   return { ok: true, library: lib };
@@ -531,30 +717,41 @@ export function deleteTemplate(
   id: string,
 ): TemplateLibrary {
   const items = library.items.filter((i) => i.id !== id);
-  return {
-    ...library,
-    items,
-    defaultByKind: normalizeDefaults(items, library.defaultByKind),
-  };
+  return { ...withDefaults(library, normalizeDefaults(items, library)), items };
 }
 
-/** Sets (or, with `null`, clears) the template a NEW document of this kind starts from. */
+/**
+ * Sets (or, with `null`, clears) the template a NEW document of this kind starts from. The default is one per
+ * (kind, category): setting a template makes it the default of its own category (a `category` that is not the
+ * template's own is refused); clearing clears the default of `category` (uncategorised when omitted).
+ */
 export function setDefault(
   library: TemplateLibrary,
   kind: TemplateKind,
   id: string | null,
+  category?: string | null,
 ): LibraryResult {
-  const defaultByKind = { ...library.defaultByKind };
-  if (id === null) {
-    delete defaultByKind[kind];
-    return { ok: true, library: { ...library, defaultByKind } };
-  }
+  if (id === null)
+    return {
+      ok: true,
+      library: withDefaults(
+        library,
+        withDefault(library, kind, category ?? null, null),
+      ),
+    };
   const item = library.items.find((i) => i.id === id);
   if (!item) return fail("not-found", "This template no longer exists.");
   if (item.kind !== kind)
     return fail("kind-mismatch", "This template is for the other document type.");
-  defaultByKind[kind] = id;
-  return { ok: true, library: { ...library, defaultByKind } };
+  if (category !== undefined && (category ?? null) !== categoryOf(item))
+    return fail("category-mismatch", "This template is in another category.");
+  return {
+    ok: true,
+    library: withDefaults(
+      library,
+      withDefault(library, kind, categoryOf(item), id),
+    ),
+  };
 }
 
 /* ------------------------------------------------------------ applying */
@@ -620,26 +817,37 @@ export interface InitialTemplate extends AppliedTemplate {
   source: "library" | "design";
 }
 
+/** What a NEW document takes from one of the organization's templates; the organization's page layout fills in when the design implies none. */
+export function startFromTemplate(
+  org: TemplateOrg,
+  item: TemplateItem,
+): InitialTemplate {
+  const applied = applyTemplateToDocument(item, item.kind);
+  return {
+    ...applied,
+    pdfLayout: applied.pdfLayout ?? orgDefaultLayout(org),
+    source: "library",
+  };
+}
+
 /**
  * The design a NEW document starts from, always a canvas.
- * - The organization's default template for the kind, when it set one.
+ * - The organization's default template for the kind (and category: a letter type; quotes and invoices have none), when it set one.
  * - Otherwise the kind's default built-in design, in the organization's brand colour when it has one.
  */
 export function resolveInitialTemplate(
   org: TemplateOrg,
   kind: TemplateKind,
   library: TemplateLibrary = emptyLibrary(),
+  category: string | null = null,
 ): InitialTemplate {
-  const id = library.defaultByKind[kind];
-  const item = id ? library.items.find((i) => i.id === id && i.kind === kind) : undefined;
-  if (item) {
-    const applied = applyTemplateToDocument(item, kind);
-    return {
-      ...applied,
-      pdfLayout: applied.pdfLayout ?? orgDefaultLayout(org),
-      source: "library",
-    };
-  }
+  const id = defaultIdFor(library, kind, category);
+  const item = id
+    ? library.items.find(
+        (i) => i.id === id && i.kind === kind && categoryOf(i) === category,
+      )
+    : undefined;
+  if (item) return startFromTemplate(org, item);
   const design = defaultDesignForKind(kind);
   const applied = applyTemplateToDocument(design, kind);
   const brand =

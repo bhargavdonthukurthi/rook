@@ -3,6 +3,7 @@ import {
   BLOCK_CATALOG,
   addColumn,
   deleteRow,
+  duplicateBlock,
   duplicateRow,
   insertRow,
   moveBlock,
@@ -47,6 +48,31 @@ describe("layout-ops", () => {
     expect(moveRow(s, 0, 0)).toBe(s);
     expect(moveRow(s, -1, 2)).toBe(s);
     expect(moveRow(s, 0, 99)).toBe(s);
+  });
+
+  it("duplicateBlock copies a lone block as a whole row, and a block of a shared row as a new row below it", () => {
+    const s = base();
+    const lone = s.rows[0]!.columns[0]!.block;
+    const a = duplicateBlock(s, lone.id)!;
+    expect(a.schema.rows).toHaveLength(s.rows.length + 1);
+    expect(a.schema.rows[1]!.id).toBe(a.rowId);
+    expect(a.schema.rows[1]!.columns[0]!.block.id).toBe(a.blockId);
+    expect(a.blockId).not.toBe(lone.id);
+    expect(new Set(ids(a.schema)).size).toBe(ids(a.schema).length);
+
+    const shared = addColumn(s, s.rows[1]!.id, newBlock("text"));
+    const second = shared.rows[1]!.columns[1]!.block;
+    const b = duplicateBlock(shared, second.id)!;
+    expect(b.schema.rows).toHaveLength(shared.rows.length + 1);
+    // The shared row keeps both its columns; the copy is its own single-column row right below.
+    expect(b.schema.rows[1]!.columns).toHaveLength(2);
+    expect(b.schema.rows[2]!.id).toBe(b.rowId);
+    expect(b.schema.rows[2]!.columns).toHaveLength(1);
+    expect(b.schema.rows[2]!.columns[0]!.widthPct).toBe(100);
+    expect(b.schema.rows[2]!.columns[0]!.block).toMatchObject({ type: "text", text: "Your text here" });
+    expect(b.blockId).not.toBe(second.id);
+    expect(new Set(ids(b.schema)).size).toBe(ids(b.schema).length);
+    expect(duplicateBlock(s, "nope")).toBeNull();
   });
 
   it("duplicateRow clones with fresh unique ids and no page break", () => {

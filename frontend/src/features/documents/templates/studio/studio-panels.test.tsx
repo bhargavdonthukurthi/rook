@@ -193,7 +193,6 @@ describe("Add tab", () => {
     render(
       <StudioDndProvider
         schema={quote()}
-        scale={1}
         onMoveRow={() => {}}
         onPaletteDrop={() => {}}
       >
@@ -220,6 +219,17 @@ describe("Add tab", () => {
       ).toBeVisible();
     }
     expect(screen.getByRole("button", { name: /^2-column row/ })).toBeVisible();
+  });
+
+  it("its group headings are level 2 (no level is skipped under the page's h1), named for their group", () => {
+    renderPanel();
+    const headings = screen.getAllByRole("heading");
+    expect(headings.length).toBeGreaterThan(1);
+    for (const heading of headings) expect(heading.tagName).toBe("H2");
+    expect(screen.getByRole("heading", { name: "Document", level: 2 })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Page structure", level: 2 })).toBeVisible();
+    // Each group is still a region named after it.
+    expect(screen.getByRole("region", { name: "Document" })).toBeVisible();
   });
 
   it("clicking a block adds it", async () => {
@@ -414,6 +424,13 @@ describe("Document tab", () => {
     return { latest: () => latest };
   };
 
+  it("its group headings are level 2, like the Add tab's", () => {
+    setup();
+    const headings = screen.getAllByRole("heading");
+    expect(headings.length).toBeGreaterThan(0);
+    for (const heading of headings) expect(heading.tagName).toBe("H2");
+  });
+
   it("writes brand colours and header settings to brandConfig", async () => {
     const view = setup();
     const accent = screen.getByRole("textbox", {
@@ -422,18 +439,19 @@ describe("Document tab", () => {
     await userEvent.clear(accent);
     await userEvent.type(accent, "#112233");
     expect(view.latest().brandConfig.accentColor).toBe("#112233");
-    const tint = screen.getByRole("textbox", {
-      name: "Secondary tint hex code",
-    });
-    await userEvent.clear(tint);
-    await userEvent.type(tint, "#EEF2FF");
-    expect(view.latest().brandConfig.secondaryTintColor).toBe("#EEF2FF");
-    await chooseOption(
-      userEvent.setup(),
-      screen.getByRole("combobox", { name: "Header layout" }),
-      /Banner/,
+    // The secondary tint never reached the PDF: it is no longer offered, and the stored value is left as it was.
+    expect(
+      screen.queryByRole("textbox", { name: "Secondary tint hex code" }),
+    ).toBeNull();
+    expect(view.latest().brandConfig.secondaryTintColor).toBe(
+      quote().brandConfig.secondaryTintColor,
     );
-    expect(view.latest().brandConfig.headerLayout).toBe("banner_full");
+    // The old "Header layout" choice only changed the editor, never the PDF: it is no longer offered, and the stored
+    // value is left as it was.
+    expect(screen.queryByRole("combobox", { name: "Header layout" })).toBeNull();
+    expect(view.latest().brandConfig.headerLayout).toBe(
+      quote().brandConfig.headerLayout,
+    );
     await userEvent.click(
       screen.getByRole("checkbox", { name: "Show Arabic name" }),
     );
@@ -499,34 +517,103 @@ describe("Document tab", () => {
     await user.tab();
     expect(view.latest().pageConfig.marginsMm.top).toBe(50);
     await user.click(
-      screen.getByRole("checkbox", {
-        name: "Printed on preprinted letterhead",
-      }),
+      screen.getByRole("checkbox", { name: "Print on my letterhead" }),
     );
     expect(view.latest().pageConfig.isPreprintedLetterhead).toBe(true);
   });
 
-  it("writes fonts and the base size", async () => {
+  describe("letterhead group", () => {
+    it("offers the company-details choice only while printing on a letterhead, and writes headerOnLetterhead", async () => {
+      const view = setup();
+      const user = userEvent.setup();
+      const details = () =>
+        screen.queryByRole("combobox", {
+          name: "Company details on the letterhead page",
+        });
+      expect(details()).toBeNull();
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "No letterhead: your company details print at the top of the first page.",
+      );
+      await user.click(
+        screen.getByRole("checkbox", { name: "Print on my letterhead" }),
+      );
+      // Nothing is stored for the choice yet: the original behaviour (leave the space empty) is what it shows.
+      expect(view.latest().pageConfig.headerOnLetterhead).toBeUndefined();
+      expect(details()).toHaveValue(
+        "Leave empty (letterhead has them)",
+      );
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "leaves the space for company details empty",
+      );
+      await chooseOption(user, details()!, "Print them");
+      expect(view.latest().pageConfig.headerOnLetterhead).toBe("print");
+      expect(screen.getByTestId("letterhead-effect")).toHaveTextContent(
+        "prints your company details on top of it",
+      );
+      await chooseOption(
+        user,
+        details()!,
+        "Leave empty (letterhead has them)",
+      );
+      expect(view.latest().pageConfig.headerOnLetterhead).toBe("hide");
+    });
+
+    it("says when no letterhead is uploaded and points to Branding & Assets", () => {
+      setup();
+      expect(screen.getByText(/No letterhead uploaded yet/)).toBeInTheDocument();
+      // Outside a router the pointer is plain text (the panel can be shown on its own).
+      expect(
+        screen.getByText(/add it in Settings > Branding & Assets/),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("writes the base size; the font families the PDF ignores are not offered and stay stored", async () => {
     const view = setup();
     const user = userEvent.setup();
-    await chooseOption(
-      user,
-      screen.getByRole("combobox", { name: "English font" }),
-      "Roboto",
+    expect(screen.queryByRole("combobox", { name: "English font" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Arabic font" })).toBeNull();
+    expect(view.latest().pageConfig.fontFamilyEn).toBe(
+      quote().pageConfig.fontFamilyEn,
     );
-    expect(view.latest().pageConfig.fontFamilyEn).toBe("Roboto");
-    await chooseOption(
-      user,
-      screen.getByRole("combobox", { name: "Arabic font" }),
-      "Tajawal",
+    expect(view.latest().pageConfig.fontFamilyAr).toBe(
+      quote().pageConfig.fontFamilyAr,
     );
-    expect(view.latest().pageConfig.fontFamilyAr).toBe("Tajawal");
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Base font size" }),
       "11 pt",
     );
     expect(view.latest().pageConfig.baseFontSizePt).toBe(11);
+  });
+
+  it("writes the printed-text settings: additional details switch, footer text and label language", async () => {
+    const view = setup();
+    const user = userEvent.setup();
+    // Absent means on: the switch shows on and a design that never set it keeps printing the details.
+    const details = screen.getByRole("checkbox", {
+      name: "Print the document's additional details",
+    });
+    expect(details).toBeChecked();
+    expect(view.latest().pageConfig.printCustomFields).toBeUndefined();
+    await user.click(details);
+    expect(view.latest().pageConfig.printCustomFields).toBe(false);
+
+    const footer = screen.getByLabelText("Footer text on every page");
+    fireEvent.change(footer, { target: { value: "Thank you - {{company.name}}" } });
+    expect(view.latest().pageConfig.footerText).toBe(
+      "Thank you - {{company.name}}",
+    );
+    fireEvent.change(footer, { target: { value: "x".repeat(250) } });
+    expect(view.latest().pageConfig.footerText).toHaveLength(200);
+
+    const language = screen.getByRole("combobox", {
+      name: "Language of the fixed labels",
+    });
+    await chooseOption(user, language, "English and Arabic");
+    expect(view.latest().pageConfig.labelLanguage).toBe("both");
+    await chooseOption(user, language, "Arabic");
+    expect(view.latest().pageConfig.labelLanguage).toBe("ar");
   });
 
   it("writes the watermark: switch, text and opacity", async () => {
@@ -552,6 +639,24 @@ describe("Document tab", () => {
       text: "DRAFT",
       opacityPct: 20,
     });
+  });
+
+  it("accepts an Arabic watermark and refuses a script the PDF cannot draw, with a message", async () => {
+    const view = setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("checkbox", { name: "Show watermark" }));
+    const field = screen.getByRole("textbox", { name: "Watermark text" });
+    await user.type(field, "مسودة");
+    expect(view.latest().pageConfig.watermark?.text).toBe("مسودة");
+    expect(screen.queryByText(/English or Arabic letters/)).toBeNull();
+    await user.clear(field);
+    await user.type(field, "ЧЕРНОВИК");
+    // Nothing from the refused text was stored, and the reason is shown.
+    expect(view.latest().pageConfig.watermark?.text ?? "").toBe("");
+    expect(screen.getByText(/English or Arabic letters/)).toBeInTheDocument();
+    await user.type(field, "DRAFT 1");
+    expect(view.latest().pageConfig.watermark?.text).toBe("DRAFT 1");
+    expect(screen.queryByText(/English or Arabic letters/)).toBeNull();
   });
 
   it("disables every control for a viewer", () => {
@@ -726,7 +831,7 @@ describe("Row inspector", () => {
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Move column 2 to" }),
-      "A new row at the end",
+      "Its own row at the end of the page",
     );
     const next = view.latest();
     expect(next.rows).toHaveLength(rows + 1);
@@ -740,7 +845,7 @@ describe("Row inspector", () => {
     await chooseOption(
       user,
       screen.getByRole("combobox", { name: "Move column 2 to" }),
-      /^Beside row 2/,
+      "Next to Document title, row 2",
     );
     const next = view.latest();
     expect(next.rows[1]!.columns).toHaveLength(2);

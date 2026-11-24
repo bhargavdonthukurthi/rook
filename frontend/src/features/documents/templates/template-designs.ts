@@ -17,6 +17,7 @@ import type {
   WaterfallItem,
   WaterfallItemKind,
 } from "./types/template-schema";
+import { LETTER_STARTERS } from "./letter-starters";
 
 /**
  * The built-in designs. Each one is a complete canvas (`TemplateLayoutSchema`) made only of merge variables from
@@ -649,20 +650,16 @@ function ipcPaymentApplication(): TemplateLayoutSchema {
           { hasSectionHeaders: true, isProgressValuation: true },
         ),
       ),
-      row(
-        "row_totals",
-        col("col_terms", 55, terms("Valuation notes")),
-        col(
-          "col_totals",
-          45,
-          totals(
-            "boxed",
-            line("subtotal", "Gross valuation", "subtotal"),
-            line("retention", "Less: retention", "retention"),
-            line("tax", "Tax", "tax"),
-            line("total", "Net certified for payment", "grand_total"),
-            line("balance", "Balance due", "balance_due"),
-          ),
+      // No payment terms block: a payment application never prints the organization's payment terms.
+      full(
+        "totals",
+        totals(
+          "boxed",
+          line("subtotal", "Gross valuation", "subtotal"),
+          line("retention", "Less: retention", "retention"),
+          line("tax", "Tax", "tax"),
+          line("total", "Net certified for payment", "grand_total"),
+          line("balance", "Balance due", "balance_due"),
         ),
       ),
       signatures(
@@ -1028,8 +1025,26 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
   },
 ];
 
+/**
+ * The letter starters (`letter-starters.ts`) as designs, so a starter id resolves everywhere a design id does (the template
+ * view, thumbnails, "Use this starter"). They are not part of `DESIGN_DEFS`: the document design picker and the "New
+ * template" list keep offering only the canvas designs above.
+ */
+export const LETTER_STARTER_DEFS: readonly DesignDef[] = LETTER_STARTERS.map((starter) => ({
+  id: starter.id,
+  name: starter.name,
+  description: starter.description,
+  icon: starter.icon,
+  kind: "letter" as const,
+  schemaKind: starter.schemaKind,
+  build: starter.build,
+}));
+
 export function designDefById(id: string): DesignDef | undefined {
-  return DESIGN_DEFS.find((d) => d.id === id);
+  return (
+    DESIGN_DEFS.find((d) => d.id === id) ??
+    LETTER_STARTER_DEFS.find((d) => d.id === id)
+  );
 }
 
 /** The design a canvas kind starts from when nothing else is chosen (`createDefaultTemplateSchema`). */

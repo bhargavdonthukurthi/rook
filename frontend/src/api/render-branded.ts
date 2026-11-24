@@ -4,7 +4,7 @@ import type { PdfDocumentSpec } from "../document-engine";
 import { readBrandingAsset } from "./branding-assets";
 import { pdfImageBytes } from "./pdf-image";
 import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
-import { requiresShaping } from "../document-engine/text-shaping";
+import { specNeedsShaping } from "../document-engine/spec-text";
 /** Shared local HR documents use the same captured-org capabilities and byte-only engine boundary. */
 export async function renderBrandedPdf(
   org: Organization,
@@ -54,17 +54,8 @@ export async function renderBrandedPdf(
       >
     | undefined;
   try {
-    if (
-      requiresShaping(
-        JSON.stringify([
-          spec.title,
-          spec.reference,
-          spec.blocks,
-          spec.branding.name,
-          spec.branding.details,
-        ]),
-      )
-    ) {
+    // Every text surface of the spec (footer note, watermark, nested cells and all), not a hand-picked few.
+    if (specNeedsShaping(spec)) {
       const { createBrowserTextShaper } =
         await import("../document-engine/browser-text-shaper");
       shaper = await createBrowserTextShaper(

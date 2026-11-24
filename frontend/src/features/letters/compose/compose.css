@@ -1,0 +1,87 @@
+/* The letter composer: the form on the left, the drawn PDF on the right; one pane at a time on a phone. */
+.compose-grid {
+  display: grid;
+  gap: var(--space-16);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+@media (min-width: 769px) {
+  .compose-grid {
+    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+    gap: var(--space-24);
+  }
+  .compose-preview {
+    position: sticky;
+    top: calc(var(--header-height) + var(--space-16));
+  }
+}
+.compose-pane,
+.compose-preview {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.compose-section {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  min-width: 0;
+}
+.compose-section h2 {
+  margin: 0;
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+}
+.compose-row {
+  display: grid;
+  gap: var(--space-12);
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 2), 1fr));
+}
+.compose-unfilled {
+  margin: 0;
+  padding-inline-start: var(--space-16);
+}
+.compose-switch .button {
+  min-height: var(--touch-target);
+}
+.compose-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--line-small);
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
+.compose-frame {
+  display: block;
+  width: 100%;
+  height: calc(100vh - var(--header-height) - var(--space-64) * 2);
+  min-height: calc(var(--space-64) * 6);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  transition: opacity var(--motion-fast) ease-out;
+}
+object.compose-frame > iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.compose-frame[data-updating] {
+  opacity: 0.6;
+}
+.compose-status {
+  margin-inline-end: auto;
+  font-weight: 600;
+}
+.compose-reason {
+  margin: 0;
+  flex-basis: 100%;
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}

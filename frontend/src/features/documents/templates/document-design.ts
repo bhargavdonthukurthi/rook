@@ -50,6 +50,34 @@ export const LAYOUT_SNAPSHOT_KEY = "template_layout_v2";
  * not stored and the document prints the fixed-section way.
  */
 export const LAYOUT_SNAPSHOT_MAX_BYTES = 9 * 1024;
+/** From this size on the editor warns that the design is close to what a document can keep. */
+export const LAYOUT_SNAPSHOT_WARN_BYTES = 7 * 1024;
+
+/** Said wherever a design that does not fit is chosen or edited, instead of letting documents silently print the standard layout. */
+export const DESIGN_TOO_LARGE_NOTICE =
+  "Documents cannot keep a copy of this design: they will print the standard layout. Remove blocks or shorten text.";
+
+/**
+ * The size a design takes on a document: the same compaction `layoutSnapshot` stores (validated, without table sample
+ * rows), serialized. An invalid design is measured as it is, minus the sample rows.
+ */
+export function snapshotBytes(
+  schema: TemplateLayoutSchema | null | undefined,
+): number {
+  if (!schema) return 0;
+  return schemaBytes(minimalLayout(schema) ?? withoutSampleRows(schema));
+}
+
+export type SnapshotFit = "ok" | "warn" | "over";
+
+/** `over` means documents cannot keep the design (`layoutSnapshot` returns null); `warn` means it is close. */
+export function snapshotFit(bytes: number): SnapshotFit {
+  return bytes > LAYOUT_SNAPSHOT_MAX_BYTES
+    ? "over"
+    : bytes > LAYOUT_SNAPSHOT_WARN_BYTES
+      ? "warn"
+      : "ok";
+}
 
 /**
  * The canvas design as it is stored on a document: validated, without the sample rows of the table blocks (they only

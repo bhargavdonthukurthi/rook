@@ -29,6 +29,8 @@ import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { payrollApi } from "../../api/payroll";
+import { withDocumentStyle } from "../../api/org-pdf-branding";
+import { useDocumentStyle } from "../documents/document-style";
 import { safeMessage } from "../../api/errors";
 import { formatHours, formatNumber } from "../../domain/number-format";
 import { useOwnedAction } from "../employee-finance/hooks";
@@ -215,6 +217,7 @@ const TAB_VALUES = ["statement", "trace"] as const;
 function PayslipDetail({ row }: { row: Payslip }) {
   const { context, organization, role } = useWorkspace(),
     { store } = useAuth(),
+    documentStyle = useDocumentStyle(),
     download = useOwnedAction(`payslip:${row.id}:pdf`, payrollResources),
     notes = useOwnedAction(`payslip:${row.id}`, payrollResources),
     [tab, setTab] = useTabParam(TAB_VALUES, "statement"),
@@ -267,12 +270,23 @@ function PayslipDetail({ row }: { row: Payslip }) {
                   void download.run(async () => {
                     const { renderBrandedPdf, saveLocalPdf } =
                       await import("../../api/render-branded");
+                    const current = (c: typeof context) =>
+                      download.current() && store.isCurrent(c);
+                    // The organization's header look, footer line and letterhead (only when its default invoice template sets them).
+                    const spec = await withDocumentStyle(
+                      payslipSpec(organization, row),
+                      organization,
+                      context,
+                      current,
+                      undefined,
+                      documentStyle,
+                    );
                     const blob = await renderBrandedPdf(
                       organization,
-                      payslipSpec(organization, row),
+                      spec,
                       "modern",
                       context,
-                      (c) => download.current() && store.isCurrent(c),
+                      current,
                     );
                     if (download.current())
                       await saveLocalPdf(blob, `${row.payslip_number}.pdf`);

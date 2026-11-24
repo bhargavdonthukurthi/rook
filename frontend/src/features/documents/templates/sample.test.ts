@@ -7,8 +7,10 @@ import { previewDraft, sampleDraft, SAMPLE_REFERENCE } from "./sample";
 import {
   STARTERS,
   applyTemplateToDocument,
+  designSchema,
   type TemplateKind,
 } from "./template-model";
+import { valueOfSchema } from "./template-value";
 
 const KINDS: TemplateKind[] = ["quote", "invoice"];
 const TODAY = "2026-10-22";
@@ -30,6 +32,8 @@ function pageText(spec: PdfDocumentSpec): string[] {
   const walk = (blocks: PdfBlock[]) => {
     for (const block of blocks) {
       if (block.type === "text") lines.push(block.text);
+      else if (block.type === "rich")
+        lines.push(block.runs.map((run) => run.text).join(""));
       else if (block.type === "money") lines.push(block.label);
       else if (block.type === "table")
         lines.push(
@@ -59,7 +63,10 @@ describe("sampleDraft", () => {
 
   test.each(KINDS)("%s: a blank organization shows no identity", (kind) => {
     const spec = documentPdfSpec(blank("AED"), sampleDraft(blank("AED"), kind, TODAY));
-    const text = pageText(spec).join("\n");
+    // The sample CLIENT's tax number is sample data, not organization identity: it prints in the client block.
+    const lines = pageText(spec);
+    expect(lines).toContain(`TRN: ${sampleDraft(blank("AED"), kind, TODAY).clientTaxId}`);
+    const text = lines.filter((line) => !line.startsWith("TRN: 1000000000")).join("\n");
     expect(spec.branding.name).toBe("");
     expect(spec.branding.details).toEqual([]);
     expect(text).not.toMatch(/TRN|CR:|IBAN/i);
@@ -126,7 +133,8 @@ describe("previewDraft renders for every starter", () => {
       const applied = applyTemplateToDocument(starter, kind);
       const draft = previewDraft(org, kind, applied, TODAY);
       const spec = documentPdfSpec(org, draft);
-      expect(spec.blocks.length).toBeGreaterThan(0);
+      // A Blank design prints no body at all; every other design prints something.
+      if (!starter.blank) expect(spec.blocks.length).toBeGreaterThan(0);
       expect(spec.title).toBe(applied.config.documentTitle);
       expect(spec.reference).toContain(SAMPLE_REFERENCE);
       expect(spec.tableStyle).toEqual({
@@ -198,5 +206,55 @@ describe("pdfLayoutLabels", () => {
     expect(margin("construction_subcontractor")).toBeLessThan(margin("modern"));
     expect(margin("creative_studio")).toBeLessThan(margin("modern"));
     expect(margin("compact_clean")).toBeLessThan(margin("creative_studio"));
+  });
+});
+
+describe("a preview of a canvas design prints only that design's own blocks", () => {
+  const org = { ...blank("AED"), default_payment_terms: "Net 30 days from the invoice date." };
+  const FIXED = ["Notes", "Commercial & Payment Terms", "Sample note for the customer.", "Net 30 days from the invoice date."];
+  const lines = (spec: PdfDocumentSpec) => pageText(spec);
+
+  test.each(["quote", "invoice", "letter"] as const)("the Blank %s design has no notes or terms lines", (kind) => {
+    const value = valueOfSchema(designSchema(`blank_${kind}`), kind);
+    const draft = previewDraft(org, kind, value, TODAY);
+    expect(draft.notes).toBe("");
+    expect(draft.paymentTerms).toBe("");
+    const text = lines(documentPdfSpec(org, draft));
+    for (const fixed of FIXED) expect(text, fixed).not.toContain(fixed);
+    // The design's own header is all that is left of it: no body blocks at all.
+    expect(documentPdfSpec(org, draft).blocks).toEqual([]);
+  });
+
+  test("a design whose block carries its own text still prints it", () => {
+    const schema = designSchema("blank_invoice");
+    const withText = {
+      ...schema,
+      rows: schema.rows.map((row) => ({
+        ...row,
+        columns: row.columns.map((column) =>
+          column.block.type === "rich_text_section"
+            ? { ...column, block: { ...column.block, contentHtml: "<p>Own text of the design</p>" } }
+            : column,
+        ),
+      })),
+    };
+    const draft = previewDraft(org, "invoice", valueOfSchema(withText, "invoice"), TODAY);
+    const text = lines(documentPdfSpec(org, draft));
+    expect(text).toContain("Own text of the design");
+    expect(text).not.toContain("Commercial & Payment Terms");
+  });
+
+  test("a document made from the Blank design prints what it holds, and nothing when it holds nothing", () => {
+    const draft = previewDraft(org, "invoice", valueOfSchema(designSchema("blank_invoice"), "invoice"), TODAY);
+    expect(lines(documentPdfSpec(org, draft))).not.toContain("Notes");
+    const typed = { ...draft, notes: "Typed note" };
+    expect(lines(documentPdfSpec(org, typed))).toEqual(expect.arrayContaining(["Notes", "Typed note"]));
+  });
+
+  test("a preview with no canvas design is unchanged: the sample note and terms still print", () => {
+    const config = applyTemplateToDocument(STARTERS[0]!, "invoice").config;
+    const draft = previewDraft(org, "invoice", { config, pdfLayout: null }, TODAY);
+    expect(draft.notes).toBe("Sample note for the customer.");
+    expect(draft.paymentTerms).toBe("Net 30 days from the invoice date.");
   });
 });

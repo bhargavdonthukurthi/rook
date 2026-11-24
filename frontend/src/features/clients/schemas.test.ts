@@ -16,6 +16,14 @@ test("website validation accepts http(s) hosts with or without a scheme and reje
   ])
     expect(websiteHref(bad), bad).toBeUndefined();
 });
+test("the tax number is trimmed, optional and limited to 50 characters", () => {
+  expect(clientFormSchema.parse(valid).tax_id).toBe("");
+  expect(clientFormSchema.parse({ ...valid, tax_id: "  GB123  " }).tax_id).toBe("GB123");
+  expect(clientFormSchema.safeParse({ ...valid, tax_id: "X".repeat(50) }).success).toBe(true);
+  const long = clientFormSchema.safeParse({ ...valid, tax_id: "X".repeat(51) });
+  expect(long.success).toBe(false);
+  expect(long.error?.issues[0]?.message).toBe("Use 50 characters or fewer");
+});
 test("client form allows empty email/website and rejects malformed ones with messages", () => {
   expect(clientFormSchema.safeParse(valid).success).toBe(true);
   expect(

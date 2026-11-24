@@ -48,6 +48,7 @@ export const clientFormSchema = z.object({
   industry: z.string().default(""),
   website: optionalWebsite,
   notes: z.string().default(""),
+  tax_id: z.string().trim().max(50, "Use 50 characters or fewer").default(""),
   status: z.string().default("Active"),
 });
 export type ClientForm = z.infer<typeof clientFormSchema>;

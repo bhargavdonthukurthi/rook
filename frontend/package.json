@@ -19,7 +19,8 @@
     "test:e2e": "playwright test",
     "generate:api": "node scripts/generate-api.mjs",
     "test:e2e:identity": "playwright test --config playwright.identity.config.ts",
-    "test:e2e:retail": "playwright test --config playwright.retail.config.ts"
+    "test:e2e:retail": "playwright test --config playwright.retail.config.ts",
+    "test:e2e:templates": "playwright test --config playwright.templates.config.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

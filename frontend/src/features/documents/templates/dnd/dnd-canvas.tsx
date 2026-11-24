@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import { useRef, type FC } from "react";
 import type { Organization } from "../../../../api/contracts";
 import {
   SortableContext,
@@ -31,11 +31,14 @@ import type {
 } from "../types/template-schema";
 import type { BlockRenderContext } from "../canvas/atomic-blocks";
 import { CanvasBlock } from "../canvas/canvas-block";
+import { headerLeftOutOnCanvas } from "../canvas/letterhead-in-effect";
 import { PageSheet } from "../canvas/page-sheet";
 import { rowLabel } from "../studio/block-catalog";
 import { pageOfRow, type StudioSelection } from "../studio/studio-actions";
-import { EndDropZone } from "../studio/studio-dnd";
+import type { RowCommands } from "../studio/row-commands";
+import { EndDropZone, useDropLine } from "../studio/studio-dnd";
 import type { EditSchema } from "../studio/row-inspector";
+import { useRovingFocus } from "../studio/use-roving-focus";
 import "../studio/studio.css";
 import "../canvas/templates-v2-print.css";
 
@@ -47,8 +50,12 @@ export interface DndCanvasContainerProps {
   onEdit: EditSchema;
   /** Opens the Add tab at row position `index` (a "+" handle on the sheet). */
   onInsertAt: (index: number) => void;
+  /** Row commands shared with the inspector and the shortcuts; without them the toolbar edits the schema itself. */
+  rowCommands?: RowCommands;
   scale?: number;
   organization?: Organization;
+  /** The document's PDF page layout; with the design's letterhead flag it decides whether the letterhead shows. */
+  pdfLayout?: string | null;
 }
 
 /** A "+" between two rows: adds a block at that position. Hidden until the pointer or keyboard focus is near it. */
@@ -79,6 +86,10 @@ const SortableRow: FC<{
   onSelect: (selection: StudioSelection) => void;
   onEdit: EditSchema;
   onInsertAt: (index: number) => void;
+  rowCommands?: RowCommands;
+  scale: number;
+  /** An insertion line is drawn above this row, or below it, while a drag would land there. */
+  dropLine: "before" | "after" | null;
 }> = ({
   row,
   index,
@@ -88,6 +99,9 @@ const SortableRow: FC<{
   onSelect,
   onEdit,
   onInsertAt,
+  rowCommands,
+  scale,
+  dropLine,
 }) => {
   const {
     attributes,
@@ -96,7 +110,14 @@ const SortableRow: FC<{
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: row.id });
+    isSorting,
+  } = useSortable({
+    id: row.id,
+    // The layout-change animation measures in screen pixels, which are not the sheet's pixels when it is zoomed.
+    animateLayoutChanges: () => false,
+  });
+  const toolbar = useRef<HTMLDivElement>(null);
+  const roving = useRovingFocus(toolbar, ".studio-row-tag", isSorting);
   const number = index + 1;
   const hidden = row.visible === false;
   const selected = selection.rowId === row.id;
@@ -107,7 +128,15 @@ const SortableRow: FC<{
     <div
       ref={setNodeRef}
       style={{
-        transform: CSS.Transform.toString(transform),
+        // dnd-kit measures and moves in screen pixels, but the row sits inside the zoomed sheet: its own movement and
+        // the displacement of the rows it passes are divided by the zoom, so everything follows the pointer 1:1.
+        transform: CSS.Transform.toString(
+          transform && {
+            ...transform,
+            x: transform.x / scale,
+            y: transform.y / scale,
+          },
+        ),
         transition,
         opacity: isDragging ? 0.4 : undefined,
       }}
@@ -115,6 +144,8 @@ const SortableRow: FC<{
       data-row-id={row.id}
       data-selected={selected || undefined}
       data-hidden={hidden || undefined}
+      data-drop-line={dropLine ?? undefined}
+      data-first={index === 0 || undefined}
       onClick={(event) => {
         const target = event.target as HTMLElement;
         if (target.closest("[data-block-id], .studio-row-toolbar")) return;
@@ -136,9 +167,12 @@ const SortableRow: FC<{
         </div>
       )}
       <div
+        ref={toolbar}
         className="studio-row-toolbar dnd-row-toolbar"
         role="toolbar"
         aria-label={`Row ${number} tools`}
+        onFocus={roving.onFocus}
+        onKeyDown={roving.onKeyDown}
       >
         <Button
           {...attributes}
@@ -218,9 +252,11 @@ const SortableRow: FC<{
             variant="secondary"
             size="xs"
             onClick={() =>
-              onEdit((current) => duplicateRow(current, row.id), {
-                announce: `Row ${number} duplicated.`,
-              })
+              rowCommands
+                ? rowCommands.duplicateRow(row.id)
+                : onEdit((current) => duplicateRow(current, row.id), {
+                    announce: `Row ${number} duplicated.`,
+                  })
             }
           >
             <Copy aria-hidden="true" />
@@ -230,9 +266,11 @@ const SortableRow: FC<{
             variant="secondary"
             size="xs"
             onClick={() =>
-              onEdit((current) => deleteRow(current, row.id), {
-                announce: `Row ${number} deleted.`,
-              })
+              rowCommands
+                ? rowCommands.removeRow(row.id)
+                : onEdit((current) => deleteRow(current, row.id), {
+                    announce: `Row ${number} deleted.`,
+                  })
             }
           >
             <Trash2 aria-hidden="true" />
@@ -271,19 +309,41 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
   onSelect,
   onEdit,
   onInsertAt,
+  rowCommands,
   scale = 1,
   organization,
+  pdfLayout,
 }) => {
+  const rowIds = schema.rows.map((row) => row.id);
+  const dropLine = useDropLine(rowIds);
+  const lineFor = (index: number): "before" | "after" | null =>
+    dropLine === index
+      ? "before"
+      : dropLine === rowIds.length && index === rowIds.length - 1
+        ? "after"
+        : null;
+  const safeScale = scale > 0 ? scale : 1;
   const context: BlockRenderContext = {
     brand: schema.brandConfig,
     sampleMode: true,
     organization,
+    headerNotPrinted: headerLeftOutOnCanvas(
+      schema.pageConfig,
+      organization,
+      pdfLayout,
+    ),
     kind: schema.kind,
   };
   return (
-    <PageSheet schema={schema} scale={scale} mode="edit">
+    <PageSheet
+      schema={schema}
+      scale={scale}
+      mode="edit"
+      organization={organization}
+      pdfLayout={pdfLayout}
+    >
       <SortableContext
-        items={schema.rows.map((row) => row.id)}
+        items={rowIds}
         strategy={verticalListSortingStrategy}
       >
         {schema.rows.map((row, index) => (
@@ -297,6 +357,9 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
             onSelect={onSelect}
             onEdit={onEdit}
             onInsertAt={onInsertAt}
+            rowCommands={rowCommands}
+            scale={safeScale}
+            dropLine={lineFor(index)}
           />
         ))}
       </SortableContext>

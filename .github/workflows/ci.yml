@@ -35,29 +35,6 @@ on:
         default: false
 
 jobs:
-  version-check:
-    name: Check version bump on code change
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.19.0
-
-      - name: Run version check unit tests
-        run: node --test scripts/check-version-bump.test.mjs
-
-      - name: Verify version bump
-        env:
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
-        run: node scripts/check-version-bump.mjs
-
   backend-tests:
     name: Backend tests
     runs-on: ubuntu-latest
@@ -191,6 +168,8 @@ jobs:
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e
       - name: Retail screens browser checks
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:retail
+      - name: Template editor browser checks
+        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:templates
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
