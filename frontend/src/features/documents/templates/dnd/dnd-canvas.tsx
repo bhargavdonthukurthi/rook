@@ -29,7 +29,10 @@ import type {
   LayoutGridRow,
   TemplateLayoutSchema,
 } from "../types/template-schema";
-import type { BlockRenderContext } from "../canvas/atomic-blocks";
+import {
+  designRenderContext,
+  type BlockRenderContext,
+} from "../canvas/atomic-blocks";
 import { CanvasBlock } from "../canvas/canvas-block";
 import { headerLeftOutOnCanvas } from "../canvas/letterhead-in-effect";
 import { PageSheet } from "../canvas/page-sheet";
@@ -333,6 +336,7 @@ export const DndCanvasContainer: FC<DndCanvasContainerProps> = ({
       pdfLayout,
     ),
     kind: schema.kind,
+    ...designRenderContext(schema),
   };
   return (
     <PageSheet

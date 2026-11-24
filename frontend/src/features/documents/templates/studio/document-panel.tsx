@@ -12,6 +12,7 @@ import {
   FOOTER_TEXT_LIMIT,
   type BrandConfig,
   type HeaderOnLetterhead,
+  type PageChrome,
   type PageConfig,
   type TemplateLayoutSchema,
 } from "../types/template-schema";
@@ -32,6 +33,12 @@ const LABEL_LANGUAGE_CHOICES: { value: LabelLanguage; label: string }[] = [
   { value: "en", label: "English" },
   { value: "ar", label: "Arabic" },
   { value: "both", label: "English and Arabic" },
+];
+
+/** The page style (stored as `pageConfig.chrome`; absent is standard). */
+const PAGE_STYLE_CHOICES: { value: PageChrome; label: string }[] = [
+  { value: "standard", label: "Standard" },
+  { value: "classic", label: "Classic (header and footer on every page)" },
 ];
 
 // Not offered here, because the PDF never reads them: the secondary tint colour and the English / Arabic font families
@@ -212,6 +219,27 @@ export function DocumentPanel({
       </Group>
 
       <Group title="Page">
+        <FormField
+          label="Page style"
+          hint={
+            page.chrome === "classic"
+              ? "Classic prints the company header and a rule on every page, and a contact line with the page number at the foot."
+              : "Standard prints the company header on the first page and the page number at the left foot."
+          }
+        >
+          <Select
+            value={page.chrome ?? "standard"}
+            onChange={(event) =>
+              onPageConfig({ chrome: event.target.value as PageChrome })
+            }
+          >
+            {PAGE_STYLE_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
         <FormField label="Page size">
           <Select
             value={page.size}

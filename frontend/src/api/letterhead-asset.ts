@@ -1,3 +1,4 @@
+import { CLASSIC_PAGE } from "../document-engine/classic-chrome";
 import type { PdfBranding, PdfDocumentSpec } from "../document-engine/types";
 import type { RequestContext } from "./client";
 import { readBrandingAsset } from "./branding-assets";
@@ -17,13 +18,18 @@ export async function letterheadFromBlob(blob: Blob): Promise<PdfLetterhead> {
     : await pdfImageBytes(blob);
 }
 
-/** A letterhead reserves its own space; page margins can only widen it. */
+/**
+ * A letterhead reserves its own space; page margins can only widen it. The classic chrome's own top (120) is the one
+ * exception: over a letterhead it is the Flutter 105, which a margin the design chose still widens.
+ */
 export function reserveLetterheadSpace(
   page: PdfDocumentSpec["page"],
 ): NonNullable<PdfDocumentSpec["page"]> {
+  const classicTop =
+    page?.chrome === "classic" && page.top === CLASSIC_PAGE.top;
   return {
     ...page,
-    top: Math.max(105, page?.top ?? 0),
+    top: Math.max(105, classicTop ? CLASSIC_PAGE.topLetterhead : (page?.top ?? 0)),
     bottom: Math.max(60, page?.bottom ?? 0),
     margin: Math.max(30, page?.margin ?? 0),
   };

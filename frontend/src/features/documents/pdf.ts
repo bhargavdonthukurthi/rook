@@ -1,3 +1,4 @@
+import { CLASSIC_PAGE } from "../../document-engine/classic-chrome";
 import { documentPageMargins } from "../../document-engine/table-layout";
 import type { DocumentDraft } from "../../domain/document";
 import { isRatesOnly } from "../../domain/quote-pricing";
@@ -310,8 +311,11 @@ function schemaPdfSpec(
       color: printed.brandColor,
       details: printed.brandDetails,
       ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
+      ...(printed.arabicName ? { arabicName: printed.arabicName } : {}),
+      ...(printed.contactLine ? { contactLine: printed.contactLine } : {}),
     },
     blocks: printed.blocks,
+    ...(printed.titleStrip ? { titleStrip: printed.titleStrip } : {}),
     // The design's own footer line wins; otherwise the template's footer note, as before.
     ...(printed.footerText
       ? { footerNote: printed.footerText }
@@ -323,11 +327,16 @@ function schemaPdfSpec(
     page: {
       ...documentPageMargins(d.pdfLayout || "letterhead"),
       // Margins the user set win, then margins the design carries that differ from the default; otherwise the
-      // "PDF page layout" choice sets them.
-      ...templatePageMargins(
-        tmpl.pageMarginsMm ??
-          (isDefaultMargins(printed.marginsMm) ? undefined : printed.marginsMm),
-      ),
+      // "PDF page layout" choice sets them, or the Flutter page (30 / 120 / 60) under the classic chrome.
+      ...(printed.chrome === "classic" && !chosenMargins(tmpl, printed.marginsMm)
+        ? {
+            margin: CLASSIC_PAGE.margin,
+            top: CLASSIC_PAGE.top,
+            bottom: CLASSIC_PAGE.bottom,
+          }
+        : {}),
+      ...templatePageMargins(chosenMargins(tmpl, printed.marginsMm)),
+      ...(printed.chrome ? { chrome: printed.chrome } : {}),
       ...(printed.pageSize ?? {}),
       orientation: d.customTable?.orientation ?? printed.orientation,
       ...(printed.watermark ? { watermark: printed.watermark } : {}),
@@ -367,6 +376,13 @@ const MM_TO_PT = 72 / 25.4;
 /** The canvas page default (15 mm all round): a design that still has it says nothing about margins. */
 function isDefaultMargins(mm: { top: number; right: number; bottom: number; left: number }) {
   return mm.top === 15 && mm.right === 15 && mm.bottom === 15 && mm.left === 15;
+}
+/** The margins the user or the design chose: the template's own, else the design's when they differ from the default. */
+function chosenMargins(
+  tmpl: DocumentTemplateConfig,
+  design: { top: number; right: number; bottom: number; left: number },
+) {
+  return tmpl.pageMarginsMm ?? (isDefaultMargins(design) ? undefined : design);
 }
 /** The engine has one side margin, so the wider of left and right is used: content never enters a margin the user set. */
 function templatePageMargins(

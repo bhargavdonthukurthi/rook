@@ -56,7 +56,17 @@ export interface PageConfig {
   footerText?: string;
   /** The language of the fixed labels ("Date:", "Account name", ...). Absent is English. */
   labelLanguage?: LabelLanguage;
+  /**
+   * The page chrome. `standard` (absent) is the original page: company header on the first page, "Page X of Y" at the
+   * left foot. `classic` is the Flutter look: the header and a brand rule on every page, a brand rule and one centred
+   * contact line at the foot with "Page X of Y" at the right, and the title strip (see `DocumentTitleBlock`).
+   */
+  chrome?: PageChrome;
 }
+
+/** The page chromes a design may choose (`pageConfig.chrome`). */
+export const PAGE_CHROMES = ["standard", "classic"] as const;
+export type PageChrome = (typeof PAGE_CHROMES)[number];
 
 /** Longest footer text a design may carry (characters). */
 export const FOOTER_TEXT_LIMIT = 200;
@@ -88,6 +98,7 @@ export const pageConfigSchema = z.object({
   printCustomFields: z.boolean().optional(),
   footerText: z.string().max(FOOTER_TEXT_LIMIT).optional(),
   labelLanguage: z.enum(LABEL_LANGUAGES).optional(),
+  chrome: z.enum(PAGE_CHROMES).optional(),
 });
 
 /* ------------------------------------------------------------ Brand Config */
@@ -135,6 +146,12 @@ export const HEADER_LOGO_POSITIONS = ["above", "left", "right"] as const;
 export type HeaderLogoPosition = (typeof HEADER_LOGO_POSITIONS)[number];
 /** The header can move down by up to this many millimetres. */
 export const HEADER_OFFSET_MAX_MM = 60;
+/**
+ * The look of the company header under `pageConfig.chrome: "classic"`: `classic` (the default there) is the logo on the
+ * left, the Arabic and English names beside it and a brand rule below; `standard` keeps the usual stacked header.
+ */
+export const HEADER_STYLES = ["standard", "classic"] as const;
+export type HeaderStyleLook = (typeof HEADER_STYLES)[number];
 
 export interface CompanyHeaderBlock {
   type: "company_header";
@@ -154,6 +171,8 @@ export interface CompanyHeaderBlock {
     logoPosition?: HeaderLogoPosition;
     logoSize?: HeaderSize;
     offsetTopMm?: number;
+    /** `classic` or `standard`; only read under `pageConfig.chrome: "classic"` (absent means classic there). */
+    headerStyle?: HeaderStyleLook;
   };
 }
 
@@ -175,6 +194,7 @@ const companyHeaderBlockSchema = z.object({
       logoPosition: z.enum(HEADER_LOGO_POSITIONS).optional(),
       logoSize: z.enum(HEADER_SIZE_NAMES).optional(),
       offsetTopMm: z.number().min(0).max(HEADER_OFFSET_MAX_MM).optional(),
+      headerStyle: z.enum(HEADER_STYLES).optional(),
     })
     .optional(),
 });
@@ -186,6 +206,10 @@ export type TitleLayoutStyle =
   | "center_title_only"
   | "left_title_only";
 
+/** How the document date prints: `iso` (2026-11-24, as the document holds it) or `long` (November 24, 2026). */
+export const TITLE_DATE_FORMATS = ["iso", "long"] as const;
+export type TitleDateFormat = (typeof TITLE_DATE_FORMATS)[number];
+
 export interface DocumentTitleBlock {
   type: "document_title";
   id: string;
@@ -193,10 +217,14 @@ export interface DocumentTitleBlock {
   subtitle?: string;
   showReferenceBadge?: boolean;
   referenceLabel?: string;
+  /** Printed as a title strip under `pageConfig.chrome: "classic"`; the standard page prints one title line. */
   layoutStyle?: TitleLayoutStyle;
+  /** A 60 pt, 1 pt rule under the title (classic title strip; absent underlines the three-part layout only). */
   underline?: boolean;
   showDate?: boolean;
   dateLabel?: string;
+  /** Absent is `iso`. */
+  dateFormat?: TitleDateFormat;
 }
 
 const documentTitleBlockSchema = z.object({
@@ -217,6 +245,7 @@ const documentTitleBlockSchema = z.object({
   underline: z.boolean().optional(),
   showDate: z.boolean().optional(),
   dateLabel: z.string().optional(),
+  dateFormat: z.enum(TITLE_DATE_FORMATS).optional(),
 });
 
 // 3. PartyCardBlock
@@ -270,12 +299,23 @@ const keyValueGridBlockSchema = z.object({
   ),
 });
 
+/** How the lines of a notes / terms text print: as plain lines (default) or one bullet per line. */
+export const LIST_STYLES = ["plain", "bullets"] as const;
+export type ListStyle = (typeof LIST_STYLES)[number];
+const listStyleSchema = z.enum(LIST_STYLES);
+
 // 5. RichTextSectionBlock
 export interface RichTextSectionBlock {
   type: "rich_text_section";
   id: string;
   title?: string;
   contentHtml: string;
+  /**
+   * `bullets` prints every line of the document's own notes / terms text as a bullet (the Flutter look). Only the own-text
+   * fallback of an EMPTY body in a notes / terms section is affected; written content prints as the editor shows it. Absent
+   * is `plain`.
+   */
+  listStyle?: ListStyle;
 }
 
 const richTextSectionBlockSchema = z.object({
@@ -283,6 +323,7 @@ const richTextSectionBlockSchema = z.object({
   id: z.string(),
   title: z.string().optional(),
   contentHtml: z.string(),
+  listStyle: listStyleSchema.optional(),
 });
 
 // 6. DynamicTableBlock
@@ -302,11 +343,22 @@ export interface DynamicTableBlock {
   id: string;
   columns: TableColumnDef[];
   density: "compact" | "standard" | "relaxed";
-  gridStyle: "bordered" | "horizontal" | "minimal";
-  headerStyle: "solid" | "charcoal" | "subtle" | "clean";
+  /** `classic` frames every cell with a 0.8 pt black line (the Flutter look); `bordered` is 0.5 pt grey. */
+  gridStyle: "bordered" | "horizontal" | "minimal" | "classic";
+  /** `black`: black fill, white bold heading. `plain`: no fill, black bold heading (both the Flutter look). */
+  headerStyle: "solid" | "charcoal" | "subtle" | "clean" | "black" | "plain";
   showSubtotal?: boolean;
   hasSectionHeaders?: boolean;
   isProgressValuation?: boolean;
+  /** Prints a row whose first cell spans the table (a section banner) bold on a grey fill. Off by default. */
+  bannerRows?: boolean;
+  /** Fill of those banner rows: `grey100` (F5F5F5, the default) or `grey200` (EEEEEE). */
+  bannerFill?: "grey100" | "grey200";
+  /**
+   * With several tables, every table but the last ends with an in-grid Subtotal row; a single table gets none. Off by
+   * default. (Not `showSubtotal`, which is the legacy "document prints a Subtotal line" flag.)
+   */
+  showSubtotals?: boolean;
   sampleRows?: Record<string, unknown>[];
 }
 
@@ -326,11 +378,18 @@ const dynamicTableBlockSchema = z.object({
     }),
   ),
   density: z.enum(["compact", "standard", "relaxed"]).default("standard"),
-  gridStyle: z.enum(["bordered", "horizontal", "minimal"]).default("bordered"),
-  headerStyle: z.enum(["solid", "charcoal", "subtle", "clean"]).default("solid"),
+  gridStyle: z
+    .enum(["bordered", "horizontal", "minimal", "classic"])
+    .default("bordered"),
+  headerStyle: z
+    .enum(["solid", "charcoal", "subtle", "clean", "black", "plain"])
+    .default("solid"),
   showSubtotal: z.boolean().optional(),
   hasSectionHeaders: z.boolean().optional(),
   isProgressValuation: z.boolean().optional(),
+  bannerRows: z.boolean().optional(),
+  bannerFill: z.enum(["grey100", "grey200"]).optional(),
+  showSubtotals: z.boolean().optional(),
   sampleRows: z.array(z.record(z.string(), z.any())).optional(),
 });
 
@@ -372,6 +431,11 @@ export interface WaterfallTotalsBlock {
   taxDisplay?: TaxDisplay;
   currency?: string;
   layoutStyle?: "boxed" | "clean_ruled";
+  /**
+   * `ruled` (the Flutter look) prints a 240 pt box at the right edge: plain grey lines, the final line bold between two
+   * 1 pt black rules, no brand colour. Absent prints as `layoutStyle` says.
+   */
+  totalsStyle?: "ruled";
 }
 
 const waterfallTotalsBlockSchema = z.object({
@@ -407,6 +471,7 @@ const waterfallTotalsBlockSchema = z.object({
   taxDisplay: z.enum(["single", "cgst_sgst"]).optional(),
   currency: z.string().optional(),
   layoutStyle: z.enum(["boxed", "clean_ruled"]).optional(),
+  totalsStyle: z.enum(["ruled"]).optional(),
 });
 
 // 8. SignatureMatrixBlock
@@ -469,7 +534,16 @@ export interface BankDetailsBlock {
   bankName: string;
   branch?: string;
   swiftCode?: string;
+  /** `box` prints the Flutter bank box (1 pt frame, intro sentence, label : value columns). Absent is `plain`. */
+  style?: BankDetailsStyle;
+  /** Box style only: the sentence above the rows. Absent prints the default; an empty string prints none. */
+  intro?: string;
 }
+export const BANK_DETAILS_STYLES = ["plain", "box"] as const;
+export type BankDetailsStyle = (typeof BANK_DETAILS_STYLES)[number];
+/** The intro sentence a box-style bank block prints when its `intro` is absent. */
+export const DEFAULT_BANK_INTRO =
+  "Kindly transfer the payment to the following bank account:";
 
 export const bankDetailsBlockSchema = z.object({
   type: z.literal("bank_details"),
@@ -481,6 +555,8 @@ export const bankDetailsBlockSchema = z.object({
   bankName: z.string(),
   branch: z.string().optional(),
   swiftCode: z.string().optional(),
+  style: z.enum(BANK_DETAILS_STYLES).optional(),
+  intro: z.string().optional(),
 });
 
 // 10. PaymentTermsBlock
@@ -489,6 +565,8 @@ export interface PaymentTermsBlock {
   id: string;
   title?: string;
   terms: string[];
+  /** `bullets` prints one bullet per line (the Flutter look). Absent is `plain`. */
+  listStyle?: ListStyle;
 }
 
 export const paymentTermsBlockSchema = z.object({
@@ -496,6 +574,7 @@ export const paymentTermsBlockSchema = z.object({
   id: z.string(),
   title: z.string().optional(),
   terms: z.array(z.string()),
+  listStyle: listStyleSchema.optional(),
 });
 
 /* ------------------------------------------------------- Free-form blocks */

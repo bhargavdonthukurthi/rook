@@ -19,6 +19,7 @@ import type {
   DynamicTableBlock,
   ImageBlock,
   KeyValueGridBlock,
+  PageChrome,
   PartyCardBlock,
   PaymentTermsBlock,
   RichTextSectionBlock,
@@ -26,6 +27,7 @@ import type {
   SignatureMatrixBlock,
   SpacerBlock,
   TemplateBlock,
+  TemplateLayoutSchema,
   TextBlock,
   TemplateFieldType,
   WaterfallItem,
@@ -33,8 +35,20 @@ import type {
 } from "../types/template-schema";
 import { Badge } from "../../../../design-system";
 import { amountInWords } from "../amount-in-words";
-import { resolveHeader } from "../header-model";
+import { resolveHeader, type ResolvedHeader } from "../header-model";
+import {
+  classicTitleStrip,
+  formatLongDate,
+  stripCarriesDate,
+} from "../page-chrome";
+import {
+  CLASSIC_BADGE_PT,
+  CLASSIC_LOGO_PT,
+  initialsOf,
+} from "./classic-metrics";
 import { sanitizeRichText } from "./sanitize-html";
+import { BankBoxView, BulletLines } from "./labelled-blocks";
+import { sectionOfBlock } from "../section-order";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
   calculateWaterfallTotals,
@@ -49,7 +63,23 @@ export interface BlockRenderContext {
   headerNotPrinted?: boolean;
   /** Document kind, which picks the sample values for {{variables}}. */
   kind?: string;
+  /** The design's `pageConfig.chrome`: `classic` draws the header, title strip and tables as the Flutter-look PDF does. */
+  chrome?: PageChrome;
+  /** Ids of the design's table blocks in reading order: every table but the last may end with a Subtotal row. */
+  tableBlockIds?: readonly string[];
   onResizeColumn?: (tableId: string, colId: string, deltaPct: number) => void;
+}
+
+/** The parts of a block's render context that come from the design itself (page chrome, which tables there are). */
+export function designRenderContext(
+  schema: TemplateLayoutSchema,
+): Pick<BlockRenderContext, "chrome" | "tableBlockIds"> {
+  const tableBlockIds = schema.rows
+    .filter((row) => row.visible !== false)
+    .flatMap((row) => row.columns)
+    .filter((col) => col.block.type === "dynamic_table")
+    .map((col) => col.block.id);
+  return { chrome: schema.pageConfig.chrome, tableBlockIds };
 }
 
 /** Replaces {{keys}} anywhere in a block text with sample values (real company details where the organization has them). */
@@ -109,6 +139,126 @@ const HEADER_INK = {
 } as const;
 
 /**
+ * The classic (Flutter-look) header, from the same `resolveHeader` data as the PDF's classic header: the logo (95 x 70, or
+ * the 70 x 70 initials badge when there is none) at the left, the Arabic name (22 pt, right to left, brand colour) above
+ * the English name (bold, brand colour) beside it, the tagline / tax / registration lines under that, and a 1.5 pt brand
+ * rule below. Address, e-mail and phone are not here: they are the contact line of the page foot.
+ */
+const ClassicHeaderView: FC<{
+  header: ResolvedHeader;
+  block: CompanyHeaderBlock;
+  ghost: boolean;
+}> = ({ header, block, ghost }) => {
+  const { style } = header;
+  const offsetMm = block.settings?.offsetTopMm ?? 0;
+  const nameInk =
+    style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
+  const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
+  const details = [header.tagline, header.taxLine, header.regLine].filter((line) => line !== "");
+  const initials = initialsOf(header.name);
+  const boxScale = style.logoMaxWidthPt / CLASSIC_LOGO_PT.mediumWidth;
+  const empty = header.name === "" && header.arabicName === "" && details.length === 0 && header.logoUrl === null;
+  const onRight = style.logoPosition === "right";
+  const box = header.logoUrl ? (
+    <img
+      src={header.logoUrl}
+      alt={header.name || "Company logo"}
+      className="doc-header-logo-img doc-header-classic-logo"
+      style={{
+        maxWidth: `${CLASSIC_LOGO_PT.width * boxScale}pt`,
+        maxHeight: `${CLASSIC_LOGO_PT.height * boxScale}pt`,
+      }}
+    />
+  ) : header.showLogo && initials !== "" ? (
+    <div
+      className="doc-header-badge"
+      aria-hidden="true"
+      style={{
+        width: `${CLASSIC_BADGE_PT.size}pt`,
+        height: `${CLASSIC_BADGE_PT.size}pt`,
+        borderRadius: `${CLASSIC_BADGE_PT.radius}pt`,
+        fontSize: `${CLASSIC_BADGE_PT.text / 10}em`,
+      }}
+    >
+      {initials}
+    </div>
+  ) : null;
+
+  return (
+    <div
+      className="doc-header doc-header-classic"
+      data-testid={ghost ? "company-header-repeat" : "company-header"}
+      data-header-style="classic"
+      aria-hidden={ghost ? true : undefined}
+      style={{ paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined }}
+    >
+      {empty ? (
+        ghost ? null : (
+          <p className="doc-header-empty" data-editor-only="true">
+            Company details are not set
+          </p>
+        )
+      ) : (
+        <>
+          <div
+            className="doc-header-classic-row"
+            style={{ flexDirection: onRight ? "row-reverse" : "row" }}
+          >
+            {box && <div className="doc-header-classic-box">{box}</div>}
+            <div className="doc-header-text doc-header-classic-text" style={{ textAlign: style.align }}>
+              {header.arabicName !== "" && (
+                <div
+                  className="doc-header-ar-line doc-header-arabic"
+                  dir="rtl"
+                  style={{
+                    fontSize: "2.2em",
+                    lineHeight: 1.25,
+                    color: HEADER_INK.accent,
+                    fontFamily: "var(--doc-font-ar)",
+                    marginBottom: "6pt",
+                    // An Arabic line at a left-aligned header sits at the right edge of the text column, as it reads.
+                    textAlign: style.align === "center" ? "center" : "right",
+                  }}
+                >
+                  {header.arabicName}
+                </div>
+              )}
+              {header.name !== "" && (
+                <div
+                  className="doc-header-name"
+                  style={{
+                    fontSize: `${style.nameSizePt / 10}em`,
+                    lineHeight: 18 / 14,
+                    fontWeight: 700,
+                    color: nameInk,
+                  }}
+                >
+                  {header.name}
+                </div>
+              )}
+              {details.map((line, index) => (
+                <div
+                  key={`${index}-${line}`}
+                  className="doc-header-detail"
+                  style={{
+                    fontSize: `${style.detailSizePt / 10}em`,
+                    lineHeight: 12 / 9,
+                    color: detailInk,
+                  }}
+                >
+                  {line}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="doc-header-classic-rule" aria-hidden="true" />
+        </>
+      )}
+    </div>
+  );
+};
+
+/**
  * The company header, drawn from `resolveHeader`: the same function the PDF reads, so the canvas shows exactly the
  * logo, name and detail lines the PDF prints (design sizes in points scaled by the page's base font size, which the
  * sheet's own font size already carries, hence `em`). Nothing is invented: an element the organization has not set is
@@ -118,7 +268,9 @@ const HEADER_INK = {
 export const CompanyHeaderBlockView: FC<{
   block: CompanyHeaderBlock;
   context: BlockRenderContext;
-}> = ({ block, context }) => {
+  /** The copy of the header the classic page repeats at the top of each later page: not interactive, hidden from assistive tech. */
+  ghost?: boolean;
+}> = ({ block, context, ghost = false }) => {
   const header = resolveHeader({
     organization: context.organization,
     settings: block.settings,
@@ -126,6 +278,14 @@ export const CompanyHeaderBlockView: FC<{
   });
   const { style } = header;
   const notPrinted = context.headerNotPrinted === true;
+  // The classic chrome prints the Flutter-look header unless the block asks for the standard one (a header the PDF
+  // leaves out on a letterhead page stays the dimmed standard block).
+  if (
+    context.chrome === "classic" &&
+    (block.settings?.headerStyle ?? "classic") === "classic" &&
+    !notPrinted
+  )
+    return <ClassicHeaderView header={header} block={block} ghost={ghost} />;
   const offsetMm = block.settings?.offsetTopMm ?? 0;
   const nameInk = style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
   const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
@@ -198,22 +358,25 @@ export const CompanyHeaderBlockView: FC<{
   return (
     <div
       className="doc-header"
-      data-testid="company-header"
+      data-testid={ghost ? "company-header-repeat" : "company-header"}
+      aria-hidden={ghost ? true : undefined}
       data-not-printed={notPrinted ? "true" : undefined}
       style={{
         paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined,
         opacity: notPrinted ? 0.45 : undefined,
       }}
     >
-      {notPrinted && (
+      {notPrinted && !ghost && (
         <div className="doc-header-notice" data-editor-only="true">
           <Badge tone="neutral">Not printed: your letterhead provides these</Badge>
         </div>
       )}
       {empty ? (
-        <p className="doc-header-empty" data-editor-only="true">
-          Company details are not set
-        </p>
+        ghost ? null : (
+          <p className="doc-header-empty" data-editor-only="true">
+            Company details are not set
+          </p>
+        )
       ) : beside ? (
         <div className="doc-header-row" style={{ display: "flex", gap: "10pt", alignItems: "flex-start", flexDirection: style.logoPosition === "right" ? "row-reverse" : "row" }}>
           {logo && <div style={{ flex: "none" }}>{logo}</div>}
@@ -247,9 +410,58 @@ export const DocumentTitleBlockView: FC<{
   };
 
   const sampleRef = context.organization ? "SAMPLE-001" : "INV-2026-0006";
-  const todayStr = context.organization
+  // The sample day. `dateFormat` writes it as the PDF does: `iso` (2026-11-24) or `long` (November 24, 2026); a title
+  // block that says nothing keeps the canvas's own sample text.
+  const sampleIso = context.organization
     ? new Date().toISOString().slice(0, 10)
-    : "September 29, 2026";
+    : "2026-09-29";
+  const todayStr =
+    block.dateFormat === "long"
+      ? formatLongDate(sampleIso)
+      : block.dateFormat === "iso"
+        ? sampleIso
+        : context.organization
+          ? sampleIso
+          : "September 29, 2026";
+
+  if (context.chrome === "classic") {
+    // The Flutter title strip, drawn from the same function as the PDF: the reference at the left margin, the title bold
+    // black centred (or at the left), the date at the right margin, and a 60 pt rule under the title when asked.
+    const referenceLabel = (block.referenceLabel ?? "").trim();
+    // The PDF writes a date as ISO unless the block says long.
+    const stripDate = block.dateFormat === "long" ? formatLongDate(sampleIso) : sampleIso;
+    const dateLine = `${block.dateLabel?.trim() || "Date:"} ${stripDate}`.trim();
+    const strip = classicTitleStrip({
+      block,
+      title: block.title,
+      reference:
+        block.showReferenceBadge === false ? "" : `${referenceLabel} ${sampleRef}`.trim(),
+      date: block.showDate ? dateLine : "",
+    });
+    const centered = strip.align === "center";
+    return (
+      <div
+        className="doc-title-container doc-title-classic"
+        data-layout={block.layoutStyle ?? "left_title_badge_right"}
+        data-align={strip.align}
+      >
+        <div className={`doc-title-classic-strip ${centered ? "is-centered" : "is-left"}`}>
+          {centered && (
+            <div className="doc-title-classic-left">{strip.left ?? ""}</div>
+          )}
+          <div className="doc-title-classic-title">
+            <div className="doc-title-classic-text">{strip.title}</div>
+            {strip.underline && <div className="doc-title-classic-rule" aria-hidden="true" />}
+          </div>
+          <div className="doc-title-classic-right">{strip.right ?? ""}</div>
+        </div>
+        {block.subtitle && <div className="doc-title-classic-line">{block.subtitle}</div>}
+        {block.showDate && !stripCarriesDate(block) && (
+          <div className="doc-title-classic-line">{dateLine}</div>
+        )}
+      </div>
+    );
+  }
 
   if (is3Col) {
     return (
@@ -409,6 +621,21 @@ export const RichTextSectionBlockView: FC<{
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const r = useResolver(context);
+  // A notes / terms section with no written content and `listStyle: "bullets"` prints the document's own text, a bullet per line.
+  const section = sectionOfBlock(block);
+  if (
+    block.listStyle === "bullets" &&
+    (section === "notes" || section === "terms") &&
+    !sanitizeRichText(block.contentHtml).replace(/<[^>]*>/g, "").trim()
+  )
+    return (
+      <div className="rich-text-container">
+        {block.title && <div className="rich-text-title">{r(block.title)}</div>}
+        <BulletLines
+          lines={r(section === "notes" ? "{{doc.notes}}" : "{{doc.payment_terms}}").split(/\r?\n/)}
+        />
+      </div>
+    );
   // Sanitise first, then fill the variables with escaped values, so a value can never add markup.
   const html = sanitizeHtml(block.contentHtml).replace(/\{\{\s*[\w.]+\s*\}\}/g, (whole) => {
     const filled = r(whole);
@@ -430,7 +657,7 @@ export const RichTextSectionBlockView: FC<{
 export const DynamicTableBlockView: FC<{
   block: DynamicTableBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
   const visibleCols = block.columns.filter((c) => c.visible);
 
   // Sample data for progress valuation or standard BOQ
@@ -548,6 +775,41 @@ export const DynamicTableBlockView: FC<{
   const headerClass = `header-${block.headerStyle || "solid"}`;
   const gridClass = `grid-${block.gridStyle || "bordered"}`;
   const densityClass = `density-${block.density || "standard"}`;
+  // The Flutter heading looks centre their text (the PDF does); the others follow the column's alignment.
+  const centredHeading = block.headerStyle === "black" || block.headerStyle === "plain";
+
+  // Section banner (opt-in): a row whose first cell spans the table, bold on a grey fill. It needs at least two columns,
+  // as in the PDF. A sample banner opens the sample rows.
+  const banner = block.bannerRows === true && visibleCols.length > 1;
+  const bannerFill = block.bannerFill ?? "grey100";
+
+  // Subtotal row (opt-in): every table but the last of the design ends with one; a single table gets none. The label sits
+  // right aligned across the cells before the amount column, the sum under the amount column (the PDF's rule: the
+  // amount column cannot be the first one).
+  const tableIds = context.tableBlockIds ?? [];
+  const tablePosition = tableIds.indexOf(block.id);
+  const amountAt = (() => {
+    for (let at = visibleCols.length - 1; at >= 0; at -= 1)
+      if (/amount|total|value/i.test(visibleCols[at]!.key)) return at;
+    return visibleCols.length - 1;
+  })();
+  const subtotal =
+    block.showSubtotals === true &&
+    tablePosition >= 0 &&
+    tablePosition < tableIds.length - 1 &&
+    amountAt >= 1 &&
+    sampleRows.length > 0;
+  const subtotalValue = (() => {
+    if (!subtotal) return 0;
+    const col = visibleCols[amountAt]!;
+    return sampleRows.reduce((sum, row) => {
+      const raw = col.formula
+        ? evaluateTableFormula(col.formula, row)
+        : (row as Record<string, unknown>)[col.key];
+      const value = Number(raw);
+      return Number.isFinite(value) ? sum + value : sum;
+    }, 0);
+  })();
 
   return (
     <div className="doc-table-container">
@@ -560,7 +822,7 @@ export const DynamicTableBlockView: FC<{
                 className={headerClass}
                 style={{
                   width: `${col.widthPct}%`,
-                  textAlign: col.align || "left",
+                  textAlign: centredHeading ? "center" : col.align || "left",
                 }}
               >
                 {col.header || col.label}
@@ -569,6 +831,11 @@ export const DynamicTableBlockView: FC<{
           </tr>
         </thead>
         <tbody>
+          {banner && (
+            <tr className={`doc-table-banner banner-${bannerFill}`}>
+              <td colSpan={visibleCols.length}>A. First section</td>
+            </tr>
+          )}
           {sampleRows.map((row, rowIdx) => (
             <tr key={rowIdx}>
               {visibleCols.map((col) => {
@@ -600,6 +867,20 @@ export const DynamicTableBlockView: FC<{
               })}
             </tr>
           ))}
+          {subtotal && (
+            <tr className="doc-table-subtotal">
+              <td colSpan={amountAt}>Subtotal</td>
+              <td>
+                {formatNumber(subtotalValue, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </td>
+              {visibleCols.slice(amountAt + 1).map((col) => (
+                <td key={col.id} />
+              ))}
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
@@ -608,6 +889,18 @@ export const DynamicTableBlockView: FC<{
 
 /** The tax rate (percent) of the sample totals the canvas shows. */
 const SAMPLE_TAX_PERCENT = 5;
+
+/**
+ * A tax or retention line of the ruled totals, labelled as the PDF labels it: the rate is written as typed (up to two
+ * decimals, trailing zeros trimmed: 7.5%, 5%, 12.25%), never rounded to a whole number. A rate already in the label is
+ * replaced, otherwise it is added in brackets.
+ */
+export function ruledPercentLabel(label: string, percent: number): string {
+  const text = formatNumber(percent, { maximumFractionDigits: 2 });
+  return /\d+(\.\d+)?\s*%/.test(label)
+    ? label.replace(/\d+(\.\d+)?\s*%/, `${text}%`)
+    : `${label} (${text}%)`;
+}
 
 /**
  * A sample money line spelled as the PDF spells one (`formatMoney` in en-US, with the currency's own number of decimals:
@@ -720,18 +1013,36 @@ export const WaterfallTotalsBlockView: FC<{
     }
   };
 
-  const isCleanRuled = block.layoutStyle === "clean_ruled" || hasInvoiceItems;
+  // The ruled look (opt-in, the Flutter totals): a 240 pt box, plain grey lines, and the last total line bold between two
+  // 1 pt black rules; no brand colour, so neither the boxed nor the clean-ruled classes apply.
+  const ruled = block.totalsStyle === "ruled";
+  const isCleanRuled =
+    !ruled && (block.layoutStyle === "clean_ruled" || hasInvoiceItems);
+  const isTotalLine = (item: WaterfallItem) =>
+    item.kind === "grand_total" ||
+    item.kind === "balance_due" ||
+    item.label.toLowerCase().includes("balance due");
+  // The PDF makes the last of the total lines (gross, grand, balance due) the ruled one.
+  const finalItem = [...visibleItems]
+    .reverse()
+    .find((item) => isTotalLine(item) || item.kind === "gross_total");
+  const sampleRetentionPercent = hasInvoiceItems ? 5 : isIpc ? 10 : 0;
 
   return (
     <div
-      className={`waterfall-totals-container ${isCleanRuled ? "clean-ruled" : ""}`}
+      className={`waterfall-totals-container ${ruled ? "waterfall-ruled" : isCleanRuled ? "clean-ruled" : ""}`}
+      data-totals-style={ruled ? "ruled" : undefined}
     >
       {visibleItems.map((item) => {
         const { val, isNegative } = getAmount(item);
-        const isGrand =
-          item.kind === "grand_total" ||
-          item.kind === "balance_due" ||
-          item.label.toLowerCase().includes("balance due");
+        const isFinal = ruled && item === finalItem;
+        const isGrand = ruled ? isFinal : isTotalLine(item);
+        const label =
+          ruled && (item.kind === "tax" || item.kind === "vat")
+            ? ruledPercentLabel(item.label, SAMPLE_TAX_PERCENT)
+            : ruled && item.kind === "retention" && sampleRetentionPercent > 0
+              ? ruledPercentLabel(item.label, sampleRetentionPercent)
+              : item.label;
 
         const formattedAmt = sampleMoneyMinor(
           (isNegative ? -1 : 1) *
@@ -769,10 +1080,10 @@ export const WaterfallTotalsBlockView: FC<{
         return (
           <div
             key={item.id}
-            className={`waterfall-item-row ${isGrand ? "is-balance-due is-grand-total" : ""}`}
+            className={`waterfall-item-row ${isGrand ? (ruled ? "is-ruled-final" : "is-balance-due is-grand-total") : ""}`}
           >
             <span className="waterfall-item-label">
-              {item.label}
+              {label}
               {releaseText}
             </span>
             <span className="waterfall-item-value">{formattedAmt}</span>
@@ -938,6 +1249,13 @@ export const PaymentTermsBlockView: FC<{
 }> = ({ block, context }) => {
   const r = useResolver(context);
   const title = r(block.title ?? "Payment Terms:");
+  if (block.listStyle === "bullets")
+    return (
+      <div className="payment-terms-container">
+        {title && <div className="payment-terms-title">{title}</div>}
+        <BulletLines lines={(block.terms || []).flatMap((term) => r(term).split(/\r?\n/))} />
+      </div>
+    );
   return (
     <div className="payment-terms-container">
       {title && <div className="payment-terms-title">{title}</div>}
@@ -956,7 +1274,10 @@ export const PaymentTermsBlockView: FC<{
 export const BankDetailsBlockView: FC<{
   block: BankDetailsBlock;
   context: BlockRenderContext;
-}> = ({ block }) => {
+}> = ({ block, context }) => {
+  const r = useResolver(context);
+  if (block.style === "box")
+    return <BankBoxView block={block} resolve={r} documentText={r("{{doc.bank_details}}")} />;
   return (
     <div className="doc-bank-card">
       {block.title && <div className="bank-card-title">{block.title}</div>}

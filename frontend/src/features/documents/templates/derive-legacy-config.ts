@@ -4,11 +4,14 @@ import {
   defaultDocumentTitle,
   type DocumentTemplateConfig,
   type HeaderLayout,
+  type TableGridStyle,
+  type TableHeaderStyle,
   type TemplateBlockId,
 } from "../template-customization";
 import { sectionOfBlock } from "./section-order";
 import type {
   BrandConfig,
+  DynamicTableBlock,
   TemplateBlock,
   TemplateLayoutSchema,
 } from "./types/template-schema";
@@ -21,6 +24,25 @@ import type {
  */
 
 export type DerivedKind = "quote" | "invoice" | "letter";
+
+/** The settings panel knows four heading looks and three grids: a canvas table's Flutter look maps to the nearest one. */
+const LEGACY_HEADER: Record<
+  DynamicTableBlock["headerStyle"],
+  TableHeaderStyle
+> = {
+  solid: "solid",
+  charcoal: "charcoal",
+  subtle: "subtle",
+  clean: "clean",
+  black: "charcoal",
+  plain: "clean",
+};
+const LEGACY_GRID: Record<DynamicTableBlock["gridStyle"], TableGridStyle> = {
+  bordered: "bordered",
+  horizontal: "horizontal",
+  minimal: "minimal",
+  classic: "bordered",
+};
 
 /** The template kind a canvas kind belongs to. */
 export function templateKindOfSchema(schema: TemplateLayoutSchema): DerivedKind {
@@ -155,8 +177,13 @@ export function deriveLegacyConfig(
     showClientAddress: clientCard ? clientCard.showAddress !== false : true,
     showClientEmail: clientCard ? clientCard.showEmail !== false : true,
 
-    tableHeaderStyle: itemsTable?.headerStyle ?? base.tableHeaderStyle,
-    tableGridStyle: itemsTable?.gridStyle ?? base.tableGridStyle,
+    // The settings panel knows four heading looks and three grids: the Flutter looks map to the nearest of them.
+    tableHeaderStyle: itemsTable
+      ? LEGACY_HEADER[itemsTable.headerStyle]
+      : base.tableHeaderStyle,
+    tableGridStyle: itemsTable
+      ? LEGACY_GRID[itemsTable.gridStyle]
+      : base.tableGridStyle,
     tableDensity: itemsTable?.density ?? base.tableDensity,
     hideTableHeaders: false,
 

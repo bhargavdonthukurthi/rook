@@ -2,6 +2,7 @@ import type { CustomTable } from "../../../domain/custom-table";
 import type { DocumentDraft } from "../../../domain/document";
 import { splitGstTax } from "../../../domain/discount-math";
 import { exponentForCurrency, toMinor } from "../../../domain/money";
+import { formatNumber } from "../../../domain/number-format";
 import { isRatesOnly } from "../../../domain/quote-pricing";
 import { formatTaxRate } from "../../../domain/sales-tax";
 import type {
@@ -9,8 +10,10 @@ import type {
   PdfBranding,
   PdfCellBlock,
   PdfColumnAlign,
+  PdfMoney,
   PdfTableStyle,
   PdfText,
+  PdfTitleStrip,
 } from "../../../document-engine/types";
 import { orgBrandHex } from "../../../api/org-pdf-branding";
 import { extraFields, type DocumentRow } from "../model";
@@ -30,7 +33,15 @@ import { amountInWords } from "./amount-in-words";
 import { htmlToRichBlocks } from "./html-text";
 import { fixedText, fixedTexts, labelLanguageOf } from "./label-dictionary";
 import { headerPrintsOnLetterhead } from "./letterhead-rules";
+import {
+  classicContactLine,
+  classicTitleStrip,
+  formatLongDate,
+  stripCarriesDate,
+} from "./page-chrome";
 import { sectionOfBlock } from "./section-order";
+import { bankRowsOf, bulletItems } from "./list-lines";
+import { DEFAULT_BANK_INTRO } from "./types/template-schema";
 import type {
   CompanyHeaderBlock,
   DocumentTitleBlock,
@@ -123,6 +134,14 @@ export interface SchemaPdf {
   flattenedRowIds: string[];
   /** The page footer line (variables resolved) the design asks for; absent when it has none or it resolved to nothing. */
   footerText?: string;
+  /** Present (`"classic"`) only when the design asks for `pageConfig.chrome: "classic"`; pass it as `page.chrome`. */
+  chrome?: "classic";
+  /** Classic chrome: the Arabic company name for the header (the header block's switch applies). */
+  arabicName?: string;
+  /** Classic chrome: the one contact line of the foot. Absent when the organization has none or contact is off. */
+  contactLine?: string;
+  /** Classic chrome with a title block: the strip the engine prints on the first page. */
+  titleStrip?: PdfTitleStrip;
 }
 
 const MM_TO_PT = 72 / 25.4;
@@ -223,6 +242,21 @@ function richTextBlocks(lines: { text: string; bold: boolean }[]): PdfBlock[] {
   return out;
 }
 
+/**
+ * One bullet per non-empty line (see `bulletItems`). On its own that is the engine's bullet list (12 pt hanging indent,
+ * 2 pt between items); inside a side-by-side cell, which only holds text and rich paragraphs, it is tight rich bullets.
+ */
+function bulletLines(lines: string[], solo: boolean): PdfBlock[] {
+  const items = bulletItems(lines);
+  if (items.length === 0) return [];
+  if (solo) return [{ type: "bullets", items }];
+  return items.map((item) => ({
+    type: "rich" as const,
+    runs: [{ text: item }],
+    list: { type: "bullet" as const, level: 0 },
+  }));
+}
+
 function heading(title: string | undefined, ctx: VariableContext) {
   const value = title ? resolveVariables(title, ctx).trim() : "";
   return value ? [text(value, { bold: true, keepWithNext: true })] : [];
@@ -242,6 +276,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   const brand = schema.brandConfig;
   // The language of the fixed labels; every design saved before the choice existed prints English.
   const lang = labelLanguageOf(schema.pageConfig);
+  // The Flutter page chrome (header on every page, ruled foot, title strip); absent keeps the original page.
+  const classic = schema.pageConfig.chrome === "classic";
 
   let header: CompanyHeaderBlock | null = null;
   let title: DocumentTitleBlock | null = null;
@@ -306,18 +342,37 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       block.layoutStyle ?? (tmpl.totalsStyle === "boxed" ? "boxed" : "clean_ruled");
     const boxTotal =
       style === "boxed" || isCorporate || isSubcontractor || !!tables.at(-1)?.boxedTotal;
+    // The ruled look (the Flutter totals): a 240 pt box, plain grey lines, the final line bold between two rules.
+    const ruled = block.totalsStyle === "ruled";
+    // A rate prints as typed: up to two decimals, trailing zeros trimmed (7.5%, 5%, 12.25%); never rounded to a whole number.
+    const percentText = (percent: number) =>
+      ruled ? formatNumber(percent, { maximumFractionDigits: 2 }) : String(percent);
     const withPercent = (label: string, percent: number) =>
       /\d+(\.\d+)?\s*%/.test(label)
-        ? label.replace(/\d+(\.\d+)?\s*%/, `${percent}%`)
-        : `${label} (${percent}%)`;
+        ? label.replace(/\d+(\.\d+)?\s*%/, `${percentText(percent)}%`)
+        : `${label} (${percentText(percent)}%)`;
+    /** Lines printed under the totals (release date, amount in words) sit at the right edge with the ruled box. */
+    const note = (value: string): PdfBlock =>
+      text(value, ruled ? { align: "right" } : {});
+    /** Positions in `out` of the total lines: the last one becomes the final, ruled line. */
+    const totalRows: number[] = [];
     const done = new Set<string>();
     const once = (kind: string) => {
       if (done.has(kind)) return false;
       done.add(kind);
       return true;
     };
-    const money = (label: string, minor: number, boxed = false) =>
-      out.push({ type: "money", label, minor, currency, boxed });
+    const money = (label: string, minor: number, boxed = false, isTotal = false) => {
+      if (isTotal) totalRows.push(out.length);
+      out.push({
+        type: "money",
+        label,
+        minor,
+        currency,
+        boxed: ruled ? false : boxed,
+        ...(ruled ? { ruled: "row" as const } : {}),
+      });
+    };
     for (const item of block.items) {
       if (!item.visible) continue;
       // A release date typed into the label is the design's sample: the document's own date prints on its own line.
@@ -357,7 +412,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "gross_total":
         case "grand_total":
-          if (once("total")) money(label, b.total, boxTotal);
+          if (once("total")) money(label, b.total, boxTotal, true);
           break;
         case "retention":
           if (d.retentionPercent && once("retention")) {
@@ -368,7 +423,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             );
             if (d.retentionReleaseDate)
               out.push(
-                text(
+                note(
                   `${fixedText(lang, "retention_release")}: ${d.retentionReleaseDate}`,
                 ),
               );
@@ -376,7 +431,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "balance_due":
           if (d.kind === "invoice" && once("balance"))
-            money(label, b.balance, isCorporate || isSubcontractor || boxTotal);
+            money(label, b.balance, isCorporate || isSubcontractor || boxTotal, true);
           break;
         case "custom":
           if (item.customValue !== undefined && once(`custom:${item.id}`))
@@ -391,8 +446,12 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     // is not positive or a currency the words cannot name.
     if (block.showAmountInWords === true && b.total > 0) {
       const words = amountInWords(b.total, currency, exponent);
-      if (words) out.push(text(`${fixedText(lang, "amount_in_words")}: ${words}`));
+      if (words) out.push(note(`${fixedText(lang, "amount_in_words")}: ${words}`));
     }
+    // The ruled box ends on its last total line (Total, Balance due now, Payable now), drawn between two rules.
+    const finalAt = totalRows.at(-1);
+    if (ruled && finalAt !== undefined)
+      out[finalAt] = { ...(out[finalAt] as PdfMoney), ruled: "final" };
     return out;
   };
 
@@ -480,6 +539,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     return out;
   };
 
+  /** "Date: 2026-11-24", or "Date: November 24, 2026" when the title block asks for `dateFormat: "long"`. */
+  const titleDateLine = (block: DocumentTitleBlock) =>
+    `${block.dateLabel?.trim() || `${fixedText(lang, "date")}:`} ${block.dateFormat === "long" ? formatLongDate(d.issueDate) : d.issueDate}`.trim();
+
   const blockToPdf = (block: TemplateBlock, solo = false): PdfBlock[] => {
     switch (block.type) {
       case "company_header":
@@ -494,12 +557,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             if (line || !resolveVariables(block.subtitle, ctx).trim())
               leading.push(text(line));
           }
-          if (block.showDate)
-            leading.push(
-              text(
-                `${block.dateLabel?.trim() || `${fixedText(lang, "date")}:`} ${d.issueDate}`.trim(),
-              ),
-            );
+          // The classic strip of the three-part layout carries the date itself; every other layout keeps the date line.
+          if (block.showDate && !(classic && stripCarriesDate(block)))
+            leading.push(text(titleDateLine(block)));
         }
         return [];
       case "party_card":
@@ -525,6 +585,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           ? own.split(/\r?\n/).filter((l) => l.trim()).map((t) => ({ text: t, bold: false }))
           : [];
         if (lines.length === 0) return [];
+        if (block.listStyle === "bullets")
+          return [
+            ...heading(block.title, ctx),
+            ...bulletLines(lines.map((line) => line.text), solo),
+          ];
         return [...heading(block.title, ctx), ...richTextBlocks(lines)];
       }
       case "dynamic_table": {
@@ -532,6 +597,15 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           header: block.headerStyle,
           grid: block.gridStyle,
           density: block.density,
+          ...(block.bannerRows
+            ? {
+                bannerRows: true,
+                ...(block.bannerFill ? { bannerFill: block.bannerFill } : {}),
+              }
+            : {}),
+          ...(block.showSubtotals
+            ? { showSubtotals: true, subtotalLabel: fixedText(lang, "subtotal") }
+            : {}),
         };
         if (tablesPrinted) return [];
         tablesPrinted = true;
@@ -582,19 +656,38 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       case "bank_details": {
         // The settings panel's Bank details switch has no block of its own: off hides every bank block.
         if (tmpl.showBankDetails === false) return [];
-        const own = [
+        const fields = [
           [fixedText(lang, "account_name"), block.accountName],
           [fixedText(lang, "account_number"), block.accountNumber],
           [fixedText(lang, "iban"), block.iban],
           [fixedText(lang, "bank"), block.bankName],
           [fixedText(lang, "branch"), block.branch ?? ""],
           [fixedText(lang, "swift"), block.swiftCode ?? ""],
-        ]
-          .filter(([, v]) => v?.trim())
-          .map(([k, v]) => `${k}: ${v}`)
-          .join("\n");
+        ].filter(([, v]) => v?.trim());
+        const own = fields.map(([k, v]) => `${k}: ${v}`).join("\n");
         const body = d.bankDetails.trim() || own;
         if (!body) return [];
+        // The Flutter box: an intro sentence and a label : value table in a 1 pt frame. Inside a side-by-side cell
+        // (which cannot hold a box) the block prints as plain lines.
+        if (block.style === "box" && solo) {
+          const intro =
+            block.intro === undefined
+              ? DEFAULT_BANK_INTRO
+              : resolveVariables(block.intro, ctx).trim();
+          const title = block.title?.trim();
+          return [
+            ...(title
+              ? [text(resolveVariables(title, ctx), { bold: true, keepWithNext: true })]
+              : []),
+            {
+              type: "box",
+              ...(intro ? { intro } : {}),
+              rows: d.bankDetails.trim()
+                ? bankRowsOf(d.bankDetails.split(/\r?\n/))
+                : fields.map(([label, value]) => ({ label: label!, value: value!.trim() })),
+            },
+          ];
+        }
         return [
           text(resolveVariables(block.title?.trim() || fixedText(lang, "bank_details"), ctx), {
             bold: true,
@@ -616,7 +709,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             bold: true,
             keepWithNext: true,
           }),
-          text(body),
+          ...(block.listStyle === "bullets"
+            ? bulletLines(body.split(/\r?\n/), solo)
+            : [text(body)]),
         ];
       }
       default:
@@ -685,8 +780,14 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     settings: headerBlock?.settings,
     brand,
   });
+  // The classic header holds the names (Arabic one separate) and the tagline / tax / registration lines; address, e-mail
+  // and phone move to the foot's contact line.
   const brandDetails =
-    headerBlock && headerOnPage ? headerDetailLines(resolved) : [];
+    headerBlock && headerOnPage
+      ? classic
+        ? [resolved.tagline, resolved.taxLine, resolved.regLine].filter(Boolean)
+        : headerDetailLines(resolved)
+      : [];
 
   const titleBlock = title as DocumentTitleBlock | null;
   const titleText = titleBlock
@@ -720,6 +821,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     page.size === "LETTER" ? { width: 612, height: 792 } : undefined;
   const watermarkText = page.watermark?.enabled ? str(page.watermark.text) : "";
   const footerText = resolveDroppingEmptyLines(page.footerText ?? "", ctx).trim();
+  // The foot's contact line follows the header block's contact switch (the header no longer prints the same details).
+  const classicContact = classic
+    ? classicContactLine(
+        org,
+        headerBlock?.settings?.showContactDetails ?? brand.showContactDetails,
+      )
+    : "";
   return {
     blocks: [...intro, ...leading, ...blocks],
     title: titleText,
@@ -737,9 +845,34 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       ? { ...page.marginsMm, top: Math.max(page.marginsMm.top, 35) }
       : page.marginsMm,
     preprinted,
-    ...(headerBlock && hasHeaderStyle(headerBlock.settings)
-      ? { headerStyle: resolved.style }
-      : {}),
+    ...(classic
+      ? {
+          // The header look (classic unless the header block says standard) and, with the logo switched on but no
+          // picture to print, the initials badge of the Flutter header.
+          headerStyle: {
+            ...resolved.style,
+            look: headerBlock?.settings?.headerStyle ?? "classic",
+            initialsBadge: !preprinted && resolved.showLogo,
+          },
+          chrome: "classic" as const,
+          ...(headerBlock && headerOnPage && resolved.arabicName
+            ? { arabicName: resolved.arabicName }
+            : {}),
+          ...(classicContact ? { contactLine: classicContact } : {}),
+          ...(titleBlock
+            ? {
+                titleStrip: classicTitleStrip({
+                  block: titleBlock,
+                  title: titleText,
+                  reference,
+                  date: titleBlock.showDate ? titleDateLine(titleBlock) : "",
+                }),
+              }
+            : {}),
+        }
+      : headerBlock && hasHeaderStyle(headerBlock.settings)
+        ? { headerStyle: resolved.style }
+        : {}),
     ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,
     flattenedRowIds,

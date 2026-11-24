@@ -16,11 +16,23 @@ export type PdfHeaderStyle = {
   logoMaxHeightPt: number;
   /** Moves the header down from the top margin; the content flows below it. */
   offsetTopPt: number;
+  /**
+   * Only read under `page.chrome: "classic"`. `classic` (also when absent) is the Flutter header: logo (up to 95 x 70
+   * pt, scaled by the logo size) on the left, the Arabic name (22 pt) above the English name beside it, a brand rule
+   * below. `standard` draws the usual stacked header, repeated on every page.
+   */
+  look?: "standard" | "classic";
+  /** Classic look: with no logo picture, a 70 x 70 brand-colour badge holding the company initials takes its place. */
+  initialsBadge?: boolean;
 };
 /** All bytes must come from current-tenant authenticated downloads. No shared tenant fallback assets. */
 export type PdfBranding = {
   orgId: number;
   name: string;
+  /** The Arabic company name, drawn above the English one by the classic header (needs the text shaper). */
+  arabicName?: string;
+  /** The one contact line of the classic footer (already joined, e.g. "Phone : x • Email: y"). Empty or absent: none. */
+  contactLine?: string;
   details?: string[];
   color?: string;
   header?: PdfHeaderStyle;
@@ -88,6 +100,12 @@ export type PdfMoney = {
   minor: number;
   currency: string;
   boxed?: boolean;
+  /**
+   * Ruled summary (the Flutter look). `row`: a plain grey 10 pt line, label left and amount right, inside a box 240 pt
+   * wide that sits at the right edge of the region. `final`: the last line of that box, bold 11 pt between two 1 pt black
+   * rules. Absent keeps the bold line (or the boxed row) drawn today.
+   */
+  ruled?: "row" | "final";
 };
 export type PdfColumnAlign = "left" | "center" | "right";
 export type PdfTable = {
@@ -125,6 +143,26 @@ export type PdfColumns = {
   type: "columns";
   cells: { widthPct: number; blocks: PdfCellBlock[] }[];
 };
+/**
+ * A bordered box of `label : value` rows (the Flutter bank-details box): 16 pt padding, a 1 pt black frame, an optional
+ * intro sentence (11 pt) and the rows in three columns (label 100 pt, `:` 15 pt, value the rest; 10 pt text, 2 pt above
+ * and below every row). A row without a `label` spans the whole inner width. The box is kept whole: when it does not fit
+ * the rest of the page it moves to the next page, and only a box taller than a page is split (a frame per page).
+ */
+export type PdfLabelledBox = {
+  type: "box";
+  intro?: string;
+  rows: { label?: string; value: string }[];
+};
+/**
+ * One bullet per item (the Flutter notes and terms): the marker at the left margin, the text 12 pt in (a hanging
+ * indent, so wrapped lines align with the first), 2 pt between items. `size` is a design size like `PdfText.size`.
+ */
+export type PdfBulletList = {
+  type: "bullets";
+  items: string[];
+  size?: number;
+};
 export type PdfBlock =
   | PdfText
   | PdfRichText
@@ -134,6 +172,8 @@ export type PdfBlock =
   | PdfRule
   | PdfSpacer
   | PdfColumns
+  | PdfLabelledBox
+  | PdfBulletList
   | { type: "page-break" };
 export type PdfOverlay = {
   image: PdfImage;
@@ -161,9 +201,30 @@ export type PdfTextShaper = {
 };
 /** Optional look of every table block: header fill, row lines and vertical padding. Absent fields keep the plain look. */
 export type PdfTableStyle = {
-  header?: "solid" | "charcoal" | "subtle" | "clean";
-  grid?: "bordered" | "horizontal" | "minimal";
+  /** `black`: black fill, white bold heading (Flutter quote). `plain`: no fill, black bold heading (Flutter invoice). */
+  header?: "solid" | "charcoal" | "subtle" | "clean" | "black" | "plain";
+  /** `classic`: every cell framed with a 0.8 pt black line (Flutter); `bordered` frames with 0.5 pt grey. */
+  grid?: "bordered" | "horizontal" | "minimal" | "classic";
   density?: "compact" | "standard" | "relaxed";
+  /** A row whose first cell spans the table (cells 1.. are `<<`) prints as a section banner: bold on a grey fill. */
+  bannerRows?: boolean;
+  /** Fill of a banner row: `grey100` (F5F5F5, default) or `grey200` (EEEEEE). */
+  bannerFill?: "grey100" | "grey200";
+  /**
+   * Every table except the last table block gets an in-grid `Subtotal` row (label right-aligned in the cells before the
+   * amount column, bold, the amount in the amount column). A single table gets none. Needs `amountColumnIndex`.
+   */
+  showSubtotals?: boolean;
+  /** Text of the in-grid subtotal row (default `Subtotal`); the design's label language supplies it. */
+  subtotalLabel?: string;
+};
+export type PdfTitleStrip = {
+  title: string;
+  /** Where the title sits; default `center`. */
+  align?: "left" | "center";
+  left?: string;
+  right?: string;
+  underline?: boolean;
 };
 export type PdfDocumentSpec = {
   orgId: number;
@@ -187,7 +248,20 @@ export type PdfDocumentSpec = {
     headerOverBackground?: boolean;
     /** Faint diagonal text behind every page. Text the document font cannot draw is skipped, never an error. */
     watermark?: { text: string; opacity?: number };
+    /**
+     * `classic` is the Flutter page: the company header and a 1.5 pt brand rule on EVERY page, a brand rule and one
+     * centred contact line at the foot, "Page X of Y" bottom right in grey 9 pt, and the title strip (`titleStrip`) on
+     * the first page. Absent or `standard` is the original page. The header and the foot rule follow the letterhead
+     * rules of the company header: they are left out over a letterhead or pre-printed page unless `headerOverBackground`.
+     */
+    chrome?: "standard" | "classic";
   };
+  /**
+   * Classic chrome only: the first-page title strip. The title is drawn bold 15 pt black (centred, or at the left), the
+   * `left` text at the left margin and the `right` text at the right margin, 11 pt, all on one line; `underline` adds a
+   * 60 pt, 1 pt rule under the title. Absent: the single title line of the standard page.
+   */
+  titleStrip?: PdfTitleStrip;
   overlays?: PdfOverlay[];
   /** Centred small print at the foot of every page, beside "Page X of Y". Body content stops above it. */
   footerNote?: string;

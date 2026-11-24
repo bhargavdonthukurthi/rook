@@ -92,6 +92,10 @@ function printed(printedSpec: PdfDocumentSpec): string[] {
       ? [b.text]
       : b.type === "money"
         ? [b.label]
+        : b.type === "bullets"
+          ? b.items
+          : b.type === "box"
+            ? [b.intro ?? "", ...b.rows.map((r) => `${r.label ?? ""} ${r.value}`)]
         : b.type === "table"
           ? [`TABLE:${b.table.headers.join("|")}`]
           : b.type === "columns"
@@ -209,10 +213,12 @@ describe("the built-in designs", () => {
     const withTerms = DESIGN_DEFS.filter((d) => hasTermsBlock(d.build())).map((d) => d.id);
     expect(withTerms).toEqual([
       "quotation",
+      "classic_quote",
       "proposal",
       "boq_quote",
       "purchase_order",
       "tax_invoice",
+      "classic_invoice",
       "commercial_invoice",
       "subcontract_agreement",
       "offer_letter",

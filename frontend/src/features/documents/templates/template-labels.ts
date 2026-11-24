@@ -24,7 +24,7 @@ export const KIND_TYPE_LABEL: Record<TemplateKind, string> = {
 };
 
 export const HEADER_STYLE_OPTIONS: readonly {
-  value: TableHeaderStyle;
+  value: TableHeaderStyle | "black" | "plain";
   label: string;
   hint: string;
 }[] = [
@@ -36,15 +36,26 @@ export const HEADER_STYLE_OPTIONS: readonly {
   { value: "charcoal", label: "Charcoal", hint: "Filled with dark grey." },
   { value: "subtle", label: "Light", hint: "Filled with a light tint." },
   { value: "clean", label: "None", hint: "No fill behind the headings." },
+  {
+    value: "black",
+    label: "Black",
+    hint: "Filled with black, white bold headings.",
+  },
+  {
+    value: "plain",
+    label: "Plain",
+    hint: "No fill, black bold headings.",
+  },
 ];
 
 export const GRID_STYLE_OPTIONS: readonly {
-  value: TableGridStyle;
+  value: TableGridStyle | "classic";
   label: string;
 }[] = [
   { value: "bordered", label: "Bordered" },
   { value: "horizontal", label: "Horizontal lines" },
   { value: "minimal", label: "Minimal" },
+  { value: "classic", label: "Classic (black grid)" },
 ];
 
 export const DENSITY_OPTIONS: readonly {
