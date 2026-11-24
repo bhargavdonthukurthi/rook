@@ -1,4 +1,4 @@
-FROM rust:1.85-bookworm as builder
+FROM rust:bookworm as builder
 WORKDIR /usr/src/app
 COPY . .
 # We use a release build for production
