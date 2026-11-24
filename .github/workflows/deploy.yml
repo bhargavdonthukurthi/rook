@@ -139,20 +139,10 @@ jobs:
           # 5. Configure active upstream on VM
           if [ "$BACKEND_TARGET" = "rust" ]; then
             echo "Setting Nginx upstream to rust_api:8081..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.conf
-upstream backend_upstream {
-    server rust_api:8081;
-    keepalive 32;
-}
-EOF'
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.conf'
           else
             echo "Setting Nginx upstream to api:8000..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.conf
-upstream backend_upstream {
-    server api:8000;
-    keepalive 32;
-}
-EOF'
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server api:8000;" "    keepalive 32;" "}" > ~/rook/backend-upstream.conf'
           fi
 
           # 6. Safely write production environment configuration

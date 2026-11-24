@@ -157,20 +157,10 @@ jobs:
           # 4. Configure active staging upstream on VM
           if [ "$BACKEND_TARGET" = "rust" ]; then
             echo "Setting staging Nginx upstream to rust_api:8081..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.staging.conf
-upstream backend_upstream {
-    server rust_api:8081;
-    keepalive 32;
-}
-EOF'
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
           else
             echo "Setting staging Nginx upstream to api:8000..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'cat << "EOF" > ~/rook/backend-upstream.staging.conf
-upstream backend_upstream {
-    server api:8000;
-    keepalive 32;
-}
-EOF'
+            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server api:8000;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
           fi
 
           # 5. Safely write staging environment configuration
