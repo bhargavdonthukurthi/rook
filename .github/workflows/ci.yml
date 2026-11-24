@@ -191,6 +191,8 @@ jobs:
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e
       - name: Retail screens browser checks
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:retail
+      - name: Template editor browser checks
+        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:templates
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

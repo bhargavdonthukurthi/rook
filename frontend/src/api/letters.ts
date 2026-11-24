@@ -1,9 +1,19 @@
 import { z } from "zod";
+import { useQuery } from "@tanstack/react-query";
+import { useRef, useCallback } from "react";
 import { ApiClient, type RequestContext } from "./client";
 import { orgPath } from "./organizations";
-type LetterPayload = {
+import { useAuth } from "../auth/provider";
+import { useWorkspace } from "../app/workspace-context";
+import { queryKey } from "../auth/session";
+import { useResourceAction } from "./resource-hooks";
+import { letterSchema } from "../features/letters/model";
+export type LetterPayload = {
   employee_id?: number;
+  /** A letter goes to an employee OR a customer, never both; a typed `candidate_name` alone is also a recipient. */
+  client_id?: number;
   candidate_name: string;
+  /** A template category id (`salary_revision`), `custom`, or a legacy id (`salaryRevision`): letters and underscores, up to 40. */
   letter_type: string;
   issue_date: string;
   subject: string;
@@ -11,32 +21,102 @@ type LetterPayload = {
   signatory_title: string;
   details: string;
   meta_json: Record<string, unknown>;
+  /** The final rich-text body of a composed letter, at most 64 KB. Omit for a letter generated from a form. */
+  body_html?: string;
+  /** A snapshot of the template the letter was written on; the version and name need the id. */
+  template_id?: string;
+  template_version?: number;
+  template_name?: string;
 };
-import { letterSchema } from "../features/letters/model";
+/**
+ * A saved letter as the server returns it. Every field added for composed letters is optional, so a row (or a mock) saved
+ * the old way still parses. The list omits `body_html` and says `has_body` instead; `get` returns the whole row.
+ */
+export const letterRowSchema = letterSchema.extend({
+  client_id: z.number().int().nullish(),
+  body_html: z.string().nullish(),
+  has_body: z.union([z.boolean(), z.literal(0), z.literal(1)]).nullish(),
+  template_id: z.string().nullish(),
+  template_version: z.number().int().nullish(),
+  template_name: z.string().nullish(),
+  created_by_user_id: z.number().int().nullish(),
+  updated_at: z.string().nullish(),
+});
+export type LetterRow = z.infer<typeof letterRowSchema>;
+/** Every filter is optional and they combine with AND; `q` matches the subject or the recipient. A page shorter than `limit` is the last. */
+export type LetterListParams = {
+  employeeId?: number;
+  clientId?: number;
+  letterType?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/letters${id === undefined ? "" : `/${id}`}`;
+const multipart = (metadata: LetterPayload, pdf?: Blob, filename?: string) => {
+  const body = new FormData();
+  body.append("metadata", JSON.stringify(metadata));
+  if (pdf) body.append("file", pdf, filename ?? "letter.pdf");
+  return body;
+};
 export const lettersApi = {
-  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
-    a.request(path(c), { context: c, signal, schema: z.array(letterSchema) }),
+  list: (
+    a: ApiClient,
+    c: RequestContext,
+    signal?: AbortSignal,
+    params: LetterListParams = {},
+  ) =>
+    a.request(path(c), {
+      context: c,
+      signal,
+      query: {
+        employee_id: params.employeeId,
+        client_id: params.clientId,
+        letter_type: params.letterType || undefined,
+        q: params.q?.trim() || undefined,
+        limit: params.limit,
+        offset: params.offset,
+      },
+      schema: z.array(letterRowSchema),
+    }),
+  /** One saved letter with its body. */
+  get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
+    a.request(path(c, id), { context: c, signal, schema: letterRowSchema }),
   archive: (
     a: ApiClient,
     c: RequestContext,
     metadata: LetterPayload,
     pdf: Blob,
     filename: string,
-  ) => {
-    const body = new FormData();
-    body.append("metadata", JSON.stringify(metadata));
-    body.append("file", pdf, filename);
-    return a.request(path(c), {
+  ) =>
+    a.request(path(c), {
       context: c,
       method: "POST",
       idempotencyKey: crypto.randomUUID(),
-      body,
-      schema: letterSchema,
+      body: multipart(metadata, pdf, filename),
+      schema: letterRowSchema,
       refresh: false,
-    });
-  },
+    }),
+  /**
+   * Edits a saved letter (owner or admin only). The metadata replaces every editable field; a `pdf` is the re-generated
+   * file and replaces the stored one, no `pdf` keeps it. Last write wins: the table has no version counter.
+   */
+  update: (
+    a: ApiClient,
+    c: RequestContext,
+    id: number,
+    metadata: LetterPayload,
+    pdf?: Blob,
+    filename?: string,
+  ) =>
+    a.request(path(c, id), {
+      context: c,
+      method: "PUT",
+      body: multipart(metadata, pdf, filename),
+      schema: letterRowSchema,
+      refresh: false,
+    }),
   download: (
     a: ApiClient,
     c: RequestContext,
@@ -52,3 +132,68 @@ export const lettersApi = {
       refresh: false,
     }),
 };
+/** Cache key root for every letters query; the History tab's own key sits under it, so one invalidation refreshes both. */
+export const LETTERS_RESOURCE = "letters";
+export function useLetters(params: LetterListParams = {}, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, LETTERS_RESOURCE, "list", params),
+    queryFn: ({ signal }) =>
+      lettersApi.list(store.api, context, signal, params),
+    enabled,
+    retry: false,
+  });
+}
+export function useLetter(id: number | null, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, LETTERS_RESOURCE, "detail", id),
+    queryFn: ({ signal }) =>
+      lettersApi.get(store.api, context, id as number, signal),
+    enabled: enabled && id !== null && Number.isSafeInteger(id),
+    retry: false,
+  });
+}
+/**
+ * Saves an edit through `useResourceAction` (organization-scoped, stale-safe, toasts). `run(id, metadata, pdf?, filename?)`
+ * resolves to the saved row, or `null` after a failure; `lastError` keeps the thrown error so a screen can read its status.
+ */
+export function useUpdateLetter() {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const lastError = useRef<unknown>(null);
+  const action = useResourceAction((error) => {
+    lastError.current = error;
+  });
+  const { run: runAction, pending } = action;
+  const run = useCallback(
+    async (
+      id: number,
+      metadata: LetterPayload,
+      pdf?: Blob,
+      filename?: string,
+    ): Promise<LetterRow | null> => {
+      lastError.current = null;
+      let result: LetterRow | null = null;
+      const ok = await runAction(
+        async () => {
+          result = await lettersApi.update(
+            store.api,
+            context,
+            id,
+            metadata,
+            pdf,
+            filename,
+          );
+        },
+        [LETTERS_RESOURCE],
+        "Letter saved.",
+      );
+      return ok ? result : null;
+    },
+    [runAction, store, context],
+  );
+  return { run, pending, lastError };
+}

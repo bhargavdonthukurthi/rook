@@ -24,9 +24,12 @@ import {
   DocumentEngineError,
   type PdfDocumentSpec,
   type PdfBlock,
+  type PdfCellBlock,
   type PdfImage,
   type PdfInk,
   type PdfMoney,
+  type PdfRichText,
+  type PdfTable,
   type PdfText,
 } from "./types";
 import {
@@ -36,7 +39,20 @@ import {
   wrapText,
   type Measure,
 } from "./table-layout";
-import { requiresShaping } from "./text-shaping";
+import { canEncode, memoizeFont, metricStoreFor } from "./font-memo";
+import { bidiRuns, requiresShaping } from "./text-shaping";
+import {
+  HEADING_SIZES,
+  HEADING_SPACE_AFTER,
+  HEADING_SPACE_BEFORE,
+  ITALIC_SKEW_DEGREES,
+  LIST_INDENT,
+  UNDERLINE_OFFSET,
+  UNDERLINE_THICKNESS,
+  layoutRuns,
+  type Piece,
+  type RichLine,
+} from "./rich-text";
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
@@ -150,6 +166,22 @@ export async function renderPdfBytes(
     : spec.fonts
       ? font
       : await doc.embedFont(StandardFonts.HelveticaBold);
+  // fontkit's layout is the dominant cost of a long document: repeat measurements and encodings are answered from memory.
+  const fontStore = spec.fonts ? metricStoreFor(spec.fonts.regular) : null;
+  if (spec.fonts && fontStore) {
+    memoizeFont(font, fontStore);
+    if (bold !== font) memoizeFont(bold, metricStoreFor(spec.fonts.bold!));
+  }
+  /** True when the document font can encode a string (a custom font remembers the answer across renders). */
+  const fontEncodes = (value: string) => {
+    if (fontStore) return canEncode(font, value);
+    try {
+      font.encodeText(value);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   /** Every size the engine chooses itself is scaled by the document's base size (10pt is the design size). */
   const scale = baseFontSizeScale(spec.baseFontSize);
   const boldGlyphs = new Set(bold === font ? [] : bold.getCharacterSet());
@@ -170,21 +202,32 @@ export async function renderPdfBytes(
     const value = spec.fonts
       ? raw.replaceAll("\u00a0", " ")
       : safeBaseText(raw);
-    try {
-      font.encodeText(value);
-      return value;
-    } catch {
-      throw new DocumentEngineError(
-        "unsupported-text",
-        "The document font cannot render a character. Supply an appropriate embedded font.",
-      );
-    }
+    if (fontEncodes(value)) return value;
+    throw new DocumentEngineError(
+      "unsupported-text",
+      "The document font cannot render a character. Supply an appropriate embedded font.",
+    );
   };
+  /** True when the document font can draw a string as ordinary (searchable) text. */
+  const encodable = (value: string) => fontEncodes(value);
+  /** A left-to-right stretch of a mixed line is drawn as vector text, unless the font lacks one of its glyphs. */
+  const drawsAsVector = (run: { text: string; rtl: boolean }) =>
+    !run.rtl && encodable(run.text.replaceAll("\u00a0", " "));
   const measure: Measure = (value, size, isBold) => {
     const safe = text(value);
-    return requiresShaping(safe)
-      ? spec.shaper!.measure(safe, size, !!isBold)
-      : face(safe, !!isBold).widthOfTextAtSize(safe, size);
+    if (!requiresShaping(safe))
+      return face(safe, !!isBold).widthOfTextAtSize(safe, size);
+    const runs = bidiRuns(safe);
+    if (runs.length === 1) return spec.shaper!.measure(safe, size, !!isBold);
+    return runs.reduce((sum, run) => {
+      const part = run.text.replaceAll("\u00a0", " ");
+      return (
+        sum +
+        (drawsAsVector(run)
+          ? face(part, !!isBold).widthOfTextAtSize(part, size)
+          : spec.shaper!.measure(run.text, size, !!isBold))
+      );
+    }, 0);
   };
   const primaryTable = spec.blocks.find((block) => block.type === "table");
   const landscape =
@@ -238,6 +281,8 @@ export async function renderPdfBytes(
           Math.max(40, available - 2 * (pageLabelWidth + 12)),
           footerSize,
           measure,
+          false,
+          true,
         )
       : [],
     floor = footerLines.length
@@ -282,10 +327,12 @@ export async function renderPdfBytes(
   const inkOf = (name: PdfInk | undefined) =>
     name === "accent" ? color : inks[name ?? "default"];
   let background: PDFImage | PDFEmbeddedPage | null = null;
+  /** The size the letterhead shows at: a PDF page with a /Rotate of 90 or 270 shows with its sides swapped. */
+  let backgroundSize: { width: number; height: number } | null = null;
   if (spec.branding.letterhead) {
     const asset = spec.branding.letterhead;
     if (asset.format === "pdf") {
-      background = await decodeAsset(
+      const embedded = await decodeAsset(
         "invalid-branding",
         "The PDF letterhead could not be read. Supply a valid PDF.",
         async () => {
@@ -299,11 +346,62 @@ export async function renderPdfBytes(
               "invalid-branding",
               "Letterhead page is unavailable.",
             );
-          return (await doc.embedPages([source.getPage(asset.pageIndex)]))[0]!;
+          const sourcePage = source.getPage(asset.pageIndex);
+          // /Rotate turns the page clockwise when it is shown, but an embedded page keeps its unrotated content, so
+          // the quarter turns are put into the embedding matrix (pdf-lib's default is the identity). An angle that
+          // is not a multiple of 90 is ignored, as viewers do.
+          const angle = sourcePage.getRotation().angle;
+          const quarter =
+            angle % 90 === 0 ? (((angle / 90) % 4) + 4) % 4 : 0;
+          if (!quarter)
+            return { page: (await doc.embedPages([sourcePage]))[0]! };
+          const { x: mx, y: my, width: mw, height: mh } =
+            sourcePage.getMediaBox();
+          const matrix: [number, number, number, number, number, number] =
+            quarter === 1
+              ? [0, -1, 1, 0, -my, mw + mx]
+              : quarter === 2
+                ? [-1, 0, 0, -1, mw + mx, mh + my]
+                : [0, 1, -1, 0, mh + my, -mx];
+          const [page] = await doc.embedPages(
+            [sourcePage],
+            [{ left: mx, bottom: my, right: mx + mw, top: my + mh }],
+            [matrix],
+          );
+          return {
+            page: page!,
+            size:
+              quarter === 2
+                ? { width: mw, height: mh }
+                : { width: mh, height: mw },
+          };
         },
       );
-    } else background = await image(asset);
+      background = embedded.page;
+      backgroundSize = embedded.size ?? {
+        width: embedded.page.width,
+        height: embedded.page.height,
+      };
+    } else {
+      background = await image(asset);
+      backgroundSize = { width: background.width, height: background.height };
+    }
   }
+  /**
+   * Where the letterhead is drawn. A source whose aspect ratio matches the page (within 1%) fills it exactly as it always
+   * did; any other source is scaled uniformly to fit inside the page (contain) and centred, never distorted.
+   */
+  const letterheadBox = (source: { width: number; height: number }) => {
+    const sw = source.width,
+      sh = source.height;
+    if (!(sw > 0 && sh > 0) || Math.abs(sw / sh / (width / height) - 1) <= 0.01)
+      return { x: 0, y: 0, width, height };
+    const fit = Math.min(width / sw, height / sh),
+      w = sw * fit,
+      h = sh * fit;
+    return { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h };
+  };
+  const backgroundBox = backgroundSize ? letterheadBox(backgroundSize) : null;
   const pages: PDFPage[] = [];
   let page!: PDFPage;
   let y = 0,
@@ -324,6 +422,8 @@ export async function renderPdfBytes(
     size = 10,
     fontStyle: "regular" | "bold" = "regular",
     ink = black,
+    /** Italic draws the text skewed; shaped (Arabic) text is never skewed. */
+    italic = false,
   ) => {
     const safe = text(value);
     if (requiresShaping(safe)) {
@@ -338,15 +438,35 @@ export async function renderPdfBytes(
               .padStart(2, "0"),
           )
           .join("");
-      shapedDraws.push({
-        page,
-        text: safe,
-        x,
-        y: baseline,
-        size,
-        bold: fontStyle === "bold",
-        color: hex,
-      });
+      // A line that starts left to right keeps its reading order: each Arabic stretch is shaped on its own and the
+      // rest (the English label, the blank line) is drawn beside it as ordinary text. Any other line is one picture.
+      const runs = bidiRuns(safe);
+      let cursor = x;
+      for (const run of runs) {
+        if (runs.length > 1 && drawsAsVector(run)) {
+          const part = run.text.replaceAll("\u00a0", " "),
+            runFace = face(part, fontStyle === "bold");
+          page.drawText(part, {
+            x: cursor,
+            y: baseline,
+            size,
+            font: runFace,
+            color: ink,
+          });
+          cursor += runFace.widthOfTextAtSize(part, size);
+          continue;
+        }
+        shapedDraws.push({
+          page,
+          text: run.text,
+          x: cursor,
+          y: baseline,
+          size,
+          bold: fontStyle === "bold",
+          color: hex,
+        });
+        cursor += spec.shaper!.measure(run.text, size, fontStyle === "bold");
+      }
     } else
       page.drawText(safe, {
         x,
@@ -354,12 +474,86 @@ export async function renderPdfBytes(
         size,
         font: face(safe, fontStyle === "bold"),
         color: ink,
+        // pdf-lib's ySkew tilts the vertical strokes to the right (its xSkew would tilt the baseline).
+        ...(italic ? { ySkew: degrees(ITALIC_SKEW_DEGREES) } : {}),
       });
   };
+  /**
+   * An Arabic watermark is shaped like every other Arabic text: through the shaper, as pictures placed along the
+   * rotated baseline (a mixed "DRAFT مسودة" keeps its reading order, one picture per run). The pictures are made once
+   * here, before the first page, so the watermark can still be drawn behind the content of every page.
+   */
+  const shapedWatermark: {
+    image: PDFImage;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[] = [];
+  const shapedMark = spec.page?.watermark?.text.trim();
+  if (shapedMark && requiresShaping(shapedMark)) {
+    // Without a shaper this is the engine's usual recoverable error, not an empty page.
+    text(shapedMark);
+    const markAngle = Math.PI / 4,
+      markDiagonal = Math.hypot(width, height),
+      runs = bidiRuns(shapedMark),
+      widthAt = (at: number) =>
+        runs.reduce((sum, run) => sum + spec.shaper!.measure(run.text, at, true), 0);
+    let markSize = 90;
+    const naturalWidth = widthAt(markSize);
+    if (naturalWidth > markDiagonal * 0.7)
+      markSize = (markSize * markDiagonal * 0.7) / naturalWidth;
+    const total = widthAt(markSize),
+      cos = Math.cos(markAngle),
+      sin = Math.sin(markAngle),
+      // Baseline start: the text's visual centre (a third of the size above the baseline) lands on the page centre.
+      startX = width / 2 - (total / 2) * cos + (markSize / 3) * sin,
+      startY = height / 2 - (total / 2) * sin - (markSize / 3) * cos;
+    let cursor = 0;
+    for (const run of runs) {
+      const raster = await spec.shaper!.rasterize(
+        run.text,
+        markSize,
+        true,
+        "#000000",
+      );
+      for (const value of [raster.width, raster.height, raster.baselineFromTop])
+        finite(value, "shaped text dimensions", 0, 2000);
+      // The picture's bottom-left corner, in text space then rotated about the baseline start.
+      const localX = cursor + raster.offsetX,
+        localY = -(raster.height - raster.baselineFromTop);
+      shapedWatermark.push({
+        image: await image(raster.image, "unsupported-text"),
+        x: startX + localX * cos - localY * sin,
+        y: startY + localX * sin + localY * cos,
+        width: raster.width,
+        height: raster.height,
+      });
+      cursor += spec.shaper!.measure(run.text, markSize, true);
+    }
+  }
   /** Drawn before any content so it sits behind it. Centred on the page, rotated 45 degrees, scaled to fit. */
   const drawWatermark = () => {
     const mark = spec.page?.watermark?.text.trim();
-    if (!mark || requiresShaping(mark)) return;
+    if (!mark) return;
+    if (requiresShaping(mark)) {
+      const opacity = finite(
+        spec.page?.watermark?.opacity ?? 0.08,
+        "watermark",
+        0,
+        1,
+      );
+      for (const part of shapedWatermark)
+        page.drawImage(part.image, {
+          x: part.x,
+          y: part.y,
+          width: part.width,
+          height: part.height,
+          opacity,
+          rotate: degrees(45),
+        });
+      return;
+    }
     let safe: string;
     try {
       safe = safeBaseText(mark);
@@ -390,19 +584,29 @@ export async function renderPdfBytes(
     compactLines = () =>
       wrapText(titleText, available, compactTitleSize, measure, true);
   const compactHeight = () => compactLines().length * 14 + 6 + 10;
+  /** The company header may print over a letterhead background (first page only; later pages keep the title line). */
+  const headerOverBackground = !!spec.page?.headerOverBackground;
+  /** Height of the title line(s) under the header, for sizing a page that has no company header. */
+  const titleBlockHeight = () =>
+    wrapText(titleText, available, 12 * scale, measure, true).length *
+      16 *
+      scale +
+    10;
   const newPage = () => {
     const continuation = pages.length > 0 && !background;
     page = doc.addPage([width, height]);
     pages.push(page);
     if (background) {
+      const box = backgroundBox!;
       if ("scaleToFit" in background)
-        page.drawImage(background as PDFImage, { x: 0, y: 0, width, height });
+        page.drawImage(background as PDFImage, box);
       else
         page.drawPage(background as PDFEmbeddedPage, {
-          x: 0,
-          y: 0,
-          width,
-          height,
+          x: box.x,
+          y: box.y,
+          // Scaled against the size the page SHOWS at (swapped for a quarter turn), not the unrotated embedded size.
+          xScale: box.width / backgroundSize!.width,
+          yScale: box.height / backgroundSize!.height,
         });
     }
     drawWatermark();
@@ -435,32 +639,110 @@ export async function renderPdfBytes(
         );
       return;
     }
-    if (!background && !preprinted) {
-      if (logo) {
-        const dimensions = logo.scaleToFit(80, 40);
+    if (
+      (!background || (headerOverBackground && pages.length === 1)) &&
+      !preprinted
+    ) {
+      // Sizes are design sizes (the defaults are the original header); line heights keep the original 18/14 and 12/9.
+      const style = spec.branding.header;
+      const nameDesign = finite(
+          style?.nameSizePt ?? 14,
+          "header name size",
+          6.5,
+          72,
+        ),
+        detailDesign = finite(
+          style?.detailSizePt ?? 9,
+          "header detail size",
+          6.5,
+          72,
+        ),
+        nameSize = nameDesign * scale,
+        detailSize = detailDesign * scale,
+        nameLeading = ((nameDesign * 18) / 14) * scale,
+        detailLeading = ((detailDesign * 12) / 9) * scale,
+        align = style?.align ?? "left",
+        offset = finite(style?.offsetTopPt ?? 0, "header offset", 0, 300),
+        nameInk =
+          style?.color === "dark"
+            ? black
+            : style?.color === "muted"
+              ? inks.muted
+              : color,
+        detailInk = style?.color === "muted" ? inks.muted : black;
+      y -= offset;
+      const dimensions = logo
+        ? logo.scaleToFit(
+            finite(style?.logoMaxWidthPt ?? 80, "header logo width", 8, 600),
+            finite(style?.logoMaxHeightPt ?? 40, "header logo height", 8, 600),
+          )
+        : null;
+      const logoGap = 10;
+      // A logo beside the text needs room for it: on a very narrow page it goes above instead.
+      const beside =
+        !!dimensions &&
+        (style?.logoPosition ?? "above") !== "above" &&
+        available - dimensions.width - logoGap >= 60;
+      const textLeft =
+        margin + (beside && style?.logoPosition === "left" ? dimensions!.width + logoGap : 0);
+      const textWidth = available - (beside ? dimensions!.width + logoGap : 0);
+      const textX = (lineWidth: number) =>
+        align === "right"
+          ? textLeft + textWidth - lineWidth
+          : align === "center"
+            ? textLeft + (textWidth - lineWidth) / 2
+            : textLeft;
+      const headerTop = y;
+      if (logo && dimensions) {
+        const x = beside
+          ? style?.logoPosition === "left"
+            ? margin
+            : margin + available - dimensions.width
+          : align === "right"
+            ? margin + available - dimensions.width
+            : align === "center"
+              ? margin + (available - dimensions.width) / 2
+              : margin;
         page.drawImage(logo, {
-          x: margin,
+          x,
           y: y - dimensions.height,
           width: dimensions.width,
           height: dimensions.height,
         });
-        y -= dimensions.height + 8;
+        if (!beside) y -= dimensions.height + 8;
       }
       for (const line of wrapText(
         spec.branding.name,
-        available,
-        14 * scale,
+        textWidth,
+        nameSize,
         measure,
         true,
       )) {
-        draw(line, margin, y - 14 * scale, 14 * scale, "bold", color);
-        y -= 18 * scale;
+        draw(
+          line,
+          align === "left" ? textLeft : textX(measure(line, nameSize, true)),
+          y - nameSize,
+          nameSize,
+          "bold",
+          nameInk,
+        );
+        y -= nameLeading;
       }
       for (const detail of spec.branding.details ?? [])
-        for (const line of wrapText(detail, available, 9 * scale, measure)) {
-          draw(line, margin, y - 9 * scale, 9 * scale);
-          y -= 12 * scale;
+        for (const line of wrapText(detail, textWidth, detailSize, measure)) {
+          draw(
+            line,
+            align === "left" ? textLeft : textX(measure(line, detailSize)),
+            y - detailSize,
+            detailSize,
+            "regular",
+            detailInk,
+          );
+          y -= detailLeading;
         }
+      // Beside the text, the header is as tall as the taller of the logo and the text.
+      if (beside && dimensions)
+        y = Math.min(y, headerTop - dimensions.height);
       y -= 8;
     }
     for (const line of wrapText(
@@ -484,8 +766,11 @@ export async function renderPdfBytes(
   newPage();
   // Later pages have the compact header, so they hold more than the first; a block only errors if it fits on none.
   const capacity = () =>
-    (background ? bodyTop : Math.max(bodyTop, height - top - compactHeight())) -
-    floor;
+    (background
+      ? headerOverBackground
+        ? Math.max(bodyTop, height - top - titleBlockHeight())
+        : bodyTop
+      : Math.max(bodyTop, height - top - compactHeight())) - floor;
   const ensure = (required: number, group = false) => {
     if (required > capacity())
       throw new DocumentEngineError(
@@ -498,7 +783,14 @@ export async function renderPdfBytes(
   };
   const paragraph = (block: PdfText, followingHeight = 0) => {
     const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
-      lines = wrapText(text(block.text), available, size, measure, block.bold),
+      lines = wrapText(
+        text(block.text),
+        available,
+        size,
+        measure,
+        block.bold,
+        true,
+      ),
       lineHeight = size * 1.3;
     if (block.keepTogether) ensure(lines.length * lineHeight + 8);
     else if (block.keepWithNext)
@@ -531,14 +823,212 @@ export async function renderPdfBytes(
     }
     y -= 8;
   };
-  const renderTable = (table: CustomTable, currency: string) => {
-    if (table.label?.trim())
-      paragraph({
-        type: "text",
-        text: table.label.trim(),
-        bold: true,
-        keepTogether: true,
+  /** Design size of a rich paragraph's text: its heading size, else the body size (both scaled by the base size). */
+  const richSize = (block: PdfRichText) =>
+    (block.heading && HEADING_SIZES[block.heading - 1]
+      ? HEADING_SIZES[block.heading - 1]!
+      : 10) * scale;
+  /** A rich paragraph wrapped inside a container `containerWidth` wide: lines, size, list marker and indent. */
+  const planRich = (
+    block: PdfRichText,
+    containerWidth: number,
+    breakLong: boolean,
+  ) => {
+    if (
+      block.heading !== undefined &&
+      ![1, 2, 3, 4].includes(block.heading as number)
+    )
+      throw new DocumentEngineError("invalid-layout", "Invalid heading level.");
+    const size = finite(richSize(block), "font size", 6.5, 100);
+    const pieces: Piece[] = [];
+    for (const run of block.runs) {
+      // A line feed in a run is a tight line break (layoutRuns splits on it); the font never sees it.
+      const value = run.text.split("\n").map((part) => text(part)).join("\n");
+      if (value)
+        pieces.push({
+          text: value,
+          bold: !!run.bold || !!block.heading,
+          italic: !!run.italic,
+          underline: !!run.underline,
+        });
+    }
+    // Nothing to print: an empty paragraph leaves no gap either.
+    if (!pieces.some((piece) => piece.text.trim())) return null;
+    const list = block.list;
+    let marker = "",
+      markerWidth = 0,
+      indent = 0;
+    if (list) {
+      const level = Number.isFinite(list.level)
+          ? Math.max(0, Math.floor(list.level))
+          : 0,
+        index = Number.isFinite(list.index)
+          ? Math.max(1, Math.floor(list.index!))
+          : 1;
+      marker = text(list.type === "number" ? `${index}. ` : "• ");
+      markerWidth = measure(marker, size, false);
+      indent = Math.max(
+        0,
+        Math.min(level * LIST_INDENT, containerWidth - markerWidth - 40),
+      );
+    }
+    const area = containerWidth - indent - markerWidth;
+    const lines = layoutRuns(
+      pieces,
+      area,
+      (value, isBold) => measure(value, size, isBold),
+      breakLong,
+    );
+    return {
+      size,
+      lines,
+      area,
+      indent,
+      markerWidth,
+      /** The marker is printed on the first line of an item only (a continued paragraph is just indented). */
+      marker: list && !list.continued ? marker : "",
+      lineHeight: size * 1.3,
+      align: block.align ?? "left",
+      heading: block.heading,
+    };
+  };
+  type RichPlan = NonNullable<ReturnType<typeof planRich>>;
+  /** Space below a rich paragraph: tight under a heading, none between list paragraphs, else the usual 8 pt. */
+  const richGapAfter = (block: PdfRichText, next: PdfBlock | undefined) => {
+    if (block.heading) return HEADING_SPACE_AFTER;
+    const a = block.list,
+      b = next?.type === "rich" ? next.list : undefined;
+    // The next paragraph belongs to the same list when it continues the item, moves a level, or carries on the numbering
+    // (a different kind of list, or numbering that restarts at 1, is a new list and gets the usual gap).
+    const sameList =
+      !!a &&
+      !!b &&
+      (!!b.continued ||
+        b.level !== a.level ||
+        (b.type === a.type && (b.type === "bullet" || (b.index ?? 1) > 1)));
+    return sameList ? 0 : 8;
+  };
+  /**
+   * Draws one wrapped line of a rich paragraph whose container spans [left, right]. The marker of a list item sits at
+   * its indent; wrapped lines align with the text, not the marker (hanging indent). A left aligned first line prints
+   * the marker and the text as one string when they share a style, so plain bullets draw exactly as "• text".
+   */
+  const drawRichLine = (
+    plan: RichPlan,
+    line: RichLine,
+    index: number,
+    left: number,
+    right: number,
+    baseline: number,
+  ) => {
+    const { size, align } = plan,
+      markerX = left + plan.indent,
+      textLeft = markerX + plan.markerWidth,
+      withMarker = index === 0 && plan.marker !== "";
+    let pieces = line.pieces,
+      x: number;
+    if (withMarker && align === "left") {
+      const first = pieces[0];
+      pieces =
+        first && !first.bold && !first.italic && !first.underline
+          ? [{ ...first, text: plan.marker + first.text }, ...pieces.slice(1)]
+          : [
+              { text: plan.marker, bold: false, italic: false, underline: false },
+              ...pieces,
+            ];
+      x = markerX;
+    } else {
+      if (withMarker) draw(plan.marker, markerX, baseline, size);
+      x =
+        align === "right"
+          ? right - line.width
+          : align === "center"
+            ? (textLeft + right - line.width) / 2
+            : textLeft;
+    }
+    const spaces = line.pieces.reduce(
+      (sum, piece) => sum + (piece.text.match(/ /g)?.length ?? 0),
+      0,
+    );
+    // Justified words are placed one by one, so the room left is measured the same way (no kerning across a space).
+    const natural = line.pieces.reduce((sum, piece) => {
+      const words = piece.text.split(" ");
+      return (
+        sum +
+        words.reduce((w, word) => w + measure(word, size, piece.bold), 0) +
+        (words.length - 1) * measure(" ", size, piece.bold)
+      );
+    }, 0);
+    const extra =
+      align === "justify" && line.stretch && spaces > 0
+        ? Math.max(0, right - textLeft - natural) / spaces
+        : 0;
+    const underline = (from: number, to: number) =>
+      page.drawLine({
+        start: { x: from, y: baseline - size * UNDERLINE_OFFSET },
+        end: { x: to, y: baseline - size * UNDERLINE_OFFSET },
+        thickness: Math.max(0.4, size * UNDERLINE_THICKNESS),
+        color: black,
       });
+    for (const piece of pieces) {
+      const style = piece.bold ? "bold" : "regular",
+        start = x;
+      if (extra > 0) {
+        // Justified: every word is placed on its own so the spaces carry the extra width.
+        const words = piece.text.split(" ");
+        words.forEach((word, i) => {
+          if (word) draw(word, x, baseline, size, style, black, piece.italic);
+          x += measure(word, size, piece.bold);
+          if (i < words.length - 1) x += measure(" ", size, piece.bold) + extra;
+        });
+      } else {
+        draw(piece.text, x, baseline, size, style, black, piece.italic);
+        x += measure(piece.text, size, piece.bold);
+      }
+      if (piece.underline) underline(start, x);
+    }
+  };
+  const richParagraph = (
+    block: PdfRichText,
+    next: PdfBlock | undefined,
+    followingHeight = 0,
+  ) => {
+    const plan = planRich(block, available, true);
+    if (!plan) return;
+    const { lines, size, lineHeight } = plan,
+      gap = richGapAfter(block, next),
+      before = plan.heading ? HEADING_SPACE_BEFORE : 0;
+    if (block.keepWithNext)
+      ensure(
+        Math.min(
+          before + lines.length * lineHeight + gap + followingHeight,
+          capacity(),
+        ),
+      );
+    // Space above a heading is dropped at the top of a page.
+    if (before && y < bodyTop - 0.5) y -= before;
+    lines.forEach((line, i) => {
+      if (line.width > plan.area + 0.01)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "A text word cannot fit on the page.",
+        );
+      ensure(lineHeight);
+      drawRichLine(plan, line, i, margin, width - margin, y - size);
+      y -= lineHeight;
+    });
+    y -= gap;
+  };
+  /**
+   * `reserveAfter` is the height the blocks right after the table (the money summary) need on its last page: the last
+   * row group moves to the next page with them rather than leaving them alone there.
+   */
+  const renderTable = (
+    table: CustomTable,
+    currency: string,
+    columnAlign: PdfTable["columnAlign"] = undefined,
+    reserveAfter = 0,
+  ) => {
     const layout = resolveTableLayout(table, available, measure, scale),
       { widths, fontSize, hPadding } = layout;
     // Density changes the row padding only; the heading keeps the table's own padding.
@@ -590,6 +1080,8 @@ export async function renderPdfBytes(
             cellWidth - 2 * hPadding,
             fontSize,
             measure,
+            false,
+            true,
           );
         if (
           lines.some(
@@ -621,6 +1113,9 @@ export async function renderPdfBytes(
       : Math.max(...layout.headerLines.map((lines) => lines.length)) *
           lineHeight +
         2 * headerPadding;
+    const groups = mergedRowGroups(table.rows.length, cells);
+    const groupHeightOf = ([start, end]: [number, number]) =>
+      heights.slice(start, end + 1).reduce((a, b) => a + b, 0);
     const header = () => {
       if (table.hideHeaders) return;
       ensure(headerHeight);
@@ -658,20 +1153,45 @@ export async function renderPdfBytes(
       }
       y -= headerHeight;
     };
+    // The label and the heading never end a page on their own: they start on the page where the first row group fits.
+    const leadRoom = Math.min(
+      headerHeight + (groups.length ? groupHeightOf(groups[0]!) : 0),
+      capacity(),
+    );
+    if (table.label?.trim())
+      paragraph(
+        {
+          type: "text",
+          text: table.label.trim(),
+          bold: true,
+          keepWithNext: true,
+        },
+        leadRoom,
+      );
+    ensure(leadRoom);
     header();
-    for (const [start, end] of mergedRowGroups(table.rows.length, cells)) {
-      const groupHeight = heights
-        .slice(start, end + 1)
-        .reduce((a, b) => a + b, 0);
+    // Row groups drawn under the current heading; the last group only moves for the totals when it is not alone.
+    let groupsOnPage = 0;
+    for (const [start, end] of groups) {
+      const groupHeight = groupHeightOf([start, end]);
       if (groupHeight + headerHeight > capacity())
         throw new DocumentEngineError(
           "oversized-group",
           "A merged row group is taller than a printable page. Reduce row heights/text, split the merge or choose a larger page.",
         );
-      if (y - groupHeight < floor) {
+      if (
+        y - groupHeight < floor ||
+        (end === table.rows.length - 1 &&
+          reserveAfter > 0 &&
+          groupsOnPage > 0 &&
+          y - groupHeight - reserveAfter < floor &&
+          headerHeight + groupHeight + reserveAfter <= capacity())
+      ) {
         newPage();
         header();
+        groupsOnPage = 0;
       }
+      groupsOnPage++;
       for (const cell of prepared.filter(
         (c) => c.row >= start && c.row <= end,
       )) {
@@ -704,12 +1224,13 @@ export async function renderPdfBytes(
               : cellTop - vPadding;
         const header = table.headers[cell.column]!.trim().toLowerCase();
         const alignment =
-          cell.column === table.amountColumnIndex
+          columnAlign?.[cell.column] ??
+          (cell.column === table.amountColumnIndex
             ? "right"
             : /desc|scope|activity|details|job/.test(header) ||
                 cell.column === 0
               ? "left"
-              : "center";
+              : "center");
         cell.lines.forEach((line, i) => {
           const w = measure(line, fontSize),
             tx = centered
@@ -732,7 +1253,9 @@ export async function renderPdfBytes(
       ? 0
       : next.type === "text"
         ? (next.size ?? 10 * scale) * 1.3
-        : next.type === "money"
+        : next.type === "rich"
+          ? richSize(next) * 1.3
+          : next.type === "money"
           ? 32
           : 60;
   /** Space a money summary row takes below its top (the box is 24 high, 8 below it). */
@@ -787,6 +1310,30 @@ export async function renderPdfBytes(
         );
     return { size, lines, height: lines.length * size * 1.3 + 8 };
   };
+  /** A rich paragraph inside a side-by-side cell; a word wider than the column throws so the cells stack instead. */
+  const richCell = (block: PdfRichText, cellWidth: number) => {
+    const plan = planRich(block, cellWidth, false);
+    if (plan)
+      for (const line of plan.lines)
+        if (line.width > plan.area + 0.01)
+          throw new DocumentEngineError(
+            "invalid-layout",
+            "A text word cannot fit its column.",
+          );
+    return plan;
+  };
+  const cellBlockHeight = (
+    b: PdfCellBlock,
+    next: PdfCellBlock | undefined,
+    cellWidth: number,
+  ) => {
+    if (b.type === "money") return moneyRowHeight;
+    if (b.type === "text") return cellText(b, cellWidth).height;
+    const plan = richCell(b, cellWidth);
+    return plan
+      ? plan.lines.length * plan.lineHeight + richGapAfter(b, next)
+      : 0;
+  };
   const renderColumns = (block: Extract<PdfBlock, { type: "columns" }>) => {
     const cells = block.cells.filter((c) => c.blocks.length > 0);
     if (cells.length === 0) return;
@@ -798,11 +1345,8 @@ export async function renderPdfBytes(
     try {
       const heights = cells.map((cell, i) =>
         cell.blocks.reduce(
-          (sum, b) =>
-            sum +
-            (b.type === "money"
-              ? moneyRowHeight
-              : cellText(b, widths[i]!).height),
+          (sum, b, at) =>
+            sum + cellBlockHeight(b, cell.blocks[at + 1], widths[i]!),
           0,
         ),
       );
@@ -814,8 +1358,10 @@ export async function renderPdfBytes(
     const tallest = measured ? Math.max(...measured.heights) : Infinity;
     if (!measured || tallest > capacity()) {
       for (const cell of cells)
-        for (const inner of cell.blocks) {
+        for (const [at, inner] of cell.blocks.entries()) {
           if (inner.type === "text") paragraph(inner);
+          else if (inner.type === "rich")
+            richParagraph(inner, cell.blocks[at + 1]);
           else {
             ensure(30);
             drawMoney(inner, margin, available);
@@ -830,11 +1376,21 @@ export async function renderPdfBytes(
     cells.forEach((cell, i) => {
       const w = measured!.widths[i]!;
       let cy = top;
-      for (const inner of cell.blocks) {
+      for (const [at, inner] of cell.blocks.entries()) {
         if (inner.type === "money") {
           y = cy;
           drawMoney(inner, x, w);
           cy -= moneyRowHeight;
+          continue;
+        }
+        if (inner.type === "rich") {
+          const plan = richCell(inner, w);
+          if (!plan) continue;
+          plan.lines.forEach((line, i) => {
+            drawRichLine(plan, line, i, x, x + w, cy - plan.size);
+            cy -= plan.lineHeight;
+          });
+          cy -= richGapAfter(inner, cell.blocks[at + 1]);
           continue;
         }
         const { size, lines } = cellText(inner, w);
@@ -890,6 +1446,20 @@ export async function renderPdfBytes(
     });
     y -= dims.height + 8;
   };
+  /**
+   * Height the money summary starting at `from` (spacers between it and the table included) takes on the page, so a
+   * table can keep its last row group with it. 0 when no summary follows.
+   */
+  const totalsReserve = (from: number) => {
+    let gap = 12,
+      at = from;
+    for (; spec.blocks[at]?.type === "spacer"; at++)
+      gap += finite((spec.blocks[at] as { height: number }).height, "spacer height", 0, 2000);
+    let run = 0;
+    while (spec.blocks[at + run]?.type === "money") run++;
+    if (!run) return 0;
+    return gap + (run > 1 ? run * moneyRowHeight : 30);
+  };
   for (const [index, block] of spec.blocks.entries()) {
     if (block.type === "page-break") {
       newPage();
@@ -897,7 +1467,19 @@ export async function renderPdfBytes(
     }
     if (block.type === "text")
       paragraph(block, leadHeight(spec.blocks[index + 1]));
-    else if (block.type === "table") renderTable(block.table, block.currency);
+    else if (block.type === "rich")
+      richParagraph(
+        block,
+        spec.blocks[index + 1],
+        leadHeight(spec.blocks[index + 1]),
+      );
+    else if (block.type === "table")
+      renderTable(
+        block.table,
+        block.currency,
+        block.columnAlign,
+        totalsReserve(index + 1),
+      );
     else if (block.type === "columns") renderColumns(block);
     else if (block.type === "image") renderImage(block);
     else if (block.type === "spacer") {

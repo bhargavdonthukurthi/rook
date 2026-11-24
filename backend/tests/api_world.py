@@ -367,7 +367,7 @@ async def _seed_org(db, tag: str, base_user_id: int) -> OrgData:
                      [org_id, price_list["id"], retail_item["id"]])
     from app import document_templates
     template = await document_templates.create_template(db, org_id, document_templates.DocumentTemplateCreatePayload.model_validate(
-        {"kind": "invoice", "name": f"{tag} Template", "schema": {"pageConfig": {}}}))
+        {"kind": "invoice", "name": f"{tag} Template", "schema": {"version": 2, "kind": "quote", "pageConfig": {}, "brandConfig": {}, "rows": []}}))
     payment_app = await domain.save_payment_application(
         db, org_id,
         PaymentApplicationPayload.model_validate({

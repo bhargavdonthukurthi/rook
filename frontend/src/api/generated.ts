@@ -94,6 +94,7 @@ export type ApplyPresetPayload = {
   enabled_modules?: string[] | null;
   dry_run?: boolean;
 };
+export type Body_update_letter = { metadata: string; file?: string | null };
 export type Body_upload_attachment = { file: string };
 export type Body_upload_branding_asset = { file: string };
 export type Body_upload_document_pdf = { file: string };
@@ -123,6 +124,11 @@ export type ClientPayload = {
   website?: string;
   notes?: string;
   status?: string;
+  tax_id?: string;
+};
+export type ClientTemplateDefaultPayload = {
+  kind: "quote" | "invoice" | "letter";
+  template_id: string | null;
 };
 export type CompensationComponentPayload = {
   meta_json?: Record<string, unknown>;
@@ -308,14 +314,20 @@ export type DocumentTemplateCreatePayload = {
   name: string;
   schema: Record<string, unknown>;
   pdf_layout?: string | null;
+  category?: string | null;
   is_default?: boolean;
 };
-export type DocumentTemplateDefaultPayload = { template_id: string | null };
+export type DocumentTemplateDefaultPayload = {
+  template_id: string | null;
+  category?: string | null;
+};
+export type DocumentTemplateRestorePayload = { version: number };
 export type DocumentTemplateUpdatePayload = {
   version: number;
   name?: string | null;
   schema?: Record<string, unknown> | null;
   pdf_layout?: string | null;
+  category?: string | null;
 };
 export type EmployeeDocumentPayload = {
   meta_json?: Record<string, unknown>;

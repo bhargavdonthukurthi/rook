@@ -162,3 +162,43 @@ test("owner cancellation after shaping preparation releases its native resource 
     renderDocumentPdf(spec("address"), () => true, controller.signal),
   ).rejects.toThrow("workspace changed");
 });
+test.each([
+  [
+    "footer note",
+    (value: ReturnType<typeof spec>) => {
+      value.footerNote = "شركة النور";
+    },
+  ],
+  [
+    "watermark",
+    (value: ReturnType<typeof spec>) => {
+      value.page = { watermark: { text: "مسودة" } };
+    },
+  ],
+  [
+    "nested column cell",
+    (value: ReturnType<typeof spec>) => {
+      value.blocks.push({
+        type: "columns",
+        cells: [
+          {
+            widthPct: 50,
+            blocks: [{ type: "text", text: "شركة" }],
+          },
+          { widthPct: 50, blocks: [{ type: "text", text: "Latin" }] },
+        ],
+      });
+    },
+  ],
+])(
+  "Arabic only in the spec's %s still creates the shaper instead of failing the export",
+  async (_name, apply) => {
+    const value = spec();
+    apply(value);
+    const before = native.created;
+    const blob = await renderDocumentPdf(value, () => true);
+    expect((await PDFDocument.load(await blob.arrayBuffer())).getPageCount())
+      .toBeGreaterThan(0);
+    expect(native.created).toBe(before + 1);
+  },
+);

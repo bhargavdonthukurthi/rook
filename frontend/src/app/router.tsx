@@ -567,6 +567,16 @@ export function createAppRoutes(): RouteObject[] {
                             ).default,
                           }),
                         },
+                        {
+                          path: "compose",
+                          lazy: async () => ({
+                            Component: (
+                              await import(
+                                "../features/letters/compose/compose-page"
+                              )
+                            ).default,
+                          }),
+                        },
                       ],
                     },
                     {

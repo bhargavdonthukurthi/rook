@@ -87,6 +87,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   clientDisplayName: "Display name",
   clientEmail: "Client email",
   clientAddress: "Billing address",
+  clientTaxId: "Client tax number",
   salutation: "Attention / salutation",
   subject: "Subject",
   issueDate: "Issue date",
@@ -126,6 +127,7 @@ export function DocumentEditor({
   current,
   taxes,
   initialClientId,
+  clientDefaultDesign,
   onSaved,
   finishAction,
   draftSourceKey,
@@ -134,6 +136,8 @@ export function DocumentEditor({
   current?: DocumentRow;
   taxes: TaxRate[];
   initialClientId?: number;
+  /** Present for a NEW quote or invoice: its design follows the customer's default template until the person picks a design. */
+  clientDefaultDesign?: { startedFromClient: boolean };
   draftSourceKey?: string;
   onSaved?: (row: DocumentRow, ready: boolean) => void;
   finishAction?: { label: string; pending: boolean; onFinish: () => void };
@@ -860,6 +864,7 @@ export function DocumentEditor({
             kind={base.kind}
             disabled={controlsDisabled}
             readOnly={viewer}
+            followClient={saved ? undefined : clientDefaultDesign}
           />
           <fieldset
             disabled={controlsDisabled}

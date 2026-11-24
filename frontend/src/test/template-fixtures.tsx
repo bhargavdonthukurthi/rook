@@ -8,6 +8,7 @@ import { migrateLegacyTemplateToV2 } from "../features/documents/templates/templ
 import {
   createTemplate,
   emptyLibrary,
+  isDefaultTemplate,
   libraryFromRows,
   type TemplateRow,
   type TemplateItem,
@@ -28,6 +29,14 @@ export type TemplateWorld = {
   /** Status the next writes answer with; anything but 200 refuses the save. */
   putStatus: number;
   extra: Record<string, unknown>;
+  /** What `GET /document-templates/usage` answers (`{ id: count }`); `null` is an older server without the route (404). */
+  usage: Record<string, number> | null;
+  /** A customer's default template per document kind (`GET/PUT /clients/{id}/template-defaults`), by client id; none means null. */
+  clientDefaults: Record<number, Partial<Record<TemplateKind, string | null>>>;
+  /** The client ids whose defaults were asked for, in order. */
+  clientDefaultGets: number[];
+  /** Status the customer-defaults GET answers with; anything but 200 is a failure. */
+  clientDefaultsStatus: number;
   /** The stored templates as a library. */
   library: () => TemplateLibrary;
 };
@@ -40,7 +49,8 @@ export function rowsFromLibrary(library: TemplateLibrary): TemplateRow[] {
     schema: item.layoutSchemaV2,
     legacy: null,
     pdf_layout: item.pdfLayout ?? null,
-    is_default: library.defaultByKind[item.kind] === item.id,
+    category: item.category ?? null,
+    is_default: isDefaultTemplate(library, item),
     version: 1,
     updated_at: item.updatedAt || null,
   }));
@@ -56,6 +66,10 @@ export function templateWorld(
     puts: [],
     putStatus: 200,
     extra,
+    usage: null,
+    clientDefaults: {},
+    clientDefaultGets: [],
+    clientDefaultsStatus: 200,
     library: () => libraryFromRows(world.rows),
   };
   return world;
@@ -93,7 +107,34 @@ export async function setupTemplates(
     world.puts.push({ method: request.method, path: new URL(request.url).pathname, body });
     return body;
   };
+  const clientRoot = `${base}/organizations/:id/clients/:cid/template-defaults`;
+  const defaultsOf = (cid: unknown) => ({
+    quote: null,
+    invoice: null,
+    letter: null,
+    ...world.clientDefaults[Number(cid)],
+  });
   server.use(
+    http.get(clientRoot, ({ params }) => {
+      world.clientDefaultGets.push(Number(params.cid));
+      if (world.clientDefaultsStatus !== 200)
+        return HttpResponse.json({ detail: "Unavailable" }, { status: world.clientDefaultsStatus });
+      return HttpResponse.json({ defaults: defaultsOf(params.cid) });
+    }),
+    http.put(clientRoot, async ({ request, params }) => {
+      const body = await record(request);
+      if (world.putStatus !== 200) return refuse();
+      world.clientDefaults[Number(params.cid)] = {
+        ...world.clientDefaults[Number(params.cid)],
+        [String(body.kind)]: (body.template_id as string | null) ?? null,
+      };
+      return HttpResponse.json({ defaults: defaultsOf(params.cid) });
+    }),
+    http.get(`${root}/usage`, () =>
+      world.usage
+        ? HttpResponse.json({ data: world.usage })
+        : HttpResponse.json({ detail: "Resource not found" }, { status: 404 }),
+    ),
     http.get(root, () =>
       HttpResponse.json({ data: world.rows, total: world.rows.length, limit: 100, offset: 0 }),
     ),
@@ -107,6 +148,7 @@ export async function setupTemplates(
         schema: body.schema,
         legacy: null,
         pdf_layout: (body.pdf_layout as string | null) ?? null,
+        category: (body.category as string | null | undefined) ?? null,
         is_default: false,
         version: 1,
         updated_at: new Date().toISOString(),
@@ -117,8 +159,13 @@ export async function setupTemplates(
     http.put(`${root}/defaults/:kind`, async ({ request, params }) => {
       const body = await record(request);
       if (world.putStatus !== 200) return refuse();
+      // One default per (kind, category): a template sets it in its own category; clearing names the category (none = uncategorised).
+      const target = world.rows.find((row) => row.id === body.template_id);
+      const scope = target ? (target.category ?? null) : ((body.category as string | undefined) ?? null);
       world.rows = world.rows.map((row) =>
-        row.kind === params.kind ? { ...row, is_default: row.id === body.template_id } : row,
+        row.kind === params.kind && (row.category ?? null) === scope
+          ? { ...row, is_default: row.id === body.template_id }
+          : row,
       );
       return HttpResponse.json({ data: world.rows });
     }),
@@ -134,6 +181,9 @@ export async function setupTemplates(
           schema: body.schema ?? row.schema,
           legacy: body.schema ? null : row.legacy,
           pdf_layout: "pdf_layout" in body ? (body.pdf_layout as string | null) : row.pdf_layout,
+          category: "category" in body ? (body.category as string | null) : (row.category ?? null),
+          // A default belongs to its category: moving the template out of it gives the default up.
+          is_default: "category" in body && body.category !== (row.category ?? null) ? false : row.is_default,
           version: row.version + 1,
         };
         return updated;

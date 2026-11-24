@@ -82,6 +82,7 @@ export function ClientCard({
       });
       form.setValue("clientEmail", c.email ?? "", { shouldDirty: true });
       form.setValue("clientAddress", c.address ?? "", { shouldDirty: true });
+      form.setValue("clientTaxId", c.tax_id ?? "", { shouldDirty: true });
       if (typeof c.meta_json?.salutation === "string") {
         form.setValue("salutation", c.meta_json.salutation, {
           shouldDirty: true,
@@ -112,6 +113,7 @@ export function ClientCard({
         }
         form.setValue("clientEmail", c.email ?? "");
         form.setValue("clientAddress", c.address ?? "");
+        form.setValue("clientTaxId", c.tax_id ?? "");
       }
     }
   }, [clients, initialClientId, form]);
@@ -263,6 +265,15 @@ export function ClientCard({
               />
             </div>
           )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <RHFField
+              control={form.control}
+              name="clientTaxId"
+              label="Client tax number"
+              inputProps={{ maxLength: 50, placeholder: "GST, VAT or TRN" }}
+            />
+          </div>
 
           <RHFTextarea
             control={form.control}

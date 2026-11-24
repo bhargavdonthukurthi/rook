@@ -132,7 +132,7 @@ describe("Template editor undo and redo", () => {
 });
 
 describe("Template editor studio flows", () => {
-  it("selecting a block opens its inspector, and deleting its row clears the selection", async () => {
+  it("selecting a block opens its inspector, and deleting its row selects the row that takes its place", async () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
     expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
@@ -145,7 +145,12 @@ describe("Template editor studio flows", () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId("inspector-empty")).toBeNull();
     await user.click(screen.getAllByRole("button", { name: "Delete row" })[0]!);
-    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+    // Nothing is lost to an empty inspector: the next row is selected and shows its Row actions.
+    expect(screen.queryByTestId("inspector-empty")).toBeNull();
+    expect(screen.getByTestId("row-inspector")).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Row actions" }),
+    ).toBeInTheDocument();
   });
 
   it("every studio edit is one undo step: add, move, hide", async () => {

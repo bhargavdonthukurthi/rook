@@ -8,6 +8,7 @@
 @import "./components-data.css";
 @import "./components-record.css";
 @import "./components-inputs.css";
+@import "./rich-text-editor.css";
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

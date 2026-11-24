@@ -14,11 +14,20 @@ export function nameTaken(
   exceptId?: string,
 ): boolean {
   const key = name.trim().toLowerCase();
-  return library.items.some(
-    (item) =>
-      item.kind === kind &&
-      item.id !== exceptId &&
-      item.name.toLowerCase() === key,
+  return (
+    library.items.some(
+      (item) =>
+        item.kind === kind &&
+        item.id !== exceptId &&
+        item.name.toLowerCase() === key,
+    ) ||
+    // A template that needs repair still holds its name until it is deleted.
+    (library.broken ?? []).some(
+      (item) =>
+        item.kind === kind &&
+        item.id !== exceptId &&
+        item.name.toLowerCase() === key,
+    )
   );
 }
 

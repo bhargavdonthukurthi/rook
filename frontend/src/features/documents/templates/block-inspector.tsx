@@ -1,13 +1,14 @@
-import { useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   Button,
   FormField,
   IconButton,
   Input,
+  RichTextEditor,
   Select,
-  Textarea,
 } from "../../../design-system";
+import type { Organization } from "../../../api/contracts";
 import { sanitizeHtml } from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
 import {
@@ -15,10 +16,27 @@ import {
   GRID_STYLE_OPTIONS,
   HEADER_STYLE_OPTIONS,
 } from "./template-labels";
-import { Revealed, Toggle } from "./template-controls";
-import { VariableField, VariablePicker, insertVariable } from "./variable-field";
+import {
+  HEADER_FIELD_SOURCES,
+  resolveHeader,
+  type HeaderElement,
+} from "./header-model";
+import { NumberField } from "./studio/number-field";
+import {
+  Revealed,
+  SettingsLink,
+  Toggle,
+  type SettingsSection,
+} from "./template-controls";
+import { VariableField } from "./variable-field";
+import { knownVariablesForSchemaKind, variablesForSchemaKind } from "./variables";
 import {
   BLOCK_COLORS,
+  HEADER_ALIGNS,
+  HEADER_COLORS,
+  HEADER_LOGO_POSITIONS,
+  HEADER_OFFSET_MAX_MM,
+  HEADER_SIZE_NAMES,
   IMAGE_BLOCK_SOURCES,
   type BankDetailsBlock,
   type BlockColor,
@@ -34,10 +52,10 @@ import {
   type SignatureColumn,
   type SignatureMatrixBlock,
   type SpacerBlock,
+  type TaxDisplay,
   type TemplateBlock,
   type TemplateLayoutSchema,
   type TextBlock,
-  type TitleLayoutStyle,
   type WaterfallItem,
   type WaterfallTotalsBlock,
 } from "./types/template-schema";
@@ -121,16 +139,6 @@ const IMAGE_SIZES: { value: NonNullable<ImageBlock["size"]>; label: string }[] =
   { value: "small", label: "Small" },
   { value: "medium", label: "Medium" },
   { value: "large", label: "Large" },
-];
-
-const TITLE_STYLES: { value: TitleLayoutStyle; label: string }[] = [
-  { value: "left_title_badge_right", label: "Title left, reference right" },
-  {
-    value: "center_title_ref_left_date_right",
-    label: "Centered title, reference left, date right",
-  },
-  { value: "center_title_only", label: "Centered title only" },
-  { value: "left_title_only", label: "Title only, left" },
 ];
 
 const PARTY_TYPES: { value: PartyCardBlock["partyType"]; label: string }[] = [
@@ -227,8 +235,9 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 type Patch<B> = (patch: Partial<B>) => void;
 
+// The title's layout style and underline are not offered: the PDF always prints the title and reference the same way,
+// so the two choices only changed the editor. Their stored values stay in the design untouched.
 function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<DocumentTitleBlock> }) {
-  const is3Col = block.layoutStyle === "center_title_ref_left_date_right";
   return (
     <>
       <VariableField label="Title" value={block.title} onChange={(title) => set({ title })} />
@@ -237,18 +246,6 @@ function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<
         value={block.subtitle ?? ""}
         onChange={(subtitle) => set({ subtitle: subtitle || undefined })}
       />
-      <FormField label="Layout style">
-        <Select
-          value={block.layoutStyle ?? "left_title_badge_right"}
-          onChange={(event) => set({ layoutStyle: event.target.value as TitleLayoutStyle })}
-        >
-          {TITLE_STYLES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </Select>
-      </FormField>
       <TextField
         label="Reference label"
         value={block.referenceLabel ?? ""}
@@ -258,11 +255,6 @@ function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<
         label="Show reference badge"
         checked={block.showReferenceBadge !== false}
         onChange={(showReferenceBadge) => set({ showReferenceBadge })}
-      />
-      <Toggle
-        label="Underline title"
-        checked={block.underline ?? is3Col}
-        onChange={(underline) => set({ underline })}
       />
       <Toggle
         label="Show date"
@@ -307,6 +299,9 @@ function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<Part
       <Toggle label="Show email" checked={block.showEmail !== false} onChange={(showEmail) => set({ showEmail })} />
       <Toggle label="Show phone" checked={block.showPhone !== false} onChange={(showPhone) => set({ showPhone })} />
       <Toggle label="Show TRN" checked={block.showTrn !== false} onChange={(showTrn) => set({ showTrn })} />
+      {block.partyType === "client" && (
+        <Toggle label="Show client tax number" checked={block.showTaxId !== false} onChange={(showTaxId) => set({ showTaxId })} />
+      )}
     </>
   );
 }
@@ -338,50 +333,35 @@ function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patc
   );
 }
 
-function wrapSelection(
-  el: HTMLTextAreaElement | null,
-  text: string,
-  open: string,
-  close: string,
-): string {
-  const start = el?.selectionStart ?? text.length;
-  const end = el?.selectionEnd ?? text.length;
-  return `${text.slice(0, start)}${open}${text.slice(start, end)}${close}${text.slice(end)}`;
-}
-
-function RichTextInspector({ block, set }: { block: RichTextSectionBlock; set: Patch<RichTextSectionBlock> }) {
-  const area = useRef<HTMLTextAreaElement>(null);
-  const wrap = (open: string, close: string) =>
-    set({ contentHtml: wrapSelection(area.current, block.contentHtml, open, close) });
+function RichTextInspector({
+  block,
+  set,
+  kind,
+}: {
+  block: RichTextSectionBlock;
+  set: Patch<RichTextSectionBlock>;
+  /** The canvas kind: letters also offer the letter variables. */
+  kind: string;
+}) {
   return (
     <>
       <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
-      <FormField label="Content" hint="Simple markup: p, br, strong, em, u, ul, ol, li, h1-h4.">
-        <Textarea
-          ref={area}
-          rows={8}
+      <div className="form-field">
+        <p className="field-label">Content</p>
+        {/* One editor per block, so undo never reaches into another block's text. */}
+        <RichTextEditor
+          key={block.id}
+          ariaLabel="Content"
           value={block.contentHtml}
-          onChange={(event) => set({ contentHtml: event.target.value })}
+          onChange={(contentHtml) => set({ contentHtml })}
+          variables={variablesForSchemaKind(kind)}
+          knownVariables={knownVariablesForSchemaKind(kind)}
+          minHeight="10rem"
         />
-      </FormField>
-      <div className="tpl-row-tools">
-        <Button variant="secondary" onClick={() => wrap("<strong>", "</strong>")}>Bold</Button>
-        <Button variant="secondary" onClick={() => wrap("<em>", "</em>")}>Italic</Button>
-        <Button variant="secondary" onClick={() => wrap("<ul><li>", "</li></ul>")}>Bullet list</Button>
+        <p className="field-hint">
+          Use the buttons for bold, lists and alignment. Insert variable adds a field that is filled in when the document is made.
+        </p>
       </div>
-      <VariablePicker
-        label="content"
-        onPick={(key) =>
-          set({
-            contentHtml: insertVariable(
-              block.contentHtml,
-              key,
-              area.current?.selectionStart ?? null,
-              area.current?.selectionEnd ?? null,
-            ),
-          })
-        }
-      />
       <p className="tpl-tab-subhead">Preview</p>
       <div
         className="rich-text-container"
@@ -428,7 +408,6 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
     set({ items: items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)) });
   return (
     <>
-      <TextField label="Currency" value={block.currency ?? ""} max={8} onChange={(currency) => set({ currency })} />
       <FormField label="Totals style">
         <Select value={block.layoutStyle ?? "boxed"} onChange={(e) => set({ layoutStyle: e.target.value as "boxed" | "clean_ruled" })}>
           <option value="boxed">Boxed</option>
@@ -436,19 +415,24 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
         </Select>
       </FormField>
       <Toggle label="Show amount in words" checked={block.showAmountInWords === true} onChange={(showAmountInWords) => set({ showAmountInWords })} />
+      <FormField label="Tax display">
+        <Select value={block.taxDisplay ?? "single"} onChange={(e) => set({ taxDisplay: e.target.value as TaxDisplay })}>
+          <option value="single">One line</option>
+          <option value="cgst_sgst">CGST and SGST</option>
+        </Select>
+      </FormField>
       {items.map((item, i) => (
         <Group key={item.id} title={`Line ${i + 1}`}>
           <TextField label={`Line ${i + 1} label`} value={item.label} onChange={(label) => update(i, { label })} />
           {item.percent !== undefined && (
-            <FormField label={`Line ${i + 1} percent`}>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                value={item.percent}
-                onChange={(e) => update(i, { percent: Number(e.target.value) })}
-              />
-            </FormField>
+            <NumberField
+              label={`Line ${i + 1} percent`}
+              min={0}
+              max={100}
+              step={0.5}
+              value={item.percent}
+              onChange={(percent) => update(i, { percent })}
+            />
           )}
           <Toggle label={`Show line ${i + 1}`} checked={item.visible} onChange={(visible) => update(i, { visible })} />
           <RowTools
@@ -534,40 +518,6 @@ function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<P
         Add term
       </Button>
     </>
-  );
-}
-
-/** A number field that only reports values inside [min, max]; an empty or out-of-range entry is ignored. */
-function NumberField({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (next: number) => void;
-}) {
-  return (
-    <FormField label={label}>
-      <Input
-        type="number"
-        value={value}
-        min={min}
-        max={max}
-        step={step ?? 1}
-        onChange={(event) => {
-          const next = Number(event.target.value);
-          if (event.target.value !== "" && Number.isFinite(next) && next >= min && next <= max)
-            onChange(next);
-        }}
-      />
-    </FormField>
   );
 }
 
@@ -701,7 +651,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
   return (
     <>
       <NumberField
-        label="Thickness (pt)"
+        label="Thickness"
+        unit="pt"
         value={block.thickness ?? 0.5}
         min={0.25}
         max={6}
@@ -709,7 +660,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
         onChange={(thickness) => set({ thickness })}
       />
       <NumberField
-        label="Space above and below (mm)"
+        label="Space above and below"
+        unit="mm"
         value={block.spacingMm ?? 3}
         min={0}
         max={30}
@@ -723,7 +675,8 @@ function DividerInspector({ block, set }: { block: DividerBlock; set: Patch<Divi
 function SpacerInspector({ block, set }: { block: SpacerBlock; set: Patch<SpacerBlock> }) {
   return (
     <NumberField
-      label="Height (mm)"
+      label="Height"
+      unit="mm"
       value={block.heightMm}
       min={1}
       max={100}
@@ -741,16 +694,155 @@ const HEADER_TOGGLES = [
   ["showCrn", "Show CRN"],
 ] as const;
 
+const HEADER_ALIGN_OPTIONS: { value: (typeof HEADER_ALIGNS)[number]; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "center", label: "Centre" },
+  { value: "right", label: "Right" },
+];
+
+const HEADER_SIZE_OPTIONS: { value: (typeof HEADER_SIZE_NAMES)[number]; label: string }[] = [
+  { value: "small", label: "Small" },
+  { value: "medium", label: "Medium" },
+  { value: "large", label: "Large" },
+];
+
+const HEADER_COLOR_OPTIONS: { value: (typeof HEADER_COLORS)[number]; label: string }[] = [
+  { value: "accent", label: "Brand colour" },
+  { value: "dark", label: "Dark" },
+  { value: "muted", label: "Grey" },
+];
+
+const HEADER_LOGO_OPTIONS: { value: (typeof HEADER_LOGO_POSITIONS)[number]; label: string }[] = [
+  { value: "above", label: "Above the name" },
+  { value: "left", label: "Left of the name" },
+  { value: "right", label: "Right of the name" },
+];
+
+/** A labelled dropdown over a short list of choices. */
+function ChoiceSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <FormField label={label}>
+      <Select value={value} onChange={(event) => onChange(event.target.value as T)}>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    </FormField>
+  );
+}
+
+/** The settings page that holds each header element's company detail. */
+const HEADER_ELEMENT_SECTION: Record<HeaderElement, SettingsSection> = {
+  logo: "branding",
+  name: "profile",
+  arabicName: "branding",
+  tagline: "profile",
+  address: "profile",
+  email: "profile",
+  phone: "profile",
+  taxId: "profile",
+  registrationNumber: "profile",
+};
+
+const organizationText = (organization: Organization | undefined, field: string): string => {
+  const value = (organization as Record<string, unknown> | undefined)?.[field];
+  return typeof value === "string" ? value.trim() : "";
+};
+
+/**
+ * Where each header element comes from: the organization's own field, its current value (or "Not set" with a link to
+ * the page that holds it), and whether this header prints it. The header is built by `resolveHeader`, the function the
+ * PDF uses, so "printed" here is what the PDF prints.
+ */
+function HeaderSources({
+  block,
+  brand,
+  organization,
+}: {
+  block: CompanyHeaderBlock;
+  brand: TemplateLayoutSchema["brandConfig"];
+  organization: Organization | undefined;
+}) {
+  const header = resolveHeader({ organization, settings: block.settings, brand });
+  const contact = (element: "address" | "email" | "phone") =>
+    header.contactLines.includes(organizationText(organization, HEADER_FIELD_SOURCES[element].field));
+  const printed: Record<HeaderElement, boolean> = {
+    logo: header.logoUrl !== null,
+    name: header.name !== "",
+    arabicName: header.arabicName !== "",
+    tagline: header.tagline !== "",
+    address: contact("address"),
+    email: contact("email"),
+    phone: contact("phone"),
+    taxId: header.taxLine !== "",
+    registrationNumber: header.regLine !== "",
+  };
+  const elements = Object.keys(HEADER_FIELD_SOURCES) as HeaderElement[];
+  return (
+    <section className="tpl-sources" aria-label="Where this comes from">
+      <p className="tpl-tab-subhead">Where this comes from</p>
+      <p className="field-hint">These come from your organization profile, not from this template.</p>
+      <ul className="tpl-source-list">
+        {elements.map((element) => {
+          const source = HEADER_FIELD_SOURCES[element];
+          const stored = organizationText(organization, source.field);
+          const value = element === "logo" ? (stored ? "Uploaded" : "") : stored;
+          return (
+            <li key={element} data-element={element}>
+              <span className="tpl-source-label">{source.label}: </span>
+              {value ? (
+                <>
+                  <span className="tpl-source-value">{value}</span>
+                  {!printed[element] && " (not printed: switched off above)"}
+                </>
+              ) : (
+                <>
+                  <span className="tpl-source-empty">Not set</span>
+                  {organization && (
+                    <>
+                      {" "}
+                      <SettingsLink orgId={organization.id} section={HEADER_ELEMENT_SECTION[element]}>
+                        Add it in Settings
+                      </SettingsLink>
+                    </>
+                  )}
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function HeaderInspector({
   block,
   brand,
+  organization,
   set,
 }: {
   block: CompanyHeaderBlock;
   brand: TemplateLayoutSchema["brandConfig"];
+  organization: Organization | undefined;
   set: Patch<CompanyHeaderBlock>;
 }) {
   const brandFlags = brand as unknown as Record<string, boolean | undefined>;
+  const settings = block.settings ?? {};
+  const change = (patch: Partial<NonNullable<CompanyHeaderBlock["settings"]>>) =>
+    set({ settings: { ...block.settings, ...patch } });
   return (
     <>
       {HEADER_TOGGLES.map(([key, label]) => (
@@ -758,9 +850,54 @@ function HeaderInspector({
           key={key}
           label={label}
           checked={block.settings?.[key] ?? brandFlags[key] ?? true}
-          onChange={(checked) => set({ settings: { ...block.settings, [key]: checked } })}
+          onChange={(checked) => change({ [key]: checked })}
         />
       ))}
+      <ChoiceSelect
+        label="Alignment"
+        value={settings.align ?? "left"}
+        options={HEADER_ALIGN_OPTIONS}
+        onChange={(align) => change({ align })}
+      />
+      <ChoiceSelect
+        label="Company name size"
+        value={settings.nameSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(nameSize) => change({ nameSize })}
+      />
+      <ChoiceSelect
+        label="Details size"
+        value={settings.detailSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(detailSize) => change({ detailSize })}
+      />
+      <ChoiceSelect
+        label="Text colour"
+        value={settings.color ?? "accent"}
+        options={HEADER_COLOR_OPTIONS}
+        onChange={(color) => change({ color })}
+      />
+      <ChoiceSelect
+        label="Logo position"
+        value={settings.logoPosition ?? "above"}
+        options={HEADER_LOGO_OPTIONS}
+        onChange={(logoPosition) => change({ logoPosition })}
+      />
+      <ChoiceSelect
+        label="Logo size"
+        value={settings.logoSize ?? "medium"}
+        options={HEADER_SIZE_OPTIONS}
+        onChange={(logoSize) => change({ logoSize })}
+      />
+      <NumberField
+        label="Space above the header"
+        unit="mm"
+        min={0}
+        max={HEADER_OFFSET_MAX_MM}
+        value={settings.offsetTopMm ?? 0}
+        onChange={(offsetTopMm) => change({ offsetTopMm })}
+      />
+      <HeaderSources block={block} brand={brand} organization={organization} />
     </>
   );
 }
@@ -772,10 +909,13 @@ function HeaderInspector({
 export function BlockInspector({
   schema,
   selectedBlockId,
+  organization,
   onChange,
 }: {
   schema: TemplateLayoutSchema | undefined;
   selectedBlockId: string | null | undefined;
+  /** The organization the company details come from (shown under "Where this comes from"). */
+  organization?: Organization;
   onChange: (next: TemplateLayoutSchema) => void;
 }) {
   const block = findBlock(schema, selectedBlockId);
@@ -798,7 +938,7 @@ export function BlockInspector({
       body = <KeyValueInspector block={block} set={set} />;
       break;
     case "rich_text_section":
-      body = <RichTextInspector block={block} set={set} />;
+      body = <RichTextInspector block={block} set={set} kind={schema.kind} />;
       break;
     case "dynamic_table":
       body = <TableInspector block={block} set={set} />;
@@ -828,7 +968,14 @@ export function BlockInspector({
       body = <SpacerInspector block={block} set={set} />;
       break;
     case "company_header":
-      body = <HeaderInspector block={block} brand={schema.brandConfig} set={set} />;
+      body = (
+        <HeaderInspector
+          block={block}
+          brand={schema.brandConfig}
+          organization={organization}
+          set={set}
+        />
+      );
       break;
   }
   return (

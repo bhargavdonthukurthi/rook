@@ -1,0 +1,96 @@
+// @vitest-environment node
+import { beforeAll, expect, test } from "vitest";
+import { clearFontMemo, fontMemoStats } from "./font-memo";
+import { renderPdfBytes } from "./renderer";
+import type { PdfDocumentSpec, PdfFonts } from "./types";
+import {
+  bilingualLetterSpec,
+  invoiceSpec,
+  letterSpec,
+  loadFonts,
+  mockShaper,
+  pageContentDigest,
+  paragraphs,
+  pdfDigest,
+  richLetterSpec,
+  variedParagraphs,
+} from "./engine-fixtures.test-util";
+
+/**
+ * Digests of the output of the engine BEFORE the font memo existed (every stream of the file: pages, embedded font
+ * programs, ToUnicode maps, images), recorded from the unmodified renderer. A memo that changed anything printed, or
+ * anything copyable, would change these.
+ */
+const BEFORE = {
+  invoice: "6:133009300a5a11d4dece7205e8d2f55f3515d23ab8956a15904bc33d756224d6",
+  rich: "5:86a6a61500ac91ee9691a995bf867290f7f9383149964576157ffd280ed5b041",
+  bilingual: "10:ab1c4eecff9ef0054eed40d7dcf214b6df7f2c3e2b9e722d7ecacad460a30d74",
+  long: "7:33b2694e4a88db305d5d2015ea02d9c8970857d344e672bad02ac772bd2534e3",
+} as const;
+
+let fonts: PdfFonts;
+beforeAll(async () => {
+  fonts = await loadFonts();
+});
+/** A fresh copy of the font files every time, as the browser loads them for every render. */
+const freshFonts = (): PdfFonts => ({
+  regular: new Uint8Array(fonts.regular),
+  bold: new Uint8Array(fonts.bold!),
+});
+const render = (spec: PdfDocumentSpec) =>
+  renderPdfBytes({ ...spec, fonts: freshFonts(), shaper: mockShaper });
+
+const specs: Array<[keyof typeof BEFORE, () => PdfDocumentSpec]> = [
+  ["invoice", invoiceSpec],
+  ["rich", richLetterSpec],
+  ["bilingual", bilingualLetterSpec],
+  ["long", () => letterSpec(paragraphs(30))],
+];
+
+test.each(specs)("%s prints byte-for-byte what it printed before the memo (cold)", async (name, build) => {
+  clearFontMemo();
+  expect(await pdfDigest(await render(build()))).toBe(BEFORE[name]);
+});
+
+test.each(specs)("%s draws the same pages when every measurement comes from memory (warm)", async (_name, build) => {
+  clearFontMemo();
+  const cold = await render(build());
+  const before = fontMemoStats.metricLayouts;
+  const warm = await render(build());
+  // The second render measured nothing it had not measured already...
+  expect(fontMemoStats.metricLayouts).toBe(before);
+  // ...and every page's content stream (all the operators that draw) is identical.
+  expect(await pageContentDigest(warm)).toBe(await pageContentDigest(cold));
+});
+
+test("a long letter is measured once, and an edit pays only for what it changed", async () => {
+  const body = variedParagraphs(60);
+  clearFontMemo();
+  const c0 = fontMemoStats.metricLayouts;
+  await render(letterSpec(body));
+  const cold = fontMemoStats.metricLayouts - c0;
+  expect(cold).toBeGreaterThan(300);
+
+  const w0 = fontMemoStats.metricLayouts;
+  await render(letterSpec(body));
+  expect(fontMemoStats.metricLayouts - w0).toBe(0);
+
+  // One paragraph typed into: only its own lines are new strings.
+  const e0 = fontMemoStats.metricLayouts;
+  await render(letterSpec(body.replace("<p>", "<p>Zzz urgent ")));
+  const edit = fontMemoStats.metricLayouts - e0;
+  expect(edit).toBeGreaterThan(0);
+  expect(edit).toBeLessThan(cold / 5);
+});
+
+test("200 paragraphs draw in well under the 20 s the browser measured once the font is warm", async () => {
+  const spec = letterSpec(variedParagraphs(200));
+  clearFontMemo();
+  await render(spec); // cold: every candidate line is laid out once
+  const started = performance.now();
+  const bytes = await render(spec);
+  const warm = performance.now() - started;
+  expect(bytes.length).toBeGreaterThan(1000);
+  // Generous: about 1 s on the machine this was written on (20 s before the memo).
+  expect(warm).toBeLessThan(4000);
+}, 90_000);

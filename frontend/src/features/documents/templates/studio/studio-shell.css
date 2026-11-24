@@ -1,5 +1,9 @@
 /* The template studio: three panes (tools, sheet, inspector). Tokens only; the sheet itself is document styling
    (canvas/templates-v2-print.css). Narrow screens show one pane at a time (data-pane). */
+/* Wraps the top bar and the shell so Enter in a text box can be intercepted; it draws nothing. */
+.studio-keys {
+  display: contents;
+}
 .studio-topbar {
   display: flex;
   flex-wrap: wrap;
@@ -33,6 +37,36 @@
   grid-template-columns:
     calc(var(--space-64) * 5) minmax(0, 1fr)
     calc(var(--space-64) * 5);
+}
+/* The live preview pane takes a column beside the sheet; the tool and inspector columns give up a little room. */
+.studio-shell[data-wide][data-preview] {
+  grid-template-columns:
+    calc(var(--space-64) * 4) minmax(0, 1fr) minmax(0, 1fr)
+    calc(var(--space-64) * 4 + var(--space-32));
+}
+.studio-pane-preview {
+  border-inline-start: 1px solid var(--border);
+  overflow: hidden;
+}
+.studio-preview-title {
+  margin: 0;
+  padding: var(--space-8) var(--space-12);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.studio-preview-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-8);
+}
+.studio-pane-preview .tpl-preview-frame {
+  height: calc(100vh - var(--header-height) - var(--space-64) * 4 - var(--space-32));
 }
 .studio-shell[data-pane="tools"] > :not(.studio-pane-tools),
 .studio-shell[data-pane="canvas"] > :not(.studio-pane-canvas),
@@ -126,6 +160,14 @@
 }
 .studio-view-switch > .button {
   flex: 1;
+}
+.studio-block-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-8);
+}
+.studio-block-actions > .button {
+  justify-content: flex-start;
 }
 
 /* Add tab */
@@ -387,6 +429,9 @@
   overflow: auto;
   padding: var(--space-24) var(--space-16);
 }
+.studio-canvas-scroll:focus {
+  outline: none;
+}
 .studio-canvas-stage {
   min-width: 0;
 }
@@ -418,6 +463,54 @@
   pointer-events: none;
 }
 
+/* Where the real pages break while a letterhead shows behind the sheet. */
+.studio-page-break {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 0;
+  border-block-start: 1px dashed var(--control-border);
+  pointer-events: none;
+}
+.studio-page-break-label {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  padding: var(--space-2) var(--space-8);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--font-small);
+}
+.studio-letterhead-note {
+  margin-inline: auto;
+  margin-block-start: var(--space-8);
+}
+
+/* Faint hatched bands: where the PDF keeps the page clear for the letterhead (the top of pages 2 and later, every page end). */
+.studio-reserved-band {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--control-border) 0,
+    var(--control-border) 1px,
+    transparent 1px,
+    transparent var(--space-8)
+  );
+  opacity: 0.35;
+  pointer-events: none;
+}
+.studio-reserved-label {
+  padding: var(--space-2) var(--space-8);
+  border-radius: var(--radius-badge);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+}
+
 /* Rows on the editing sheet */
 .studio-row {
   position: relative;
@@ -437,6 +530,23 @@
 }
 .studio-row.is-hidden .doc-row {
   opacity: 0.4;
+}
+/* Where a dragged block or row would land: a line above the row (or below the last one). */
+.studio-row[data-drop-line]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  z-index: var(--z-sticky);
+  height: var(--space-6);
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  pointer-events: none;
+}
+.studio-row[data-drop-line="before"]::before {
+  inset-block-start: calc(-1 * var(--space-8));
+}
+.studio-row[data-drop-line="after"]::before {
+  inset-block-end: calc(-1 * var(--space-8));
 }
 .studio-row-toolbar {
   position: absolute;
@@ -579,18 +689,123 @@
   border-top: 0;
 }
 
-@media (pointer: coarse) {
-  .button.studio-insert-button,
+/* Touch. The sheet is zoomed (--sheet-scale, set on its frame), so a 48px button inside it would be a fraction of that on
+   screen. The row tools, the "+" handles and the block chip scale themselves back up so they stay finger-sized, and only
+   the selected row shows its tools (there is no hover on a touch screen). */
+@media (pointer: coarse), (max-width: 639px) {
+  .studio-row-toolbar {
+    flex-wrap: wrap;
+    width: calc(100% * var(--sheet-scale, 1));
+    transform: translateY(-100%) scale(calc(1 / var(--sheet-scale, 1)));
+    transform-origin: bottom left;
+  }
+  /* The row's name takes the first line with the drag handle; the tools take the next. */
+  .studio-row-toolbar .button.studio-row-tag {
+    flex: 1 1 calc(100% - var(--touch-target) - var(--space-4));
+  }
+  /* The first row has no room above it inside the scroll area: its tools sit on top of it instead. */
+  .studio-row[data-first] > .studio-row-toolbar {
+    transform: scale(calc(1 / var(--sheet-scale, 1)));
+    transform-origin: top left;
+  }
+  .studio-row[data-selected] > .studio-insert > .studio-insert-button {
+    opacity: 0.9;
+  }
+  .button.studio-insert-button {
+    transform: translateX(-50%) scale(calc(1 / var(--sheet-scale, 1)));
+  }
   .button.studio-block-chip {
-    opacity: 0.85;
+    transform: scale(calc(1 / var(--sheet-scale, 1)));
+    transform-origin: top left;
+  }
+  /* A finger taps the block itself, so the chip (the keyboard's way to select it) stays out of the way until focused. */
+  .doc-block-wrapper.is-selected > .studio-block-chip:not(:focus-visible) {
+    opacity: 0;
+  }
+}
+/* Phone. The sheet is shown at about a third of its size, so the editing chrome inside it must not pile up on the page:
+   only the selected row keeps its tools (a tap leaves "hover" behind on every row it passed), they are ONE compact line
+   of 44px targets, and the block name tags stay out of sight until the keyboard reaches them. Nothing is removed from
+   the accessibility tree: the row's name button and the block chips are still there for a keyboard or screen reader. */
+@media (max-width: 639px) {
+  .studio-row:hover:not([data-selected]):not(:focus-within) > .studio-row-toolbar {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .doc-block-wrapper > .studio-block-chip:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
   }
   .studio-row-toolbar {
-    opacity: 1;
-    pointer-events: auto;
+    --tool-target: calc(var(--touch-target) - var(--space-4));
+    justify-content: flex-start;
   }
+  .studio-row-toolbar .button {
+    min-width: var(--tool-target);
+    min-height: var(--tool-target);
+  }
+  /* The row's name is visually hidden here (the outline already marks the row); it stays a named button. */
+  .studio-row-toolbar .button.studio-row-tag {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    min-height: 0;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    clip-path: inset(50%);
+  }
+  .studio-row-toolbar .button.studio-row-tag:focus-visible {
+    position: static;
+    width: auto;
+    height: auto;
+    min-height: var(--tool-target);
+    margin: 0;
+    clip-path: none;
+  }
+  .studio-row-tools {
+    margin-inline-start: auto;
+  }
+  /* "Add block at the end" is scaled back up like the other tools and given the room it needs inside the zoomed sheet. */
+  .studio-end-drop {
+    min-height: calc(var(--space-64) / var(--sheet-scale, 1));
+    align-content: center;
+  }
+  .studio-end-drop .studio-add-end {
+    min-height: var(--tool-target, calc(var(--touch-target) - var(--space-4)));
+    transform: scale(calc(1 / var(--sheet-scale, 1)));
+    transform-origin: center;
+  }
+}
+/* Phone save bar: one row (status, More actions, Save), 16px gutters, 44px targets. */
+.form-actions:has(> .tpl-save-compact) {
+  padding: var(--space-8) var(--space-16);
+}
+.tpl-save-compact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  min-width: 0;
+}
+.tpl-save-compact .tpl-status {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tpl-save-compact .button {
+  min-height: calc(var(--touch-target) - var(--space-4));
+  min-width: calc(var(--touch-target) - var(--space-4));
+  flex-shrink: 0;
 }
 @media print {
   .studio-margin-guides,
+  .studio-page-break,
+  .studio-letterhead-note,
   .studio-row-toolbar,
   .studio-insert,
   .studio-end-drop,

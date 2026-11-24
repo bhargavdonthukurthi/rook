@@ -1,0 +1,294 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import type { Editor } from "@tiptap/react";
+import { base, server } from "../../../test/identity-fixtures";
+import { stubProseMirrorDom } from "../../../test/prosemirror-dom";
+import { chooseOption } from "../../../test/select";
+import {
+  libraryWith,
+  setupTemplates,
+  stubObjectUrls,
+  templateItem,
+  templateWorld,
+} from "../../../test/template-fixtures";
+import { renderDocumentPdf } from "../../../api/render-document-pdf";
+import { lettersApi } from "../../../api/letters";
+import type { Role } from "../../../api/contracts";
+
+vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
+vi.mock("../../../api/branding-assets", () => ({
+  readBrandingAsset: vi.fn(async () => {
+    throw new Error("no asset");
+  }),
+}));
+
+beforeAll(() => {
+  stubProseMirrorDom();
+  server.listen({ onUnhandledFrame: "error" });
+});
+beforeEach(() => {
+  stubObjectUrls();
+  vi.mocked(renderDocumentPdf).mockReset();
+  vi.mocked(renderDocumentPdf).mockImplementation(
+    async () => new Blob(["%PDF-1.7"], { type: "application/pdf" }),
+  );
+});
+afterEach(() => {
+  server.resetHandlers();
+  vi.restoreAllMocks();
+  cleanup();
+});
+afterAll(() => server.close());
+
+const ada = {
+  id: 7,
+  name: "Ada Lovelace",
+  role: "Engineer",
+  department: "Research",
+  joining_date: "2024-03-01",
+  passport_number: "P123456",
+};
+export const savedRow = {
+  id: 5,
+  org_id: 21,
+  employee_id: 7,
+  candidate_name: "Ada Lovelace",
+  letter_type: "offer",
+  issue_date: "2026-11-01",
+  subject: "Offer of Employment",
+  signatory_name: "Grace Hopper",
+  signatory_title: "HR Director",
+  details: "",
+  storage_key: "k",
+  created_at: "2026-11-01",
+  body_html: "<p>Saved body text unique</p>",
+  has_body: 1,
+  template_id: "starter-letter-offer",
+  template_version: null,
+  template_name: "Offer letter",
+  meta_json: {
+    composer: {
+      v: 1,
+      values: {
+        employeeName: "Ada Lovelace",
+        offerRole: "Engineer",
+        currency: "AED",
+        subject: "Offer of Employment",
+        letterDate: "2026-11-01",
+        custom: ["", "", ""],
+      },
+      recipient: { kind: "employee", employee_id: 7, name: "Ada Lovelace" },
+      salutation_html: "<p>Dear Ada,</p>",
+      template_key: "s:starter-letter-offer",
+    },
+  },
+};
+
+async function open(
+  path: string,
+  options: {
+    role?: Role;
+    world?: ReturnType<typeof templateWorld>;
+    letters?: unknown[];
+    saved?: Record<string, unknown> | null;
+  } = {},
+) {
+  server.use(
+    http.get(`${base}/organizations/:id/employees`, () => HttpResponse.json([ada])),
+    http.get(`${base}/organizations/:id/letters`, () => HttpResponse.json(options.letters ?? [])),
+    http.get(`${base}/organizations/:id/letters/:letterId`, () =>
+      options.saved
+        ? HttpResponse.json(options.saved)
+        : HttpResponse.json({ detail: "Resource not found" }, { status: 404 }),
+    ),
+  );
+  return setupTemplates(path, {
+    role: options.role ?? "owner",
+    world: options.world,
+    modules: ["letters", "employees", "clients"],
+  });
+}
+
+const lastSpec = () => {
+  const calls = vi.mocked(renderDocumentPdf).mock.calls;
+  return JSON.stringify(calls.at(-1)?.[0].blocks ?? []);
+};
+const bodyEditor = async () => {
+  const surface = await screen.findByRole("textbox", { name: "Letter text" }, { timeout: 15000 });
+  return (surface as HTMLElement & { editor: Editor }).editor;
+};
+
+test("a starter and an employee fill the letter variables in the drawn PDF", async () => {
+  await open("/org/21/letters/compose?template=offer&employeeId=7");
+  expect(await screen.findByLabelText("Designation")).toHaveValue("Engineer");
+  expect(screen.getByLabelText("Department")).toHaveValue("Research");
+  await waitFor(() => expect(lastSpec()).toContain("Ada Lovelace"));
+  expect(lastSpec()).toContain("Dear Ada");
+  expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Offer letter");
+  // The offered role is not filled in yet, and the form says so.
+  expect(screen.getByText("Fields not filled in")).toBeVisible();
+  // The field label and the list entry.
+  expect(screen.getAllByText("Offered role")).toHaveLength(2);
+});
+
+test("changing the body redraws the PDF with the new text", async () => {
+  await open("/org/21/letters/compose?template=offer&employeeId=7");
+  const editor = await bodyEditor();
+  await act(async () => void editor.commands.insertContent("UNIQUE-PHRASE-42"));
+  await waitFor(() => expect(lastSpec()).toContain("UNIQUE-PHRASE-42"));
+});
+
+test("Save to records posts the template snapshot, the body and the employee, and the letter becomes a saved one", async () => {
+  const archive = vi.spyOn(lettersApi, "archive").mockResolvedValue({ ...savedRow, id: 9 } as never);
+  const { user, router, queryClient } = await open("/org/21/letters/compose?template=offer");
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  await screen.findByRole("combobox", { name: /^Employee/ });
+  await chooseOption(user, screen.getByRole("combobox", { name: /^Employee/ }), "Ada Lovelace");
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
+  const payload = archive.mock.calls[0]![2];
+  expect(payload).toMatchObject({
+    employee_id: 7,
+    candidate_name: "Ada Lovelace",
+    letter_type: "offer",
+    template_id: "starter-letter-offer",
+    template_name: "Offer letter",
+  });
+  expect(payload.body_html).toContain("offer you the position");
+  // The document id is read again from the employee, never stored in the letter.
+  expect(JSON.stringify(payload.meta_json)).not.toContain("P123456");
+  expect(archive.mock.calls[0]![3]).toBeInstanceOf(Blob);
+  await screen.findByRole("button", { name: "Update saved letter" });
+  expect(router.state.location.search).toContain("letter=9");
+  // The server puts the PDF on the employee's file, so the attachments list is refreshed.
+  expect(JSON.stringify(invalidate.mock.calls)).toContain("attachments");
+});
+
+test("a saved letter re-opens with its text, its template name and its values", async () => {
+  await open("/org/21/letters/compose?letter=5", { saved: savedRow });
+  const editor = await bodyEditor();
+  await waitFor(() => expect(editor.getText()).toContain("Saved body text unique"));
+  expect(screen.getByText(/Saved on the template "Offer letter"/)).toBeVisible();
+  expect(screen.getByLabelText("Signatory name")).toHaveValue("Grace Hopper");
+  expect(screen.getByLabelText("Offered role")).toHaveValue("Engineer");
+  expect(screen.queryByText(/template used was deleted/)).toBeNull();
+});
+
+test("a saved letter whose template was deleted opens its text on the default layout with a notice", async () => {
+  const gone = {
+    ...savedRow,
+    template_id: "tpl-gone",
+    template_name: "Gulf offer",
+    meta_json: {
+      composer: { ...savedRow.meta_json.composer, template_key: "t:tpl-gone" },
+    },
+  };
+  await open("/org/21/letters/compose?letter=5", { saved: gone });
+  expect(
+    await screen.findByText(
+      "The template used was deleted; your saved text is shown with the default layout",
+    ),
+  ).toBeVisible();
+  const editor = await bodyEditor();
+  await waitFor(() => expect(editor.getText()).toContain("Saved body text unique"));
+});
+
+test("a letter that cannot be opened offers a retry", async () => {
+  await open("/org/21/letters/compose?letter=5", { saved: null });
+  expect(await screen.findByText("This letter could not be opened")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("the organization's own default template of a type is used, and an empty library offers the starters", async () => {
+  const own = { ...templateItem("o1", "Gulf offer", "letter"), category: "offer" };
+  const lib = libraryWith([own]);
+  lib.defaultByCategory = { letter: { offer: "o1" } };
+  await open("/org/21/letters/compose?template=offer", { world: templateWorld(lib) });
+  expect(await screen.findByRole("combobox", { name: "Template" })).toHaveValue("Gulf offer (default)");
+  cleanup();
+  await open("/org/21/letters/compose");
+  expect(await screen.findByText("No letter templates yet")).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Blank letter");
+});
+
+test("leaving with unsaved edits asks first", async () => {
+  const { user, router } = await open("/org/21/letters/compose?template=offer&employeeId=7");
+  await user.type(await screen.findByLabelText("Reference (optional)"), "LTR-9");
+  await act(async () => void router.navigate("/org/21/letters"));
+  expect(await screen.findByRole("alertdialog")).toHaveAccessibleName("Leave without saving?");
+});
+
+test("Download PDF confirms with a toast, like Share does", async () => {
+  const { user } = await open("/org/21/letters/compose?template=offer");
+  await user.click(await screen.findByRole("button", { name: "Download PDF" }));
+  expect(await screen.findByText("PDF downloaded")).toBeVisible();
+});
+
+test("the preview object carries an accessible name", async () => {
+  await open("/org/21/letters/compose?template=offer");
+  await waitFor(() => expect(document.querySelector('object[type="application/pdf"]')).not.toBeNull());
+  expect(document.querySelector('object[type="application/pdf"]')).toHaveAttribute("aria-label", "Letter preview");
+});
+
+test("the browser leave warning is on only while the form has unsaved edits", async () => {
+  const archive = vi.spyOn(lettersApi, "archive").mockResolvedValue({ ...savedRow, id: 9 } as never);
+  const { user } = await open("/org/21/letters/compose?template=offer");
+  const leave = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  await screen.findByLabelText("Reference (optional)");
+  expect(leave()).toBe(false);
+  await user.type(screen.getByLabelText("Reference (optional)"), "LTR-9");
+  await waitFor(() => expect(leave()).toBe(true));
+  await user.click(await screen.findByRole("button", { name: "Someone else" }));
+  await user.type(await screen.findByLabelText(/^Recipient name/), "Grace");
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
+  await screen.findByRole("button", { name: "Update saved letter" });
+  expect(leave()).toBe(false);
+});
+
+test("a new query string starts the composer again, after asking when there are unsaved edits", async () => {
+  const { user, router } = await open("/org/21/letters/compose?letter=5", { saved: savedRow });
+  await waitFor(() => expect(screen.getByLabelText("Offered role")).toHaveValue("Engineer"));
+  // Clean: the address changes and the composer shows a new letter.
+  await act(async () => void router.navigate("/org/21/letters/compose"));
+  await waitFor(() => expect(screen.queryByLabelText("Offered role")).toBeNull(), { timeout: 15000 });
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Blank letter"));
+  expect(screen.queryByText(/Saved on the template/)).toBeNull();
+  // Dirty: the guard asks first and the edits stay until the person agrees.
+  await user.type(await screen.findByLabelText("Reference (optional)"), "LTR-1");
+  await act(async () => void router.navigate("/org/21/letters/compose?template=offer"));
+  expect(await screen.findByRole("alertdialog")).toHaveAccessibleName("Leave without saving?");
+  expect(screen.getByLabelText("Reference (optional)")).toHaveValue("LTR-1");
+  await user.click(screen.getByRole("button", { name: "Leave page" }));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Template" })).toHaveValue("Offer letter"));
+  expect(screen.getByLabelText("Reference (optional)")).toHaveValue("");
+});
+
+test("Insert variable offers only letter fields with no label twice, and a saved letter's older invoice variable is not flagged", async () => {
+  const old = { ...savedRow, body_html: "<p>Due {{doc.due_date}} total {{totals.total}} {{nonsense.key}}</p>" };
+  const { user } = await open("/org/21/letters/compose?letter=5", { saved: old });
+  await bodyEditor();
+  const picker = (await screen.findAllByRole("combobox", { name: "Insert variable" }))[1]!;
+  await user.click(picker);
+  // The option text is the label followed by its group heading.
+  const entries = within(await screen.findByRole("listbox"))
+    .getAllByRole("option")
+    .map((option) => option.textContent ?? "")
+    .filter((text) => !text.startsWith("Insert variable"));
+  await user.keyboard("{Escape}");
+  const labels = entries.map((text) => text.replace(/(Person|Letter|Organization|Pay and role|Custom fields)$/, ""));
+  expect(entries.every((text) => /(Person|Letter|Organization|Pay and role|Custom fields)$/.test(text))).toBe(true);
+  for (const gone of ["Subtotal", "Tax", "Total", "Retention", "Balance due", "Payment terms", "Bank details", "Client tax number", "Due / valid until date"])
+    expect(labels, gone).not.toContain(gone);
+  expect(labels).toEqual(expect.arrayContaining(["Letter subject", "Letter reference", "Offer currency", "Employee name"]));
+  expect(new Set(labels).size).toBe(labels.length);
+  // Old text that used an invoice field is still valid; a real typo is still reported.
+  await waitFor(() => expect(screen.getByText(/Unknown variable: \{\{nonsense\.key\}\}/)).toBeVisible());
+  expect(screen.queryByText(/Unknown variable: \{\{doc\.due_date\}\}/)).toBeNull();
+  expect(screen.queryByText(/Unknown variable: \{\{totals\.total\}\}/)).toBeNull();
+});

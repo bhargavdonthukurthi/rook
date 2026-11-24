@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { stubProseMirrorDom } from "../../../test/prosemirror-dom";
 import { chooseOption } from "../../../test/select";
 import { BlockInspector, findBlock } from "./block-inspector";
 import { insertVariable } from "./variable-field";
@@ -12,6 +13,8 @@ import {
   type TemplateBlock,
   type TemplateLayoutSchema,
 } from "./types/template-schema";
+
+beforeAll(stubProseMirrorDom);
 
 function schemaWith(...blocks: TemplateBlock[]): TemplateLayoutSchema {
   const base = createDefaultTemplateSchema("quote");
@@ -61,13 +64,20 @@ describe("BlockInspector", () => {
     render(
       <Harness
         selected="t"
-        initial={schemaWith({ type: "document_title", id: "t", title: "QUOTE" })}
+        initial={schemaWith({
+          type: "document_title",
+          id: "t",
+          title: "QUOTE",
+          layoutStyle: "center_title_only",
+          underline: true,
+        })}
       />,
     );
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "TAX INVOICE" } });
     fireEvent.change(screen.getByLabelText("Reference label"), { target: { value: "No:" } });
-    await user.click(screen.getByLabelText("Underline title"));
-    await chooseOption(user, screen.getByLabelText("Layout style"), "Centered title only");
+    // Layout style and underline never reached the PDF: they are not offered, and a stored value is left alone.
+    expect(screen.queryByLabelText("Underline title")).toBeNull();
+    expect(screen.queryByLabelText("Layout style")).toBeNull();
     expect(findBlock(current(), "t")).toMatchObject({
       title: "TAX INVOICE",
       referenceLabel: "No:",
@@ -91,6 +101,38 @@ describe("BlockInspector", () => {
       customPartyName: "Acme",
       partyType: "vendor",
     });
+  });
+
+  it("switches a client party card's tax number off, and offers the switch for client cards only", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <Harness selected="p" initial={schemaWith({ type: "party_card", id: "p", partyType: "client" })} />,
+    );
+    expect(screen.getByLabelText("Show client tax number")).toBeChecked();
+    await user.click(screen.getByLabelText("Show client tax number"));
+    expect(findBlock(current(), "p")).toMatchObject({ showTaxId: false });
+    unmount();
+    render(
+      <Harness selected="p" initial={schemaWith({ type: "party_card", id: "p", partyType: "contractor" })} />,
+    );
+    expect(screen.queryByLabelText("Show client tax number")).toBeNull();
+  });
+
+  it("chooses how the tax line prints on a totals block", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="w"
+        initial={schemaWith({
+          type: "waterfall_totals",
+          id: "w",
+          items: [{ id: "i", label: "VAT", kind: "vat", visible: true, percent: 5 }],
+        })}
+      />,
+    );
+    expect(screen.getByLabelText("Tax display")).toHaveValue("One line");
+    await chooseOption(user, screen.getByLabelText("Tax display"), "CGST and SGST");
+    expect(findBlock(current(), "w")).toMatchObject({ taxDisplay: "cgst_sgst" });
   });
 
   it("adds, edits, reorders and removes key-value pairs", async () => {
@@ -131,20 +173,79 @@ describe("BlockInspector", () => {
     expect(block.pairs[0]?.value).toBe("No. {{doc.reference}}");
   });
 
-  it("edits rich text with a sanitised live preview", () => {
+  it("edits rich text with the editor and a sanitised live preview", async () => {
+    const user = userEvent.setup();
     render(
       <Harness
         selected="r"
         initial={schemaWith({ type: "rich_text_section", id: "r", title: "Terms", contentHtml: "<p>Hi</p>" })}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Content"), {
-      target: { value: '<p>Safe</p><script>alert(1)</script><img src=x onerror="a()">' },
-    });
-    const preview = screen.getByTestId("rich-text-preview");
-    expect(preview.innerHTML).toBe("<p>Safe</p>");
+    // The editor is loaded on demand: a skeleton first, then the toolbar and the editing surface.
+    expect(screen.getByText("Loading text editor")).toBeInTheDocument();
+    const surface = await screen.findByRole("textbox", { name: "Content" }, { timeout: 15000 });
+    expect(surface).toHaveTextContent("Hi");
+    expect(screen.queryByLabelText("Content", { selector: "textarea" })).toBeNull();
+    // Typing changes the block's HTML and the preview follows it.
+    // Tiptap keeps the editor on the editing element; put the caret at the end without a layout engine.
+    await user.click(surface);
+    act(() => void (surface as HTMLElement & { editor: { commands: { focus: (at: string) => void } } }).editor.commands.focus("end"));
+    await user.keyboard("!");
+    expect(findBlock(current(), "r")).toMatchObject({ contentHtml: "<p>Hi!</p>" });
+    expect(screen.getByTestId("rich-text-preview").innerHTML).toBe("<p>Hi!</p>");
+    // Formatting buttons and alignment write the markup contract.
+    await user.click(screen.getByRole("button", { name: "Align centre" }));
+    await user.click(screen.getByRole("button", { name: "Bullet list" }));
+    const html = (findBlock(current(), "r") as { contentHtml: string }).contentHtml;
+    expect(html).toBe('<ul><li><p style="text-align:center">Hi!</p></li></ul>');
+    expect(screen.getByTestId("rich-text-preview").innerHTML).toBe(html);
+    // The variable picker comes from the catalogue and inserts the plain `{{key}}` text.
+    await chooseOption(user, screen.getByRole("combobox", { name: "Insert variable" }), "Client name");
+    expect((findBlock(current(), "r") as { contentHtml: string }).contentHtml).toContain("{{client.name}}");
     fireEvent.change(screen.getByLabelText("Section title"), { target: { value: "Scope" } });
     expect(findBlock(current(), "r")).toMatchObject({ title: "Scope" });
+  });
+
+  it("the preview sanitises hostile stored markup and keeps alignment", async () => {
+    render(
+      <Harness
+        selected="r"
+        initial={schemaWith({
+          type: "rich_text_section",
+          id: "r",
+          title: "T",
+          contentHtml:
+            '<p style="text-align:right;color:red">Safe</p><script>alert(1)</script><img src=x onerror="a()"><h2 style="text-align:center">H</h2>',
+        })}
+      />,
+    );
+    await screen.findByRole("textbox", { name: "Content" }, { timeout: 15000 });
+    expect(screen.getByTestId("rich-text-preview").innerHTML).toBe(
+      '<p>Safe</p><h2 style="text-align:center">H</h2>',
+    );
+  });
+
+  it("starts the editor over for another rich text block", async () => {
+    const { rerender } = render(
+      <Harness
+        selected="a"
+        initial={schemaWith(
+          { type: "rich_text_section", id: "a", title: "A", contentHtml: "<p>First</p>" },
+          { type: "rich_text_section", id: "b", title: "B", contentHtml: "<p>Second</p>" },
+        )}
+      />,
+    );
+    expect(await screen.findByRole("textbox", { name: "Content" }, { timeout: 15000 })).toHaveTextContent("First");
+    rerender(
+      <Harness
+        selected="b"
+        initial={schemaWith(
+          { type: "rich_text_section", id: "a", title: "A", contentHtml: "<p>First</p>" },
+          { type: "rich_text_section", id: "b", title: "B", contentHtml: "<p>Second</p>" },
+        )}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Content" })).toHaveTextContent("Second");
   });
 
   it("edits the selected table, not the first one", async () => {

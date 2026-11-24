@@ -240,7 +240,7 @@ When the option is on, these are the rules.
 
 ## 8. Document templates
 
-A document template decides how your quotes and invoices look when they are printed or shared as a PDF: colours, which details show, the table style, the totals, the footer and the page. You make a template once and every new quote or invoice can start from it. Customer statements and receipts are not part of this: they use the brand colour and logo from **Settings > Branding & Assets**.
+A document template decides how your quotes and invoices look when they are printed or shared as a PDF: colours, which details show, the table style, the totals, the footer and the page. You make a template once and every new quote or invoice can start from it. Customer statements and receipts are not templates of their own: they use the brand colour and logo from **Settings > Branding & Assets**, and on A4 paper (customer statements, the client statement, A4 receipts, payment applications, payslips and HR letters) they also follow your **default invoice template**: its header look, footer text and, when it uses a letterhead, the letterhead page (HR letters keep their own page layout choice for the letterhead). Thermal and A5 receipts stay as they are. Without a default invoice template nothing changes. Statements and receipts are always printed in English.
 
 Templates are for **Quotes** and **Invoices** only, and the screens appear while the **Quotes** or **Invoices** module is on.
 
@@ -249,7 +249,11 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - Or open a quote or invoice and choose **Manage templates** next to the **Document design** box (see the screen for its exact position on the form).
 
 **The gallery.** The page is called **Document templates**. The tabs **Quotes** and **Invoices** switch between the two types. Under the title it shows how many templates you have, for example "2 of 8 templates".
-- **Your templates** are the ones you made. Each card shows its name, what it is based on, a few plain lines about its settings and its accent colour. The one new documents start from carries a **Default** badge.
+- **Your templates** are the ones you made. Each card shows a **picture of the first page** on top, then its name and, folded under **Details**, a few plain lines about its settings and its accent colour. The one new documents start from carries a **Default** badge.
+- **The pictures** are the real PDF page drawn with sample data (clearly marked "Sample"), your own company details, logo, colours and letterhead, so they match what prints. They are drawn only for the cards you can see, a few at a time, so a long list stays quick; a grey placeholder holds the place until the picture is ready. If a picture cannot be drawn, the card shows the plain text details instead. After you change your logo, letterhead or company details the pictures draw again.
+- **Search and sort.** Type in **Search templates by name** to show only the templates and starters whose name contains your words (capital letters do not matter). If nothing matches, Rook says so and offers **Clear search**. **Sort by** orders your own templates: **Default first** (the default, then the order you made them in), **Name A to Z** or **Recently changed**. Starters keep their own order.
+- **Used by N documents.** When Rook can count them, each of your templates says how many quotes and invoices were made from it, for example "Used by 3 documents". Deleting a template then says "3 documents were created from it; they keep their design." If the count is not available the line is simply left out.
+- **Export and import.** In a card's menu, **Export** saves the template as a small file named like "Standard quote.rook-template.json". It holds the design only: no company details, no logo, no sample data and nothing about who made it. Owners and admins can choose **Import template** at the top of the page and pick such a file, from this organization or another one, to add it as a **new** template (the same name gets "(imported)", then "(imported 2)" and so on) and open it. A file that is not a Rook template, was made by a newer version, or is larger than about 64 KB is refused with a plain message and nothing is added. Your company header and logo always come from the organization you import into.
 - **Starters** are five ready-made designs: **Classic Corporate**, **Subcontracting & BOQ**, **Modern Agency**, **Clean Minimal** and **Official Letterhead**. They are built in and cannot be changed. Choose **View** to look at one.
 
 **Make your own template.** (Owners and admins.)
@@ -265,6 +269,31 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - **Totals:** **Subtotal line**, **Tax line**, **Retention line** and **Boxed totals**. Some page layouts always box the totals, and the switch then says so.
 - **Footer:** **Notes heading**, **Terms heading**, **Show bank details** (invoices only), **Signature line** (with **Signatory name** and **Signatory title**) and **Stamp box** (with **Stamp box label**).
 - **Page:** **Paper and margins** (**Organization default**, **Letterhead**, **Standard**, **Classic corporate**, **Construction**, **Creative studio**, **Compact**) and **Section order**: use the up and down arrows to move a section and the eye to hide or show it.
+
+Payment terms and notes print only where the template has a terms or notes block.
+
+**Your letterhead.** If you uploaded a letterhead in **Settings > Branding & Assets**, you can print on it. In the editor open the **Document** tab, find **Letterhead** and switch on **Print on my letterhead**.
+- Your letterhead now shows behind the page while you edit, exactly as it prints. It repeats on every page, and a faint dashed line marked "Page 2", "Page 3" shows where the pages break. If you have not uploaded one yet, the page says "No letterhead uploaded yet" with a link to **Settings > Branding & Assets**. If the file cannot be read it says "Could not show your letterhead."
+- **Company details on the letterhead page** decides what happens to your company name and details on that page. **Print them** prints them on top of the letterhead. **Leave the space empty (my letterhead already has them)** keeps that space free, so only your own letterhead shows. A line under the choice says in one sentence what the PDF will do.
+- When the details are left empty, the company header block on the page is shown faded with the note "Not printed: your letterhead provides these", so the page matches the PDF.
+
+**The company header.** Click the header at the top of the page to change how it looks. Besides the show and hide switches you can set:
+- **Alignment** (**Left**, **Centre**, **Right**), **Company name size** and **Details size** (**Small**, **Medium**, **Large**).
+- **Text colour**: **Brand colour**, **Dark** or **Grey**.
+- **Logo position** (**Above the name**, **Left of the name**, **Right of the name**) and **Logo size**.
+- **Space above the header (mm)**, to move the header down, for example to clear a printed logo on your own paper.
+- **Where this comes from** lists each detail (logo, company name, Arabic name, tagline, address, email, phone, tax and registration numbers) with its current value, or "Not set" with a link to **Settings**. The details always come from your organization profile and Branding & Assets, never from the template, and Rook never makes up a detail you have not entered. If everything is empty the header shows "Company details are not set" in the editor only; nothing is printed for it.
+
+**Printed text and labels.** In the **Document** tab, **Printed text** has three settings.
+- **Print the document's additional details** (on by default): the extra label and value lines you type on a quote or invoice print as an **Additional details** block under the details of the page. Switch it off to leave them out. The sample preview has no such lines, so it shows nothing for this.
+- **Footer text on every page**: a line printed at the bottom of every page next to the page number, up to 200 characters. You can insert merge fields such as your company name or phone number. A line whose fields are all empty is left out.
+- **Language of the fixed labels**: **English**, **Arabic** or **English and Arabic**. This changes only the labels Rook adds itself (**Date**, **Account name**, **IBAN**, **Retention release**, **Bank Details** and so on). Your own titles, column names and notes print exactly as you typed them.
+A line in your text that uses merge fields and whose fields are all empty is not printed at all, so you no longer get a lone "Valuation period:". To use an additional detail in your text, insert **Additional detail** and replace `field_name` with its label in lower case, with `_` between words (the label "PO number" becomes `{{custom.po_number}}`).
+
+**Tax numbers and amount in words.**
+- **Your client's tax number.** In **Clients**, the form has a **Tax number** field (GST, VAT or TRN, up to 50 characters). When you pick that client on a quote or invoice the number is copied into the document, where you can still change it (**Client tax number** under **Bill to**). A client card in the template prints it under the address and email as, for example, "TRN: 100482910300003", using the same label as your own tax number. Select the card and use **Show client tax number** to hide it. A document with no number prints nothing extra.
+- **Amount in words.** Select the totals block and switch on **Show amount in words**. The total is written out under the totals, for example "UAE Dirhams One Thousand Two Hundred and Fifty Only" (Indian rupees use lakh and crore). It is in English, and nothing is printed for a total of zero or less.
+- **CGST and SGST.** Select the totals block and set **Tax display** to **CGST and SGST**. The tax line becomes two lines at half your rate each, for example "CGST (9%)" and "SGST (9%)". The two amounts always add up to the document's tax: when the tax is an odd number of the smallest coin, CGST gets the extra one. The total is not changed.
 
 **The preview.** The preview is the real PDF, drawn by the same code that draws your quotes and invoices, so what you see is what is printed. It updates as you change a setting. The client and the lines are sample data and are labelled that way ("Sample item 1", reference SAMPLE-001, and the note "Preview uses sample data. Your company details are real."). Your company name, address, tax number and bank details are your real ones, and only the ones you have filled in print.
 
@@ -289,9 +318,32 @@ Templates are for **Quotes** and **Invoices** only, and the screens appear while
 - All templates are stored with your organization settings, which have a size limit. When you get close, a warning says "Your templates are close to the size limit": delete a template or shorten some text. A save that would go over the limit is refused with "Your templates are too large to save: delete a template or shorten text."
 
 **What you cannot change.**
-- The company name and details block always comes first on the page. You choose which details it shows (in **Brand**), not where it sits or how it is laid out.
+- The company name and details come from your organization profile, not from the template. You choose which details the header shows and how it looks (see **The company header**), but not the wording of the details themselves.
 - There is no setting for a footer note.
 - Starters cannot be edited or renamed. Customise one to make your own.
+
+### Letters
+
+Letters are written on the same templates. Open **Letters** and choose **Compose a letter**.
+
+**Write a letter.**
+- Choose a **Template**. Your own letter templates come first, grouped by letter type (offer, experience, warning and so on), then the built-in starters, including **Blank letter**. A template that is the default for its type is marked "(default)". To make a template for a type, open **Document templates**, choose **Letter** and set its **Letter type**.
+- Choose who it is for: **Employee**, **Customer** or **Someone else** (type a name). Picking an employee fills in the name, designation, department and joining date. Picking a customer fills in the name and address. You can change any of them.
+- Fill in the date, subject, reference (optional) and who signs. Some letter types ask for more: an offer asks for the role, salary, start date and currency, a promotion for the new role and effective date, a salary revision for the new salary and effective date, and an undertaking for the client, project and site.
+- Edit the **Salutation** and the **Letter text** like a word processor. **Insert variable** adds a field such as the employee's name that is filled in for you. **Fields not filled in** lists the fields the letter uses that are still empty, so you can fill them in before you send it.
+- Your changes belong to this letter only. The template itself is never changed.
+
+**Check it.** The PDF on the right is the real letter: your letterhead or company header, fonts and page count. It redraws about a second after you stop typing. On a phone, switch between **Compose** and **Preview**.
+
+**Download, share or save.**
+- **Download PDF** and **Share** are always there. **Share** uses your phone's share sheet, or downloads the PDF and offers WhatsApp when the browser cannot share files.
+- **Save to records** keeps the letter and its PDF in Rook. For an employee the PDF is also added to the employee's file. A customer or other recipient gets the letter in **Letters** only.
+- A saved letter is listed in **Letters**, **History** with its type, recipient, subject and date. **Open in composer** shows it again with the text you saved. If the template it was written on has since been deleted, Rook says "The template used was deleted; your saved text is shown with the default layout" and keeps your text.
+- If a save fails, your work stays on the screen so you can try again. Leaving the page with changes that are not saved asks first.
+
+**Who can do what.** Owners, admins and members can write and save letters. Viewers can write, download and share, but **Save to records** is off for them and says why. Only owners and admins can **Update saved letter** (it replaces the letter and its PDF) or delete a saved letter; a member can save a changed letter as a new one. A cashier cannot open Letters.
+
+**How long it is kept.** A saved letter stays until an owner or admin deletes it. Deleting a saved letter also deletes its PDF and cannot be undone.
 
 ## 9. Who can do what (roles)
 
@@ -328,6 +380,9 @@ You choose a role for each person in **Team & Accounts**. The table is the one i
 | Delete a goods holding | Yes | Yes | No | No | No |
 | Change organization settings, timezone, modules, tax option | Yes | Yes | No | No | No |
 | Create, edit or delete document templates (section 8) | Yes | Yes | No | No | No |
+| Write, download and share a letter (Letters, section 8) | Yes | Yes | Yes | No | Yes |
+| Save a letter to the records | Yes | Yes | Yes | No | No |
+| Update or delete a saved letter | Yes | Yes | No | No | No |
 | Add or remove team members | Yes | Yes (cashier, member and viewer only) | No | No | No |
 
 A cashier also cannot use Team & Accounts, Settings, Projects, Invoices, Employees and similar screens. If a screen gives the message "Your organization role cannot perform this action", that role is not allowed to do it.

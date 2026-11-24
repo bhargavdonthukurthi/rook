@@ -143,6 +143,34 @@ export function duplicateRow(
   return { ...schema, rows };
 }
 
+/**
+ * A copy of one block with a fresh id, in a new single-column row right after the row that holds it. A block that is
+ * alone in its row copies the whole row (the same as {@link duplicateRow}). `null` when the block does not exist.
+ */
+export function duplicateBlock(
+  schema: TemplateLayoutSchema,
+  blockId: string,
+): { schema: TemplateLayoutSchema; rowId: string; blockId: string } | null {
+  const at = schema.rows.findIndex((r) =>
+    r.columns.some((c) => c.block.id === blockId),
+  );
+  if (at < 0) return null;
+  const source = schema.rows[at]!;
+  if (source.columns.length === 1) {
+    const next = duplicateRow(schema, source.id);
+    const copy = next.rows[at + 1]!;
+    return { schema: next, rowId: copy.id, blockId: copy.columns[0]!.block.id };
+  }
+  const original = source.columns.find((c) => c.block.id === blockId)!.block;
+  const taken = allIds(schema);
+  const block = structuredClone(original);
+  block.id = freshId(block.type, taken);
+  const row = singleColumnRow(block, taken);
+  const rows = schema.rows.slice();
+  rows.splice(at + 1, 0, row);
+  return { schema: { ...schema, rows }, rowId: row.id, blockId: block.id };
+}
+
 export function deleteRow(
   schema: TemplateLayoutSchema,
   rowId: string,

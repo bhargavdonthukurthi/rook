@@ -6,7 +6,8 @@ import json
 
 from app import document_templates, migrations
 
-CANVAS = {"pageConfig": {"isPreprintedLetterhead": False}, "blocks": [{"id": "b1", "type": "text"}]}
+CANVAS = {"version": 2, "kind": "quote", "pageConfig": {"isPreprintedLetterhead": False}, "brandConfig": {},
+          "rows": [{"id": "r1", "visible": True, "columns": [{"id": "c1", "widthPct": 100, "block": {"id": "b1", "type": "text"}}]}]}
 
 
 def url(org, suffix: str = "") -> str:
@@ -56,7 +57,7 @@ async def test_names_are_unique_per_kind_ignoring_case(world):
 
 async def test_update_changes_name_and_canvas_and_bumps_the_version(world):
     created = await make(world, pdf_layout="letterhead")
-    new_canvas = {"pageConfig": {}, "blocks": []}
+    new_canvas = {**CANVAS, "rows": []}
     response = await world.request("PUT", url(world.a, "/" + created["id"]), world.a.owner_id,
                                    json={"version": 1, "name": "Renamed", "schema": new_canvas, "pdf_layout": None})
     assert response.status_code == 200, response.text
@@ -110,10 +111,11 @@ async def test_deleting_a_template_removes_it_and_its_default(world):
 
 
 async def test_the_canvas_size_limit_is_64_kb_per_template(world):
-    big = {"blob": "x" * (document_templates.SCHEMA_MAX_BYTES + 1)}
+    big = {**CANVAS, "blob": ["x" * 1500 for _ in range(document_templates.SCHEMA_MAX_BYTES // 1500 + 1)]}
     response = await world.request("POST", url(world.a), world.a.owner_id, json={"kind": "quote", "name": "Big", "schema": big})
     assert response.status_code == 422
-    near = {"blob": "x" * (document_templates.SCHEMA_MAX_BYTES - 100)}
+    near = {**CANVAS, "blob": ["x" * 1500 for _ in range(document_templates.SCHEMA_MAX_BYTES // 1500 - 1)]}
+    assert document_templates.SCHEMA_MAX_BYTES - 3000 < len(json.dumps(near, separators=(",", ":"))) < document_templates.SCHEMA_MAX_BYTES
     ok = await world.request("POST", url(world.a), world.a.owner_id, json={"kind": "quote", "name": "Near", "schema": near})
     assert ok.status_code == 200
 

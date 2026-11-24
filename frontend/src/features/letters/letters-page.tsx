@@ -2,9 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Download, Eye, FileText, RefreshCw, Trash2, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import {
+  Download,
+  Eye,
+  FilePen,
+  FileText,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Button,
+  buttonVariants,
   DataTable,
   InlineAlert,
   ConfirmDialog,
@@ -31,8 +41,10 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
-import { lettersApi } from "../../api/letters";
+import { lettersApi, type LetterRow } from "../../api/letters";
 import { employeesApi } from "../../api/employees";
+import { withStyleText } from "../../api/org-pdf-branding";
+import { useDocumentStyle } from "../documents/document-style";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployees } from "../employees/hooks";
 import { piiHidden, type Employee } from "../employees/model";
@@ -56,6 +68,9 @@ import {
 import { LetterWorkflow } from "./workflow";
 import { LetterPreviewDialog } from "./letter-preview";
 const VIEWS = ["generator", "history"] as const;
+/** A letter saved from the composer carries its text (`has_body`) and the template it was written on. */
+const composed = (letter: LetterRow) =>
+  letter.has_body === true || letter.has_body === 1 || !!letter.body_html;
 export default function LettersPage() {
   const { context } = useWorkspace();
   return (
@@ -65,7 +80,7 @@ export default function LettersPage() {
   );
 }
 function LettersOwner() {
-  const { role } = useWorkspace();
+  const { role, context } = useWorkspace();
   const viewer = role === "viewer";
   // Viewers cannot generate, so History is their default and the only reachable tab.
   const [requested, setRequested] = useTabParam(
@@ -77,6 +92,15 @@ function LettersOwner() {
     <ListPage
       title="Letters"
       description="Generate and archive business letters, or retrieve their authenticated PDFs."
+      actions={
+        <Link
+          to={`/org/${context.orgId}/letters/compose`}
+          className={buttonVariants({ variant: "secondary" })}
+        >
+          <FilePen aria-hidden="true" />
+          Compose a letter
+        </Link>
+      }
     >
       {/* A dirty letter is protected by the generator form's unsaved-changes guard, which blocks the
           tab change like any navigation. Manual activation stops focus returning to the History tab
@@ -112,7 +136,7 @@ function History() {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
   const download = useOwnedAction("letter-history", []);
-  const [removing, setRemoving] = useState<LetterRecord | null>(null);
+  const [removing, setRemoving] = useState<LetterRow | null>(null);
   const recovery = useWriteRecovery("letters:archive");
   // Failures are re-thrown into the ConfirmDialog so it shows the server message.
   const failure = useRef<unknown>(null);
@@ -171,7 +195,7 @@ function History() {
           Refresh history after the current archive settles.
         </InlineAlert>
       )}
-      <DataTable<LetterRecord>
+      <DataTable<LetterRow>
         mode="client"
         label="Letter history"
         data={q.data ?? []}
@@ -235,8 +259,18 @@ function History() {
                         }
                       : undefined
                   }
-                  items={
-                    canManage(role)
+                  items={[
+                    // A letter written in the composer can be opened there again.
+                    ...(composed(letter)
+                      ? [
+                          {
+                            label: "Open in composer",
+                            icon: <FilePen />,
+                            href: `/org/${context.orgId}/letters/compose?letter=${letter.id}`,
+                          },
+                        ]
+                      : []),
+                    ...(canManage(role)
                       ? [
                           {
                             label: "Delete",
@@ -245,8 +279,8 @@ function History() {
                             onSelect: () => setRemoving(letter),
                           },
                         ]
-                      : []
-                  }
+                      : []),
+                  ]}
                 />
               );
             },
@@ -260,7 +294,11 @@ function History() {
         <ConfirmDialog
           open
           title="Delete letter?"
-          description="Deletes the archived letter and its stored PDF."
+          description={
+            composed(removing)
+              ? "Deleting a saved letter also deletes its PDF. This cannot be undone."
+              : "Deletes the archived letter and its stored PDF."
+          }
           confirmLabel="Delete letter"
           onOpenChange={(open) => {
             if (!open) setRemoving(null);
@@ -338,6 +376,7 @@ function Generator() {
       }
     }
   }, [employees.data, form]);
+  const documentStyle = useDocumentStyle();
   const current = () => owner.current.active && store.isCurrent(context);
   const finish = async (values: LetterForm) => {
     const token = owner.current;
@@ -351,9 +390,14 @@ function Generator() {
         try {
           return await renderBrandedPdf(
             organization,
-            values.type === "undertaking"
-              ? undertakingSpec(organization, values, printable.current)
-              : letterSpec(organization, values),
+            // The header look and footer line of the organization's default invoice template fill what the letter
+            // leaves empty; the letterhead stays the "PDF page layout" choice.
+            withStyleText(
+              values.type === "undertaking"
+                ? undertakingSpec(organization, values, printable.current)
+                : letterSpec(organization, values),
+              documentStyle,
+            ),
             values.pdf_layout,
             context,
             () => fresh(),

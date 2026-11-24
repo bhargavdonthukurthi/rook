@@ -27,7 +27,6 @@ function setup(
   const view = render(
     <StudioDndProvider
       schema={schema}
-      scale={1}
       onMoveRow={() => {}}
       onPaletteDrop={() => {}}
     >
@@ -231,7 +230,7 @@ describe("table column manager", () => {
     render(<TableColumnManager block={tableBlock} onChange={onChange} />);
     expect(screen.getByText("Table Columns (3)")).toBeInTheDocument();
     fireEvent.click(
-      screen.getAllByRole("button", { name: /^hide column$/i })[0]!,
+      screen.getAllByRole("button", { name: /^hide #$/i })[0]!,
     );
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({

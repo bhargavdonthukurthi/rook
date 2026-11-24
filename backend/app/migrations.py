@@ -1283,6 +1283,86 @@ async def migrate(db: TursoPipelineClient) -> None:
         await _move_meta_json_templates(db)
         await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (39)")
 
+    if 40 not in versions:
+        # Template version history: every create, update and restore of a document template also writes one row here (the template's new
+        # `version`, its name, canvas, legacy starter, page layout and size), at most 50 per template (the oldest are pruned in the same
+        # unit of work). Rows are never rewritten; a restore adds a new row. Deleting a template deletes its history with it. Templates
+        # that already exist get a baseline row for their current version so the first save has something to go back to; INSERT OR IGNORE
+        # keeps this idempotent.
+        await db.execute('''CREATE TABLE IF NOT EXISTS document_template_versions (
+            org_id INTEGER NOT NULL, template_id TEXT NOT NULL, version_number INTEGER NOT NULL, name TEXT NOT NULL,
+            schema_json TEXT NOT NULL, legacy_json TEXT, pdf_layout TEXT, size_bytes INTEGER NOT NULL,
+            created_by_user_id INTEGER, created_at TEXT NOT NULL,
+            PRIMARY KEY (org_id, template_id, version_number)
+        )''')
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_template_versions_lookup ON document_template_versions(org_id, template_id, version_number DESC)")
+        await db.execute(
+            "INSERT OR IGNORE INTO document_template_versions (org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at) "
+            "SELECT org_id, id, version, name, schema_json, legacy_json, pdf_layout, length(CAST(schema_json AS BLOB)), NULL, updated_at FROM document_templates")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (40)")
+
+    if 41 not in versions:
+        # Template categories and per-customer default templates. `document_templates.category` is a nullable label (NULL = uncategorised,
+        # which is every existing row); the one-default-per-kind index becomes one default per (kind, category) so a letter template can be
+        # the default of each letter type. COALESCE makes all uncategorised templates of a kind share one slot, exactly as before. The old
+        # index is dropped first; both statements are idempotent. `client_template_defaults` maps (customer, document kind) to a template:
+        # no foreign keys (like the rest of the schema), the app clears a row when its template or customer is deleted.
+        try:
+            await db.execute("ALTER TABLE document_templates ADD COLUMN category TEXT")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("DROP INDEX IF EXISTS uq_document_templates_default")
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category "
+            "ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1")
+        await db.execute('''CREATE TABLE IF NOT EXISTS client_template_defaults (
+            org_id INTEGER NOT NULL, client_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter')),
+            template_id TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (org_id, client_id, kind)
+        )''')
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (41)")
+
+    if 42 not in versions:
+        # The customer's tax registration number (GST / VAT / TRN), printed on documents next to the organization's own. A plain column,
+        # not a key in `meta_json`, because a client edit replaces meta_json from its payload. '' = not set, so every existing client
+        # prints exactly as before. ADD COLUMN has no IF NOT EXISTS: an already-added column is fine, anything else is a real failure.
+        try:
+            await db.execute("ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
+        except Exception as exc:
+            if not _is_duplicate_column(exc):
+                raise
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (42)")
+
+    if 43 not in versions:
+        # Composed letters. A saved letter keeps the final rich-text body (`body_html`, '' = a letter generated the old way, which
+        # keeps its text in `details` / the PDF only), the customer it was written to (`client_id`, next to the existing
+        # `employee_id`), a snapshot of the template it used (`template_id`, `template_version`, `template_name`; the design itself lives in
+        # document_template_versions, or in meta_json when it fits) and `updated_at` (NULL = never edited). Plain columns, not keys in
+        # `meta_json`: the body alone can pass its 16 KB cap, and the filters below need indexes. Every column is nullable or defaulted,
+        # so every existing letter reads exactly as before. ADD COLUMN has no IF NOT EXISTS: an already-added column is fine, anything
+        # else is a real failure. The indexes are org-first (every letter query is scoped by org_id).
+        for statement in (
+            "ALTER TABLE letters ADD COLUMN client_id INTEGER",
+            "ALTER TABLE letters ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE letters ADD COLUMN template_id TEXT",
+            "ALTER TABLE letters ADD COLUMN template_version INTEGER",
+            "ALTER TABLE letters ADD COLUMN template_name TEXT",
+            "ALTER TABLE letters ADD COLUMN updated_at TEXT",
+        ):
+            try:
+                await db.execute(statement)
+            except Exception as exc:
+                if not _is_duplicate_column(exc):
+                    raise
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_created ON letters(org_id, created_at, id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_employee ON letters(org_id, employee_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_letters_org_client ON letters(org_id, client_id)")
+        await db.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (43)")
+
 
 
 _TEMPLATE_KINDS = ("quote", "invoice", "letter")

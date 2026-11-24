@@ -48,6 +48,13 @@ const SIDE_BY_SIDE = new Set<string>([
 
 const END_OF_PAGE = "new-row-end";
 
+/** "Party card", "Party card and Totals", "Party card, Totals and Bank details": a row's blocks in plain words. */
+function plainNames(row: LayoutGridRow): string {
+  const names = row.columns.map((column) => blockLabel(column.block.type));
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 /**
  * Right pane, Row view: everything about the row that holds the selected block: whether it prints, where a page starts,
  * how many columns it has and how wide each is, and where each block sits.
@@ -229,10 +236,10 @@ export function RowInspector({
                         );
                       }}
                     >
-                      <option value="">Choose a place</option>
+                      <option value="">Choose where to move it</option>
                       {row.columns.length > 1 && (
                         <option value={END_OF_PAGE}>
-                          A new row at the end
+                          Its own row at the end of the page
                         </option>
                       )}
                       {otherRows.map((other) => (
@@ -241,7 +248,7 @@ export function RowInspector({
                           value={other.id}
                           disabled={other.columns.length >= MAX_COLUMNS}
                         >
-                          {`Beside row ${schema.rows.indexOf(other) + 1}: ${rowLabel(other)}`}
+                          {`Next to ${plainNames(other)}, row ${schema.rows.indexOf(other) + 1}${other.columns.length >= MAX_COLUMNS ? " (full)" : ""}`}
                         </option>
                       ))}
                     </Select>

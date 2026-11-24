@@ -110,11 +110,15 @@ export function removeSigner(
   return mapColumns(next, (col) => (col.signerId === signerId ? null : col));
 }
 
-/** Adds a field of `type` for a signer and a row that prints it (a signature block column linked to the field). */
+/**
+ * Adds a field of `type` for a signer and a row that prints it (a signature block column linked to the field). The row
+ * goes at row position `at` (0 = first; clamped to the page); by default at the end.
+ */
 export function addField(
   schema: TemplateLayoutSchema,
   type: TemplateFieldType,
   signerId: string,
+  at?: number,
 ): TemplateLayoutSchema {
   const signers = getSigners(schema);
   const signer = signers.find((s) => s.id === signerId) ?? signers[0];
@@ -146,10 +150,16 @@ export function addField(
       },
     ],
   };
+  const rows = schema.rows.slice();
+  const position =
+    at === undefined || !Number.isFinite(at)
+      ? rows.length
+      : Math.min(Math.max(Math.trunc(at), 0), rows.length);
+  rows.splice(position, 0, row);
   return {
     ...schema,
     signers,
     fields: [...(schema.fields ?? []), field],
-    rows: [...schema.rows, row],
+    rows,
   };
 }

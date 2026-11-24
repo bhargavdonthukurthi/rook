@@ -163,8 +163,9 @@ it("draws a watermark behind the content and skips text the font cannot draw", a
     (await PDFDocument.load(await blob.arrayBuffer())).getPageCount();
   expect(await pages(marked)).toBe(await pages(plain));
   expect(marked.size).toBeGreaterThan(plain.size);
+  // Arabic is no longer skipped silently: it needs the shaper like every other Arabic text (see renderer-followups.test.ts).
   spec.page = { watermark: { text: "مسودة" } };
-  await expect(renderPdf(spec)).resolves.toBeInstanceOf(Blob);
+  await expect(renderPdf(spec)).rejects.toThrow(/shaping/i);
 });
 it("supports explicit page orientation, 0/2 exponents and prevents unsafe branding/oversized merged loss", async () => {
   const spec = fixture();

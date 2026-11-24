@@ -14,6 +14,7 @@ import {
   totalsGate,
 } from "./pdf-parts";
 import { readLayoutSnapshot } from "./templates/document-design";
+import { wantsLetterhead } from "./templates/letterhead-rules";
 import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
 import { buildVariableContext } from "./templates/variables";
 import {
@@ -22,6 +23,10 @@ import {
   type TemplateBlockId,
 } from "./template-customization";
 import { pdfImageBytes } from "../../api/pdf-image";
+import {
+  letterheadFromBlob,
+  reserveLetterheadSpace,
+} from "../../api/letterhead-asset";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
@@ -31,6 +36,8 @@ export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
   d: DocumentDraft,
   saved?: Partial<DocumentRow>,
+  /** Extra `{{key}}` values merged over the document's own (a composed letter's fields). Absent: nothing changes. */
+  extraContext?: Record<string, string>,
 ): PdfDocumentSpec {
   const ratesOnly = isRatesOnly(d.kind, d.metaJson);
   const b = breakdownWithSaved(d, saved),
@@ -43,7 +50,7 @@ export function documentPdfSpec(
   // A document created from a template with a canvas design prints that design; any other document, or one whose
   // stored design is not valid, prints the fixed sections below exactly as before.
   const schema = readLayoutSnapshot(d.metaJson);
-  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema);
+  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext);
   const tables = documentTables(d, ratesOnly);
   const layout = d.pdfLayout || "letterhead";
   const isCorporate = layout === "classic_corporate";
@@ -135,6 +142,8 @@ export function documentPdfSpec(
       ...[
         tmpl.showClientAddress && d.clientAddress,
         tmpl.showClientEmail && d.clientEmail,
+        // The client's tax number, labelled like the organization's own ("TRN: ..."); nothing when the document has none.
+        d.clientTaxId.trim() && `TRN: ${d.clientTaxId.trim()}`,
         d.salutation,
       ]
         .filter((v): v is string => typeof v === "string" && Boolean(v))
@@ -280,13 +289,15 @@ function schemaPdfSpec(
   saved: Partial<DocumentRow> | undefined,
   tmpl: DocumentTemplateConfig,
   schema: TemplateLayoutSchema,
+  extraContext?: Record<string, string>,
 ): PdfDocumentSpec {
+  const baseContext = buildVariableContext(org, d, saved);
   const printed = schemaToPdfBlocks({
     schema,
     draft: d,
     org,
     tmpl,
-    ctx: buildVariableContext(org, d, saved),
+    ctx: extraContext ? { ...baseContext, ...extraContext } : baseContext,
     saved,
   });
   return {
@@ -298,9 +309,15 @@ function schemaPdfSpec(
       name: org.name,
       color: printed.brandColor,
       details: printed.brandDetails,
+      ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
     },
     blocks: printed.blocks,
-    ...(tmpl.footerNote?.trim() ? { footerNote: tmpl.footerNote.trim() } : {}),
+    // The design's own footer line wins; otherwise the template's footer note, as before.
+    ...(printed.footerText
+      ? { footerNote: printed.footerText }
+      : tmpl.footerNote?.trim()
+        ? { footerNote: tmpl.footerNote.trim() }
+        : {}),
     tableStyle: printed.tableStyle,
     baseFontSize: printed.baseFontSize,
     page: {
@@ -315,6 +332,7 @@ function schemaPdfSpec(
       orientation: d.customTable?.orientation ?? printed.orientation,
       ...(printed.watermark ? { watermark: printed.watermark } : {}),
       preprinted: printed.preprinted,
+      ...(printed.headerOverBackground ? { headerOverBackground: true } : {}),
     },
   };
 }
@@ -369,6 +387,7 @@ export async function createDocumentPdf(
   current: (c: RequestContext) => boolean,
   signal?: AbortSignal,
   saved?: DocumentRow,
+  extraContext?: Record<string, string>,
 ) {
   const orgSnapshot = structuredClone(org),
     d = structuredClone(draft);
@@ -378,7 +397,7 @@ export async function createDocumentPdf(
     !current(context)
   )
     throw Error("Document workspace changed.");
-  const spec = documentPdfSpec(orgSnapshot, d, saved);
+  const spec = documentPdfSpec(orgSnapshot, d, saved, extraContext);
   const asset = async (url: unknown) => {
     if (typeof url !== "string" || !url) return null;
     try {
@@ -389,18 +408,22 @@ export async function createDocumentPdf(
   };
   // A canvas design can ask for the letterhead page itself (`pageConfig.isPreprintedLetterhead`); a document with no
   // canvas, or one saved with the letterhead page layout, keeps asking through its layout.
-  const wantsLetterhead =
-    d.pdfLayout === "letterhead" ||
-    readLayoutSnapshot(d.metaJson)?.pageConfig.isPreprintedLetterhead === true;
-  const letterhead = wantsLetterhead
+  const letterheadWanted = wantsLetterhead({
+    pageConfig: readLayoutSnapshot(d.metaJson)?.pageConfig,
+    pdfLayout: d.pdfLayout,
+  });
+  const letterhead = letterheadWanted
     ? await asset(orgSnapshot.letterhead_url)
     : null;
   // The template's "Show Company Logo" switch applies to the logo only; a letterhead replaces the whole header.
   const { showLogo, imageSources } = documentPictures(orgSnapshot, d);
   // A logo picture block prints the logo wherever it sits, so it is loaded whenever a block asks for it.
   const wantsLogoPicture = imageSources.includes("logo");
+  // A design that prints its company header on the letterhead needs the logo too.
+  const headerOnLetterhead = !!spec.page?.headerOverBackground;
   const logo =
-    (letterhead && !wantsLogoPicture) || !(showLogo || wantsLogoPicture)
+    (letterhead && !wantsLogoPicture && !headerOnLetterhead) ||
+    !(showLogo || wantsLogoPicture)
       ? null
       : await asset(orgSnapshot.logo_url);
   for (const source of ["stamp", "signature"] as const) {
@@ -410,21 +433,9 @@ export async function createDocumentPdf(
   }
 
   if (letterhead) {
-    spec.branding.letterhead =
-      letterhead.type === "application/pdf"
-        ? {
-            format: "pdf",
-            bytes: new Uint8Array(await letterhead.arrayBuffer()),
-            pageIndex: 0,
-          }
-        : await pdfImageBytes(letterhead);
+    spec.branding.letterhead = await letterheadFromBlob(letterhead);
     // A letterhead reserves its own space; page margins can only widen it.
-    spec.page = {
-      ...spec.page,
-      top: Math.max(105, spec.page?.top ?? 0),
-      bottom: Math.max(60, spec.page?.bottom ?? 0),
-      margin: Math.max(30, spec.page?.margin ?? 0),
-    };
+    spec.page = reserveLetterheadSpace(spec.page);
   }
   if (logo) spec.branding.logo = await pdfImageBytes(logo);
   if (!current(context) || signal?.aborted)

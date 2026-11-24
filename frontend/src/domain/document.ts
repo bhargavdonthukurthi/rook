@@ -33,6 +33,8 @@ export const documentDraftSchema = z
     clientName: text,
     clientEmail: text,
     clientAddress: text,
+    /** The client's tax number as it stood when the document was written; kept in `metaJson.client_tax_id`. */
+    clientTaxId: text,
     status: z
       .enum([
         "draft",
@@ -79,6 +81,11 @@ export const documentDraftSchema = z
   .transform((d) => ({
     ...d,
     showSubtotal: d.showSubtotal ?? d.kind !== "quote",
+    clientTaxId:
+      d.clientTaxId ||
+      (typeof d.metaJson?.client_tax_id === "string"
+        ? d.metaJson.client_tax_id
+        : ""),
     hideTableHeaders:
       d.hideTableHeaders || Boolean(d.metaJson?.hide_table_headers),
   }));

@@ -1626,10 +1626,375 @@ function dayLockGate(entryDate) {
   return dayCloses.get(String(entryDate ?? "").slice(0, 10))?.status === "closed" ? json({ detail: DAY_LOCKED }, 409) : undefined;
 }
 
+// ---- document templates (ARCHITECTURE.md 10.8; backend/app/document_templates.py, routes_document_templates.py) ---------------
+// The saved template library, kept in memory like the real table: `GET/POST /document-templates`, `GET/PUT/DELETE /{id}` with the
+// optimistic `version`, `PUT /defaults/{kind}`, `GET /usage`, the version history (`/{id}/versions`, `/versions/{n}`, `POST
+// .../restore`) and a customer's default templates (`/clients/{id}/template-defaults`). Answers and error strings are the real
+// backend's. Reads need a READ role, writes owner or admin. Only a design check as strict as the app needs is made (version 2, a
+// kind, a rows list, 1 to 6 columns per row); the real server's size and link checks are not repeated. POST /testing/retail-reset
+// empties the library; POST /testing/template-role {role} signs the fixture user in as another role until the next reset.
+// RETAIL_DOCUMENT_MODULES=1 also switches the quotes module on (invoices are on already), so the template gallery offers every kind.
+const DOCUMENT_MODULES = globalThis.process?.env?.RETAIL_DOCUMENT_MODULES === "1";
+if (DOCUMENT_MODULES && !modules.includes("quotes")) modules.push("quotes");
+// RETAIL_LETTER_MODULES=1 switches the letters and employees modules on and serves saved letters (ARCHITECTURE.md 10.9) from
+// memory: `GET/POST /letters` (multipart `metadata` + `file`), `GET/PUT/DELETE /letters/{id}` and `GET /employees`. Reads need a
+// READ role, POST owner / admin / member, PUT and DELETE owner / admin. POST /testing/retail-reset forgets every letter.
+const LETTER_MODULES = globalThis.process?.env?.RETAIL_LETTER_MODULES === "1";
+if (LETTER_MODULES)
+  for (const id of ["letters", "employees"]) if (!modules.includes(id)) modules.push(id);
+const savedLetters = [];
+let nextLetterId = 1;
+const letterEmployees = [
+  {
+    id: 1,
+    name: "Priya Nair",
+    role: "Store manager",
+    department: "Operations",
+    joining_date: "2024-04-01",
+    passport_number: "",
+    status: "Active",
+  },
+];
+const letterListRow = ({ body_html: body, ...row }) => ({ ...row, has_body: body ? 1 : 0 });
+function lettersRoute(method, sub, query, data) {
+  if (!LETTER_MODULES) return undefined;
+  const role = roleOf();
+  if (sub === "/employees" && method === "GET")
+    return ["owner", "admin", "member", "viewer"].includes(role) ? json(letterEmployees) : forbiddenRole();
+  const m = /^\/letters(?:\/(\d+))?$/.exec(sub);
+  if (!m) return undefined;
+  const id = m[1] ? Number(m[1]) : null;
+  const readOk = ["owner", "admin", "member", "viewer"].includes(role);
+  const writeOk = ["owner", "admin", "member"].includes(role);
+  const manageOk = ["owner", "admin"].includes(role);
+  const found = id === null ? null : savedLetters.find((row) => row.id === id);
+  if (method === "GET") {
+    if (!readOk) return forbiddenRole();
+    if (id === null) {
+      const q = String(query.get("q") ?? "").toLowerCase();
+      return json(
+        savedLetters
+          .filter((row) => !query.get("employee_id") || String(row.employee_id) === query.get("employee_id"))
+          .filter((row) => !query.get("client_id") || String(row.client_id) === query.get("client_id"))
+          .filter((row) => !query.get("letter_type") || row.letter_type === query.get("letter_type"))
+          .filter((row) => !q || `${row.subject} ${row.candidate_name}`.toLowerCase().includes(q))
+          .map(letterListRow)
+          .reverse(),
+      );
+    }
+    return found ? json(found) : json({ detail: "Resource not found" }, 404);
+  }
+  if (method === "POST" && id === null) {
+    if (!writeOk) return forbiddenRole();
+    if (!data.__file) return json({ detail: "Letter PDF is empty" }, 422);
+    const metadata = { ...data };
+    delete metadata.__file;
+    const row = {
+      id: nextLetterId++,
+      org_id: 21,
+      employee_id: null,
+      client_id: null,
+      storage_key: `letters/${nextLetterId}.pdf`,
+      created_at: new Date().toISOString(),
+      updated_at: null,
+      ...metadata,
+    };
+    savedLetters.push(row);
+    return json(row, 200);
+  }
+  if (method === "PUT" && id !== null) {
+    if (!manageOk) return forbiddenRole();
+    if (!found) return json({ detail: "Resource not found" }, 404);
+    const metadata = { ...data };
+    delete metadata.__file;
+    Object.assign(found, metadata, { updated_at: new Date().toISOString() });
+    return json(found);
+  }
+  if (method === "DELETE" && id !== null) {
+    if (!manageOk) return forbiddenRole();
+    if (!found) return json({ detail: "Resource not found" }, 404);
+    savedLetters.splice(savedLetters.indexOf(found), 1);
+    return { status: 204 };
+  }
+  return json({ detail: "Method Not Allowed" }, 405);
+}
+const DEFAULT_ROLE = identity.organizations[0].role;
+const TEMPLATE_KINDS = ["quote", "invoice", "letter"];
+const SCHEMA_KINDS = [
+  "quote", "tax_invoice", "ipc_payment_app", "purchase_order", "delivery_note",
+  "subcontract_agreement", "completion_certificate", "offer_letter", "noc_letter",
+];
+const BLOCK_TYPES = [
+  "company_header", "document_title", "party_card", "key_value_grid", "rich_text_section", "dynamic_table", "waterfall_totals",
+  "signature_matrix", "bank_details", "payment_terms", "text", "image", "divider", "spacer",
+];
+const TEMPLATE_STALE = "This template was changed elsewhere; reload it and try again";
+const TEMPLATE_NAME_TAKEN = "A template with this name already exists";
+const TEMPLATE_LIMIT = "You can keep up to 100 templates. Delete one to add another.";
+const templates = []; // { row, versions: [{ version, name, schema, pdf_layout, size_bytes, created_at, created_by_user_id }] }
+let clientTemplateDefaults = new Map(); // `${clientId}:${kind}` -> template id
+const nowStamp = () => new Date().toISOString().slice(0, 19).replace("T", " ");
+const templateRow = (entry) => ({
+  id: entry.row.id,
+  kind: entry.row.kind,
+  name: entry.row.name,
+  schema: entry.row.schema,
+  legacy: null,
+  pdf_layout: entry.row.pdf_layout,
+  category: entry.row.category,
+  is_default: entry.row.is_default,
+  version: entry.row.version,
+  created_at: entry.row.created_at,
+  updated_at: entry.row.updated_at,
+});
+const templateList = () => {
+  const rows = templates
+    .map(templateRow)
+    .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+  return { data: rows, total: rows.length, limit: 100, offset: 0 };
+};
+const findTemplate = (id) => templates.find((entry) => entry.row.id === id);
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+const templateProblems = (schema) => {
+  if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return ["schema must be an object"];
+  const problems = [];
+  if (schema.version !== 2) problems.push("version must be 2");
+  if (!SCHEMA_KINDS.includes(schema.kind)) problems.push(`kind must be one of ${SCHEMA_KINDS.join(", ")}`);
+  if (!("rows" in schema)) problems.push("rows is required");
+  else if (!Array.isArray(schema.rows)) problems.push("rows must be a list");
+  else
+    schema.rows.slice(0, 200).forEach((row, r) => {
+      const columns = row?.columns;
+      if (!Array.isArray(columns) || columns.length < 1 || columns.length > 6)
+        return problems.push(`rows[${r}].columns must be a list of 1 to 6 columns`);
+      columns.forEach((column, c) => {
+        if (typeof column?.widthPct !== "number" || column.widthPct < 5 || column.widthPct > 100)
+          problems.push(`rows[${r}].columns[${c}].widthPct must be a number from 5 to 100`);
+        if (!column?.block || typeof column.block !== "object") problems.push(`rows[${r}].columns[${c}].block must be an object`);
+        else if (!BLOCK_TYPES.includes(column.block.type)) problems.push(`rows[${r}].columns[${c}].block.type is not a known block type`);
+      });
+    });
+  return problems.slice(0, 10);
+};
+const schemaBytes = (schema) => Buffer.byteLength(JSON.stringify(schema ?? {}));
+const categoryPattern = /^[A-Za-z0-9_-]{1,40}$/;
+const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
+/** Saves a revision of an entry (name, schema, layout) as the next version, like `_save_revision`. */
+function saveRevision(entry, patch) {
+  const row = entry.row;
+  Object.assign(row, patch);
+  row.version += 1;
+  row.updated_at = nowStamp();
+  entry.versions.push({
+    version: row.version,
+    name: row.name,
+    schema: structuredClone(row.schema),
+    pdf_layout: row.pdf_layout,
+    size_bytes: schemaBytes(row.schema),
+    created_at: row.updated_at,
+    created_by_user_id: identity.user.id,
+  });
+  if (entry.versions.length > 50) entry.versions.splice(0, entry.versions.length - 50);
+}
+function clearDefault(kind, category, exceptId) {
+  for (const entry of templates)
+    if (entry.row.kind === kind && (entry.row.category ?? "") === (category ?? "") && entry.row.id !== exceptId) entry.row.is_default = false;
+}
+function templateRoute(method, sub, query, data) {
+  const role = roleOf();
+  const readOk = ["owner", "admin", "member", "viewer"].includes(role);
+  const manageOk = ["owner", "admin"].includes(role);
+  const get = method === "GET";
+  const clientDefaults = /^\/clients\/(\d+)\/template-defaults$/.exec(sub);
+  if (clientDefaults) {
+    const clientId = Number(clientDefaults[1]);
+    if (!(get ? readOk : manageOk)) return forbiddenRole();
+    if (!clients.some((client) => client.id === clientId)) return json({ detail: "Resource not found" }, 404);
+    if (method === "PUT") {
+      if (!TEMPLATE_KINDS.includes(data?.kind)) return json({ detail: "kind must be quote, invoice or letter" }, 422);
+      if (data.template_id === null) clientTemplateDefaults.delete(`${clientId}:${data.kind}`);
+      else {
+        const found = findTemplate(data.template_id);
+        if (!found) return json({ detail: "Resource not found" }, 404);
+        if (found.row.kind !== data.kind) return json({ detail: "This template is for the other document type" }, 422);
+        clientTemplateDefaults.set(`${clientId}:${data.kind}`, data.template_id);
+      }
+    } else if (!get) return json({ detail: "Method Not Allowed" }, 405);
+    return json({
+      defaults: Object.fromEntries(
+        TEMPLATE_KINDS.map((kind) => {
+          const id = clientTemplateDefaults.get(`${clientId}:${kind}`);
+          return [kind, id && findTemplate(id)?.row.kind === kind ? id : null];
+        }),
+      ),
+    });
+  }
+  const m = /^\/document-templates(?:\/([^/]+))?(?:\/(versions)(?:\/(\d+))?(?:\/(restore))?)?$/.exec(sub);
+  if (!m) return undefined;
+  const [, id, versionsPart, versionNumber, restore] = m;
+  if (get ? !readOk : !manageOk) return forbiddenRole();
+  if (!id) {
+    if (get) return json(templateList());
+    if (method !== "POST") return json({ detail: "Method Not Allowed" }, 405);
+    if (typeof data.name !== "string" || data.name.trim().length < 1 || data.name.trim().length > 60)
+      return json({ detail: "name must be 1 to 60 characters" }, 422);
+    if (!TEMPLATE_KINDS.includes(data.kind)) return json({ detail: "kind must be quote, invoice or letter" }, 422);
+    if (data.id != null && !idPattern.test(data.id)) return json({ detail: "id is not valid" }, 422);
+    if (data.category != null && !categoryPattern.test(data.category)) return json({ detail: "category is not valid" }, 422);
+    const problems = templateProblems(data.schema);
+    if (problems.length) return json({ detail: problems }, 422);
+    if (templates.length >= 100) return json({ detail: TEMPLATE_LIMIT }, 409);
+    const name = data.name.trim();
+    if (templates.some((entry) => entry.row.kind === data.kind && sameName(entry.row.name, name)))
+      return json({ detail: TEMPLATE_NAME_TAKEN }, 409);
+    const newId = data.id || `tpl-${templates.length + 1}-${Date.now().toString(36)}`;
+    if (findTemplate(newId)) return json({ detail: "A template with this id already exists" }, 409);
+    const stamp = nowStamp();
+    if (data.is_default) clearDefault(data.kind, data.category ?? null, newId);
+    const entry = {
+      row: {
+        id: newId,
+        kind: data.kind,
+        name,
+        schema: structuredClone(data.schema),
+        pdf_layout: data.pdf_layout ?? null,
+        category: data.category ?? null,
+        is_default: Boolean(data.is_default),
+        version: 1,
+        created_at: stamp,
+        updated_at: stamp,
+      },
+      versions: [],
+    };
+    entry.versions.push({
+      version: 1,
+      name,
+      schema: structuredClone(entry.row.schema),
+      pdf_layout: entry.row.pdf_layout,
+      size_bytes: schemaBytes(entry.row.schema),
+      created_at: stamp,
+      created_by_user_id: identity.user.id,
+    });
+    templates.push(entry);
+    return json(templateRow(entry));
+  }
+  if (id === "usage") return get ? json({ data: {} }) : json({ detail: "Method Not Allowed" }, 405);
+  if (id === "defaults") return json({ detail: "Resource not found" }, 404); // `/defaults/{kind}` is answered by templateDefaultRoute
+  const entry = findTemplate(id);
+  if (versionsPart) {
+    if (!entry) return json({ detail: "Resource not found" }, 404);
+    if (!versionNumber && get)
+      return json({
+        data: [...entry.versions]
+          .sort((a, b) => b.version - a.version)
+          .map(({ version, name, pdf_layout, size_bytes, created_at, created_by_user_id }) => ({
+            version,
+            name,
+            pdf_layout,
+            size_bytes,
+            created_at,
+            created_by_user_id,
+          })),
+        total: entry.versions.length,
+      });
+    const target = entry.versions.find((candidate) => candidate.version === Number(versionNumber));
+    if (!target) return json({ detail: "Resource not found" }, 404);
+    if (get && !restore)
+      return json({
+        id: entry.row.id,
+        kind: entry.row.kind,
+        name: target.name,
+        schema: target.schema,
+        legacy: null,
+        pdf_layout: target.pdf_layout,
+        category: entry.row.category,
+        is_default: entry.row.is_default,
+        version: target.version,
+        created_at: entry.row.created_at,
+        updated_at: target.created_at,
+        is_current: target.version === entry.row.version,
+      });
+    if (method === "POST" && restore) {
+      if (data.version !== entry.row.version) return json({ detail: TEMPLATE_STALE }, 409);
+      if (
+        !sameName(target.name, entry.row.name) &&
+        templates.some((other) => other !== entry && other.row.kind === entry.row.kind && sameName(other.row.name, target.name))
+      )
+        return json({ detail: TEMPLATE_NAME_TAKEN }, 409);
+      saveRevision(entry, { name: target.name, schema: structuredClone(target.schema), pdf_layout: target.pdf_layout });
+      return json(templateRow(entry));
+    }
+    return json({ detail: "Method Not Allowed" }, 405);
+  }
+  if (!entry) return json({ detail: "Resource not found" }, 404);
+  if (get) return json(templateRow(entry));
+  if (method === "DELETE") {
+    const version = query.get("version");
+    if (version !== null && Number(version) !== entry.row.version) return json({ detail: TEMPLATE_STALE }, 409);
+    templates.splice(templates.indexOf(entry), 1);
+    for (const key of [...clientTemplateDefaults.keys()]) if (clientTemplateDefaults.get(key) === id) clientTemplateDefaults.delete(key);
+    return { status: 204 };
+  }
+  if (method === "PUT") {
+    if (!Number.isInteger(data.version) || data.version < 1) return json({ detail: "version must be at least 1" }, 422);
+    if (data.schema != null) {
+      const problems = templateProblems(data.schema);
+      if (problems.length) return json({ detail: problems }, 422);
+    }
+    if (data.name != null && (typeof data.name !== "string" || data.name.trim().length < 1 || data.name.trim().length > 60))
+      return json({ detail: "name must be 1 to 60 characters" }, 422);
+    if (entry.row.version !== data.version) return json({ detail: TEMPLATE_STALE }, 409);
+    const name = data.name != null ? data.name.trim() : entry.row.name;
+    if (
+      !sameName(name, entry.row.name) &&
+      templates.some((other) => other !== entry && other.row.kind === entry.row.kind && sameName(other.row.name, name))
+    )
+      return json({ detail: TEMPLATE_NAME_TAKEN }, 409);
+    const patch = { name };
+    if (data.schema != null) patch.schema = structuredClone(data.schema);
+    if ("pdf_layout" in data) patch.pdf_layout = data.pdf_layout ?? null;
+    if ("category" in data && (data.category ?? null) !== entry.row.category) {
+      patch.category = data.category ?? null;
+      if (entry.row.is_default) patch.is_default = false; // a default belongs to its category
+    }
+    saveRevision(entry, patch);
+    return json(templateRow(entry));
+  }
+  return json({ detail: "Method Not Allowed" }, 405);
+}
+/** `PUT /document-templates/defaults/{kind}` with `{ template_id | null, category? }`: answers the whole library, like the server. */
+function templateDefaultRoute(method, sub, data) {
+  const m = /^\/document-templates\/defaults\/([^/]+)$/.exec(sub);
+  if (!m || method !== "PUT") return undefined;
+  if (!["owner", "admin"].includes(roleOf())) return forbiddenRole();
+  const kind = m[1];
+  if (!TEMPLATE_KINDS.includes(kind)) return json({ detail: "kind must be quote, invoice or letter" }, 422);
+  if (data.template_id === null) clearDefault(kind, data.category ?? null);
+  else {
+    const entry = findTemplate(data.template_id);
+    if (!entry) return json({ detail: "Resource not found" }, 404);
+    if (entry.row.kind !== kind) return json({ detail: "This template is for the other document type" }, 422);
+    if ("category" in data && (data.category ?? null) !== entry.row.category)
+      return json({ detail: "This template is in another category" }, 422);
+    clearDefault(kind, entry.row.category, entry.row.id);
+    entry.row.is_default = true;
+  }
+  return json(templateList());
+}
+
 function route(method, path, query, data) {
   if (path.endsWith("/testing/retail-reset")) {
     resetState();
+    templates.splice(0, templates.length);
+    savedLetters.splice(0, savedLetters.length);
+    clientTemplateDefaults = new Map();
+    identity.organizations[0].role = DEFAULT_ROLE;
     return json({ ok: true });
+  }
+  if (path.endsWith("/testing/template-role") && method === "POST") {
+    // Test-only: sign the fixture user in as another role (viewer, member, admin) until the next retail-reset.
+    identity.organizations[0].role = String(data?.role ?? DEFAULT_ROLE);
+    return json({ ok: true, role: identity.organizations[0].role });
   }
   const org = /^\/api\/v1\/organizations\/21(\/.*)?$/.exec(path);
   if (path.endsWith("/health")) return json({ ok: true });
@@ -1645,6 +2010,10 @@ function route(method, path, query, data) {
     const found = reportsRoute(method, sub, query, data);
     if (found) return found;
   }
+  const templated = templateDefaultRoute(method, sub, data) ?? templateRoute(method, sub, query, data);
+  if (templated) return templated;
+  const lettered = lettersRoute(method, sub, query, data);
+  if (lettered) return lettered;
   if (sub === "" && method === "PUT" && data?.meta_json && typeof data.meta_json === "object" && !Array.isArray(data.meta_json)) {
     // The document template library lives in meta_json (Settings > Branding > Document templates); kept until the server restarts.
     organization.meta_json = data.meta_json;
@@ -1824,6 +2193,19 @@ createServer(async (req, res) => {
   if (req.headers["content-type"]?.includes("application/json") && body.length) {
     try {
       data = JSON.parse(body.toString());
+    } catch {
+      data = {};
+    }
+  } else if (req.headers["content-type"]?.includes("multipart/form-data") && body.length) {
+    // A letter upload: the `metadata` part is JSON; only the presence of the `file` part matters here.
+    const boundary = /boundary=([^;]+)/.exec(req.headers["content-type"])?.[1]?.replace(/^"|"$/g, "");
+    try {
+      const parts = body.toString("utf8").split(`--${boundary}`);
+      const metadata = parts.find((part) => /name="metadata"/.test(part));
+      data = {
+        ...JSON.parse(metadata.slice(metadata.indexOf("\r\n\r\n") + 4).replace(/\r\n$/, "")),
+        __file: parts.some((part) => /name="file"/.test(part)),
+      };
     } catch {
       data = {};
     }

@@ -1,11 +1,29 @@
 import type { CustomTable } from "../domain/custom-table";
 export type PdfImage = { bytes: Uint8Array; format: "png" | "jpeg" };
+/**
+ * Look of the company header drawn at the top of the first page. Absent (or every field at its default) draws the
+ * original header: left aligned, 14 pt name in the brand colour, 9 pt details, logo above at most 80 x 40 pt.
+ * Sizes are design sizes in points; the engine scales them by the document base font size like every other text size.
+ */
+export type PdfHeaderStyle = {
+  align: "left" | "center" | "right";
+  nameSizePt: number;
+  detailSizePt: number;
+  /** Colour of the company name ("accent" is the brand colour); "muted" also greys the detail lines. */
+  color: "accent" | "dark" | "muted";
+  logoPosition: "above" | "left" | "right";
+  logoMaxWidthPt: number;
+  logoMaxHeightPt: number;
+  /** Moves the header down from the top margin; the content flows below it. */
+  offsetTopPt: number;
+};
 /** All bytes must come from current-tenant authenticated downloads. No shared tenant fallback assets. */
 export type PdfBranding = {
   orgId: number;
   name: string;
   details?: string[];
   color?: string;
+  header?: PdfHeaderStyle;
   logo?: PdfImage;
   /** Organization pictures an image block can print inline. A missing one prints nothing. */
   stamp?: PdfImage;
@@ -37,6 +55,33 @@ export type PdfText = {
   /** Moves to the next page with the block that follows when that block would not start on this one (headings). */
   keepWithNext?: boolean;
 };
+/** One styled stretch of text inside a rich paragraph. Italic is drawn skewed (the document font has no italic face). */
+export type PdfRun = {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+};
+/**
+ * A paragraph of styled runs (a letter or a rich-text block). `heading` 1 to 4 prints bold at 18/15/13/11 pt (scaled by
+ * the base font size) with space around it; `list` prints a bullet or `index.` marker with a hanging indent, 14 pt per
+ * `level` (0 is the outer list), and `continued` marks a further paragraph of the same item (indented, no marker).
+ * Runs without styling in a paragraph without options print exactly like a `text` block.
+ */
+export type PdfRichText = {
+  type: "rich";
+  runs: PdfRun[];
+  align?: "left" | "center" | "right" | "justify";
+  heading?: 1 | 2 | 3 | 4;
+  list?: {
+    type: "bullet" | "number";
+    level: number;
+    index?: number;
+    continued?: boolean;
+  };
+  /** Moves to the next page with the block that follows when that block would not start on this one (headings). */
+  keepWithNext?: boolean;
+};
 export type PdfMoney = {
   type: "money";
   label: string;
@@ -44,7 +89,17 @@ export type PdfMoney = {
   currency: string;
   boxed?: boolean;
 };
-export type PdfTable = { type: "table"; table: CustomTable; currency: string };
+export type PdfColumnAlign = "left" | "center" | "right";
+export type PdfTable = {
+  type: "table";
+  table: CustomTable;
+  currency: string;
+  /**
+   * Optional alignment of the cell text per column (index = column). `null`/absent keeps the engine default: the amount
+   * column right, the first column and description-like columns left, every other column centred. Headings stay centred.
+   */
+  columnAlign?: (PdfColumnAlign | null)[];
+};
 /** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
 export type PdfImageBlock = {
   type: "image";
@@ -61,7 +116,7 @@ export type PdfRule = {
 };
 export type PdfSpacer = { type: "spacer"; height: number };
 /** Content that can sit in a side-by-side cell. */
-export type PdfCellBlock = PdfText | PdfMoney;
+export type PdfCellBlock = PdfText | PdfMoney | PdfRichText;
 /**
  * Cells laid out left to right (widths are percentages of the page width, a gap between them); the row is as tall as
  * the tallest cell and moves to the next page as a unit when it fits on one, else the cells print one under the other.
@@ -72,6 +127,7 @@ export type PdfColumns = {
 };
 export type PdfBlock =
   | PdfText
+  | PdfRichText
   | PdfMoney
   | PdfTable
   | PdfImageBlock
@@ -127,6 +183,8 @@ export type PdfDocumentSpec = {
     orientation?: "portrait" | "landscape";
     /** Pre-printed stationery: no company name, details or logo are drawn on the first page and 35 mm stays clear. */
     preprinted?: boolean;
+    /** Draws the company header (first page) on top of a letterhead background instead of leaving it out. */
+    headerOverBackground?: boolean;
     /** Faint diagonal text behind every page. Text the document font cannot draw is skipped, never an error. */
     watermark?: { text: string; opacity?: number };
   };
