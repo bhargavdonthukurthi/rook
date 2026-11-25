@@ -49,3 +49,7 @@ The following systems exist in this codebase and share terms like "document", "t
 2. **Immutable Snapshot Guarantee**: Creating a document copies the template's canvas layout snapshot into `documents.meta_json`. Editing or deleting a template must **never** alter previously generated documents.
 3. **Tenant Isolation**: Every query and storage key must be scoped by `org_id`.
 4. **MIT-Licensed & Native Primitives**: Tiptap core and MIT-licensed extensions only. No paid `@tiptap-pro/*` packages.
+
+## 4. Layout report
+
+The engine also reports where it drew things: `renderPdfWithLayout` returns the PDF bytes and a `PdfLayoutReport` (`frontend/src/document-engine/layout-report.ts`: page sizes and `block` / `row` / `table_row` / `header` / `title` / `footer` rectangles in points from the page's top-left). It is a side output of the same layout loop, never a second layout pass, so the editor's clickable regions cannot disagree with the PDF and the PDF bytes are unchanged by it. Blocks take part through the optional `sourceId` / `rowId` on `PdfBlock` (design block and row ids, set by `schemaToPdfBlocks`; never drawn, never persisted). The report holds geometry and design ids only: no document text, money or personal data, so it is safe to keep next to the Blob in the editor's state and is dropped with it on an organization switch like the PDF itself.

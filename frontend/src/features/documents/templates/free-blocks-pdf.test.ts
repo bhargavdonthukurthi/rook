@@ -8,6 +8,7 @@ import { newDocument } from "../model";
 import { getTemplateConfig } from "../template-customization";
 import { COLUMN_PRINT_NOTE, schemaToPdfBlocks } from "./schema-to-pdf";
 import { newBlock } from "./layout-ops";
+import { withoutSource } from "./source-ids.test-util";
 import {
   createDefaultTemplateSchema,
   type LayoutGridRow,
@@ -70,7 +71,7 @@ describe("free-form blocks print", () => {
         row("c", text("t3", "  ")),
       ]),
     ).blocks;
-    expect(out).toEqual([
+    expect(withoutSource(out)).toEqual([
       {
         type: "text",
         text: "Invoice for Client Co",
@@ -102,7 +103,7 @@ describe("free-form blocks print", () => {
       ]),
     );
     const mm = 72 / 25.4;
-    expect(printed.blocks).toEqual([
+    expect(withoutSource(printed.blocks)).toEqual([
       { type: "rule", thickness: 2, spacing: 5 * mm, color: "danger" },
       { type: "spacer", height: 10 * mm },
       { type: "image", source: "stamp", size: "small", align: "right" },
@@ -125,7 +126,7 @@ describe("free-form blocks print", () => {
     expect(printed.showLogo).toBe(false);
     expect(printed.brandDetails).toEqual([]);
     expect(printed.marginsMm.top).toBeGreaterThanOrEqual(35);
-    expect(printed.blocks).toEqual([{ type: "image", source: "signature" }]);
+    expect(withoutSource(printed.blocks)).toEqual([{ type: "image", source: "signature" }]);
     expect(printed.imageSources).toEqual(["signature"]);
     const normal = run(make([row("h", { type: "company_header", id: "h" })]));
     expect(normal.preprinted).toBe(false);
@@ -180,7 +181,7 @@ describe("columns print side by side", () => {
 
   it("a columns row with one column producing output prints as before", () => {
     const printed = run(make([row("r", text("t", "Only"), text("e", ""))]));
-    expect(printed.blocks).toEqual([{ type: "text", text: "Only" }]);
+    expect(withoutSource(printed.blocks)).toEqual([{ type: "text", text: "Only" }]);
   });
 });
 

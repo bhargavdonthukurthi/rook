@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, test, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
-import { renderDocumentPdf } from "./render-document-pdf";
+import { renderDocumentPdf, renderDocumentPdfWithLayout } from "./render-document-pdf";
 import {
   resetRenderClient,
   setRenderWorkerFactory,
@@ -162,4 +162,43 @@ test("an engine refusal keeps its code through the worker", async () => {
   await expect(renderDocumentPdf(value, () => true)).rejects.toMatchObject({
     code: "invalid-branding",
   });
+});
+
+/** A spec whose blocks carry design ids, so the layout names them. */
+const tagged = (): PdfDocumentSpec => ({
+  ...spec(),
+  blocks: [
+    { type: "text", text: "Latin", sourceId: "intro", rowId: "r1" },
+    { type: "text", text: "Second line", sourceId: "more", rowId: "r2" },
+  ],
+});
+
+test("the layout comes back with the Blob from the worker, and the plain call still answers the Blob", async () => {
+  const w = worker();
+  setRenderWorkerFactory(() => w);
+  const { blob, layout } = await renderDocumentPdfWithLayout(tagged(), () => true);
+  expect(w.handled).toBe(1);
+  expect(blob.type).toBe("application/pdf");
+  expect(layout.pages).toHaveLength(1);
+  expect(layout.regions.filter((r) => r.kind === "block").map((r) => r.id)).toEqual([
+    "intro",
+    "more",
+  ]);
+  expect(layout.regions.filter((r) => r.kind === "row").map((r) => r.id)).toEqual(["r1", "r2"]);
+  expect((await renderDocumentPdf(tagged(), () => true)).type).toBe("application/pdf");
+});
+
+test("the main-thread paths (no worker, and a crashed worker) report the same layout as the worker", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  setRenderWorkerFactory(() => worker());
+  const viaWorker = await renderDocumentPdfWithLayout(tagged(), () => true);
+  // A crashed worker: the render falls back to the main-thread steps and still returns the report.
+  setRenderWorkerFactory(() => worker({ crash: true }));
+  const afterCrash = await renderDocumentPdfWithLayout(tagged(), () => true);
+  expect(afterCrash.layout).toEqual(viaWorker.layout);
+  expect(afterCrash.blob.size).toBe(viaWorker.blob.size);
+  // No worker at all (the client's own default in tests).
+  resetRenderClient();
+  const noWorker = await renderDocumentPdfWithLayout(tagged(), () => true);
+  expect(noWorker.layout).toEqual(viaWorker.layout);
 });

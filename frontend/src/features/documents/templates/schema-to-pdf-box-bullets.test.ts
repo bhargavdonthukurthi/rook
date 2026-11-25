@@ -6,6 +6,7 @@ import { pageOps, rects, texts } from "../../../document-engine/content-ops.test
 import { newDocument } from "../model";
 import { getTemplateConfig } from "../template-customization";
 import { schemaToPdfBlocks } from "./schema-to-pdf";
+import { withoutSource } from "./source-ids.test-util";
 import {
   bankDetailsBlockSchema,
   createDefaultTemplateSchema,
@@ -76,7 +77,8 @@ const run = (schema: TemplateLayoutSchema, d = draft()) =>
     tmpl: getTemplateConfig(d.metaJson, null, "invoice"),
     ctx: buildVariableContext(org, d),
   });
-const blocksOf = (block: TemplateBlock, d = draft()) => run(schemaOf([row("r", block)]), d).blocks;
+const blocksOf = (block: TemplateBlock, d = draft()) =>
+  withoutSource(run(schemaOf([row("r", block)]), d).blocks);
 
 describe("bank details style", () => {
   it("without the key prints a bold title and the lines, exactly as before", () => {
@@ -206,7 +208,7 @@ describe("notes and terms list style", () => {
     const columns = out.find((b) => b.type === "columns");
     expect(columns).toBeDefined();
     const cell = (columns as Extract<PdfBlock, { type: "columns" }>).cells[0]!;
-    expect(cell.blocks.filter((b) => b.type === "rich")).toEqual([
+    expect(withoutSource(cell.blocks.filter((b) => b.type === "rich"))).toEqual([
       { type: "rich", runs: [{ text: "Net 30" }], list: { type: "bullet", level: 0 } },
       { type: "rich", runs: [{ text: "Late fee 2%" }], list: { type: "bullet", level: 0 } },
     ]);

@@ -97,6 +97,13 @@ const CELL_TYPES = new Set<TemplateBlock["type"]>([
 const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
   block.type === "text" || block.type === "money" || block.type === "rich";
 
+/**
+ * Every PdfBlock made from one design block carries that block's id and its row's id (`PdfSource`), so the engine's
+ * layout report can say where the design block landed. Never drawn; a page break belongs to no block.
+ */
+const tagged = (blocks: PdfBlock[], sourceId: string, rowId: string): PdfBlock[] =>
+  blocks.map((block) => (block.type === "page-break" ? block : { ...block, sourceId, rowId }));
+
 export interface SchemaPdfInput {
   schema: TemplateLayoutSchema;
   draft: DocumentDraft;
@@ -318,6 +325,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   const flattenedRowIds: string[] = [];
   const leading: PdfBlock[] = [];
   const blocks: PdfBlock[] = [];
+  // The design row being turned into blocks (the title block's subtitle and date lines are made while it is open).
+  let currentRowId = "";
 
   const partyBlocks = (block: PartyCardBlock): PdfBlock[] => {
     const custom = resolveVariables(block.customPartyName ?? "", ctx).trim();
@@ -627,11 +636,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             // A subtitle whose every variable is empty is dropped rather than printed as a dangling label.
             const line = resolveDroppingEmptyLines(block.subtitle, ctx).trim();
             if (line || !resolveVariables(block.subtitle, ctx).trim())
-              leading.push(text(line));
+              leading.push(...tagged([text(line)], block.id, currentRowId));
           }
           // The strip of the three-part layout carries the date itself; every other layout keeps the date line.
           if (block.showDate && !stripCarriesDate(block))
-            leading.push(text(titleDateLine(block)));
+            leading.push(...tagged([text(titleDateLine(block))], block.id, currentRowId));
         }
         return [];
       case "party_card":
@@ -800,8 +809,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   let firstTableAt: number | null = null;
   for (const row of schema.rows) {
     if (row.visible === false) continue;
+    currentRowId = row.id;
     const perColumn = row.columns.map((column) =>
-      blockToPdf(column.block, row.columns.length === 1),
+      tagged(blockToPdf(column.block, row.columns.length === 1), column.block.id, row.id),
     );
     let rowBlocks: PdfBlock[] = perColumn.flat();
     if (rowBlocks.length === 0) continue;
@@ -821,7 +831,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             blocks: perColumn[i]!.filter(isCellBlock),
           }))
           .filter((cell) => cell.blocks.length > 0);
-        rowBlocks = cells.length > 1 ? [{ type: "columns", cells }] : rowBlocks;
+        rowBlocks =
+          cells.length > 1 ? [{ type: "columns", cells, rowId: row.id }] : rowBlocks;
       } else if (perColumn.filter((blocks) => blocks.length > 0).length > 1)
         flattenedRowIds.push(row.id);
     }

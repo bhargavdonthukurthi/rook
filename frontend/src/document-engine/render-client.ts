@@ -1,3 +1,4 @@
+import type { PdfLayoutReport } from "./layout-report";
 import { specNeedsShaping } from "./spec-text";
 import { DocumentEngineError, type PdfDocumentSpec } from "./types";
 import type {
@@ -34,11 +35,17 @@ export type RenderProgress = {
   where: "worker" | "main";
 };
 
-/** The main-thread renderer (a fallback): bytes of the PDF for the same spec and assets. */
+/** What a render produces: the PDF and, from the real engine, where it put things (a bytes-only renderer has none). */
+export type RenderOutput = { bytes: Uint8Array; layout?: PdfLayoutReport };
+
+/**
+ * The main-thread renderer (a fallback): the PDF for the same spec and assets, bytes alone or with the layout report
+ * (the default engine returns both).
+ */
 export type MainThreadRender = (
   spec: PdfDocumentSpec,
   assets: RenderAssets,
-) => Promise<Uint8Array>;
+) => Promise<Uint8Array | RenderOutput>;
 
 export type RenderOptions = {
   signal?: AbortSignal;
@@ -68,7 +75,7 @@ type Job = {
   spec: PdfDocumentSpec;
   assets: RenderAssets;
   options: RenderOptions;
-  resolve: (bytes: Uint8Array) => void;
+  resolve: (output: RenderOutput) => void;
   reject: (error: unknown) => void;
   settled: boolean;
   /** Set when the caller walked away while the worker was rendering it. */
@@ -155,16 +162,16 @@ function createWorker(): RenderWorkerLike {
 
 /** The engine in this thread (the default fallback): the shaper, when the spec needs one, is the DOM-canvas one. */
 const defaultMainThread: MainThreadRender = async (spec, assets) => {
-  const { renderPdfBytes } = await import("./renderer");
+  const { renderPdfWithLayout } = await import("./renderer");
   const prepared: PdfDocumentSpec = { ...spec };
   if (assets.fonts) prepared.fonts = assets.fonts;
   if (!specNeedsShaping(prepared) || !assets.arabic)
-    return renderPdfBytes(prepared);
+    return renderPdfWithLayout(prepared);
   const { createBrowserTextShaper } = await import("./browser-text-shaper");
   const shaper = await createBrowserTextShaper(assets.arabic);
   try {
     prepared.shaper = shaper;
-    return await renderPdfBytes(prepared);
+    return await renderPdfWithLayout(prepared);
   } finally {
     shaper.dispose();
   }
@@ -181,11 +188,11 @@ function settle(job: Job) {
   job.settled = true;
   job.detach();
 }
-function succeed(job: Job, bytes: Uint8Array, where: RenderProgress["where"]) {
+function succeed(job: Job, output: RenderOutput, where: RenderProgress["where"]) {
   if (job.settled) return;
   settle(job);
   job.options.onProgress?.({ stage: "done", where });
-  job.resolve(bytes);
+  job.resolve(output);
 }
 function fail(job: Job, error: unknown) {
   if (job.settled) return;
@@ -199,9 +206,10 @@ function runOnMainThread(job: Job) {
   job.options.onProgress?.({ stage: "rendering", where: "main" });
   const render = job.options.mainThread ?? defaultMainThread;
   void render(job.spec, job.assets).then(
-    (bytes) => {
+    (result) => {
       if (job.options.signal?.aborted) fail(job, abortError("Render aborted"));
-      else succeed(job, bytes, "main");
+      else
+        succeed(job, result instanceof Uint8Array ? { bytes: result } : result, "main");
     },
     (error: unknown) => fail(job, error),
   );
@@ -238,7 +246,15 @@ function onWorkerMessage(reply: WorkerReply) {
   }
   state.running = null;
   if (reply.type === "done") {
-    if (!job.abandoned) succeed(job, new Uint8Array(reply.bytes), "worker");
+    if (!job.abandoned)
+      succeed(
+        job,
+        {
+          bytes: new Uint8Array(reply.bytes),
+          ...(reply.layout ? { layout: reply.layout } : {}),
+        },
+        "worker",
+      );
   } else if (!job.abandoned) {
     if (reply.error.shaperUnavailable) {
       // This worker cannot shape Arabic: the spec (and later ones like it) render here instead.
@@ -305,14 +321,38 @@ function pump() {
  * the same spec and assets. `spec.fonts` and `spec.shaper` are ignored: fonts come from `assets` and the Arabic shaper is
  * built where the render runs (so a spec that needs it must come with `assets.arabic`).
  */
-export function renderPdf(
+export async function renderPdf(
   spec: PdfDocumentSpec,
   assets: RenderAssets,
   options: RenderOptions = {},
 ): Promise<Uint8Array> {
+  return (await submit(spec, assets, options)).bytes;
+}
+
+/** A report with no pages: what `renderPdfWithLayout` answers when a substituted bytes-only renderer made the PDF. */
+const NO_LAYOUT: PdfLayoutReport = { pages: [], regions: [] };
+
+/**
+ * `renderPdf`, and where the engine put things on the pages (`layout-report.ts`). The same render, the same bytes: the
+ * worker (or the main-thread fallback) returns the report with the PDF, as plain data.
+ */
+export async function renderPdfWithLayout(
+  spec: PdfDocumentSpec,
+  assets: RenderAssets,
+  options: RenderOptions = {},
+): Promise<{ bytes: Uint8Array; layout: PdfLayoutReport }> {
+  const { bytes, layout } = await submit(spec, assets, options);
+  return { bytes, layout: layout ?? NO_LAYOUT };
+}
+
+function submit(
+  spec: PdfDocumentSpec,
+  assets: RenderAssets,
+  options: RenderOptions,
+): Promise<RenderOutput> {
   const { signal } = options;
   if (signal?.aborted) return Promise.reject(abortError("Render aborted"));
-  return new Promise<Uint8Array>((resolve, reject) => {
+  return new Promise<RenderOutput>((resolve, reject) => {
     const job: Job = {
       id: state.nextId++,
       spec,

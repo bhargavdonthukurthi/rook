@@ -1,4 +1,5 @@
-import { renderPdfBytes } from "./renderer";
+import { renderPdfWithLayout } from "./renderer";
+import type { PdfLayoutReport } from "./layout-report";
 import { specNeedsShaping } from "./spec-text";
 import {
   DocumentEngineError,
@@ -26,7 +27,11 @@ export type HandlerEnv = {
    * never disposes it. Absent, or throwing `ShaperUnavailableError`, means "this environment cannot shape".
    */
   shaperFor?: (arabic: Uint8Array) => Promise<PdfTextShaper>;
-  /** The engine entry; the real `renderPdfBytes` unless a test substitutes it. */
+  /** The engine entry; the real `renderPdfWithLayout` unless a test substitutes it (it is preferred over `render`). */
+  renderWithLayout?: (
+    spec: PdfDocumentSpec,
+  ) => Promise<{ bytes: Uint8Array; layout: PdfLayoutReport }>;
+  /** A bytes-only engine entry (tests): the reply then carries no layout. */
   render?: (spec: PdfDocumentSpec) => Promise<Uint8Array>;
 };
 
@@ -74,8 +79,18 @@ export async function handleRender(
         spec.shaper = await env.shaperFor(request.assets.arabic);
       }
     }
-    const bytes = await (env.render ?? renderPdfBytes)(spec);
-    return { type: "done", id: request.id, bytes: exactBuffer(bytes) };
+    // A substituted bytes-only renderer (tests) replies without a layout; the real engine always carries one.
+    const { bytes, layout } = env.renderWithLayout
+      ? await env.renderWithLayout(spec)
+      : env.render
+        ? { bytes: await env.render(spec), layout: undefined }
+        : await renderPdfWithLayout(spec);
+    return {
+      type: "done",
+      id: request.id,
+      bytes: exactBuffer(bytes),
+      ...(layout ? { layout } : {}),
+    };
   } catch (error) {
     return { type: "error", id: request.id, error: toWireError(error) };
   }

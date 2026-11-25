@@ -43,7 +43,8 @@ const GREY = rgb(158 / 255, 158 / 255, 158 / 255);
 const TITLE_SIZE = 15;
 const SIDE_SIZE = 11;
 const UNDERLINE_WIDTH = 60;
-const STRIP_GAP = 15;
+/** Clear space under the title strip before the body continues (the layout report ends the strip above it). */
+export const STRIP_GAP = 15;
 
 /** The initials of a company name for the badge: the first letter of its first two words, upper case. */
 export function initialsOf(name: string): string {
@@ -66,6 +67,10 @@ export type ClassicFooter = {
   floor: number;
   /** Baseline of the lowest line of the footer note: it stacks upward above the rule (or above the contact area). */
   noteBase: number;
+  /** Y (from the page bottom) of the highest thing the foot draws: the rule's top edge, else the page label's top. */
+  top: number;
+  /** X of the left end of the foot (the rule starts here, and the contact line is centred between this and the right). */
+  left: number;
   draw: (page: PDFPage) => void;
 };
 
@@ -122,6 +127,8 @@ export function planClassicFooter(env: {
     ruleY,
     floor: Math.max(env.bottom, n ? ruleY + RULE / 2 + 8 : 0),
     noteBase: n ? ruleY + RULE / 2 + 6 : lowest,
+    top: n ? ruleY + RULE / 2 : LABEL_BASELINE + LABEL_SIZE,
+    left,
     draw: (page) => {
       if (!n) return;
       page.drawLine({
@@ -326,6 +333,13 @@ export function planClassicHeader(env: ClassicEnv) {
   };
   return {
     bodyY: height - bodyOffset,
+    /** What the header covers on every page, from the page top: the logo, the text and the rule under them. */
+    extent: {
+      x: left,
+      width: right - left,
+      top: HEADER_TOP + offset,
+      bottom: height - (ruleY - RULE / 2),
+    },
     draw: (page: PDFPage) => {
       if (box) {
         const x = boxOnRight ? right - box.width : left;

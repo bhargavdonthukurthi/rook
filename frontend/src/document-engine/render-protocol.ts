@@ -1,3 +1,4 @@
+import type { PdfLayoutReport } from "./layout-report";
 import type { PdfDocumentSpec, PdfFonts } from "./types";
 
 /**
@@ -37,7 +38,13 @@ export type WireError = {
 
 export type WorkerReply =
   | { type: "started"; id: number }
-  | { type: "done"; id: number; bytes: ArrayBuffer }
+  | {
+      type: "done";
+      id: number;
+      bytes: ArrayBuffer;
+      /** Where the engine put things (plain numbers and strings: structured-cloneable). Absent from a substituted renderer. */
+      layout?: PdfLayoutReport;
+    }
   | { type: "error"; id: number; error: WireError };
 
 /** The final reply of a render (`started` is only progress). */

@@ -31,7 +31,11 @@ import {
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { readBrandingAsset } from "../../api/branding-assets";
-import { renderDocumentPdf } from "../../api/render-document-pdf";
+import {
+  renderDocumentPdf,
+  renderDocumentPdfWithLayout,
+} from "../../api/render-document-pdf";
+import type { PdfLayoutReport } from "../../document-engine/layout-report";
 import { orgBrandHex } from "../../api/org-pdf-branding";
 export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
@@ -409,8 +413,33 @@ function templatePageMargins(
     bottom: mm.bottom * MM_TO_PT,
   };
 }
+type DocumentPdfArgs = [
+  org: Organization,
+  draft: DocumentDraft,
+  context: RequestContext,
+  current: (c: RequestContext) => boolean,
+  signal?: AbortSignal,
+  saved?: DocumentRow,
+  extraContext?: Record<string, string>,
+];
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */
-export async function createDocumentPdf(
+export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob> {
+  const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
+  return renderDocumentPdf(spec, isCurrent, signal);
+}
+/**
+ * `createDocumentPdf` (same arguments, same PDF) and where the engine put every design block, row, table row, header,
+ * title strip and footer on the pages (`document-engine/layout-report.ts`): the "page" editor lays its clickable regions
+ * over the PDF from it.
+ */
+export async function createDocumentPdfWithLayout(
+  ...args: DocumentPdfArgs
+): Promise<{ blob: Blob; layout: PdfLayoutReport }> {
+  const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
+  return renderDocumentPdfWithLayout(spec, isCurrent, signal);
+}
+/** The spec with its organization pictures loaded (all org-scoped, authenticated reads), ready for the engine. */
+async function prepareDocumentPdf(
   org: Organization,
   draft: DocumentDraft,
   context: RequestContext,
@@ -470,5 +499,5 @@ export async function createDocumentPdf(
   if (logo) spec.branding.logo = await pdfImageBytes(logo);
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
-  return renderDocumentPdf(spec, () => current(context), signal);
+  return { spec, isCurrent: () => current(context), signal };
 }

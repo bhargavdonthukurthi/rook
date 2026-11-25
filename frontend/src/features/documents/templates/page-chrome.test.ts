@@ -20,6 +20,7 @@ import { documentPdfSpec } from "../pdf";
 import { LAYOUT_SNAPSHOT_KEY } from "./document-design";
 import { classicContactLine, classicTitleStrip, formatLongDate } from "./page-chrome";
 import { schemaToPdfBlocks } from "./schema-to-pdf";
+import { withoutSource } from "./source-ids.test-util";
 import { getTemplateConfig } from "../template-customization";
 import {
   createDefaultTemplateSchema,
@@ -222,7 +223,7 @@ describe("a design without the classic chrome prints exactly as before", () => {
   it("the title block's new options change nothing while they are absent (iso date line, one title line)", () => {
     const spec = specOf(design(({ title }) => (title.showDate = true)));
     const dates = spec.blocks.filter((b) => b.type === "text" && b.text.startsWith("Date:"));
-    expect(dates).toEqual([{ type: "text", text: "Date: 2026-11-24" }]);
+    expect(withoutSource(dates)).toEqual([{ type: "text", text: "Date: 2026-11-24" }]);
   });
 });
 
@@ -368,7 +369,7 @@ describe("title strip dates", () => {
       t.layoutStyle = "left_title_badge_right";
       t.dateFormat = "long";
     });
-    expect(spec.blocks).toContainEqual({ type: "text", text: "Date: November 24, 2026" });
+    expect(withoutSource(spec.blocks)).toContainEqual({ type: "text", text: "Date: November 24, 2026" });
     expect(spec.titleStrip?.right).toContain("Q-2026-0042");
   });
 
@@ -379,7 +380,7 @@ describe("title strip dates", () => {
         title.dateFormat = "long";
       }),
     );
-    expect(spec.blocks).toContainEqual({ type: "text", text: "Date: November 24, 2026" });
+    expect(withoutSource(spec.blocks)).toContainEqual({ type: "text", text: "Date: November 24, 2026" });
     expect("titleStrip" in spec).toBe(false);
   });
 });

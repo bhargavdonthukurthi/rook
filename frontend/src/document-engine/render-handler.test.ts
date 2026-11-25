@@ -11,12 +11,13 @@ import {
 import {
   canUseRenderWorker,
   renderPdf,
+  renderPdfWithLayout as renderWithLayoutViaClient,
   resetRenderClient,
   setRenderWorkerFactory,
   type RenderWorkerLike,
 } from "./render-client";
 import type { RenderRequest, WireSpec, WorkerReply } from "./render-protocol";
-import { renderPdfBytes } from "./renderer";
+import { renderPdfBytes, renderPdfWithLayout } from "./renderer";
 import {
   bilingualLetterSpec,
   invoiceSpec,
@@ -336,6 +337,81 @@ describe("browser-canvas shaper core and the worker shaper", () => {
     await expect(createWorkerTextShaper(arabicBytes)).rejects.toBeInstanceOf(
       ShaperUnavailableError,
     );
+  });
+});
+
+describe("the layout report crosses the boundary with the PDF", () => {
+  /** The invoice fixture as the schema path would print it: every block carries the design ids the report names. */
+  const taggedInvoice = (): PdfDocumentSpec => {
+    const spec = invoiceSpec();
+    return {
+      ...spec,
+      blocks: spec.blocks.map((block, i) =>
+        block.type === "page-break" ? block : { ...block, sourceId: `b${i}`, rowId: `r${i}` },
+      ),
+    };
+  };
+  const tableRows = (spec: PdfDocumentSpec) =>
+    spec.blocks.reduce((sum, b) => sum + (b.type === "table" ? b.table.rows.length : 0), 0);
+  const regionsOf = (layout: { regions: { kind: string }[] }, kind: string) =>
+    layout.regions.filter((r) => r.kind === kind);
+
+  test("the done reply carries a plain-data layout; a substituted bytes-only renderer sends none", async () => {
+    const reply = await handleRender({
+      type: "render",
+      id: 7,
+      spec: wireOf(taggedInvoice()),
+      assets: { fonts },
+    });
+    expect(reply.type).toBe("done");
+    if (reply.type !== "done") return;
+    expect(reply.layout?.pages.length).toBeGreaterThan(0);
+    expect(regionsOf(reply.layout!, "table_row").length).toBeGreaterThan(0);
+    expect(structuredClone(reply.layout)).toEqual(reply.layout);
+    const bare = await handleRender(
+      { type: "render", id: 8, spec: invoiceSpec(), assets: {} },
+      { render: async () => new Uint8Array([37, 80, 68, 70]) },
+    );
+    expect(bare.type === "done" && bare.layout).toBeUndefined();
+  });
+
+  test("the worker returns the same layout the main thread computes, and the same PDF", async () => {
+    const spec = taggedInvoice();
+    const worker = inProcessWorker({});
+    setRenderWorkerFactory(() => worker);
+    clearFontMemo();
+    const viaWorker = await renderWithLayoutViaClient(spec, { fonts });
+    expect(worker.handled).toBe(1);
+    clearFontMemo();
+    const direct = await renderPdfWithLayout({ ...spec, fonts });
+    expect(viaWorker.layout).toEqual(direct.layout);
+    expect(await pdfDigest(viaWorker.bytes)).toBe(await pdfDigest(direct.bytes));
+    // Every item of the invoice is a printed row, found under the design block's id.
+    const rows = viaWorker.layout.regions.filter((r) => r.kind === "table_row");
+    expect(rows).toHaveLength(tableRows(spec));
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.every((r) => r.id.length > 0 && r.rowId)).toBe(true);
+  });
+
+  test("the main-thread fallback (no worker) returns the same layout as the worker", async () => {
+    const spec = taggedInvoice();
+    setRenderWorkerFactory(() => inProcessWorker({}));
+    const viaWorker = await renderWithLayoutViaClient(spec, { fonts });
+    const onMain = await renderWithLayoutViaClient(spec, { fonts }, { forceMainThread: true });
+    expect(onMain.layout).toEqual(viaWorker.layout);
+  });
+
+  test("renderPdf keeps answering bytes only, and a bytes-only main-thread renderer yields an empty report", async () => {
+    setRenderWorkerFactory(() => inProcessWorker({}));
+    const bytes = await renderPdf(invoiceSpec(), { fonts });
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    const bare = await renderWithLayoutViaClient(
+      invoiceSpec(),
+      {},
+      { forceMainThread: true, mainThread: async () => new Uint8Array([1, 2]) },
+    );
+    expect(Array.from(bare.bytes)).toEqual([1, 2]);
+    expect(bare.layout).toEqual({ pages: [], regions: [] });
   });
 });
 

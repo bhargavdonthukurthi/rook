@@ -4,11 +4,13 @@ import {
   WORKER_IDLE_MS,
   canUseRenderWorker,
   renderPdf,
+  renderPdfWithLayout,
   resetRenderClient,
   setRenderWorkerFactory,
   type RenderProgress,
   type RenderWorkerLike,
 } from "./render-client";
+import type { PdfLayoutReport } from "./layout-report";
 import type { RenderRequest, WorkerReply } from "./render-protocol";
 import { DocumentEngineError, type PdfDocumentSpec } from "./types";
 
@@ -118,6 +120,52 @@ describe("protocol", () => {
       "rendering/worker",
       "done/worker",
     ]);
+  });
+
+  test("the layout in the done reply reaches renderPdfWithLayout; renderPdf still answers bytes only", async () => {
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const layout: PdfLayoutReport = {
+      pages: [{ width: 595.28, height: 841.89 }],
+      regions: [{ id: "items", kind: "block", page: 0, x: 30, y: 100, w: 535, h: 200, rowId: "r1" }],
+    };
+    const withLayout = renderPdfWithLayout(specOf("a"), {}, { mainThread });
+    worker.reply({
+      type: "done",
+      id: worker.posted[0]!.id,
+      bytes: new TextEncoder().encode("pdf-a").buffer as ArrayBuffer,
+      layout,
+    });
+    const answer = await withLayout;
+    expect(text(answer.bytes)).toBe("pdf-a");
+    expect(answer.layout).toEqual(layout);
+
+    const bytesOnly = renderPdf(specOf("b"), {}, { mainThread });
+    worker.reply({
+      type: "done",
+      id: worker.posted[1]!.id,
+      bytes: new TextEncoder().encode("pdf-b").buffer as ArrayBuffer,
+      layout,
+    });
+    expect(text(await bytesOnly)).toBe("pdf-b");
+
+    // A reply with no layout (a substituted renderer) is an empty report, never undefined.
+    const none = renderPdfWithLayout(specOf("c"), {}, { mainThread });
+    worker.done(worker.posted[2]!.id, "pdf-c");
+    expect((await none).layout).toEqual({ pages: [], regions: [] });
+  });
+
+  test("a main-thread renderer that returns bytes and a layout hands both to the caller", async () => {
+    const layout: PdfLayoutReport = { pages: [{ width: 100, height: 100 }], regions: [] };
+    const answer = await renderPdfWithLayout(
+      specOf("a"),
+      {},
+      {
+        mainThread: async () => ({ bytes: new TextEncoder().encode("main-a"), layout }),
+      },
+    );
+    expect(text(answer.bytes)).toBe("main-a");
+    expect(answer.layout).toBe(layout);
   });
 
   test("renders one spec at a time, in the order requested, each reply matched by its id", async () => {

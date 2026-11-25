@@ -1,6 +1,13 @@
 import type { CustomTable } from "../domain/custom-table";
 export type PdfImage = { bytes: Uint8Array; format: "png" | "jpeg" };
 /**
+ * Where a block came from in the template design. Optional on every block and never drawn: absent changes nothing. The
+ * engine only reads it to say where the block landed (`renderPdfWithLayout`, `layout-report.ts`). Every PdfBlock made
+ * from one design block carries the same `sourceId` (a heading and its body, several tables); `rowId` is the design row
+ * that holds it. Blocks that exist outside the design rows (company header, footer, title strip) carry neither.
+ */
+export type PdfSource = { sourceId?: string; rowId?: string };
+/**
  * Look of the company header drawn at the top of the first page. Absent (or every field at its default) draws the
  * original header: left aligned, 14 pt name in the brand colour, 9 pt details, logo above at most 80 x 40 pt.
  * Sizes are design sizes in points; the engine scales them by the document base font size like every other text size.
@@ -56,7 +63,7 @@ export type PdfInk =
   | "success"
   | "warning"
   | "danger";
-export type PdfText = {
+export type PdfText = PdfSource & {
   type: "text";
   text: string;
   size?: number;
@@ -80,7 +87,7 @@ export type PdfRun = {
  * `level` (0 is the outer list), and `continued` marks a further paragraph of the same item (indented, no marker).
  * Runs without styling in a paragraph without options print exactly like a `text` block.
  */
-export type PdfRichText = {
+export type PdfRichText = PdfSource & {
   type: "rich";
   runs: PdfRun[];
   align?: "left" | "center" | "right" | "justify";
@@ -94,7 +101,7 @@ export type PdfRichText = {
   /** Moves to the next page with the block that follows when that block would not start on this one (headings). */
   keepWithNext?: boolean;
 };
-export type PdfMoney = {
+export type PdfMoney = PdfSource & {
   type: "money";
   label: string;
   minor: number;
@@ -108,7 +115,7 @@ export type PdfMoney = {
   ruled?: "row" | "final";
 };
 export type PdfColumnAlign = "left" | "center" | "right";
-export type PdfTable = {
+export type PdfTable = PdfSource & {
   type: "table";
   table: CustomTable;
   currency: string;
@@ -119,27 +126,27 @@ export type PdfTable = {
   columnAlign?: (PdfColumnAlign | null)[];
 };
 /** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
-export type PdfImageBlock = {
+export type PdfImageBlock = PdfSource & {
   type: "image";
   source: "logo" | "letterhead" | "stamp" | "signature";
   size?: "small" | "medium" | "large";
   align?: "left" | "center" | "right";
 };
 /** A horizontal rule with `spacing` points above and below it. */
-export type PdfRule = {
+export type PdfRule = PdfSource & {
   type: "rule";
   thickness?: number;
   spacing?: number;
   color?: PdfInk;
 };
-export type PdfSpacer = { type: "spacer"; height: number };
+export type PdfSpacer = PdfSource & { type: "spacer"; height: number };
 /** Content that can sit in a side-by-side cell. */
 export type PdfCellBlock = PdfText | PdfMoney | PdfRichText;
 /**
  * Cells laid out left to right (widths are percentages of the page width, a gap between them); the row is as tall as
  * the tallest cell and moves to the next page as a unit when it fits on one, else the cells print one under the other.
  */
-export type PdfColumns = {
+export type PdfColumns = PdfSource & {
   type: "columns";
   cells: { widthPct: number; blocks: PdfCellBlock[] }[];
 };
@@ -149,7 +156,7 @@ export type PdfColumns = {
  * and below every row). A row without a `label` spans the whole inner width. The box is kept whole: when it does not fit
  * the rest of the page it moves to the next page, and only a box taller than a page is split (a frame per page).
  */
-export type PdfLabelledBox = {
+export type PdfLabelledBox = PdfSource & {
   type: "box";
   intro?: string;
   rows: { label?: string; value: string }[];
@@ -158,7 +165,7 @@ export type PdfLabelledBox = {
  * One bullet per item (the Flutter notes and terms): the marker at the left margin, the text 12 pt in (a hanging
  * indent, so wrapped lines align with the first), 2 pt between items. `size` is a design size like `PdfText.size`.
  */
-export type PdfBulletList = {
+export type PdfBulletList = PdfSource & {
   type: "bullets";
   items: string[];
   size?: number;
@@ -174,7 +181,7 @@ export type PdfBlock =
   | PdfColumns
   | PdfLabelledBox
   | PdfBulletList
-  | { type: "page-break" };
+  | (PdfSource & { type: "page-break" });
 export type PdfOverlay = {
   image: PdfImage;
   page: "all" | "last" | number;

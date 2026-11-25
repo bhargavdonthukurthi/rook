@@ -1,8 +1,9 @@
 import type { PdfDocumentSpec } from "../document-engine/types";
+import type { PdfLayoutReport } from "../document-engine/layout-report";
 import { specNeedsShaping } from "../document-engine/spec-text";
 import {
   canUseRenderWorker,
-  renderPdf as renderPdfOffMainThread,
+  renderPdfWithLayout as renderPdfWithLayoutOffMainThread,
 } from "../document-engine/render-client";
 import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
 /** Shared native raster shaping boundary. Caller retains record/session ownership;
@@ -14,6 +15,28 @@ export async function renderDocumentPdf(
   current: () => boolean,
   signal?: AbortSignal,
 ): Promise<Blob> {
+  return (await renderWith(spec, current, signal, false)).blob;
+}
+/**
+ * `renderDocumentPdf` and the layout report of the same render (where each design block, row, table row, header, title
+ * strip and footer landed on the pages; `document-engine/layout-report.ts`). The worker and the main-thread fallback
+ * return the same report for the same spec.
+ */
+export async function renderDocumentPdfWithLayout(
+  spec: PdfDocumentSpec,
+  current: () => boolean,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; layout: PdfLayoutReport }> {
+  return renderWith(spec, current, signal, true);
+}
+/** `wantLayout` false is the plain render: the main-thread path then calls the engine's `renderPdf` exactly as before the
+ * layout report existed (no layout is recorded); the worker always answers with its layout, which is then dropped. */
+async function renderWith(
+  spec: PdfDocumentSpec,
+  current: () => boolean,
+  signal: AbortSignal | undefined,
+  wantLayout: boolean,
+): Promise<{ blob: Blob; layout: PdfLayoutReport }> {
   const check = () => {
     if (!current() || signal?.aborted)
       throw new Error("Document workspace changed.");
@@ -28,28 +51,41 @@ export async function renderDocumentPdf(
       ? await loadArabicDocumentFont(signal)
       : undefined;
     check();
-    const bytes = await renderPdfOffMainThread(
+    const { bytes, layout } = await renderPdfWithLayoutOffMainThread(
       prepared,
       { fonts, ...(arabic ? { arabic } : {}) },
       {
         signal,
         // A failed worker renders here instead, through the same steps as without a worker.
-        mainThread: async () =>
-          new Uint8Array(
-            await (await renderOnMainThread(prepared, check, signal)).arrayBuffer(),
-          ),
+        mainThread: async () => {
+          const rendered = await renderOnMainThread(
+            prepared,
+            check,
+            signal,
+            wantLayout,
+          );
+          return {
+            bytes: new Uint8Array(await rendered.blob.arrayBuffer()),
+            layout: rendered.layout,
+          };
+        },
       },
     );
     check();
-    return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+    return {
+      blob: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
+      layout,
+    };
   }
-  return renderOnMainThread(prepared, check, signal);
+  return renderOnMainThread(prepared, check, signal, wantLayout);
 }
+const NO_LAYOUT: PdfLayoutReport = { pages: [], regions: [] };
 async function renderOnMainThread(
   prepared: PdfDocumentSpec,
   check: () => void,
-  signal?: AbortSignal,
-): Promise<Blob> {
+  signal: AbortSignal | undefined,
+  wantLayout: boolean,
+): Promise<{ blob: Blob; layout: PdfLayoutReport }> {
   let shaper:
     | Awaited<
         ReturnType<
@@ -69,9 +105,14 @@ async function renderOnMainThread(
       prepared.shaper = shaper;
     }
     check();
-    const { renderPdf } = await import("../document-engine");
+    const engine = await import("../document-engine");
     check();
-    const pdf = await renderPdf(prepared);
+    if (!wantLayout) {
+      const blob = await engine.renderPdf(prepared);
+      check();
+      return { blob, layout: NO_LAYOUT };
+    }
+    const pdf = await engine.renderPdfWithLayout(prepared);
     check();
     return pdf;
   } finally {
