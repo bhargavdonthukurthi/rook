@@ -4,6 +4,7 @@ export type {
   PdfDocumentSpec,
   PdfBranding,
   PdfBlock,
+  PdfFontFamily,
   PdfFonts,
   PdfHeaderStyle,
   PdfImage,
@@ -12,6 +13,7 @@ export type {
   PdfRun,
   PdfSource,
   PdfTextShaper,
+  PdfTextStyle,
 } from "./types";
 export type {
   LayoutPage,

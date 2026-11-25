@@ -11,10 +11,13 @@ import type {
   PdfCellBlock,
   PdfColumnAlign,
   PdfMoney,
+  PdfFontFamily,
   PdfTableStyle,
   PdfText,
+  PdfTextStyle,
   PdfTitleStrip,
 } from "../../../document-engine/types";
+import { requiresShaping } from "../../../document-engine/text-shaping";
 import { orgBrandHex } from "../../../api/org-pdf-branding";
 import { extraFields, type DocumentRow } from "../model";
 import {
@@ -41,6 +44,7 @@ import {
   stripCarriesDate,
 } from "./page-chrome";
 import { sectionOfBlock } from "./section-order";
+import { pageBorderSpec, pageNumbersSpec, paperSizePt } from "./page-settings";
 import { bankRowsOf, bulletItems } from "./list-lines";
 import { DEFAULT_BANK_INTRO } from "./types/template-schema";
 import type {
@@ -55,6 +59,7 @@ import type {
   TemplateBlock,
   TemplateLayoutSchema,
   TextBlock,
+  TextStyle,
   WaterfallTotalsBlock,
 } from "./types/template-schema";
 import {
@@ -104,6 +109,93 @@ const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
 const tagged = (blocks: PdfBlock[], sourceId: string, rowId: string): PdfBlock[] =>
   blocks.map((block) => (block.type === "page-break" ? block : { ...block, sourceId, rowId }));
 
+/* ------------------------------------------------------------ Typography */
+
+/** The engine's typography for a design text style: the same keys, minus `uppercase` (that changes the text itself). */
+function engineStyle(style: TextStyle | undefined): PdfTextStyle | undefined {
+  if (!style) return undefined;
+  const out: PdfTextStyle = {};
+  if (style.fontFamily !== undefined) out.fontFamily = style.fontFamily;
+  if (style.fontSize !== undefined) out.fontSize = style.fontSize;
+  if (style.bold !== undefined) out.bold = style.bold;
+  if (style.italic !== undefined) out.italic = style.italic;
+  if (style.underline !== undefined) out.underline = style.underline;
+  if (style.color !== undefined) out.color = style.color;
+  if (style.align !== undefined) out.align = style.align;
+  if (style.lineHeight !== undefined) out.lineHeight = style.lineHeight;
+  if (style.spaceBeforePt !== undefined) out.spaceBeforePt = style.spaceBeforePt;
+  if (style.spaceAfterPt !== undefined) out.spaceAfterPt = style.spaceAfterPt;
+  if (style.letterSpacingPt !== undefined) out.letterSpacingPt = style.letterSpacingPt;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Capitals, except for text that needs the Arabic shaper (it has no capitals and joined letters must stay whole). */
+const capitals = (value: string): string =>
+  requiresShaping(value) ? value : value.toUpperCase();
+
+/** One engine block with a design text style applied: its typography set, and its text in capitals when asked. */
+function styleBlock(block: PdfBlock, style: PdfTextStyle | undefined, upper: boolean): PdfBlock {
+  const up = (value: string) => (upper ? capitals(value) : value);
+  const own = style ? { style } : {};
+  switch (block.type) {
+    case "text":
+      return { ...block, text: up(block.text), ...own };
+    case "rich":
+      return {
+        ...block,
+        runs: upper ? block.runs.map((run) => ({ ...run, text: up(run.text) })) : block.runs,
+        ...own,
+      };
+    case "money":
+      return { ...block, label: up(block.label), ...own };
+    case "bullets":
+      return { ...block, items: block.items.map(up), ...own };
+    case "box":
+      return {
+        ...block,
+        ...(block.intro !== undefined ? { intro: up(block.intro) } : {}),
+        rows: block.rows.map((row) => ({
+          ...(row.label !== undefined ? { label: up(row.label) } : {}),
+          value: up(row.value),
+        })),
+        ...own,
+      };
+    case "columns":
+      return {
+        ...block,
+        cells: block.cells.map((cell) => ({
+          ...cell,
+          blocks: cell.blocks.map((inner) => styleBlock(inner, style, upper) as PdfCellBlock),
+        })),
+      };
+    default:
+      return block;
+  }
+}
+
+/** The blocks made from one design block, in its text style. No style (or one that sets nothing) returns them as they are. */
+const styled = (blocks: PdfBlock[], style: TextStyle | undefined): PdfBlock[] => {
+  const engine = engineStyle(style),
+    upper = style?.uppercase === true;
+  return engine || upper ? blocks.map((block) => styleBlock(block, engine, upper)) : blocks;
+};
+
+/** The text style of a block that carries one style for everything it prints (rich text and tables carry two). */
+function blockTextStyle(block: TemplateBlock): TextStyle | undefined {
+  switch (block.type) {
+    case "party_card":
+    case "key_value_grid":
+    case "waterfall_totals":
+    case "signature_matrix":
+    case "bank_details":
+    case "payment_terms":
+    case "text":
+      return block.textStyle;
+    default:
+      return undefined;
+  }
+}
+
 export interface SchemaPdfInput {
   schema: TemplateLayoutSchema;
   draft: DocumentDraft;
@@ -124,8 +216,14 @@ export interface SchemaPdf {
   baseFontSize: 9 | 10 | 11;
   marginsMm: { top: number; right: number; bottom: number; left: number };
   orientation: "portrait" | "landscape";
-  /** Page size in points when it is not the engine's A4 default. */
+  /** Page size in points when it is not the engine's A4 default (the design's `paperSize`, or `size: "LETTER"`). */
   pageSize?: { width: number; height: number };
+  /** Where the page label prints and how it reads (`page.pageNumbers`); absent when the design says nothing. */
+  pageNumbers?: ReturnType<typeof pageNumbersSpec>;
+  /** `page.background`: the `#RRGGBB` every page is filled with. */
+  pageBackground?: string;
+  /** `page.border`: the frame of every page (inset in points). */
+  pageBorder?: ReturnType<typeof pageBorderSpec>;
   watermark?: { text: string; opacity: number };
   /**
    * Pre-printed stationery that keeps its printed header: pass `page.preprinted` to the engine (the company header and
@@ -134,6 +232,8 @@ export interface SchemaPdf {
   preprinted: boolean;
   /** The header look the block asks for; absent when it asks for none (the engine then draws its original header). */
   headerStyle?: PdfBranding["header"];
+  /** The document font family (`brandConfig.fontFamily`) when it is not the document font; pass it as `spec.fontFamily`. */
+  fontFamily?: PdfFontFamily;
   /** Pass `page.headerOverBackground` to the engine: the company header prints on top of a letterhead page. */
   headerOverBackground?: boolean;
   /** Organization pictures the design prints inline; the caller must load them into `branding`. */
@@ -636,11 +736,19 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             // A subtitle whose every variable is empty is dropped rather than printed as a dangling label.
             const line = resolveDroppingEmptyLines(block.subtitle, ctx).trim();
             if (line || !resolveVariables(block.subtitle, ctx).trim())
-              leading.push(...tagged([text(line)], block.id, currentRowId));
+              leading.push(
+                ...tagged(styled([text(line)], block.textStyle), block.id, currentRowId),
+              );
           }
           // The strip of the three-part layout carries the date itself; every other layout keeps the date line.
           if (block.showDate && !stripCarriesDate(block))
-            leading.push(...tagged([text(titleDateLine(block))], block.id, currentRowId));
+            leading.push(
+              ...tagged(
+                styled([text(titleDateLine(block))], block.textStyle),
+                block.id,
+                currentRowId,
+              ),
+            );
         }
         return [];
       case "party_card":
@@ -658,7 +766,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       case "rich_text_section": {
         // Styled paragraphs: bold / italic / underline runs, alignment, headings and lists with a hanging indent.
         const rich = htmlToRichBlocks(block.contentHtml, ctx);
-        if (rich.length > 0) return [...heading(block.title, ctx), ...rich];
+        if (rich.length > 0)
+          return [
+            ...styled(heading(block.title, ctx), block.headingStyle),
+            ...styled(rich, block.bodyStyle),
+          ];
         // An empty body of a notes / terms section prints what the document itself holds for it.
         const section = sectionOfBlock(block);
         const own = section === "notes" ? d.notes : section === "terms" ? d.paymentTerms : "";
@@ -668,10 +780,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         if (lines.length === 0) return [];
         if (block.listStyle === "bullets")
           return [
-            ...heading(block.title, ctx),
-            ...bulletLines(lines.map((line) => line.text), solo),
+            ...styled(heading(block.title, ctx), block.headingStyle),
+            ...styled(bulletLines(lines.map((line) => line.text), solo), block.bodyStyle),
           ];
-        return [...heading(block.title, ctx), ...richTextBlocks(lines)];
+        return [
+          ...styled(heading(block.title, ctx), block.headingStyle),
+          ...styled(richTextBlocks(lines), block.bodyStyle),
+        ];
       }
       case "dynamic_table": {
         tableStyle ??= {
@@ -704,7 +819,27 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           printed.type === "table" && shaped[i]!.align
             ? { ...printed, columnAlign: shaped[i]!.align }
             : printed,
-        );
+        ).map((printed) => {
+          // The typography of the heading row and of the body cells (capitals change the cell text itself).
+          if (printed.type !== "table") return printed;
+          const head = engineStyle(block.headerTextStyle),
+            body = engineStyle(block.bodyTextStyle),
+            upperHead = block.headerTextStyle?.uppercase === true,
+            upperBody = block.bodyTextStyle?.uppercase === true;
+          if (!head && !body && !upperHead && !upperBody) return printed;
+          return {
+            ...printed,
+            table: {
+              ...printed.table,
+              headers: upperHead ? printed.table.headers.map(capitals) : printed.table.headers,
+              rows: upperBody
+                ? printed.table.rows.map((row) => row.map(capitals))
+                : printed.table.rows,
+            },
+            ...(head ? { headerStyle: head } : {}),
+            ...(body ? { bodyStyle: body } : {}),
+          };
+        });
       }
       case "waterfall_totals":
         return totalsBlocks(block);
@@ -733,6 +868,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         ];
       case "spacer":
         return [{ type: "spacer", height: block.heightMm * MM_TO_PT }];
+      case "page_break":
+        return [
+          {
+            type: "page-break",
+            ...(block.minRemainingMm ? { minRemaining: block.minRemainingMm * MM_TO_PT } : {}),
+          },
+        ];
       case "signature_matrix":
         return signatureBlocks(block, solo);
       case "bank_details": {
@@ -811,7 +953,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     if (row.visible === false) continue;
     currentRowId = row.id;
     const perColumn = row.columns.map((column) =>
-      tagged(blockToPdf(column.block, row.columns.length === 1), column.block.id, row.id),
+      tagged(
+        styled(blockToPdf(column.block, row.columns.length === 1), blockTextStyle(column.block)),
+        column.block.id,
+        row.id,
+      ),
     );
     let rowBlocks: PdfBlock[] = perColumn.flat();
     if (rowBlocks.length === 0) continue;
@@ -836,6 +982,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       } else if (perColumn.filter((blocks) => blocks.length > 0).length > 1)
         flattenedRowIds.push(row.id);
     }
+    // A row that asks to be kept together carries its id as the group the engine keeps on one page.
+    if (row.keepTogether)
+      rowBlocks = rowBlocks.map((block) =>
+        block.type === "page-break" ? block : { ...block, keepGroup: row.id },
+      );
     if (row.pageBreakBefore && blocks.length > 0 && blocks.at(-1)?.type !== "page-break")
       blocks.push({ type: "page-break" });
     if (
@@ -917,8 +1068,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
 
   const page = schema.pageConfig;
   const landscape = page.orientation === "landscape";
-  const sizePt =
-    page.size === "LETTER" ? { width: 612, height: 792 } : undefined;
+  const sizePt = paperSizePt(page);
   const watermarkText = page.watermark?.enabled ? str(page.watermark.text) : "";
   const footerText = resolveDroppingEmptyLines(page.footerText ?? "", ctx).trim();
   // The foot's contact line follows the header block's contact switch (the header no longer prints the same details).
@@ -985,18 +1135,16 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           }),
         }
       : {}),
+    ...(brand.fontFamily && brand.fontFamily !== "inter" ? { fontFamily: brand.fontFamily } : {}),
     ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,
     flattenedRowIds,
     ...(footerText ? { footerText } : {}),
     orientation: landscape ? "landscape" : "portrait",
-    ...(sizePt
-      ? {
-          pageSize: landscape
-            ? { width: sizePt.height, height: sizePt.width }
-            : sizePt,
-        }
-      : {}),
+    ...(sizePt ? { pageSize: sizePt } : {}),
+    ...(pageNumbersSpec(page) ? { pageNumbers: pageNumbersSpec(page) } : {}),
+    ...(page.pageBackground ? { pageBackground: page.pageBackground } : {}),
+    ...(page.pageBorder ? { pageBorder: pageBorderSpec(page.pageBorder) } : {}),
     ...(watermarkText
       ? {
           watermark: {

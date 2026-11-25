@@ -946,3 +946,39 @@
 .studio-sheet-content {
   display: flow-root;
 }
+
+/* The page break block: a dashed line with its label centred on it (the PDF starts a new page here). */
+.doc-page-break-block {
+  position: relative;
+  margin: 3mm 0;
+  border-top: 1px dashed var(--doc-muted-color);
+  text-align: center;
+  line-height: 0;
+}
+.doc-page-break-label {
+  display: inline-block;
+  padding: 0 6pt;
+  background: var(--doc-sheet-fill, #FFFFFF);
+  color: var(--doc-muted-color);
+  font-size: 8pt;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+@media print {
+  .doc-page-break-block {
+    visibility: hidden;
+  }
+}
+
+/* Page fill and frame (pageConfig.pageBackground / pageBorder): the sheet shows what every PDF page is given. */
+.canvas-a4-sheet[data-page-fill] {
+  background-color: var(--doc-sheet-fill);
+}
+.doc-page-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border-style: solid;
+  border-color: var(--doc-frame-color);
+  pointer-events: none;
+  z-index: 0;
+}

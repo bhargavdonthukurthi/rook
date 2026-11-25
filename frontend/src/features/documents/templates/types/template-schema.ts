@@ -1,5 +1,10 @@
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import { z } from "zod";
+import {
+  FONT_FAMILIES,
+  TEXT_ALIGNS,
+  TEXT_STYLE_LIMITS,
+} from "../../../../document-engine/text-style-limits";
 import { LABEL_LANGUAGES, type LabelLanguage } from "../label-dictionary";
 import { buildDesignForSchemaKind, designDefById } from "../template-designs";
 
@@ -15,6 +20,74 @@ export const DOCUMENT_KINDS = [
   "noc_letter",
 ] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+
+/* -------------------------------------------------------------- Text style */
+
+/** The font families the PDF can print without a font file of its own (see `PdfFontFamily`). */
+export const TEXT_STYLE_FONTS = FONT_FAMILIES;
+export type TextStyleFont = (typeof TEXT_STYLE_FONTS)[number];
+export const TEXT_STYLE_ALIGNS = TEXT_ALIGNS;
+export type TextStyleAlign = (typeof TEXT_STYLE_ALIGNS)[number];
+/** The ranges of the numeric keys (shared with the PDF engine, which clamps to the same ones). */
+export { TEXT_STYLE_LIMITS };
+/** `#RRGGBB`, the only colour spelling a text style accepts. */
+export const TEXT_STYLE_COLOR = /^#[0-9a-fA-F]{6}$/;
+/**
+ * The named colours of the editor's palette as `#RRGGBB`, the inks the PDF prints a `BlockColor` in. "Default" is no colour
+ * at all and "Brand accent" is the design's own accent colour, so neither is listed.
+ */
+export const TEXT_STYLE_PALETTE = {
+  muted: "#6B7380",
+  success: "#17803D",
+  warning: "#B36B0A",
+  danger: "#BF2626",
+} as const;
+/** The example the hex field shows. */
+export const TEXT_STYLE_COLOR_EXAMPLE = "#1A73E8";
+
+/**
+ * Typography of one text block, every key optional: a block without `textStyle` (or without a key) prints exactly as it
+ * always did. Sizes are points. See docs/document-engine-spec.md for which blocks honour which keys.
+ */
+export interface TextStyle {
+  fontFamily?: TextStyleFont;
+  /** 6 to 48 pt. */
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  /** `#RRGGBB`. */
+  color?: string;
+  align?: TextStyleAlign;
+  /** A multiple of the font size, 1 to 2.5. */
+  lineHeight?: number;
+  /** 0 to 60 pt above the block. */
+  spaceBeforePt?: number;
+  /** 0 to 60 pt below the block. */
+  spaceAfterPt?: number;
+  /** -1 to 5 pt after every character. */
+  letterSpacingPt?: number;
+  /** Prints the text in capitals (not Arabic). */
+  uppercase?: boolean;
+}
+
+const limited = (range: { min: number; max: number }) =>
+  z.number().min(range.min).max(range.max);
+
+export const textStyleSchema = z.object({
+  fontFamily: z.enum(TEXT_STYLE_FONTS).optional(),
+  fontSize: limited(TEXT_STYLE_LIMITS.fontSize).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+  color: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  align: z.enum(TEXT_STYLE_ALIGNS).optional(),
+  lineHeight: limited(TEXT_STYLE_LIMITS.lineHeight).optional(),
+  spaceBeforePt: limited(TEXT_STYLE_LIMITS.spaceBeforePt).optional(),
+  spaceAfterPt: limited(TEXT_STYLE_LIMITS.spaceAfterPt).optional(),
+  letterSpacingPt: limited(TEXT_STYLE_LIMITS.letterSpacingPt).optional(),
+  uppercase: z.boolean().optional(),
+});
 
 /* ------------------------------------------------------------- Page Config */
 
@@ -62,6 +135,44 @@ export interface PageConfig {
    * contact line at the foot with "Page X of Y" at the right, and the title strip (see `DocumentTitleBlock`).
    */
   chrome?: PageChrome;
+  /**
+   * The paper. Absent keeps `size` (A4 or Letter) as it always was; a value here wins over `size`. Landscape swaps the
+   * sides (`orientation`). The A4 and Letter values print exactly like `size: "A4"` and `size: "LETTER"`.
+   */
+  paperSize?: PaperSize;
+  /** Where the page label ("Page 1 of 3") prints. Absent keeps the page chrome's own place; `none` prints no label. */
+  pageNumbers?: PageNumberPosition;
+  /** How the page label reads: `page_of` ("Page 1 of 3", the default) or `page_only` ("Page 1"). */
+  pageNumberFormat?: PageNumberFormat;
+  /** `#RRGGBB`: every page is filled with this colour behind everything else. Absent: no fill (white paper). */
+  pageBackground?: string;
+  /** A frame printed on every page, inset from the paper edge. Absent: no border. */
+  pageBorder?: PageBorder;
+}
+
+/** The paper sizes a design may choose (`pageConfig.paperSize`). */
+export const PAPER_SIZES = ["a4", "a5", "a3", "letter", "legal"] as const;
+export type PaperSize = (typeof PAPER_SIZES)[number];
+
+/** Where the page label prints (`pageConfig.pageNumbers`). */
+export const PAGE_NUMBER_POSITIONS = [
+  "footer_left",
+  "footer_center",
+  "footer_right",
+  "none",
+] as const;
+export type PageNumberPosition = (typeof PAGE_NUMBER_POSITIONS)[number];
+
+/** How the page label reads (`pageConfig.pageNumberFormat`). */
+export const PAGE_NUMBER_FORMATS = ["page_of", "page_only"] as const;
+export type PageNumberFormat = (typeof PAGE_NUMBER_FORMATS)[number];
+
+/** The page frame (`pageConfig.pageBorder`). */
+export interface PageBorder {
+  widthPt: number;
+  /** `#RRGGBB`. */
+  color: string;
+  insetMm: number;
 }
 
 /** The page chromes a design may choose (`pageConfig.chrome`). */
@@ -99,6 +210,17 @@ export const pageConfigSchema = z.object({
   footerText: z.string().max(FOOTER_TEXT_LIMIT).optional(),
   labelLanguage: z.enum(LABEL_LANGUAGES).optional(),
   chrome: z.enum(PAGE_CHROMES).optional(),
+  paperSize: z.enum(PAPER_SIZES).optional(),
+  pageNumbers: z.enum(PAGE_NUMBER_POSITIONS).optional(),
+  pageNumberFormat: z.enum(PAGE_NUMBER_FORMATS).optional(),
+  pageBackground: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  pageBorder: z
+    .object({
+      widthPt: z.number().min(0.25).max(6),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      insetMm: z.number().min(0).max(30),
+    })
+    .optional(),
 });
 
 /* ------------------------------------------------------------ Brand Config */
@@ -115,6 +237,11 @@ export interface BrandConfig {
   trnLabel: string; // Default: "TRN:"
   showCrn: boolean;
   crnLabel: string; // Default: "License / CRN:"
+  /**
+   * The font family of all document text that does not name its own (`TextStyle.fontFamily`). Absent is the document font
+   * (Inter), exactly as printed before.
+   */
+  fontFamily?: TextStyleFont;
 }
 
 export const brandConfigSchema = z.object({
@@ -131,6 +258,7 @@ export const brandConfigSchema = z.object({
   trnLabel: z.string().default("TRN:"),
   showCrn: z.boolean().default(true),
   crnLabel: z.string().default("License / CRN:"),
+  fontFamily: z.enum(TEXT_STYLE_FONTS).optional(),
 });
 
 /* --------------------------------------------------- 8 Universal Atomic Blocks */
@@ -225,6 +353,8 @@ export interface DocumentTitleBlock {
   dateLabel?: string;
   /** Absent is `iso`. */
   dateFormat?: TitleDateFormat;
+  /** Typography of the subtitle and date lines under the title (the title itself keeps the page's title look). */
+  textStyle?: TextStyle;
 }
 
 const documentTitleBlockSchema = z.object({
@@ -246,6 +376,7 @@ const documentTitleBlockSchema = z.object({
   showDate: z.boolean().optional(),
   dateLabel: z.string().optional(),
   dateFormat: z.enum(TITLE_DATE_FORMATS).optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 3. PartyCardBlock
@@ -261,6 +392,7 @@ export interface PartyCardBlock {
   /** Prints the client's tax number ("<tax label>: <number>") when the document holds one; default on, client cards only. */
   showTaxId?: boolean;
   customPartyName?: string;
+  textStyle?: TextStyle;
 }
 
 const partyCardBlockSchema = z.object({
@@ -274,6 +406,7 @@ const partyCardBlockSchema = z.object({
   showTrn: z.boolean().optional(),
   showTaxId: z.boolean().optional(),
   customPartyName: z.string().optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 4. KeyValueGridBlock
@@ -286,6 +419,7 @@ export interface KeyValueGridBlock {
   type: "key_value_grid";
   id: string;
   pairs: KeyValuePair[];
+  textStyle?: TextStyle;
 }
 
 const keyValueGridBlockSchema = z.object({
@@ -297,6 +431,7 @@ const keyValueGridBlockSchema = z.object({
       value: z.string(),
     }),
   ),
+  textStyle: textStyleSchema.optional(),
 });
 
 /** How the lines of a notes / terms text print: as plain lines (default) or one bullet per line. */
@@ -316,6 +451,9 @@ export interface RichTextSectionBlock {
    * is `plain`.
    */
   listStyle?: ListStyle;
+  /** Typography of the heading (the section title) and of the body paragraphs. */
+  headingStyle?: TextStyle;
+  bodyStyle?: TextStyle;
 }
 
 const richTextSectionBlockSchema = z.object({
@@ -324,6 +462,8 @@ const richTextSectionBlockSchema = z.object({
   title: z.string().optional(),
   contentHtml: z.string(),
   listStyle: listStyleSchema.optional(),
+  headingStyle: textStyleSchema.optional(),
+  bodyStyle: textStyleSchema.optional(),
 });
 
 // 6. DynamicTableBlock
@@ -362,6 +502,9 @@ export interface DynamicTableBlock {
    */
   showSubtotals?: boolean;
   sampleRows?: Record<string, unknown>[];
+  /** Typography of the heading row and of the body cells (size, weight, colour, font; `align` is the default for every column). */
+  headerTextStyle?: TextStyle;
+  bodyTextStyle?: TextStyle;
 }
 
 const dynamicTableBlockSchema = z.object({
@@ -397,6 +540,8 @@ const dynamicTableBlockSchema = z.object({
   bannerFill: z.enum(["grey100", "grey200"]).optional(),
   showSubtotals: z.boolean().optional(),
   sampleRows: z.array(z.record(z.string(), z.any())).optional(),
+  headerTextStyle: textStyleSchema.optional(),
+  bodyTextStyle: textStyleSchema.optional(),
 });
 
 // 7. WaterfallTotalsBlock
@@ -442,6 +587,8 @@ export interface WaterfallTotalsBlock {
    * 1 pt black rules, no brand colour. Absent prints as `layoutStyle` says.
    */
   totalsStyle?: "ruled";
+  /** Typography of the total lines (font, size, weight, colour; alignment and spacing do not apply to a summary box). */
+  textStyle?: TextStyle;
 }
 
 const waterfallTotalsBlockSchema = z.object({
@@ -478,6 +625,7 @@ const waterfallTotalsBlockSchema = z.object({
   currency: z.string().optional(),
   layoutStyle: z.enum(["boxed", "clean_ruled"]).optional(),
   totalsStyle: z.enum(["ruled"]).optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 8. SignatureMatrixBlock
@@ -510,6 +658,7 @@ export interface SignatureMatrixBlock {
   type: "signature_matrix";
   id: string;
   columns: SignatureColumn[];
+  textStyle?: TextStyle;
 }
 
 const signatureMatrixBlockSchema = z.object({
@@ -527,6 +676,7 @@ const signatureMatrixBlockSchema = z.object({
       fieldType: z.enum(TEMPLATE_FIELD_TYPES).optional(),
     }),
   ),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 9. BankDetailsBlock
@@ -544,6 +694,7 @@ export interface BankDetailsBlock {
   style?: BankDetailsStyle;
   /** Box style only: the sentence above the rows. Absent prints the default; an empty string prints none. */
   intro?: string;
+  textStyle?: TextStyle;
 }
 export const BANK_DETAILS_STYLES = ["plain", "box"] as const;
 export type BankDetailsStyle = (typeof BANK_DETAILS_STYLES)[number];
@@ -563,6 +714,7 @@ export const bankDetailsBlockSchema = z.object({
   swiftCode: z.string().optional(),
   style: z.enum(BANK_DETAILS_STYLES).optional(),
   intro: z.string().optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 10. PaymentTermsBlock
@@ -573,6 +725,7 @@ export interface PaymentTermsBlock {
   terms: string[];
   /** `bullets` prints one bullet per line (the Flutter look). Absent is `plain`. */
   listStyle?: ListStyle;
+  textStyle?: TextStyle;
 }
 
 export const paymentTermsBlockSchema = z.object({
@@ -581,6 +734,7 @@ export const paymentTermsBlockSchema = z.object({
   title: z.string().optional(),
   terms: z.array(z.string()),
   listStyle: listStyleSchema.optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 /* ------------------------------------------------------- Free-form blocks */
@@ -610,6 +764,8 @@ export interface TextBlock {
   bold?: boolean;
   italic?: boolean;
   color?: BlockColor;
+  /** Typography; every key it sets wins over `bold`, `italic`, `color` and `align` above and over the level's size. */
+  textStyle?: TextStyle;
 }
 
 const textBlockSchema = z.object({
@@ -621,6 +777,7 @@ const textBlockSchema = z.object({
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
   color: blockColorSchema.optional(),
+  textStyle: textStyleSchema.optional(),
 });
 
 // 12. ImageBlock: only pictures the organization already has (no uploads: a design snapshot is size-capped).
@@ -681,6 +838,22 @@ const spacerBlockSchema = z.object({
   heightMm: z.number().min(1).max(100),
 });
 
+// 15. PageBreakBlock: starts a new page. With `minRemainingMm` it breaks only when less than that much room is left.
+export interface PageBreakBlock {
+  type: "page_break";
+  id: string;
+  minRemainingMm?: number;
+}
+
+/** The most room (mm) a conditional page break may ask for. */
+export const PAGE_BREAK_ROOM_MAX_MM = 250;
+
+const pageBreakBlockSchema = z.object({
+  type: z.literal("page_break"),
+  id: z.string(),
+  minRemainingMm: z.number().min(0).max(PAGE_BREAK_ROOM_MAX_MM).optional(),
+});
+
 /* ------------------------------------------------------------- TemplateBlock */
 
 export type TemplateBlock =
@@ -697,7 +870,8 @@ export type TemplateBlock =
   | TextBlock
   | ImageBlock
   | DividerBlock
-  | SpacerBlock;
+  | SpacerBlock
+  | PageBreakBlock;
 
 export const templateBlockSchema = z.discriminatedUnion("type", [
   companyHeaderBlockSchema,
@@ -714,6 +888,7 @@ export const templateBlockSchema = z.discriminatedUnion("type", [
   imageBlockSchema,
   dividerBlockSchema,
   spacerBlockSchema,
+  pageBreakBlockSchema,
 ]);
 
 /* ------------------------------------------------------------- 2D Grid Row */
@@ -728,6 +903,8 @@ export interface LayoutGridRow {
   id: string;
   visible: boolean;
   pageBreakBefore?: boolean;
+  /** Keep the row's blocks on one page when they fit on one (the row moves to the next page rather than split). */
+  keepTogether?: boolean;
   columns: GridColumn[];
 }
 
@@ -741,6 +918,7 @@ export const layoutGridRowSchema = z.object({
   id: z.string(),
   visible: z.boolean().default(true),
   pageBreakBefore: z.boolean().optional(),
+  keepTogether: z.boolean().optional(),
   columns: z.array(gridColumnSchema).min(1),
 });
 

@@ -19,6 +19,7 @@ import type {
   DynamicTableBlock,
   ImageBlock,
   KeyValueGridBlock,
+  PageBreakBlock,
   PageChrome,
   PartyCardBlock,
   PaymentTermsBlock,
@@ -133,6 +134,8 @@ export const AtomicBlockRenderer: FC<{
       return <DividerBlockView block={block} />;
     case "spacer":
       return <SpacerBlockView block={block} />;
+    case "page_break":
+      return <PageBreakBlockView block={block} />;
     default:
       return null;
   }
@@ -1517,6 +1520,22 @@ export const DividerBlockView: FC<{ block: DividerBlock }> = ({ block }) => (
       marginBottom: `${block.spacingMm ?? 3}mm`,
     }}
   />
+);
+
+/** A dashed line labelled "Page break" (the label also says the condition when the break is conditional). */
+export const PageBreakBlockView: FC<{ block: PageBreakBlock }> = ({ block }) => (
+  <div
+    className="doc-page-break-block"
+    role="separator"
+    aria-label="Page break"
+    data-min-remaining-mm={block.minRemainingMm}
+  >
+    <span className="doc-page-break-label">
+      {block.minRemainingMm
+        ? `Page break (only if less than ${block.minRemainingMm} mm is left)`
+        : "Page break"}
+    </span>
+  </div>
 );
 
 export const SpacerBlockView: FC<{ block: SpacerBlock }> = ({ block }) => (

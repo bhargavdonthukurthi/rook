@@ -23,14 +23,14 @@ import {
   type DocumentTemplateConfig,
   type TemplateBlockId,
 } from "./template-customization";
-import { pdfImageBytes } from "../../api/pdf-image";
+import { pdfImageBytesOnce } from "../../api/pdf-image";
 import {
-  letterheadFromBlob,
+  letterheadFromBlobOnce,
   reserveLetterheadSpace,
 } from "../../api/letterhead-asset";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
-import { readBrandingAsset } from "../../api/branding-assets";
+import { readBrandingAssetOnce } from "../../api/branding-asset-cache";
 import {
   renderDocumentPdf,
   renderDocumentPdfWithLayout,
@@ -328,6 +328,7 @@ function schemaPdfSpec(
         : {}),
     tableStyle: printed.tableStyle,
     baseFontSize: printed.baseFontSize,
+    ...(printed.fontFamily ? { fontFamily: printed.fontFamily } : {}),
     page: {
       ...documentPageMargins(d.pdfLayout || "letterhead"),
       // Margins the user set win, then margins the design carries that differ from the default; otherwise the
@@ -345,6 +346,9 @@ function schemaPdfSpec(
       ),
       ...(printed.chrome ? { chrome: printed.chrome } : {}),
       ...(printed.pageSize ?? {}),
+      ...(printed.pageNumbers ? { pageNumbers: printed.pageNumbers } : {}),
+      ...(printed.pageBackground ? { background: printed.pageBackground } : {}),
+      ...(printed.pageBorder ? { border: printed.pageBorder } : {}),
       orientation: d.customTable?.orientation ?? printed.orientation,
       ...(printed.watermark ? { watermark: printed.watermark } : {}),
       preprinted: printed.preprinted,
@@ -402,13 +406,17 @@ function chosenMargins(
   }
   return own ?? (isDefaultMargins(design) ? undefined : design);
 }
-/** The engine has one side margin, so the wider of left and right is used: content never enters a margin the user set. */
+/**
+ * The engine takes the left margin as `margin` and the right one as `marginRight` only when it differs, so a page with
+ * equal sides is described exactly as before and each side is honoured when the user set them apart.
+ */
 function templatePageMargins(
   mm: DocumentTemplateConfig["pageMarginsMm"],
-): { margin: number; top: number; bottom: number } | null {
+): { margin: number; marginRight?: number; top: number; bottom: number } | null {
   if (!mm) return null;
   return {
-    margin: Math.max(mm.left, mm.right) * MM_TO_PT,
+    margin: mm.left * MM_TO_PT,
+    ...(mm.right !== mm.left ? { marginRight: mm.right * MM_TO_PT } : {}),
     top: mm.top * MM_TO_PT,
     bottom: mm.bottom * MM_TO_PT,
   };
@@ -460,7 +468,8 @@ async function prepareDocumentPdf(
   const asset = async (url: unknown) => {
     if (typeof url !== "string" || !url) return null;
     try {
-      return await readBrandingAsset({ url, context, current, signal });
+      // The same picture is read once per upload, not on every drawing (the page view draws on every edit).
+      return await readBrandingAssetOnce({ url, context, current, signal });
     } catch {
       return null;
     }
@@ -488,15 +497,15 @@ async function prepareDocumentPdf(
   for (const source of ["stamp", "signature"] as const) {
     if (!imageSources.includes(source)) continue;
     const blob = await asset(orgSnapshot[`${source}_url`]);
-    if (blob) spec.branding[source] = await pdfImageBytes(blob);
+    if (blob) spec.branding[source] = await pdfImageBytesOnce(blob);
   }
 
   if (letterhead) {
-    spec.branding.letterhead = await letterheadFromBlob(letterhead);
+    spec.branding.letterhead = await letterheadFromBlobOnce(letterhead);
     // A letterhead reserves its own space; page margins can only widen it.
     spec.page = reserveLetterheadSpace(spec.page);
   }
-  if (logo) spec.branding.logo = await pdfImageBytes(logo);
+  if (logo) spec.branding.logo = await pdfImageBytesOnce(logo);
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
   return { spec, isCurrent: () => current(context), signal };

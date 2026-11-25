@@ -1,25 +1,20 @@
-import type { PageConfig } from "../types/template-schema";
+import type { PageConfig, PaperSize } from "../types/template-schema";
+import { paperSizeMm } from "../page-settings";
 
 /** CSS pixels in one millimetre (96 per inch). */
 export const PX_PER_MM = 96 / 25.4;
 
-const PAGE_SIZES_MM: Record<
-  PageConfig["size"],
-  { width: number; height: number }
-> = {
-  A4: { width: 210, height: 297 },
-  LETTER: { width: 215.9, height: 279.4 },
-};
-
-/** Paper size in millimetres, turned on its side for landscape. */
-export function sheetSizeMm(page: Pick<PageConfig, "size" | "orientation">): {
+/**
+ * Paper size in millimetres, turned on its side for landscape: the design's `paperSize` when it has one, else its
+ * `size` (A4 or Letter). The paper table is shared with the PDF mapping (`../page-settings`), so sheet and PDF agree.
+ */
+export function sheetSizeMm(
+  page: Pick<PageConfig, "size" | "orientation"> & { paperSize?: PaperSize },
+): {
   width: number;
   height: number;
 } {
-  const size = PAGE_SIZES_MM[page.size] ?? PAGE_SIZES_MM.A4;
-  return page.orientation === "landscape"
-    ? { width: size.height, height: size.width }
-    : size;
+  return paperSizeMm(page);
 }
 
 export function mmToPx(mm: number): number {

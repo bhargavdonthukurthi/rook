@@ -203,6 +203,21 @@ export function setPageBreak(
   });
 }
 
+/** Keeps a row's blocks on one page when they fit on one (`keepTogether`); off removes the key. */
+export function setKeepTogether(
+  schema: TemplateLayoutSchema,
+  rowId: string,
+  on: boolean,
+): TemplateLayoutSchema {
+  return mapRow(schema, rowId, (row) => {
+    if (on) return row.keepTogether ? null : { ...row, keepTogether: true };
+    if (row.keepTogether === undefined) return null;
+    const next = { ...row };
+    delete next.keepTogether;
+    return next;
+  });
+}
+
 /** Adds `block` as a new column at the right (up to four). The others shrink to make room; the total stays 100. */
 function appendColumn(
   row: LayoutGridRow,
@@ -380,6 +395,7 @@ export const BLOCK_CATALOG: readonly BlockCatalogEntry[] = [
   { type: "signature_matrix", label: "Signatures", description: "Sign-off boxes with names, dates and stamp", group: "Payment and sign-off" },
   { type: "divider", label: "Divider", description: "A horizontal rule between sections", group: "Layout" },
   { type: "spacer", label: "Spacer", description: "Blank vertical space", group: "Layout" },
+  { type: "page_break", label: "Break to a new page", description: "A line where the document continues on a new page", group: "Layout" },
 ];
 
 /** A neutral starting block of any type; its id is fresh. */
@@ -447,5 +463,7 @@ export function newBlock(type: TemplateBlock["type"]): TemplateBlock {
       return { type, id, thickness: 0.5, spacingMm: 3, color: "muted" };
     case "spacer":
       return { type, id, heightMm: 8 };
+    case "page_break":
+      return { type, id };
   }
 }

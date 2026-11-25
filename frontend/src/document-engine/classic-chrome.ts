@@ -158,6 +158,10 @@ export function planClassicFooter(env: {
 export function drawClassicPageLabel(env: {
   width: number;
   margin: number;
+  /** The right margin when it differs from `margin`. */
+  marginRight?: number;
+  /** Where the label sits (default right). */
+  align?: "left" | "center" | "right";
   label: string;
   measure: Measure;
   draw: (
@@ -169,9 +173,15 @@ export function drawClassicPageLabel(env: {
     ink: Ink,
   ) => void;
 }) {
+  const labelWidth = env.measure(env.label, LABEL_SIZE),
+    right = env.width - (env.marginRight ?? env.margin);
   env.draw(
     env.label,
-    env.width - env.margin - env.measure(env.label, LABEL_SIZE),
+    env.align === "left"
+      ? env.margin
+      : env.align === "center"
+        ? env.margin + (right - env.margin - labelWidth) / 2
+        : right - labelWidth,
     LABEL_BASELINE,
     LABEL_SIZE,
     "regular",
@@ -408,9 +418,12 @@ export function drawClassicStrip(
     y: number;
     /** Ink of the title and its rule (default black; the standard page passes its brand colour). */
     titleInk?: Ink;
+    /** The right margin when it differs from `margin`. */
+    marginRight?: number;
   },
 ): number {
   const { width, margin, available, scale, strip } = env;
+  const rightEdge = width - (env.marginRight ?? margin);
   const titleInk = env.titleInk ?? env.black;
   const titleSize = TITLE_SIZE * scale,
     sideSize = SIDE_SIZE * scale,
@@ -429,7 +442,7 @@ export function drawClassicStrip(
     single =
       titleLines.length <= 1 &&
       (!leftWidth || margin + leftWidth + gap <= titleX) &&
-      (!rightWidth || titleX + firstWidth + gap <= width - margin - rightWidth);
+      (!rightWidth || titleX + firstWidth + gap <= rightEdge - rightWidth);
   let y = env.y;
   const sides = (baseline: number) => {
     if (leftText)
@@ -437,7 +450,7 @@ export function drawClassicStrip(
     if (rightText)
       env.draw(
         rightText,
-        width - margin - rightWidth,
+        rightEdge - rightWidth,
         baseline,
         sideSize,
         "regular",

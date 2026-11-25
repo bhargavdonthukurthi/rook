@@ -219,6 +219,13 @@ export const PageSheet: FC<PageSheetProps> = ({
     transformOrigin: "top left",
     ["--doc-accent-color" as string]: brandConfig.accentColor,
     ["--doc-tint-color" as string]: brandConfig.secondaryTintColor,
+    // The page fill and frame colours of the design (read by the sheet's own CSS; the PDF draws them on every page).
+    ...(pageConfig.pageBackground
+      ? { ["--doc-sheet-fill" as string]: pageConfig.pageBackground }
+      : {}),
+    ...(pageConfig.pageBorder
+      ? { ["--doc-frame-color" as string]: pageConfig.pageBorder.color }
+      : {}),
     ["--doc-font-ar" as string]: `'${pageConfig.fontFamilyAr || "Cairo"}', sans-serif`,
     // The classic header reads where the body starts (its top margin) and the side margin it is wider than.
     ...(classic
@@ -236,6 +243,15 @@ export const PageSheet: FC<PageSheetProps> = ({
         }
       : {}),
   };
+
+  // The frame is printed on every page: one per page the sheet covers (the classic sheet counts its pages; the others
+  // are as tall as their content).
+  const frame = pageConfig.pageBorder;
+  const framePages = frame
+    ? Math.max(pageCount, Math.ceil((Math.max(sheetMinPx, measured.height) - 1) / pagePx))
+    : 0;
+  // The classic foot's label follows `pageConfig.pageNumbers` and `pageNumberFormat` as the PDF's classic foot does.
+  const numberPosition = pageConfig.pageNumbers ?? "footer_right";
 
   const watermarkUrl =
     pageConfig.watermark?.url || pageConfig.backgroundWatermarkUrl;
@@ -269,8 +285,25 @@ export const PageSheet: FC<PageSheetProps> = ({
         data-mode={mode}
         data-letterhead={letterhead ? backdrop.status : undefined}
         data-chrome={classic ? "classic" : undefined}
+        data-page-fill={pageConfig.pageBackground ? "" : undefined}
         style={sheetStyle}
       >
+        {frame &&
+          Array.from({ length: framePages }, (_, index) => (
+            <div
+              key={`frame-${index}`}
+              className="doc-page-frame"
+              data-testid="page-frame"
+              aria-hidden="true"
+              style={{
+                top: `${index * size.height + frame.insetMm}mm`,
+                left: `${frame.insetMm}mm`,
+                width: `${size.width - 2 * frame.insetMm}mm`,
+                height: `${size.height - 2 * frame.insetMm}mm`,
+                borderWidth: `${frame.widthPt}pt`,
+              }}
+            />
+          ))}
         {watermarkOn && (
           <div
             className="doc-watermark-overlay"
@@ -346,12 +379,23 @@ export const PageSheet: FC<PageSheetProps> = ({
                 {contactLine && (
                   <div className="doc-classic-foot-contact">{contactLine}</div>
                 )}
-                <div
-                  className="doc-classic-foot-page"
-                  style={{ right: `${Math.max(0, sideMm - ptToMm(CLASSIC_INSET_PT))}mm` }}
-                >
-                  {`Page ${page + 1} of ${pageCount}`}
-                </div>
+                {numberPosition !== "none" && (
+                  <div
+                    className="doc-classic-foot-page"
+                    data-position={numberPosition}
+                    style={
+                      numberPosition === "footer_left"
+                        ? { left: `${margins.left}mm` }
+                        : numberPosition === "footer_center"
+                          ? { left: "50%", transform: "translateX(-50%)" }
+                          : { right: `${Math.max(0, sideMm - ptToMm(CLASSIC_INSET_PT))}mm` }
+                    }
+                  >
+                    {pageConfig.pageNumberFormat === "page_only"
+                      ? `Page ${page + 1}`
+                      : `Page ${page + 1} of ${pageCount}`}
+                  </div>
+                )}
               </div>
             );
           })}

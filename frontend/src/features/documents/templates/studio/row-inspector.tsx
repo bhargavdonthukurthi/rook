@@ -14,6 +14,7 @@ import {
   newBlock,
   removeColumn,
   resizeColumns,
+  setKeepTogether,
   setPageBreak,
   setRowVisible,
 } from "../layout-ops";
@@ -111,6 +112,18 @@ export function RowInspector({
               announce: checked
                 ? `Page break added before row ${rowNumber}.`
                 : `Page break removed from row ${rowNumber}.`,
+            })
+          }
+        />
+        <Toggle
+          label="Keep this row on one page"
+          checked={!!row.keepTogether}
+          hint="When the row would be split between two pages it moves to the next page instead, if it fits on one page."
+          onChange={(checked) =>
+            onEdit((current) => setKeepTogether(current, row.id, checked), {
+              announce: checked
+                ? `Row ${rowNumber} is kept on one page.`
+                : `Row ${rowNumber} may split between pages.`,
             })
           }
         />

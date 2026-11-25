@@ -6,7 +6,15 @@ export type PdfImage = { bytes: Uint8Array; format: "png" | "jpeg" };
  * from one design block carries the same `sourceId` (a heading and its body, several tables); `rowId` is the design row
  * that holds it. Blocks that exist outside the design rows (company header, footer, title strip) carry neither.
  */
-export type PdfSource = { sourceId?: string; rowId?: string };
+export type PdfSource = {
+  sourceId?: string;
+  rowId?: string;
+  /**
+   * Blocks that carry the same `keepGroup` (consecutive ones) are kept on one page when they fit on one: the engine moves
+   * the whole group to the next page when it would otherwise be split. A group taller than a page is not moved. Never drawn.
+   */
+  keepGroup?: string;
+};
 /**
  * Look of the company header drawn at the top of the first page. Absent (or every field at its default) draws the
  * original header: left aligned, 14 pt name in the brand colour, 9 pt details, logo above at most 80 x 40 pt.
@@ -63,13 +71,48 @@ export type PdfInk =
   | "success"
   | "warning"
   | "danger";
+/**
+ * The font families a block (or the whole document, `PdfDocumentSpec.fontFamily`) can ask for. `inter` is the document
+ * font that is supplied with the spec; the others are the PDF standard fonts (Helvetica, Times Roman, Courier with their
+ * bold and real italic faces), which need no font file but encode WinAnsi only. A string the standard font cannot encode
+ * (a rupee sign, Arabic) prints in the document font instead, so asking for a family never fails an export.
+ */
+export type PdfFontFamily = "inter" | "helvetica" | "times" | "courier";
+/**
+ * Typography of one text block. Every key is optional and absent keys change nothing: a block without `style` prints as
+ * it always did. Sizes are in points and absolute (not scaled by the base font size); out-of-range numbers are clamped
+ * and unknown values ignored, never an error. Which blocks honour which keys is listed in docs/document-engine-spec.md.
+ */
+export type PdfTextStyle = {
+  fontFamily?: PdfFontFamily;
+  /** 6 to 48 pt. Replaces the size the block would print at. */
+  fontSize?: number;
+  /** Replaces the block's own bold (a heading is bold unless this says false). */
+  bold?: boolean;
+  /** The standard fonts use their real italic face; the document font is skewed. */
+  italic?: boolean;
+  underline?: boolean;
+  /** `#RRGGBB`; replaces the named ink. */
+  color?: string;
+  align?: "left" | "center" | "right" | "justify";
+  /** Line height as a multiple of the font size, 1 to 2.5 (the default text line is 1.3). */
+  lineHeight?: number;
+  /** 0 to 60 pt above the block (dropped at the top of a page). */
+  spaceBeforePt?: number;
+  /** 0 to 60 pt below the block; replaces the usual gap. */
+  spaceAfterPt?: number;
+  /** -1 to 5 pt added after every character (PDF `Tc`). Not applied to shaped (Arabic) text. */
+  letterSpacingPt?: number;
+};
 export type PdfText = PdfSource & {
   type: "text";
   text: string;
   size?: number;
   bold?: boolean;
   color?: PdfInk;
-  align?: "left" | "right" | "center";
+  align?: "left" | "right" | "center" | "justify";
+  /** Optional typography; wins over `size`, `bold`, `color` and `align` above. */
+  style?: PdfTextStyle;
   keepTogether?: boolean;
   /** Moves to the next page with the block that follows when that block would not start on this one (headings). */
   keepWithNext?: boolean;
@@ -91,6 +134,11 @@ export type PdfRichText = PdfSource & {
   type: "rich";
   runs: PdfRun[];
   align?: "left" | "center" | "right" | "justify";
+  /**
+   * Optional typography for the whole paragraph. `fontSize` replaces the heading or body size, `bold`, `italic` and
+   * `underline` apply to every run (a run's own flag still adds to them), `align` wins over the `align` above.
+   */
+  style?: PdfTextStyle;
   heading?: 1 | 2 | 3 | 4;
   list?: {
     type: "bullet" | "number";
@@ -113,6 +161,11 @@ export type PdfMoney = PdfSource & {
    * rules. Absent keeps the bold line (or the boxed row) drawn today.
    */
   ruled?: "row" | "final";
+  /**
+   * Optional typography of the line: `fontFamily`, `fontSize` (the box and row grow with it), `bold`, `italic`, `color`
+   * and `letterSpacingPt` are honoured; alignment, line height and paragraph spacing are not (a summary row is a fixed box).
+   */
+  style?: PdfTextStyle;
 };
 export type PdfColumnAlign = "left" | "center" | "right";
 export type PdfTable = PdfSource & {
@@ -124,6 +177,13 @@ export type PdfTable = PdfSource & {
    * column right, the first column and description-like columns left, every other column centred. Headings stay centred.
    */
   columnAlign?: (PdfColumnAlign | null)[];
+  /**
+   * Optional typography of the heading row and of the body cells. `fontFamily`, `fontSize`, `bold`, `italic`,
+   * `underline`, `color`, `lineHeight` and `letterSpacingPt` are honoured; `align` sets the default alignment of every
+   * column (a per-column `columnAlign` still wins); paragraph spacing does not apply to a grid.
+   */
+  headerStyle?: PdfTextStyle;
+  bodyStyle?: PdfTextStyle;
 };
 /** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
 export type PdfImageBlock = PdfSource & {
@@ -160,6 +220,8 @@ export type PdfLabelledBox = PdfSource & {
   type: "box";
   intro?: string;
   rows: { label?: string; value: string }[];
+  /** Optional typography: `fontFamily`, `fontSize` (the rows; the intro is 10% larger), `bold` (values), `italic`, `color`, `letterSpacingPt`, `spaceAfterPt`. */
+  style?: PdfTextStyle;
 };
 /**
  * One bullet per item (the Flutter notes and terms): the marker at the left margin, the text 12 pt in (a hanging
@@ -169,6 +231,8 @@ export type PdfBulletList = PdfSource & {
   type: "bullets";
   items: string[];
   size?: number;
+  /** Optional typography: `fontFamily`, `fontSize`, `bold`, `italic`, `underline`, `color`, `lineHeight`, `letterSpacingPt`, `spaceBeforePt`, `spaceAfterPt`. */
+  style?: PdfTextStyle;
 };
 export type PdfBlock =
   | PdfText
@@ -181,7 +245,15 @@ export type PdfBlock =
   | PdfColumns
   | PdfLabelledBox
   | PdfBulletList
-  | (PdfSource & { type: "page-break" });
+  | PdfPageBreak;
+/**
+ * Starts a new page. With `minRemaining` (points) it is conditional: the break happens only when less than that much room
+ * is left above the page foot, so a break near the end of a page does not leave a nearly empty page behind it.
+ */
+export type PdfPageBreak = PdfSource & {
+  type: "page-break";
+  minRemaining?: number;
+};
 export type PdfOverlay = {
   image: PdfImage;
   page: "all" | "last" | number;
@@ -264,6 +336,22 @@ export type PdfDocumentSpec = {
      * rules of the company header: they are left out over a letterhead or pre-printed page unless `headerOverBackground`.
      */
     chrome?: "standard" | "classic";
+    /**
+     * The right margin when it differs from `margin` (the left one). Absent: both sides use `margin`, as before.
+     */
+    marginRight?: number;
+    /**
+     * Where the page label is printed and how it reads. Absent: the page's own default (`Page X of Y` at the left foot,
+     * grey 9 pt at the right under the classic chrome). `position: "none"` prints no label (the footer note stays).
+     */
+    pageNumbers?: {
+      position?: "left" | "center" | "right" | "none";
+      format?: "page_of" | "page_only";
+    };
+    /** `#RRGGBB`: every page is filled with this colour before anything else is drawn. Absent: no fill. */
+    background?: string;
+    /** A frame drawn on every page, `inset` points in from each page edge. Absent: no border. */
+    border?: { width: number; color: string; inset: number };
   };
   /**
    * The first-page title strip, on every page style. The title is drawn bold 15 pt (centred, or at the left; black on
@@ -277,6 +365,11 @@ export type PdfDocumentSpec = {
   footerNote?: string;
   /** Base text size in points (default 10). Body text, money, branding and the title scale with it. */
   baseFontSize?: 9 | 10 | 11;
+  /**
+   * The document font family for every text that does not ask for its own. Absent or `inter` is the supplied document
+   * font (or Helvetica when none is supplied), exactly as before.
+   */
+  fontFamily?: PdfFontFamily;
 };
 export class DocumentEngineError extends Error {
   constructor(

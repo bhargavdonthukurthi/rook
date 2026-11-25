@@ -11,6 +11,7 @@ import {
   MoveVertical,
   PenTool,
   Puzzle,
+  SeparatorHorizontal,
   Table,
   Type,
   UserCheck,
@@ -41,6 +42,7 @@ const ICONS: Record<string, LucideIcon> = {
   signature_matrix: PenTool,
   divider: Minus,
   spacer: MoveVertical,
+  page_break: SeparatorHorizontal,
 };
 
 /** The Add tab's palette: every block type of the layout engine, grouped as the engine's own catalog groups them. */

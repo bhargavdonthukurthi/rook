@@ -23,6 +23,7 @@ import {
 } from "./header-model";
 import { sectionOfBlock } from "./section-order";
 import { NumberField } from "./studio/number-field";
+import { BlockTextStyles } from "./text-style-section";
 import {
   Revealed,
   SettingsLink,
@@ -56,6 +57,8 @@ import {
   type SignatureColumn,
   type SignatureMatrixBlock,
   type SpacerBlock,
+  type PageBreakBlock,
+  PAGE_BREAK_ROOM_MAX_MM,
   type TaxDisplay,
   type TemplateBlock,
   type TemplateLayoutSchema,
@@ -111,6 +114,7 @@ const BLOCK_LABELS: Record<TemplateBlock["type"], string> = {
   image: "Image",
   divider: "Divider",
   spacer: "Spacer",
+  page_break: "Page break",
 };
 
 const TEXT_LEVELS: { value: NonNullable<TextBlock["level"]>; label: string }[] = [
@@ -831,6 +835,21 @@ function SpacerInspector({ block, set }: { block: SpacerBlock; set: Patch<Spacer
   );
 }
 
+/** A page break has one setting: the room below which it breaks (0 always breaks). */
+function PageBreakInspector({ block, set }: { block: PageBreakBlock; set: Patch<PageBreakBlock> }) {
+  return (
+    <NumberField
+      label="Only if less than"
+      unit="mm"
+      value={block.minRemainingMm ?? 0}
+      min={0}
+      max={PAGE_BREAK_ROOM_MAX_MM}
+      hint="Leave at 0 to always start a new page. Otherwise the break happens only when less than this much room is left on the page."
+      onChange={(next) => set({ minRemainingMm: next > 0 ? next : undefined })}
+    />
+  );
+}
+
 const HEADER_TOGGLES = [
   ["showLogo", "Show logo"],
   ["showArabicName", "Show Arabic name"],
@@ -1133,6 +1152,9 @@ export function BlockInspector({
     case "spacer":
       body = <SpacerInspector block={block} set={set} />;
       break;
+    case "page_break":
+      body = <PageBreakInspector block={block} set={set} />;
+      break;
     case "company_header":
       body = (
         <HeaderInspector
@@ -1149,6 +1171,7 @@ export function BlockInspector({
     <div className="tpl-inspector">
       <p className="tpl-tab-subhead">{BLOCK_LABELS[block.type]}</p>
       {body}
+      <BlockTextStyles block={block} accent={schema.brandConfig.accentColor} set={set} />
     </div>
   );
 }

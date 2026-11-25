@@ -101,6 +101,7 @@ const BLOCK_TYPE_LABEL: Record<string, string> = {
   image: "Image",
   divider: "Divider",
   spacer: "Spacer",
+  page_break: "Page break",
 };
 
 /**

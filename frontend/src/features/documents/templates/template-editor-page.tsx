@@ -108,17 +108,22 @@ import { useEditHistory, useUndoRedoShortcuts } from "./use-edit-history";
 import { useLivePreviewPreference } from "./use-live-preview";
 import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
 import {
-  PAGE_ZOOM_STEP,
   clampPageScale,
+  fitPageScale,
   pageOfSelection,
+  stepZoom,
   zoomOf,
 } from "./page-view/geometry";
-import { focusInspector, focusInspectorEditor } from "./page-view/focus-inspector";
+import {
+  focusDocumentFooter,
+  focusInspector,
+  focusInspectorEditor,
+} from "./page-view/focus-inspector";
 import { PageView } from "./page-view/page-view";
 import { PageViewToggle } from "./page-view/page-view-toggle";
 import { PageViewToolbar } from "./page-view/page-view-toolbar";
 import { usePageViewPreference } from "./page-view/use-page-view-preference";
-import { usePageView } from "./page-view/use-page-view";
+import { usePageView, type PageViewModel } from "./page-view/use-page-view";
 import "./templates.css";
 import "./studio/studio.css";
 import "./studio/studio-shell.css";
@@ -192,6 +197,9 @@ type Zoom = number | "fit";
 /** Gap kept around a fitted sheet (pixels), so its shadow is not cut off. */
 const FIT_GUTTER_PX = 8;
 
+const sameSelection = (a: StudioSelection, b: StudioSelection) =>
+  a.rowId === b.rowId && a.blockId === b.blockId;
+
 function TemplateEditor({
   item,
   starter,
@@ -226,6 +234,11 @@ function TemplateEditor({
   const stage = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const scrollToSelection = useRef(false);
+  // Page view: the page in view while scrolling, a token that asks it to focus a restored selection, and the row a
+  // palette block would drop at (read from the last pointer position).
+  const [visiblePage, setVisiblePage] = useState<number | null>(null);
+  const [focusToken, setFocusToken] = useState(0);
+  const pageDropIndex = useRef<number | null>(null);
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
   }, []);
@@ -469,12 +482,42 @@ function TemplateEditor({
     });
   };
 
+  // What a delete took away from the selection (`before`): when Undo brings it back, the
+  // selection (and, in the page view, the focus) goes back to it. `armed` once the render without it has happened;
+  // a delete that did not take the selection with it (`before` is still there) is forgotten at once.
+  const removedSelection = useRef<{
+    before: StudioSelection;
+    /** The design the command ran on: an effect still holding it has not seen the command's result yet. */
+    from: TemplateLayoutSchema | undefined;
+    armed: boolean;
+  } | null>(null);
+  const selectForCommand = (next: StudioSelection, scroll?: boolean) => {
+    removedSelection.current = { before: live, from: schema, armed: false };
+    select(next, scroll);
+  };
+  useEffect(() => {
+    const saved = removedSelection.current;
+    if (!saved) return;
+    const back = liveSelection(schema, saved.before);
+    const present = sameSelection(back, saved.before);
+    if (!saved.armed) {
+      if (schema === saved.from) return;
+      if (present) removedSelection.current = null;
+      else saved.armed = true;
+      return;
+    }
+    if (!present || !saved.before.rowId) return;
+    removedSelection.current = null;
+    setSelection(saved.before);
+    setFocusToken((token) => token + 1);
+  }, [schema]);
+
   // Move, duplicate and delete for rows and blocks: the inspector, the canvas shortcuts, the toolbar and the Outline.
   const commands = useRowCommands({
     schema,
     readOnly,
     edit: editSchema,
-    select,
+    select: selectForCommand,
     undo: history.undo,
     scrollerRef: scroller,
   });
@@ -587,7 +630,11 @@ function TemplateEditor({
   const currentPage = schema ? pageOfRow(schema, live.rowId) : 1;
 
   // The page view draws the real PDF (with the engine's layout report) at the zoom on screen.
-  const pageScale = clampPageScale(scale);
+  // Fit is not held to the manual minimum (a narrow phone pane must still show the whole page width).
+  const pageScale =
+    zoom === "fit"
+      ? fitPageScale(sheetWidthMm, stageWidth - FIT_GUTTER_PX)
+      : clampPageScale(zoom);
   const pageModel = usePageView({
     org: organization,
     kind,
@@ -598,6 +645,25 @@ function TemplateEditor({
   const shownLayout = pageModel.shown?.layout ?? null;
   const pageViewPages =
     shownLayout?.pages.length || pageModel.shown?.pages.length || pageCount;
+  // The toolbar's page number follows the scroll (the page most in view); before the pages report, the selection's page.
+  const pageInView = Math.min(
+    pageViewPages,
+    visiblePage ?? pageOfSelection(shownLayout, live),
+  );
+  const pageStale = (pageModel as PageViewModel & { stale?: boolean }).stale === true;
+  const goToNextPage = () => {
+    const next = pageInView >= pageViewPages ? 1 : pageInView + 1;
+    stage.current
+      ?.querySelector(`.page-view-frame[data-page="${next - 1}"]`)
+      ?.closest(".page-view-page")
+      ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  };
+  // A click or Enter on the page footer opens the Document tab, at its footer text.
+  const openDocumentSettings = () => {
+    setLeftTab("document");
+    if (!wide) setPane("tools");
+    focusDocumentFooter();
+  };
 
   const isDefault = !!item && isDefaultTemplate(library, item);
   const itemType = item ? categoryOf(item) : null;
@@ -896,7 +962,13 @@ function TemplateEditor({
           schema={schema}
           readOnly={readOnly}
           onMoveRow={moveRowTo}
-          onPaletteDrop={(dropped, index) => addItem(dropped, index)}
+          // In the page view the row comes from the last pointer position (dnd-kit's collision lags a fast jump).
+          onPaletteDrop={(dropped, index) =>
+            addItem(
+              dropped,
+              (pageViewOn ? pageDropIndex.current : null) ?? index,
+            )
+          }
         >
           <div
             className="studio-shell"
@@ -929,9 +1001,10 @@ function TemplateEditor({
                   fitting={zoom === "fit"}
                   onZoomChange={setZoom}
                   onFit={() => setZoom("fit")}
-                  currentPage={pageOfSelection(shownLayout, live)}
+                  currentPage={pageInView}
                   totalPages={pageViewPages}
-                  updating={pageModel.updating}
+                  updating={pageModel.updating || pageStale}
+                  onNextPage={goToNextPage}
                 />
               ) : (
                 <StudioToolbar
@@ -972,8 +1045,13 @@ function TemplateEditor({
                       commands={commands}
                       onMoveRow={moveRowTo}
                       zoom={zoomOf(pageScale)}
-                      onZoomStep={(direction) =>
-                        setZoom(clampPageScale(pageScale + direction * PAGE_ZOOM_STEP))
+                      onZoomStep={(steps) =>
+                        setZoom((previous) =>
+                          stepZoom(
+                            previous === "fit" ? pageScale : previous,
+                            steps,
+                          ),
+                        )
                       }
                       onEditBlock={() => {
                         if (!wide) setPane("inspector");
@@ -985,6 +1063,10 @@ function TemplateEditor({
                       }}
                       onInsertAt={openInsertAt}
                       announce={announce}
+                      onOpenDocument={openDocumentSettings}
+                      onVisiblePageChange={setVisiblePage}
+                      focusToken={focusToken}
+                      paletteDropRef={pageDropIndex}
                     />
                   ) : readOnly ? (
                     <DocumentCanvas
