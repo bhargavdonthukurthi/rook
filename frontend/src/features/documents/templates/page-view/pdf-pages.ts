@@ -445,9 +445,12 @@ export function pacedContinue(
   target: FrameTarget = window,
   env?: PaceEnv,
 ): void {
+  // Built BEFORE the swap: the browser env binds `window.requestAnimationFrame`, which must still be the real one
+  // (read after the swap it is the replacement below, and a visible tab recursed until the stack overflowed).
+  const paced = env ?? browserPaceEnv();
   const original = target.requestAnimationFrame;
   target.requestAnimationFrame = (callback) => {
-    paceStep(() => callback(typeof performance !== "undefined" ? performance.now() : 0), env);
+    paceStep(() => callback(typeof performance !== "undefined" ? performance.now() : 0), paced);
     return 0;
   };
   try {

@@ -370,6 +370,34 @@ describe("paint pacing", () => {
   });
 });
 
+describe("pacedContinue with the real browser environment", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("does not recurse when the document is visible: a frame request made inside the continuation runs once and the real requestAnimationFrame is put back", async () => {
+    // No injected env: this is the path a visible tab takes. The environment must capture the real requestAnimationFrame
+    // before pacedContinue swaps it, or the swapped function calls itself until the stack overflows.
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const realRaf = window.requestAnimationFrame;
+    const ran = vi.fn();
+    expect(() =>
+      pacedContinue(() => {
+        window.requestAnimationFrame(() => ran());
+      }),
+    ).not.toThrow();
+    expect(window.requestAnimationFrame).toBe(realRaf);
+    await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  });
+
+  it("steps on a task of its own for a hidden document", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const ran = vi.fn();
+    pacedContinue(() => {
+      window.requestAnimationFrame(() => ran());
+    });
+    await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1), { timeout: 2000 });
+  });
+});
+
 describe("preloading pdf.js", () => {
   afterEach(() => vi.unstubAllGlobals());
 
