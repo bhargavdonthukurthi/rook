@@ -118,6 +118,22 @@ pub struct OrganizationPayload {
     pub fiscal_year_start_month: i64,
     #[serde(default)]
     pub meta_json: Option<Value>,
+    #[serde(default)]
+    pub account_sales_tax_enabled: Option<bool>,
+    #[serde(default)]
+    pub account_sales_prices_include_tax: Option<bool>,
+    #[serde(default)]
+    pub account_sales_tax_rate: Option<f64>,
+    #[serde(default)]
+    pub account_sales_tax_label: Option<String>,
+    #[serde(default)]
+    pub credit_limit_policy: Option<String>,
+    #[serde(default)]
+    pub account_sale_prefix: Option<String>,
+    #[serde(default)]
+    pub account_receipt_prefix: Option<String>,
+    #[serde(default)]
+    pub account_return_prefix: Option<String>,
 }
 
 impl OrganizationPayload {
@@ -159,6 +175,14 @@ impl OrganizationPayload {
             default_due_days: self.default_due_days,
             fiscal_year_start_month: self.fiscal_year_start_month,
             meta_json: self.meta_json.clone(),
+            account_sales_tax_enabled: self.account_sales_tax_enabled,
+            account_sales_prices_include_tax: self.account_sales_prices_include_tax,
+            account_sales_tax_rate: self.account_sales_tax_rate,
+            account_sales_tax_label: self.account_sales_tax_label.clone(),
+            credit_limit_policy: self.credit_limit_policy.clone(),
+            account_sale_prefix: self.account_sale_prefix.clone(),
+            account_receipt_prefix: self.account_receipt_prefix.clone(),
+            account_return_prefix: self.account_return_prefix.clone(),
         }
     }
 }

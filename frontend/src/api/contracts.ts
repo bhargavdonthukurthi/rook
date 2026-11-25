@@ -60,8 +60,16 @@ export const orgSchema = z
     plan_id: z.string(),
     // Optional sales tax on customer-account sales (docs/retail-api-contract.md, "Sales tax"): additive, so an older
     // response without them parses and reads as "tax off".
-    account_sales_tax_enabled: z.boolean().nullish(),
-    account_sales_prices_include_tax: z.boolean().nullish(),
+    account_sales_tax_enabled: z
+      .union([z.boolean(), z.literal(0), z.literal(1)])
+      .nullable()
+      .transform((v) => (v === null ? null : v === true || v === 1))
+      .optional(),
+    account_sales_prices_include_tax: z
+      .union([z.boolean(), z.literal(0), z.literal(1)])
+      .nullable()
+      .transform((v) => (v === null ? null : v === true || v === 1))
+      .optional(),
     account_sales_tax_rate: z.number().finite().nullish(),
     account_sales_tax_label: z.string().nullish(),
     account_sales_default_tax_rate: z.number().finite().nullish(),

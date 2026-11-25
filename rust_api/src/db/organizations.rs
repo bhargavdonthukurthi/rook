@@ -319,6 +319,83 @@ pub fn resolve_preset(
     })
 }
 
+pub async fn decorate_org(db: &Connection, org: &mut JsonValue) -> Result<(), AppError> {
+    if let JsonValue::Object(map) = org {
+        let tax_enabled = match map.get("account_sales_tax_enabled") {
+            Some(JsonValue::Bool(b)) => *b,
+            Some(JsonValue::Number(n)) => n.as_i64() == Some(1),
+            _ => false,
+        };
+        map.insert(
+            "account_sales_tax_enabled".to_string(),
+            JsonValue::Bool(tax_enabled),
+        );
+
+        let prices_inc_tax = match map.get("account_sales_prices_include_tax") {
+            Some(JsonValue::Bool(b)) => *b,
+            Some(JsonValue::Number(n)) => n.as_i64() == Some(1),
+            _ => false,
+        };
+        map.insert(
+            "account_sales_prices_include_tax".to_string(),
+            JsonValue::Bool(prices_inc_tax),
+        );
+
+        let label = match map.get("account_sales_tax_label") {
+            Some(JsonValue::String(s)) if !s.trim().is_empty() => s.clone(),
+            _ => "Tax".to_string(),
+        };
+        map.insert(
+            "account_sales_tax_label".to_string(),
+            JsonValue::String(label),
+        );
+
+        let rate = map.get("account_sales_tax_rate").and_then(|v| v.as_f64());
+        let default_rate = if let Some(r) = rate {
+            Some(r)
+        } else if let Some(org_id) = map.get("id").and_then(|v| v.as_i64()) {
+            match db
+                .query(
+                    "SELECT percent FROM tax_rates WHERE org_id = ? AND is_default = 1 ORDER BY id LIMIT 1",
+                    [LibsqlValue::Integer(org_id)],
+                )
+                .await
+            {
+                Ok(mut tr_rows) => {
+                    if let Ok(Some(tr_row)) = tr_rows.next().await {
+                        tr_row.get_value(0).ok().and_then(|v| v.as_real().copied())
+                    } else {
+                        None
+                    }
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some(dr) = default_rate {
+            if let Some(num) = serde_json::Number::from_f64(dr) {
+                map.insert(
+                    "account_sales_default_tax_rate".to_string(),
+                    JsonValue::Number(num),
+                );
+            } else {
+                map.insert(
+                    "account_sales_default_tax_rate".to_string(),
+                    JsonValue::Null,
+                );
+            }
+        } else {
+            map.insert(
+                "account_sales_default_tax_rate".to_string(),
+                JsonValue::Null,
+            );
+        }
+    }
+    Ok(())
+}
+
 pub async fn find_by_id(db: &Connection, org_id: i64) -> Result<Option<JsonValue>, AppError> {
     let mut rows = db
         .query(
@@ -328,7 +405,9 @@ pub async fn find_by_id(db: &Connection, org_id: i64) -> Result<Option<JsonValue
         .await?;
 
     if let Some(row) = rows.next().await? {
-        Ok(Some(row_to_json(&row)?))
+        let mut org = row_to_json(&row)?;
+        decorate_org(db, &mut org).await?;
+        Ok(Some(org))
     } else {
         Ok(None)
     }
@@ -893,6 +972,14 @@ pub struct OrgInput {
     pub default_due_days: Option<i64>,
     pub fiscal_year_start_month: i64,
     pub meta_json: Option<JsonValue>,
+    pub account_sales_tax_enabled: Option<bool>,
+    pub account_sales_prices_include_tax: Option<bool>,
+    pub account_sales_tax_rate: Option<f64>,
+    pub account_sales_tax_label: Option<String>,
+    pub credit_limit_policy: Option<String>,
+    pub account_sale_prefix: Option<String>,
+    pub account_receipt_prefix: Option<String>,
+    pub account_return_prefix: Option<String>,
 }
 
 pub async fn create_organization(
@@ -1083,6 +1170,80 @@ pub async fn update_organization(
             LibsqlValue::Integer(org_id),
         ],
     );
+
+    if let Some(enabled) = input.account_sales_tax_enabled {
+        uow.add(
+            "UPDATE orgs SET account_sales_tax_enabled = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Integer(if enabled { 1 } else { 0 }),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(inc_tax) = input.account_sales_prices_include_tax {
+        uow.add(
+            "UPDATE orgs SET account_sales_prices_include_tax = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Integer(if inc_tax { 1 } else { 0 }),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(ref label) = input.account_sales_tax_label {
+        uow.add(
+            "UPDATE orgs SET account_sales_tax_label = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Text(label.clone()),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(rate) = input.account_sales_tax_rate {
+        uow.add(
+            "UPDATE orgs SET account_sales_tax_rate = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Real(rate),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(ref policy) = input.credit_limit_policy {
+        uow.add(
+            "UPDATE orgs SET credit_limit_policy = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Text(policy.clone()),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(ref pref) = input.account_sale_prefix {
+        uow.add(
+            "UPDATE orgs SET account_sale_prefix = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Text(pref.clone()),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(ref pref) = input.account_receipt_prefix {
+        uow.add(
+            "UPDATE orgs SET account_receipt_prefix = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Text(pref.clone()),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+    if let Some(ref pref) = input.account_return_prefix {
+        uow.add(
+            "UPDATE orgs SET account_return_prefix = ? WHERE id = ?",
+            vec![
+                LibsqlValue::Text(pref.clone()),
+                LibsqlValue::Integer(org_id),
+            ],
+        );
+    }
+
     uow.event("org.settings_changed", "orgs", org_id, json!({}));
     uow.commit().await?;
 
