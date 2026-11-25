@@ -14,6 +14,477 @@ pub const SKU_PREFIX_LETTERS: usize = 3;
 pub const SKU_DIGITS: usize = 4;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ItemImportRow {
+    pub name: String,
+    #[serde(default)]
+    pub sku: Option<String>,
+    #[serde(default)]
+    pub barcode: Option<String>,
+    #[serde(default = "default_unit")]
+    pub unit: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub price_minor: i64,
+    #[serde(default)]
+    pub cost_price_minor: Option<i64>,
+    #[serde(default)]
+    pub tax_rate: Option<f64>,
+    #[serde(default)]
+    pub track_stock: Option<bool>,
+    #[serde(default)]
+    pub reorder_level_milli: Option<i64>,
+    #[serde(default)]
+    pub opening_stock: Option<f64>,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ItemImportPayload {
+    pub rows: Vec<Value>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default = "default_on_duplicate")]
+    pub on_duplicate: String,
+}
+
+fn default_on_duplicate() -> String {
+    "update".to_string()
+}
+
+pub const OPENING_STOCK_NOTE: &str = "Opening stock balance from import";
+
+pub async fn import_items(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: ItemImportPayload,
+    inventory_enabled: bool,
+) -> Result<Value, AppError> {
+    let mut errors: Vec<Value> = Vec::new();
+    let mut parsed_rows: Vec<Option<ItemImportRow>> = Vec::new();
+
+    for (index, raw) in payload.rows.iter().enumerate() {
+        if let Ok(mut row) = serde_json::from_value::<ItemImportRow>(raw.clone()) {
+            if row.name.trim().is_empty() {
+                errors.push(json!({
+                    "index": index,
+                    "field": "name",
+                    "message": "Item name is required and cannot be empty"
+                }));
+                parsed_rows.push(None);
+                continue;
+            }
+            if row.price_minor == 0 {
+                if let Some(sp) = raw.get("selling_price").and_then(|v| v.as_f64()) {
+                    row.price_minor = (sp * 100.0).round() as i64;
+                }
+            }
+            if row.cost_price_minor.is_none() {
+                if let Some(cp) = raw.get("cost_price").and_then(|v| v.as_f64()) {
+                    row.cost_price_minor = Some((cp * 100.0).round() as i64);
+                }
+            }
+            parsed_rows.push(Some(row));
+        } else {
+            errors.push(json!({
+                "index": index,
+                "field": "row",
+                "message": "Invalid row format: name is required"
+            }));
+            parsed_rows.push(None);
+        }
+    }
+
+    // Query existing items
+    let mut existing_by_sku: std::collections::HashMap<String, (i64, String, Option<String>)> =
+        std::collections::HashMap::new();
+    let mut existing_by_name: std::collections::HashMap<String, (i64, Option<String>, Option<String>)> =
+        std::collections::HashMap::new();
+    let mut barcode_owner: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+
+    let mut item_rows = db
+        .query(
+            "SELECT id, sku, barcode, name, archived_at FROM items WHERE org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+
+    while let Some(r) = item_rows.next().await? {
+        let json_r = row_to_json(&r)?;
+        let id = json_r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let sku_opt = json_r
+            .get("sku")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let barcode_opt = json_r
+            .get("barcode")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let name_val = json_r.get("name").and_then(|v| v.as_str()).unwrap_or("");
+
+        if let Some(ref s) = sku_opt {
+            existing_by_sku.insert(s.to_lowercase(), (id, s.clone(), barcode_opt.clone()));
+        }
+        existing_by_name
+            .entry(name_val.to_lowercase())
+            .or_insert_with(|| (id, sku_opt.clone(), barcode_opt.clone()));
+
+        if let Some(ref b) = barcode_opt {
+            barcode_owner.insert(b.clone(), id);
+        }
+    }
+
+    let mut seen_sku: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_barcode: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    // Plan: (action, matched_id)
+    let mut plan: Vec<(&'static str, Option<i64>)> = Vec::new();
+
+    for (index, item_opt) in parsed_rows.iter().enumerate() {
+        let item = match item_opt {
+            Some(i) => i,
+            None => {
+                plan.push(("error", None));
+                continue;
+            }
+        };
+
+        let before = errors.len();
+        let matched_item = if let Some(ref s) = item.sku {
+            let folded = s.trim().to_lowercase();
+            if let Some(prev) = seen_sku.get(&folded) {
+                errors.push(json!({
+                    "index": index,
+                    "field": "sku",
+                    "message": format!("Duplicate SKU in this file (also row {})", prev)
+                }));
+            } else {
+                seen_sku.insert(folded.clone(), index);
+            }
+            existing_by_sku.get(&folded).map(|(id, _, _)| *id)
+        } else {
+            let folded = item.name.trim().to_lowercase();
+            if let Some(prev) = seen_name.get(&folded) {
+                errors.push(json!({
+                    "index": index,
+                    "field": "name",
+                    "message": format!("Duplicate name without a SKU in this file (also row {})", prev)
+                }));
+            } else {
+                seen_name.insert(folded.clone(), index);
+            }
+            existing_by_name.get(&folded).map(|(id, _, _)| *id)
+        };
+
+        if let Some(ref b) = item.barcode {
+            let trimmed = b.trim();
+            if !trimmed.is_empty() {
+                if let Some(prev) = seen_barcode.get(trimmed) {
+                    errors.push(json!({
+                        "index": index,
+                        "field": "barcode",
+                        "message": format!("Duplicate barcode in this file (also row {})", prev)
+                    }));
+                } else {
+                    seen_barcode.insert(trimmed.to_string(), index);
+                }
+
+                let skipped = matched_item.is_some() && payload.on_duplicate == "skip";
+                if !skipped {
+                    if let Some(&owner) = barcode_owner.get(trimmed) {
+                        if matched_item.is_none() || Some(owner) != matched_item {
+                            errors.push(json!({
+                                "index": index,
+                                "field": "barcode",
+                                "message": "Barcode is already used by another item"
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+
+        if errors.len() > before {
+            plan.push(("error", matched_item));
+        } else if let Some(mid) = matched_item {
+            if payload.on_duplicate == "skip" {
+                plan.push(("skip", Some(mid)));
+            } else {
+                plan.push(("update", Some(mid)));
+            }
+        } else {
+            plan.push(("create", None));
+        }
+    }
+
+    let mut counts = json!({
+        "create": 0,
+        "update": 0,
+        "skip": 0,
+    });
+    for &(action, _) in &plan {
+        match action {
+            "create" => counts["create"] = json!(counts["create"].as_i64().unwrap_or(0) + 1),
+            "update" => counts["update"] = json!(counts["update"].as_i64().unwrap_or(0) + 1),
+            "skip" => counts["skip"] = json!(counts["skip"].as_i64().unwrap_or(0) + 1),
+            _ => {}
+        }
+    }
+
+    // Opening stock checks
+    let mut warnings: Vec<Value> = Vec::new();
+    let mut opening: std::collections::HashMap<usize, i64> = std::collections::HashMap::new();
+
+    let mut items_with_movements: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    if inventory_enabled {
+        let mut sm_rows = db
+            .query(
+                "SELECT DISTINCT item_id FROM stock_movements WHERE org_id = ?",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        while let Some(r) = sm_rows.next().await? {
+            let iid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+            items_with_movements.insert(iid);
+        }
+    }
+
+    for (index, item_opt) in parsed_rows.iter().enumerate() {
+        if let Some(item) = item_opt
+            && let Some(stock) = item.opening_stock
+        {
+            let (action, matched_opt) = plan[index];
+            if action == "error" {
+                continue;
+            }
+            let milli = (stock * 1000.0).round() as i64;
+            if milli == 0 {
+                continue;
+            }
+
+            if !inventory_enabled {
+                warnings.push(json!({
+                    "index": index,
+                    "field": "opening_stock",
+                    "message": "Opening stock was ignored: the inventory module is off"
+                }));
+            } else if action == "skip" {
+                warnings.push(json!({
+                    "index": index,
+                    "field": "opening_stock",
+                    "message": "Opening stock was ignored: this item already exists and was skipped"
+                }));
+            } else if item.track_stock == Some(false) {
+                warnings.push(json!({
+                    "index": index,
+                    "field": "opening_stock",
+                    "message": "Opening stock was ignored: this row says the item does not track stock"
+                }));
+            } else if action == "update"
+                && let Some(mid) = matched_opt
+                && items_with_movements.contains(&mid)
+            {
+                warnings.push(json!({
+                    "index": index,
+                    "field": "opening_stock",
+                    "message": "Opening stock was ignored: this item already has stock movements"
+                }));
+            } else {
+                opening.insert(index, milli);
+            }
+        }
+    }
+
+    let results: Vec<Value> = plan
+        .iter()
+        .enumerate()
+        .map(|(i, &(action, match_id))| {
+            json!({
+                "index": i,
+                "action": action,
+                "item_id": match_id
+            })
+        })
+        .collect();
+
+    let mut report = json!({
+        "dry_run": payload.dry_run,
+        "created": counts["create"],
+        "updated": counts["update"],
+        "skipped": counts["skip"],
+        "errors": errors,
+        "results": results,
+    });
+
+    if !warnings.is_empty() || !opening.is_empty() {
+        if let Some(m) = report.as_object_mut() {
+            m.insert("opening_stock_set".to_string(), json!(opening.len()));
+            m.insert("warnings".to_string(), json!(warnings));
+        }
+    }
+
+    if payload.dry_run {
+        return Ok(report);
+    }
+
+    if !errors.is_empty() {
+        if let Some(m) = report.as_object_mut() {
+            m.insert("dry_run".to_string(), json!(false));
+        }
+        return Err(AppError::UnprocessableEntity(report.to_string()));
+    }
+
+    // Execute writes
+    let mut final_results = results;
+
+    for (index, item_opt) in parsed_rows.into_iter().enumerate() {
+        let (action, match_id) = plan[index];
+        let item = item_opt.unwrap();
+        let track = if opening.contains_key(&index) {
+            true
+        } else {
+            item.track_stock.unwrap_or(false)
+        };
+
+        let meta_str = serde_json::to_string(&item.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+        if action == "create" {
+            let final_sku = if let Some(ref s) = item.sku {
+                s.clone()
+            } else {
+                suggest_item_sku(db, org_id, Some(&item.category)).await?
+            };
+
+            db.execute(
+                r#"INSERT INTO items (
+                    org_id, name, sku, barcode, unit, category, price_minor, cost_price_minor,
+                    tax_rate, track_stock, reorder_level_milli, meta_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(item.name.trim().to_string()),
+                    LibsqlValue::Text(final_sku),
+                    item.barcode.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(item.unit),
+                    LibsqlValue::Text(item.category),
+                    LibsqlValue::Integer(item.price_minor),
+                    item.cost_price_minor.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    item.tax_rate.map(LibsqlValue::Real).unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Integer(if track { 1 } else { 0 }),
+                    item.reorder_level_milli.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(meta_str),
+                ],
+            )
+            .await?;
+
+            let new_id = db.last_insert_rowid();
+            final_results[index]["item_id"] = json!(new_id);
+
+            if let Some(&milli) = opening.get(&index) {
+                let cost_val = item
+                    .cost_price_minor
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null);
+
+                db.execute(
+                    r#"INSERT INTO stock_movements (
+                        org_id, item_id, quantity_milli, reason, reference_type, reference_id,
+                        unit_cost_minor, note, movement_date, created_by_user_id
+                    ) VALUES (?, ?, ?, 'opening', NULL, NULL, ?, ?, datetime('now'), ?)"#,
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(new_id),
+                        LibsqlValue::Integer(milli),
+                        cost_val,
+                        LibsqlValue::Text(OPENING_STOCK_NOTE.to_string()),
+                        user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    ],
+                )
+                .await?;
+            }
+        } else if action == "update"
+            && let Some(mid) = match_id
+        {
+            db.execute(
+                r#"UPDATE items SET
+                    name = ?, price_minor = ?, unit = ?, category = ?,
+                    cost_price_minor = COALESCE(?, cost_price_minor),
+                    barcode = COALESCE(?, barcode),
+                    tax_rate = COALESCE(?, tax_rate),
+                    track_stock = ?,
+                    reorder_level_milli = COALESCE(?, reorder_level_milli),
+                    updated_at = datetime('now')
+                WHERE org_id = ? AND id = ?"#,
+                [
+                    LibsqlValue::Text(item.name.trim().to_string()),
+                    LibsqlValue::Integer(item.price_minor),
+                    LibsqlValue::Text(item.unit),
+                    LibsqlValue::Text(item.category),
+                    item.cost_price_minor.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    item.barcode.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+                    item.tax_rate.map(LibsqlValue::Real).unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Integer(if track { 1 } else { 0 }),
+                    item.reorder_level_milli.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(mid),
+                ],
+            )
+            .await?;
+
+            if let Some(&milli) = opening.get(&index) {
+                let cost_val = item
+                    .cost_price_minor
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null);
+
+                db.execute(
+                    r#"INSERT INTO stock_movements (
+                        org_id, item_id, quantity_milli, reason, reference_type, reference_id,
+                        unit_cost_minor, note, movement_date, created_by_user_id
+                    ) VALUES (?, ?, ?, 'opening', NULL, NULL, ?, ?, datetime('now'), ?)"#,
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(mid),
+                        LibsqlValue::Integer(milli),
+                        cost_val,
+                        LibsqlValue::Text(OPENING_STOCK_NOTE.to_string()),
+                        user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    ],
+                )
+                .await?;
+            }
+        }
+    }
+
+    emit_event(
+        db,
+        org_id,
+        "items.imported",
+        "items",
+        0,
+        Some(&json!({
+            "created": counts["create"],
+            "updated": counts["update"],
+            "skipped": counts["skip"],
+            "rows": plan.len(),
+            "on_duplicate": payload.on_duplicate
+        })),
+        user_id,
+    )
+    .await?;
+
+    if let Some(m) = report.as_object_mut() {
+        m.insert("dry_run".to_string(), json!(false));
+        m.insert("results".to_string(), json!(final_results));
+    }
+
+    Ok(report)
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ItemPayload {
     pub name: String,
     #[serde(default)]

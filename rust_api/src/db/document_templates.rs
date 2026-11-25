@@ -7,14 +7,17 @@ use crate::db::events::emit_event_full;
 use crate::error::AppError;
 
 pub const MAX_TEMPLATES_PER_ORG: usize = 100;
+pub const MAX_VERSIONS_PER_TEMPLATE: usize = 50;
 pub const SCHEMA_MAX_BYTES: usize = 64 * 1024;
 pub const NAME_MAX: usize = 60;
 
 pub const NAME_TAKEN: &str = "A template with this name already exists";
 pub const LIMIT_REACHED: &str = "You can keep up to 100 templates. Delete one to add another.";
 pub const STALE: &str = "This template was changed elsewhere; reload it and try again";
+pub const KIND_MISMATCH: &str = "This template is for the other document type";
 #[allow(dead_code)]
 pub const NOT_FOUND: &str = "Resource not found";
+pub const CLIENT_KINDS: [&str; 3] = ["quote", "invoice", "letter"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentTemplateCreatePayload {
@@ -39,6 +42,18 @@ pub struct DocumentTemplateUpdatePayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentTemplateDefaultPayload {
+    pub template_id: Option<String>,
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentTemplateRestorePayload {
+    pub version: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClientTemplateDefaultPayload {
+    pub kind: String,
     pub template_id: Option<String>,
 }
 
@@ -197,26 +212,44 @@ pub async fn create_template(
         .await?;
     }
 
-    let stmt = conn
-        .prepare(
-            "INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, is_default, version) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
-        )
-        .await?;
-
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Text(template_id.clone()),
-        LibsqlValue::Text(payload.kind.clone()),
-        LibsqlValue::Text(trimmed_name.to_string()),
-        LibsqlValue::Text(schema_str),
-        payload
-            .pdf_layout
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(if payload.is_default { 1 } else { 0 }),
-    ])
+    let size_bytes = schema_str.len() as i64;
+    conn.execute(
+        "INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, is_default, version) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(template_id.clone()),
+            LibsqlValue::Text(payload.kind.clone()),
+            LibsqlValue::Text(trimmed_name.to_string()),
+            LibsqlValue::Text(schema_str.clone()),
+            payload
+                .pdf_layout
+                .as_ref()
+                .map(|p| LibsqlValue::Text(p.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(if payload.is_default { 1 } else { 0 }),
+        ],
+    )
     .await?;
+
+    let _ = conn.execute(
+        r#"INSERT INTO document_template_versions (
+            org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at
+        ) VALUES (?, ?, 1, ?, ?, NULL, ?, ?, ?, datetime('now'))"#,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(template_id.clone()),
+            LibsqlValue::Text(trimmed_name.to_string()),
+            LibsqlValue::Text(schema_str),
+            payload
+                .pdf_layout
+                .as_ref()
+                .map(|p| LibsqlValue::Text(p.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(size_bytes),
+            user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+        ],
+    ).await;
 
     let event_payload = json!({
         "template_id": template_id,
@@ -319,6 +352,57 @@ pub async fn update_template(
         return Err(AppError::Conflict(STALE.to_string()));
     }
 
+    let new_ver = payload.version + 1;
+    let schema_text = payload
+        .schema_
+        .as_ref()
+        .map(|s| serde_json::to_string(s).unwrap_or_else(|_| "{}".to_string()))
+        .unwrap_or_else(|| {
+            current
+                .get("schema")
+                .map(|s| serde_json::to_string(s).unwrap_or_else(|_| "{}".to_string()))
+                .unwrap_or_else(|| "{}".to_string())
+        });
+    let size_bytes = schema_text.len() as i64;
+    let _ = conn
+        .execute(
+            r#"INSERT INTO document_template_versions (
+                org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, datetime('now'))"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(new_ver),
+                LibsqlValue::Text(target_name.to_string()),
+                LibsqlValue::Text(schema_text),
+                payload
+                    .pdf_layout
+                    .as_ref()
+                    .map(|p| LibsqlValue::Text(p.clone()))
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(size_bytes),
+                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await;
+
+    let _ = conn
+        .execute(
+            r#"DELETE FROM document_template_versions
+               WHERE org_id = ? AND template_id = ? AND version_number NOT IN (
+                   SELECT version_number FROM document_template_versions
+                   WHERE org_id = ? AND template_id = ?
+                   ORDER BY version_number DESC LIMIT 50
+               )"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+            ],
+        )
+        .await;
+
     let event_payload = json!({
         "template_id": template_id,
         "name": target_name,
@@ -358,6 +442,26 @@ pub async fn delete_template(
     )
     .await?;
 
+    let _ = conn
+        .execute(
+            "DELETE FROM document_template_versions WHERE org_id = ? AND template_id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+            ],
+        )
+        .await;
+
+    let _ = conn
+        .execute(
+            "DELETE FROM client_template_defaults WHERE org_id = ? AND template_id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+            ],
+        )
+        .await;
+
     let event_payload = json!({
         "template_id": template_id,
         "name": name,
@@ -390,7 +494,7 @@ pub async fn set_default(
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
             return Err(AppError::UnprocessableEntity(
-                "This template is for the other document type".to_string(),
+                KIND_MISMATCH.to_string(),
             ));
         }
     }
@@ -433,4 +537,374 @@ pub async fn set_default(
     .await?;
 
     list_templates(conn, org_id).await
+}
+
+pub async fn usage_counts(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            r#"SELECT t.id AS template_id, COUNT(*) AS n FROM documents d
+               JOIN document_templates t ON t.org_id = d.org_id
+               AND t.id = (CASE WHEN json_valid(d.meta_json) THEN json_extract(d.meta_json, '$.template_ref') END)
+               WHERE d.org_id = ? GROUP BY t.id"#,
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+
+    let mut map = serde_json::Map::new();
+    while let Some(r) = rows.next().await? {
+        let tid = r
+            .get_value(0)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let count = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        map.insert(tid, json!(count));
+    }
+    Ok(json!({ "data": map }))
+}
+
+pub async fn list_versions(
+    conn: &Connection,
+    org_id: i64,
+    template_id: &str,
+) -> Result<JsonValue, AppError> {
+    let _ = get_template(conn, org_id, template_id).await?;
+    let mut rows = conn
+        .query(
+            r#"SELECT version_number, name, pdf_layout, size_bytes, created_at, created_by_user_id
+               FROM document_template_versions
+               WHERE org_id = ? AND template_id = ?
+               ORDER BY version_number DESC LIMIT 50"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+            ],
+        )
+        .await?;
+
+    let mut data = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let version_number = r.get_value(0)?.as_integer().copied().unwrap_or(1);
+        let name = r
+            .get_value(1)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let pdf_layout = r.get_value(2)?.as_text().map(|s| s.to_string());
+        let size_bytes = r.get_value(3)?.as_integer().copied().unwrap_or(0);
+        let created_at = r.get_value(4)?.as_text().map(|s| s.to_string());
+        let created_by_user_id = r.get_value(5)?.as_integer().copied();
+
+        data.push(json!({
+            "version": version_number,
+            "name": name,
+            "pdf_layout": pdf_layout,
+            "size_bytes": size_bytes,
+            "created_at": created_at,
+            "created_by_user_id": created_by_user_id,
+        }));
+    }
+    let total = data.len();
+    Ok(json!({ "data": data, "total": total }))
+}
+
+pub async fn get_version(
+    conn: &Connection,
+    org_id: i64,
+    template_id: &str,
+    version: i64,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            r#"SELECT t.id, t.kind, t.category, t.is_default, t.version AS current_version, t.created_at AS template_created_at,
+                      v.name, v.schema_json, v.legacy_json, v.pdf_layout, v.version_number, v.created_at AS saved_at
+               FROM document_templates t
+               JOIN document_template_versions v ON v.org_id = t.org_id AND v.template_id = t.id
+               WHERE t.org_id = ? AND t.id = ? AND v.version_number = ?"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(version),
+            ],
+        )
+        .await?;
+
+    let row = rows.next().await?.ok_or_else(|| AppError::ResourceNotFound)?;
+    let mut json_row = crate::db::row::row_to_json(&row)?;
+    let current_version = json_row
+        .get("current_version")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1);
+    let version_num = json_row
+        .get("version_number")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(version);
+
+    if let Some(map) = json_row.as_object_mut() {
+        map.insert("version".to_string(), json!(version_num));
+        if let Some(tca) = map.remove("template_created_at") {
+            map.insert("created_at".to_string(), tca);
+        }
+        if let Some(sa) = map.remove("saved_at") {
+            map.insert("updated_at".to_string(), sa);
+        }
+    }
+
+    let mut shaped = shape_template(&json_row);
+    if let Some(m) = shaped.as_object_mut() {
+        m.insert(
+            "is_current".to_string(),
+            json!(version_num == current_version),
+        );
+    }
+    Ok(shaped)
+}
+
+pub async fn restore_version(
+    conn: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    template_id: &str,
+    version: i64,
+    expected_current_version: i64,
+) -> Result<JsonValue, AppError> {
+    let current = get_template(conn, org_id, template_id).await?;
+    let cur_ver = current.get("version").and_then(|v| v.as_i64()).unwrap_or(1);
+    if cur_ver != expected_current_version {
+        return Err(AppError::Conflict(STALE.to_string()));
+    }
+
+    let mut v_rows = conn
+        .query(
+            "SELECT * FROM document_template_versions WHERE org_id = ? AND template_id = ? AND version_number = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(version),
+            ],
+        )
+        .await?;
+
+    let v_row = v_rows.next().await?.ok_or_else(|| AppError::ResourceNotFound)?;
+    let v_json = crate::db::row::row_to_json(&v_row)?;
+
+    let target_name = v_json.get("name").and_then(|s| s.as_str()).unwrap_or("");
+    let target_schema = v_json.get("schema_json").and_then(|s| s.as_str()).unwrap_or("{}");
+    let target_legacy = v_json.get("legacy_json").and_then(|s| s.as_str());
+    let target_pdf = v_json.get("pdf_layout").and_then(|s| s.as_str());
+    let kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
+
+    let cur_name = current.get("name").and_then(|s| s.as_str()).unwrap_or("");
+    if !target_name.eq_ignore_ascii_case(cur_name) {
+        let mut name_check = conn
+            .query(
+                "SELECT id FROM document_templates WHERE org_id = ? AND kind = ? AND name = ? COLLATE NOCASE AND id <> ?",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(kind.to_string()),
+                    LibsqlValue::Text(target_name.to_string()),
+                    LibsqlValue::Text(template_id.to_string()),
+                ],
+            )
+            .await?;
+        if name_check.next().await?.is_some() {
+            return Err(AppError::Conflict(NAME_TAKEN.to_string()));
+        }
+    }
+
+    let new_ver = cur_ver + 1;
+    let rows_affected = conn
+        .execute(
+            r#"UPDATE document_templates SET
+                name = ?, schema_json = ?, legacy_json = ?, pdf_layout = ?, version = ?, updated_at = datetime('now')
+               WHERE org_id = ? AND id = ? AND version = ?"#,
+            [
+                LibsqlValue::Text(target_name.to_string()),
+                LibsqlValue::Text(target_schema.to_string()),
+                target_legacy
+                    .map(|s| LibsqlValue::Text(s.to_string()))
+                    .unwrap_or(LibsqlValue::Null),
+                target_pdf
+                    .map(|s| LibsqlValue::Text(s.to_string()))
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(new_ver),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(cur_ver),
+            ],
+        )
+        .await?;
+
+    if rows_affected == 0 {
+        return Err(AppError::Conflict(STALE.to_string()));
+    }
+
+    let size_bytes = target_schema.len() as i64;
+    let _ = conn
+        .execute(
+            r#"INSERT INTO document_template_versions (
+                org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(template_id.to_string()),
+                LibsqlValue::Integer(new_ver),
+                LibsqlValue::Text(target_name.to_string()),
+                LibsqlValue::Text(target_schema.to_string()),
+                target_legacy
+                    .map(|s| LibsqlValue::Text(s.to_string()))
+                    .unwrap_or(LibsqlValue::Null),
+                target_pdf
+                    .map(|s| LibsqlValue::Text(s.to_string()))
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(size_bytes),
+                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await;
+
+    let event_payload = json!({
+        "template_id": template_id,
+        "name": target_name,
+        "kind": kind,
+        "restored_from_version": version
+    });
+
+    emit_event_full(
+        conn,
+        Some(org_id),
+        "document_template.restored",
+        Some("document_templates"),
+        None,
+        Some(&event_payload),
+        user_id,
+    )
+    .await?;
+
+    get_template(conn, org_id, template_id).await
+}
+
+pub async fn get_client_defaults(
+    conn: &Connection,
+    org_id: i64,
+    client_id: i64,
+) -> Result<JsonValue, AppError> {
+    let mut check = conn
+        .query(
+            "SELECT id FROM clients WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+        )
+        .await?;
+    if check.next().await?.is_none() {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let mut rows = conn
+        .query(
+            r#"SELECT d.kind AS kind, d.template_id AS template_id
+               FROM client_template_defaults d
+               JOIN document_templates t ON t.org_id = d.org_id AND t.id = d.template_id AND t.kind = d.kind
+               WHERE d.org_id = ? AND d.client_id = ?"#,
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+        )
+        .await?;
+
+    let mut defaults = json!({
+        "quote": JsonValue::Null,
+        "invoice": JsonValue::Null,
+        "letter": JsonValue::Null
+    });
+
+    if let Some(map) = defaults.as_object_mut() {
+        while let Some(r) = rows.next().await? {
+            let kind = r
+                .get_value(0)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let tid = r.get_value(1)?.as_text().map(|s| s.to_string());
+            if let Some(val) = tid {
+                map.insert(kind, json!(val));
+            }
+        }
+    }
+
+    Ok(json!({ "defaults": defaults }))
+}
+
+pub async fn set_client_default(
+    conn: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    kind: &str,
+    template_id: Option<&str>,
+) -> Result<JsonValue, AppError> {
+    if !CLIENT_KINDS.contains(&kind) {
+        return Err(AppError::UnprocessableEntity(format!(
+            "kind must be one of: {}",
+            CLIENT_KINDS.join(", ")
+        )));
+    }
+
+    let mut check = conn
+        .query(
+            "SELECT id FROM clients WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+        )
+        .await?;
+    if check.next().await?.is_none() {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    if let Some(tid) = template_id {
+        let current = get_template(conn, org_id, tid).await?;
+        let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
+        if cur_kind != kind {
+            return Err(AppError::UnprocessableEntity(
+                KIND_MISMATCH.to_string(),
+            ));
+        }
+
+        conn.execute(
+            r#"INSERT OR REPLACE INTO client_template_defaults (org_id, client_id, kind, template_id, updated_at)
+               VALUES (?, ?, ?, ?, datetime('now'))"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+                LibsqlValue::Text(kind.to_string()),
+                LibsqlValue::Text(tid.to_string()),
+            ],
+        )
+        .await?;
+    } else {
+        conn.execute(
+            "DELETE FROM client_template_defaults WHERE org_id = ? AND client_id = ? AND kind = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+                LibsqlValue::Text(kind.to_string()),
+            ],
+        )
+        .await?;
+    }
+
+    let event_payload = json!({
+        "client_id": client_id,
+        "kind": kind,
+        "template_id": template_id
+    });
+
+    emit_event_full(
+        conn,
+        Some(org_id),
+        "client.template_default_set",
+        Some("clients"),
+        Some(client_id),
+        Some(&event_payload),
+        user_id,
+    )
+    .await?;
+
+    get_client_defaults(conn, org_id, client_id).await
 }

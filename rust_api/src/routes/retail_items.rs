@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 use crate::{
     auth::OrgContext,
     db::retail_items::{
-        ItemPayload, PAGE_DEFAULT, archive_item as db_archive_item, create_item as db_create_item,
-        delete_item as db_delete_item, get_item as db_get_item,
-        list_item_categories as db_list_categories, list_items as db_list_items,
-        restore_item as db_restore_item, suggest_item_sku as db_suggest_sku,
-        update_item as db_update_item,
+        ItemImportPayload, ItemPayload, PAGE_DEFAULT, archive_item as db_archive_item,
+        create_item as db_create_item, delete_item as db_delete_item, get_item as db_get_item,
+        import_items as db_import_items, list_item_categories as db_list_categories,
+        list_items as db_list_items, restore_item as db_restore_item,
+        suggest_item_sku as db_suggest_sku, update_item as db_update_item,
     },
     error::AppError,
     state::AppState,
@@ -141,6 +141,26 @@ pub async fn create_item(
     )
     .await?;
     Ok(Json(item))
+}
+
+pub async fn import_items(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<ItemImportPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    ctx.require_edit()?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
+    let res = db_import_items(
+        &conn,
+        ctx.org_id,
+        Some(ctx.user_id),
+        payload,
+        inventory_enabled,
+    )
+    .await?;
+    Ok(Json(res))
 }
 
 pub async fn update_item(

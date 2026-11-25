@@ -272,6 +272,209 @@ pub async fn get_letter_pdf(
     Ok(response)
 }
 
+pub async fn get_letter(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, letter_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    if !ctx.can_read() {
+        return Err(AppError::Forbidden);
+    }
+    ctx.require_module(&conn, "letters").await?;
+
+    let mut rows = conn
+        .query(
+            "SELECT * FROM letters WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(letter_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+
+    if let Some(r) = rows.next().await? {
+        let letter = row_to_json(&r)?;
+        Ok(Json(letter))
+    } else {
+        Err(AppError::ResourceNotFound)
+    }
+}
+
+pub async fn update_letter(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, letter_id)): Path<(i64, i64)>,
+    mut multipart: Multipart,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    if !ctx.can_manage() {
+        return Err(AppError::Forbidden);
+    }
+    ctx.require_module(&conn, "letters").await?;
+
+    let mut rows = conn
+        .query(
+            "SELECT storage_key FROM letters WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(letter_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+
+    let old_storage_key = if let Some(r) = rows.next().await? {
+        r.get_value(0)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    } else {
+        return Err(AppError::ResourceNotFound);
+    };
+
+    let mut metadata_str: Option<String> = None;
+    let mut file_data: Option<Vec<u8>> = None;
+    let mut content_type = "application/pdf".to_string();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "metadata" {
+            let text = field
+                .text()
+                .await
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            metadata_str = Some(text);
+        } else if name == "file" || field.file_name().is_some() {
+            if let Some(ct) = field.content_type() {
+                content_type = ct.to_string();
+            }
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            if !bytes.is_empty() {
+                file_data = Some(bytes.to_vec());
+            }
+        }
+    }
+
+    let meta_raw = metadata_str
+        .ok_or_else(|| AppError::UnprocessableEntity("Missing metadata field".to_string()))?;
+    let payload: LetterPayload = serde_json::from_str(&meta_raw)
+        .map_err(|_| AppError::UnprocessableEntity("Invalid letter metadata".to_string()))?;
+
+    let mut new_key: Option<String> = None;
+    if let Some(content) = file_data {
+        if content.is_empty() {
+            return Err(AppError::UnprocessableEntity(
+                "Letter PDF is empty".to_string(),
+            ));
+        }
+        if state.storage.configured() {
+            let candidate_part = if payload.candidate_name.is_empty() {
+                "unassigned"
+            } else {
+                &payload.candidate_name
+            };
+            let k = object_key(
+                ctx.org_id,
+                "letters",
+                &format!("{}_{}", payload.letter_type, candidate_part),
+                "pdf",
+            );
+            state.storage.upload(&k, content, &content_type).await?;
+            new_key = Some(k);
+        }
+    }
+
+    let meta_json_str = payload
+        .meta_json
+        .as_ref()
+        .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
+        .unwrap_or_else(|| "{}".to_string());
+
+    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
+    let key_val = if let Some(ref k) = new_key {
+        LibsqlValue::Text(k.clone())
+    } else if !old_storage_key.is_empty() {
+        LibsqlValue::Text(old_storage_key.clone())
+    } else {
+        LibsqlValue::Null
+    };
+
+    uow.add(
+        r#"UPDATE letters SET
+            employee_id = ?, candidate_name = ?, letter_type = ?, issue_date = ?,
+            subject = ?, signatory_name = ?, signatory_title = ?, details = ?,
+            meta_json = ?, storage_key = ?, updated_at = datetime('now')
+        WHERE id = ? AND org_id = ?"#,
+        vec![
+            payload
+                .employee_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.candidate_name.clone()),
+            LibsqlValue::Text(payload.letter_type.clone()),
+            LibsqlValue::Text(payload.issue_date.clone()),
+            LibsqlValue::Text(payload.subject.clone()),
+            LibsqlValue::Text(payload.signatory_name.clone()),
+            LibsqlValue::Text(payload.signatory_title.clone()),
+            LibsqlValue::Text(payload.details.clone()),
+            LibsqlValue::Text(meta_json_str),
+            key_val,
+            LibsqlValue::Integer(letter_id),
+            LibsqlValue::Integer(ctx.org_id),
+        ],
+    );
+
+    uow.event(
+        "letter.updated",
+        "letters",
+        letter_id,
+        json!({ "letter_type": payload.letter_type }),
+    );
+
+    uow.commit().await?;
+
+    if let Some(ref nk) = new_key {
+        if !old_storage_key.is_empty() && old_storage_key != *nk && state.storage.configured() {
+            let mut att_rows = conn
+                .query(
+                    "SELECT 1 FROM attachments WHERE org_id = ? AND storage_key = ? LIMIT 1",
+                    [
+                        LibsqlValue::Integer(ctx.org_id),
+                        LibsqlValue::Text(old_storage_key.clone()),
+                    ],
+                )
+                .await?;
+            if att_rows.next().await?.is_none() {
+                let _ = state.storage.delete(&old_storage_key).await;
+            }
+        }
+    }
+
+    let mut rows = conn
+        .query(
+            "SELECT * FROM letters WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(letter_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+
+    if let Some(r) = rows.next().await? {
+        let letter = row_to_json(&r)?;
+        Ok(Json(letter))
+    } else {
+        Err(AppError::ResourceNotFound)
+    }
+}
+
 pub async fn delete_letter(
     State(state): State<AppState>,
     ctx: OrgContext,

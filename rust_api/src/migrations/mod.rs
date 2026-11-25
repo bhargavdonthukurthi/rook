@@ -1686,5 +1686,116 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    if !versions.contains(&40) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS document_template_versions (
+                org_id INTEGER NOT NULL,
+                template_id TEXT NOT NULL,
+                version_number INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                schema_json TEXT NOT NULL,
+                legacy_json TEXT,
+                pdf_layout TEXT,
+                size_bytes INTEGER NOT NULL,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (org_id, template_id, version_number)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_template_versions_lookup ON document_template_versions(org_id, template_id, version_number DESC)",
+            (),
+        )
+        .await?;
+        let _ = conn.execute(
+            r#"INSERT OR IGNORE INTO document_template_versions (
+                org_id, template_id, version_number, name, schema_json, legacy_json, pdf_layout, size_bytes, created_by_user_id, created_at
+            ) SELECT org_id, id, version, name, schema_json, legacy_json, pdf_layout, length(CAST(schema_json AS BLOB)), NULL, updated_at FROM document_templates"#,
+            (),
+        )
+        .await;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (40)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&41) {
+        execute_ignore_dup(conn, "ALTER TABLE document_templates ADD COLUMN category TEXT").await?;
+        let _ = conn.execute("DROP INDEX IF EXISTS uq_document_templates_default", ()).await;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1",
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS client_template_defaults (
+                org_id INTEGER NOT NULL,
+                client_id INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter')),
+                template_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (org_id, client_id, kind)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (41)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&42) {
+        execute_ignore_dup(conn, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''").await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (42)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&43) {
+        for stmt in [
+            "ALTER TABLE letters ADD COLUMN client_id INTEGER",
+            "ALTER TABLE letters ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE letters ADD COLUMN template_id TEXT",
+            "ALTER TABLE letters ADD COLUMN template_version INTEGER",
+            "ALTER TABLE letters ADD COLUMN template_name TEXT",
+            "ALTER TABLE letters ADD COLUMN updated_at TEXT",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_letters_org_created ON letters(org_id, created_at, id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_letters_org_employee ON letters(org_id, employee_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_letters_org_client ON letters(org_id, client_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (43)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

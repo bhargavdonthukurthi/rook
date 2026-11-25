@@ -105,6 +105,11 @@ pub fn create_router(state: AppState) -> Router {
             get(clients::get_client_overview),
         )
         .route(
+            "/api/v1/organizations/{org_id}/clients/{client_id}/template-defaults",
+            get(document_templates::get_client_template_defaults)
+                .put(document_templates::set_client_template_default),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/projects",
             get(projects::list_projects).post(projects::create_project),
         )
@@ -240,7 +245,9 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/letters/{letter_id}",
-            delete(letters::delete_letter),
+            get(letters::get_letter)
+                .put(letters::update_letter)
+                .delete(letters::delete_letter),
         )
         .route(
             "/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice",
@@ -530,6 +537,10 @@ pub fn create_router(state: AppState) -> Router {
             get(retail_items::suggest_sku),
         )
         .route(
+            "/api/v1/organizations/{org_id}/items/import",
+            post(retail_items::import_items),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/items/{item_id}",
             get(retail_items::get_item)
                 .put(retail_items::update_item)
@@ -698,8 +709,24 @@ pub fn create_router(state: AppState) -> Router {
                 .post(document_templates::create_document_template),
         )
         .route(
+            "/api/v1/organizations/{org_id}/document-templates/usage",
+            get(document_templates::get_document_template_usage),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/document-templates/defaults/{kind}",
             put(document_templates::set_document_template_default),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions",
+            get(document_templates::list_document_template_versions),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}",
+            get(document_templates::get_document_template_version),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-templates/{template_id}/versions/{version}/restore",
+            post(document_templates::restore_document_template_version),
         )
         .route(
             "/api/v1/organizations/{org_id}/document-templates/{template_id}",
