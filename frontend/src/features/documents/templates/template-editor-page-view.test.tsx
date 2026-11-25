@@ -85,17 +85,24 @@ const storedChoice = () =>
   )?.[1];
 
 describe("the editing view toggle", () => {
-  it("starts on the classic canvas and leaves the editor as it was", async () => {
+  it("starts on the page view, and the classic canvas is one click away", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world(), pageView: true });
+    await ready();
+    expect(within(view()).getByRole("button", { name: "Page view" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(view()).getByRole("button", { name: "Classic canvas" })).toHaveAttribute("aria-pressed", "false");
+    expect(await screen.findByTestId("page-view")).toBeInTheDocument();
+    expect(document.querySelector(".dnd-row-item")).toBeNull();
+    await user.click(within(view()).getByRole("button", { name: "Classic canvas" }));
+    expect(document.querySelector(".dnd-row-item")).not.toBeNull();
+    expect(screen.queryByTestId("page-view")).toBeNull();
+    expect(storedChoice()).toBe("classic");
+  });
+
+  it("opens on the classic canvas for a person who chose it, leaving the editor as it was", async () => {
     await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    expect(within(view()).getByRole("button", { name: "Classic canvas" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    expect(within(view()).getByRole("button", { name: "Page view" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    expect(within(view()).getByRole("button", { name: "Classic canvas" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(view()).getByRole("button", { name: "Page view" })).toHaveAttribute("aria-pressed", "false");
     expect(document.querySelector(".dnd-row-item")).not.toBeNull();
     expect(screen.queryByTestId("page-view")).toBeNull();
     expect(screen.getByRole("toolbar", { name: "Page view" })).toBeInTheDocument();
