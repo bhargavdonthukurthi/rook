@@ -6,6 +6,7 @@ import type {
   PageNumberPosition,
   PaperSize,
 } from "./types/template-schema";
+import { CLASSIC_PAGE_PT, ptToMm } from "./canvas/classic-metrics";
 
 /**
  * The page settings of a design that more than one layer reads (the PDF mapping, the editor sheet and the Document
@@ -143,3 +144,60 @@ export const PAGE_BORDER_SWATCHES: readonly string[] = [
   "#0F766E",
   "#B45309",
 ];
+
+/* ------------------------------------------------------------------ margins */
+
+export type MarginSide = "top" | "right" | "bottom" | "left";
+export type MarginsMm = Record<MarginSide, number>;
+
+/** The canvas page default (15 mm all round): what a design that never set a margin carries. */
+export const DEFAULT_MARGIN_MM = 15;
+
+/**
+ * The classic page chrome (the Flutter look) reserves its own margins: 30 pt at the sides, 120 pt at the top (the header
+ * zone) and 60 pt at the bottom (the foot zone). Same numbers as `document-engine/classic-chrome.ts` (`CLASSIC_PAGE`);
+ * `classic-metrics.test.ts` keeps the canvas copy and the engine's in step.
+ */
+export const CLASSIC_MARGIN_PT: Readonly<MarginsMm> = {
+  top: CLASSIC_PAGE_PT.top,
+  right: CLASSIC_PAGE_PT.margin,
+  bottom: CLASSIC_PAGE_PT.bottom,
+  left: CLASSIC_PAGE_PT.margin,
+};
+
+const SIDES: readonly MarginSide[] = ["top", "right", "bottom", "left"];
+
+/** The classic page's margins in millimetres, exactly (30 pt is 10.5833... mm). */
+export function classicMarginsMm(): MarginsMm {
+  return {
+    top: ptToMm(CLASSIC_MARGIN_PT.top),
+    right: ptToMm(CLASSIC_MARGIN_PT.right),
+    bottom: ptToMm(CLASSIC_MARGIN_PT.bottom),
+    left: ptToMm(CLASSIC_MARGIN_PT.left),
+  };
+}
+
+/**
+ * The margins a design prints with, per side, in millimetres. The standard page prints the stored margins as they are
+ * (15 mm when it has none). The classic page reads each side on its own: a side still at the canvas default
+ * (`DEFAULT_MARGIN_MM`) was never chosen, so that side takes the classic page's own margin; a side with any other value
+ * is the user's and is honoured exactly. Editing one side therefore never moves another.
+ */
+export function resolveMarginsMm(
+  stored: Partial<MarginsMm> | undefined | null,
+  classic: boolean,
+): MarginsMm {
+  const classicOwn = classicMarginsMm();
+  const out = {} as MarginsMm;
+  for (const side of SIDES) {
+    const value = stored?.[side];
+    out[side] =
+      classic && (value === undefined || value === DEFAULT_MARGIN_MM)
+        ? classicOwn[side]
+        : (value ?? DEFAULT_MARGIN_MM);
+  }
+  return out;
+}
+
+/** A margin shown to the user: one decimal, so 30 pt reads 10.6 mm. */
+export const marginLabelMm = (mm: number): number => Math.round(mm * 10) / 10;

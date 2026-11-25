@@ -87,6 +87,8 @@ import {
   type Piece,
   type RichLine,
 } from "./rich-text";
+/** Height of the band a page break block reports in the layout (it draws nothing itself). */
+const PAGE_BREAK_BAND = 14;
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
@@ -2549,12 +2551,18 @@ async function renderPass(
     }
     if (block.type === "page-break") {
       // With `minRemaining` the break is conditional: it happens only when less than that much room is left.
-      if (
+      const breaks =
         block.minRemaining === undefined ||
         y - floor <
-          finite(block.minRemaining, "page break room", 0, 2000)
-      )
-        newPage();
+          finite(block.minRemaining, "page break room", 0, 2000);
+      // A break that belongs to a design block gets a thin region in the layout report (nothing is drawn for it): a band at
+      // the foot of the page it breaks from, or, for a conditional break that does not happen, where it sits in the flow.
+      if (block.sourceId || block.rowId) {
+        beginSource(block);
+        if (breaks) touch(Math.min(y, floor + PAGE_BREAK_BAND), floor);
+        else touch(y, Math.max(floor, y - PAGE_BREAK_BAND));
+      }
+      if (breaks) newPage();
       continue;
     }
     beginSource(block);

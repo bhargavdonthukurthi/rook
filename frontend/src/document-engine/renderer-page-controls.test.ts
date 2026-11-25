@@ -261,6 +261,96 @@ describe("keep-together groups", () => {
   });
 });
 
+describe("keep-together rich-text rows", () => {
+  /** A rich-text row: a heading and `paragraphs` paragraphs of about `lines` lines, each word unique so a line is findable. */
+  const richRow = (id: string, paragraphs: number, lines: number, grouped: boolean): PdfBlock[] => [
+    {
+      type: "rich",
+      runs: [{ text: `${id}-Heading` }],
+      heading: 2,
+      keepWithNext: true,
+      sourceId: `${id}-h`,
+      rowId: id,
+      ...(grouped ? { keepGroup: id } : {}),
+    },
+    ...Array.from({ length: paragraphs }, (_, p): PdfBlock => ({
+      type: "rich",
+      runs: [{ text: Array.from({ length: lines * 16 }, (_, i) => `${id}p${p}w${i}`).join(" ") }],
+      sourceId: `${id}-p${p}`,
+      rowId: id,
+      ...(grouped ? { keepGroup: id } : {}),
+    })),
+  ];
+  /** The page each drawn line that starts with `prefix` is on (by the operators the engine wrote). */
+  const pagesOfLines = async (bytes: Uint8Array, prefix: string) =>
+    (await pageOps(bytes)).flatMap((ops, index) =>
+      texts(ops)
+        .filter((t) => t.text.startsWith(prefix))
+        .map(() => index),
+    );
+  const firstAndLast = async (blocks: PdfBlock[], id: string, paragraphs: number) => {
+    const bytes = await renderPdfBytes(spec(blocks));
+    const heading = await pagesOfLines(bytes, `${id}-Heading`);
+    const body = await pagesOfLines(bytes, `${id}p${paragraphs - 1}w`);
+    return { first: heading[0]!, last: body.at(-1)!, pages: (await pageOps(bytes)).length };
+  };
+  const filler = (lines: number) => tall("Fill", lines, { sourceId: "fill" });
+
+  it("without the flag a tall rich-text row near the foot straddles the page boundary", async () => {
+    const { first, last } = await firstAndLast([filler(46), ...richRow("R", 3, 8, false)], "R", 3);
+    expect(first).toBe(0);
+    expect(last).toBe(1);
+  });
+
+  it("with the flag the whole row moves to the next page: its first and last line are on the same page", async () => {
+    const { first, last, pages } = await firstAndLast([filler(46), ...richRow("R", 3, 8, true)], "R", 3);
+    expect(first).toBe(1);
+    expect(last).toBe(first);
+    expect(pages).toBe(2);
+  });
+
+  it("with the flag a row that fits where it is stays on the first page", async () => {
+    const { first, last } = await firstAndLast([filler(4), ...richRow("R", 3, 8, true)], "R", 3);
+    expect([first, last]).toEqual([0, 0]);
+  });
+
+  it("a row taller than a page is not moved: it still splits", async () => {
+    const { first, last } = await firstAndLast([note("Intro"), ...richRow("R", 3, 60, true)], "R", 3);
+    expect(first).toBe(0);
+    expect(last).toBeGreaterThan(first);
+  });
+
+  it("leaves the bytes of a document with no groups untouched", async () => {
+    const plain = [filler(46), ...richRow("R", 3, 8, false)];
+    expect(await pdfDigest(await renderPdfBytes(spec(plain)))).toBe(
+      await pdfDigest(await renderPdfBytes(spec(plain.map((block) => ({ ...block })))),
+    ));
+  });
+
+  describe("the pass cap", () => {
+    // Each group is a little over half a page, so each one straddles the page break after the one before it moved: only
+    // the first split group is moved per pass, and the engine stops after 12 extra passes.
+    const groups = (count: number): PdfBlock[] =>
+      Array.from({ length: count }, (_, g) => tall(`G${g}x`, 28, { sourceId: `g${g}`, rowId: `g${g}`, keepGroup: `g${g}` }));
+    const pageOfGroup = async (bytes: Uint8Array, g: number) => [...new Set(await pagesOfLines(bytes, `G${g}x`))];
+
+    it("moves every group it needs to when there are few", async () => {
+      const bytes = await renderPdfBytes(spec(groups(5)));
+      for (let g = 0; g < 5; g++) expect(await pageOfGroup(bytes, g)).toHaveLength(1);
+    });
+
+    it("stops after 12 extra passes: the document still renders and the groups moved so far stay whole", async () => {
+      const bytes = await renderPdfBytes(spec(groups(16)));
+      const pageSets = await Promise.all(Array.from({ length: 16 }, (_, g) => pageOfGroup(bytes, g)));
+      // The first 13 groups are whole (the first needs no move, the next 12 take one pass each); the engine gave up there.
+      for (let g = 0; g < 13; g++) expect(pageSets[g]).toHaveLength(1);
+      // Past the cap a group may still straddle; the document is complete either way (every group's last line printed).
+      for (let g = 0; g < 16; g++) expect((await pagesOfLines(bytes, `G${g}x`)).length).toBeGreaterThan(0);
+      expect(pageSets.slice(13).some((pages) => pages.length > 1)).toBe(true);
+    });
+  });
+});
+
 describe("page label", () => {
   const body = [note("Body")];
   const labelAt = async (s: PdfDocumentSpec) => labelOf((await pageOps(await renderPdfBytes(s)))[0]!);

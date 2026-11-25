@@ -1,4 +1,3 @@
-import { CLASSIC_PAGE } from "../../document-engine/classic-chrome";
 import { documentPageMargins } from "../../document-engine/table-layout";
 import type { DocumentDraft } from "../../domain/document";
 import { isRatesOnly } from "../../domain/quote-pricing";
@@ -15,6 +14,7 @@ import {
   totalsGate,
 } from "./pdf-parts";
 import { readLayoutSnapshot } from "./templates/document-design";
+import { CLASSIC_MARGIN_PT, DEFAULT_MARGIN_MM } from "./templates/page-settings";
 import { wantsLetterhead } from "./templates/letterhead-rules";
 import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
 import { buildVariableContext } from "./templates/variables";
@@ -333,17 +333,9 @@ function schemaPdfSpec(
       ...documentPageMargins(d.pdfLayout || "letterhead"),
       // Margins the user set win, then margins the design carries that differ from the default; otherwise the
       // "PDF page layout" choice sets them, or the Flutter page (30 / 120 / 60) under the classic chrome.
-      ...(printed.chrome === "classic" &&
-      !chosenMargins(tmpl, printed.marginsMm, true)
-        ? {
-            margin: CLASSIC_PAGE.margin,
-            top: CLASSIC_PAGE.top,
-            bottom: CLASSIC_PAGE.bottom,
-          }
-        : {}),
-      ...templatePageMargins(
-        chosenMargins(tmpl, printed.marginsMm, printed.chrome === "classic"),
-      ),
+      ...(printed.chrome === "classic"
+        ? classicPageMargins(tmpl.pageMarginsMm ?? printed.marginsMm)
+        : templatePageMargins(chosenMargins(tmpl, printed.marginsMm))),
       ...(printed.chrome ? { chrome: printed.chrome } : {}),
       ...(printed.pageSize ?? {}),
       ...(printed.pageNumbers ? { pageNumbers: printed.pageNumbers } : {}),
@@ -389,22 +381,38 @@ function isDefaultMargins(mm: { top: number; right: number; bottom: number; left
   return mm.top === 15 && mm.right === 15 && mm.bottom === 15 && mm.left === 15;
 }
 /**
- * The margins the user or the design chose: the template's own, else the design's when they differ from the default.
- * Under the classic chrome the canvas default (15 mm all round) says nothing either way, also when it comes through the
- * template config (the config is derived from the design and always carries the margins), so the Flutter page applies;
- * margins that differ from the default still win. The editor canvas reads the same rule (`page-sheet.tsx`).
+ * The margins the user or the design chose on the standard page: the template's own, else the design's when they
+ * differ from the default. The classic page reads its margins side by side (`classicPageMargins`).
  */
 function chosenMargins(
   tmpl: DocumentTemplateConfig,
   design: { top: number; right: number; bottom: number; left: number },
-  classic = false,
 ) {
-  const own = tmpl.pageMarginsMm;
-  if (classic) {
-    const margins = own ?? design;
-    return isDefaultMargins(margins) ? undefined : margins;
-  }
-  return own ?? (isDefaultMargins(design) ? undefined : design);
+  return tmpl.pageMarginsMm ?? (isDefaultMargins(design) ? undefined : design);
+}
+/**
+ * The margins of a classic page (the Flutter look), each side on its own: a side still at the canvas default (15 mm)
+ * was never chosen and keeps the classic page's own margin (30 pt sides, 120 pt top, 60 pt bottom); any other value is
+ * the user's and prints exactly. The top margin is a minimum (the engine starts the body below the header when the
+ * margin is smaller than the header needs) and so is the bottom (the foot zone). The editor sheet and the Document panel
+ * read the same rule (`resolveMarginsMm`). Equal sides give no `marginRight`, as for the standard page.
+ */
+function classicPageMargins(mm: {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}): { margin: number; marginRight?: number; top: number; bottom: number } {
+  const pt = (side: "top" | "right" | "bottom" | "left") =>
+    mm[side] === DEFAULT_MARGIN_MM ? CLASSIC_MARGIN_PT[side] : mm[side] * MM_TO_PT;
+  const left = pt("left"),
+    right = pt("right");
+  return {
+    margin: left,
+    ...(right !== left ? { marginRight: right } : {}),
+    top: pt("top"),
+    bottom: pt("bottom"),
+  };
 }
 /**
  * The engine takes the left margin as `margin` and the right one as `marginRight` only when it differs, so a page with

@@ -248,7 +248,8 @@ describe("page break block and keep-together rows", () => {
 
   it("maps to a page-break block, with the room threshold in points when it has one", () => {
     const plain = specOf(withBreak()).blocks.find((b) => b.type === "page-break");
-    expect(plain).toEqual({ type: "page-break" });
+    // It carries the ids of its design block and row (the layout report names it); nothing else.
+    expect(plain).toEqual({ type: "page-break", sourceId: expect.any(String), rowId: "brk" });
     const conditional = specOf(withBreak(40)).blocks.find((b) => b.type === "page-break");
     expect(conditional).toMatchObject({ type: "page-break", minRemaining: 40 * MM });
   });
@@ -284,6 +285,41 @@ describe("page break block and keep-together rows", () => {
 
   it("keepTogether moves the whole row to the next page when it fits on one", async () => {
     expect(await rowPages(keepDesign(true), "kept")).toEqual([1]);
+  });
+
+  describe("a rich-text row (heading and paragraphs) near the foot of the page", () => {
+    const paragraph = (tag: string) =>
+      "<p>" + Array.from({ length: 8 * 16 }, (_, i) => `${tag}w${i}`).join(" ") + "</p>";
+    const richDesign = (keep: boolean) =>
+      design((s) => {
+        s.rows.push(textRow("fill", 800));
+        s.rows.push({
+          id: "notes-row",
+          visible: true,
+          ...(keep ? { keepTogether: true } : {}),
+          columns: [
+            {
+              id: "notes-c",
+              widthPct: 100,
+              block: {
+                type: "rich_text_section",
+                id: "notes-b",
+                title: "Scope notes",
+                contentHtml: [paragraph("a"), paragraph("b"), paragraph("c")].join(""),
+              },
+            },
+          ],
+        });
+      });
+
+    it("straddles the page boundary without the flag", async () => {
+      const pages = await rowPages(richDesign(false), "notes-row");
+      expect(pages).toEqual([0, 1]);
+    });
+
+    it("moves whole to the next page with the flag: one region, on page 2", async () => {
+      expect(await rowPages(richDesign(true), "notes-row")).toEqual([1]);
+    });
   });
 
   it("keepTogether leaves a row that fits where it is", async () => {

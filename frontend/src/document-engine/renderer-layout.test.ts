@@ -365,6 +365,86 @@ describe("page breaks", () => {
   });
 });
 
+describe("a page break block", () => {
+  const withBreak = (breakBlock: PdfBlock): PdfBlock[] => [
+    { type: "text", text: "First", ...at("a", "ra") },
+    breakBlock,
+    { type: "text", text: "Second", ...at("b", "rb") },
+  ];
+
+  it("has a thin region at the foot of the page it breaks from, with the block's id and row", async () => {
+    const { layout } = await renderPdfWithLayout(
+      spec(withBreak({ type: "page-break", ...at("brk", "r-brk") })),
+    );
+    const region = only(ofKind(layout, "block", "brk"));
+    expect(region.page).toBe(0);
+    expect(region.rowId).toBe("r-brk");
+    // The default page: 30 pt side margins and a 30 pt foot (the body stops at the bottom margin).
+    near(region.x, 30);
+    near(region.w, A4.width - 60);
+    near(region.h, 14);
+    near(bottomOf(region), A4.height - 30);
+    // The row has the same extent, and the content around it keeps its own pages.
+    expect(only(ofKind(layout, "row", "r-brk")).page).toBe(0);
+    expect(only(ofKind(layout, "block", "a")).page).toBe(0);
+    expect(only(ofKind(layout, "block", "b")).page).toBe(1);
+  });
+
+  it("is selectable on the page it leaves: the region sits under the text above it, never over it", async () => {
+    const { layout } = await renderPdfWithLayout(
+      spec(withBreak({ type: "page-break", ...at("brk", "r-brk") })),
+    );
+    const above = only(ofKind(layout, "block", "a")),
+      band = only(ofKind(layout, "block", "brk"));
+    expect(bottomOf(above)).toBeLessThanOrEqual(band.y + EPS);
+    expect(regionAt(layout, 0, band.x + 5, band.y + band.h / 2, ["block"])?.id).toBe("brk");
+  });
+
+  it("is only as tall as the room left when less than 14 pt remain", async () => {
+    // Where the flow stands after the first text: a probe block starts there.
+    const probe = await renderPdfWithLayout(
+      spec([
+        { type: "text", text: "First", ...at("a", "ra") },
+        { type: "text", text: "Probe", ...at("probe", "rp") },
+      ]),
+    );
+    const flowTop = A4.height - only(ofKind(probe.layout, "block", "probe")).y;
+    // A spacer that leaves 8 pt above the page foot (the foot is the 30 pt bottom margin).
+    const { layout } = await renderPdfWithLayout(
+      spec([
+        { type: "text", text: "First", ...at("a", "ra") },
+        { type: "spacer", height: flowTop - 30 - 8 },
+        { type: "page-break", ...at("brk", "r-brk") },
+        { type: "text", text: "Second", ...at("b", "rb") },
+      ]),
+    );
+    const region = only(ofKind(layout, "block", "brk"));
+    expect(region.page).toBe(0);
+    near(region.h, 8);
+    near(bottomOf(region), A4.height - 30);
+  });
+
+  it("a conditional break that does not happen is still selectable, where it sits in the flow", async () => {
+    const { layout } = await renderPdfWithLayout(
+      spec(withBreak({ type: "page-break", minRemaining: 50, ...at("brk", "r-brk") })),
+    );
+    expect(layout.pages).toHaveLength(1);
+    const region = only(ofKind(layout, "block", "brk"));
+    expect(region.page).toBe(0);
+    expect(region.h).toBeGreaterThan(0);
+    expect(only(ofKind(layout, "block", "b")).page).toBe(0);
+  });
+
+  it("a break without ids has no region, and drawing is the same bytes with or without ids", async () => {
+    const plain = await renderPdfWithLayout(spec(withBreak({ type: "page-break" })));
+    expect(plain.layout.regions.filter((r) => r.id === "brk")).toHaveLength(0);
+    const tagged = await renderPdfWithLayout(
+      spec(withBreak({ type: "page-break", ...at("brk", "r-brk") })),
+    );
+    expect(await pdfDigest(tagged.bytes)).toBe(await pdfDigest(plain.bytes));
+  });
+});
+
 describe("the classic page", () => {
   const classic = (blocks: PdfBlock[], extra: Partial<PdfDocumentSpec> = {}) =>
     spec(blocks, {

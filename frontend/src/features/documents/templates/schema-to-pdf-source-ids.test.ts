@@ -108,6 +108,31 @@ describe("design ids on the printed blocks", () => {
     expect(out.some((b) => (b as { rowId?: string }).rowId === "r3")).toBe(false);
   });
 
+  it("a page break block carries its own ids, so the layout report can name it", async () => {
+    const out = print(
+      schemaOf([
+        row("r1", terms("terms")),
+        row("r-brk", { type: "page_break", id: "brk" } as TemplateBlock),
+        row("r2", bank("bank")),
+      ]),
+    ).blocks;
+    const breaks = out.filter((b) => b.type === "page-break");
+    expect(breaks).toHaveLength(1);
+    expect(sourceOf(breaks[0]!)).toEqual({ sourceId: "brk", rowId: "r-brk" });
+    const spec: PdfDocumentSpec = {
+      orgId: org.id,
+      title: "Doc",
+      reference: "DOC-1",
+      branding: { orgId: org.id, name: org.name },
+      blocks: out,
+      fonts: await loadFonts(),
+    };
+    const { layout } = await renderPdfWithLayout(spec);
+    const region = layout.regions.find((r) => r.kind === "block" && r.id === "brk");
+    expect(region).toMatchObject({ page: 0, rowId: "r-brk" });
+    expect(layout.regions.find((r) => r.kind === "block" && r.id === "bank")?.page).toBe(1);
+  });
+
   it("the default design: every block has ids of a design row and the page prints the table rows it holds", async () => {
     const schema = createDefaultTemplateSchema("quote");
     const printed = print(schema);

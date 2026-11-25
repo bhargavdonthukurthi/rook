@@ -166,6 +166,34 @@ describe("the classic page sheet", () => {
     expect(page.style.getPropertyValue("--doc-classic-body-top")).toBe("25mm");
   });
 
+  it("reads the margins side by side like the PDF: a chosen top leaves the other sides on the Flutter page", () => {
+    sheet(
+      classicSchema({
+        page: { marginsMm: { top: 40, right: 15, bottom: 15, left: 15 } },
+      }),
+    );
+    const page = screen.getByTestId("page-sheet");
+    expect(page.style.getPropertyValue("--doc-classic-body-top")).toBe("40mm");
+    expect(page.style.paddingLeft).toBe(`${ptToMm(CLASSIC_PAGE_PT.margin)}mm`);
+    expect(page.style.paddingRight).toBe(`${ptToMm(CLASSIC_PAGE_PT.margin)}mm`);
+    expect(page.style.paddingBottom).toBe(`${ptToMm(CLASSIC_PAGE_PT.bottom)}mm`);
+  });
+
+  it("a chosen bottom or side margin moves that side only", () => {
+    sheet(
+      classicSchema({
+        page: { marginsMm: { top: 15, right: 15, bottom: 30, left: 22 } },
+      }),
+    );
+    const page = screen.getByTestId("page-sheet");
+    expect(page.style.getPropertyValue("--doc-classic-body-top")).toBe(
+      `${ptToMm(CLASSIC_PAGE_PT.top)}mm`,
+    );
+    expect(page.style.paddingBottom).toBe("30mm");
+    expect(page.style.paddingLeft).toBe("22mm");
+    expect(page.style.paddingRight).toBe(`${ptToMm(CLASSIC_PAGE_PT.margin)}mm`);
+  });
+
   it("draws the foot on the page: brand-rule contact line from the organization, and Page X of Y", () => {
     sheet(classicSchema());
     const foot = screen.getByTestId("classic-footer");

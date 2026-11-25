@@ -104,10 +104,11 @@ const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
 
 /**
  * Every PdfBlock made from one design block carries that block's id and its row's id (`PdfSource`), so the engine's
- * layout report can say where the design block landed. Never drawn; a page break belongs to no block.
+ * layout report can say where the design block landed. Never drawn. A page break block is tagged too (the report gives it
+ * a thin band); the break a row asks for with `pageBreakBefore` is pushed untagged and belongs to no block.
  */
 const tagged = (blocks: PdfBlock[], sourceId: string, rowId: string): PdfBlock[] =>
-  blocks.map((block) => (block.type === "page-break" ? block : { ...block, sourceId, rowId }));
+  blocks.map((block) => ({ ...block, sourceId, rowId }));
 
 /* ------------------------------------------------------------ Typography */
 

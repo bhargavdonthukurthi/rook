@@ -43,7 +43,7 @@ function Harness({ initial, selected }: { initial: TemplateLayoutSchema; selecte
 const current = (): TemplateLayoutSchema =>
   JSON.parse(screen.getByTestId("json").textContent ?? "{}") as TemplateLayoutSchema;
 
-const title: TemplateBlock = { type: "document_title", id: "t", title: "QUOTATION" };
+const title: TemplateBlock = { type: "document_title", id: "t", title: "QUOTATION", showDate: true };
 const header: TemplateBlock = { type: "company_header", id: "h" };
 const table: DynamicTableBlock = {
   type: "dynamic_table",

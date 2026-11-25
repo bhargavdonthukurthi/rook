@@ -296,10 +296,11 @@ function TitleInspector({
       />
       <Toggle
         label="Show date"
-        checked={block.showDate !== false}
+        // The PDF and the canvas print a date only for `showDate: true`: a block with no flag prints none.
+        checked={block.showDate === true}
         onChange={(showDate) => set({ showDate })}
       />
-      {block.showDate !== false && (
+      {block.showDate === true && (
         <Revealed>
           <TextField
             label="Date label"

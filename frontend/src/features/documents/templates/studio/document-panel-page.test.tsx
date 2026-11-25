@@ -198,3 +198,63 @@ describe("page fill and border", () => {
       expect(screen.getByRole("checkbox", { name })).toBeInTheDocument();
   });
 });
+
+describe("margins under the Classic page style", () => {
+  const classic = (schema: TemplateLayoutSchema) => (schema.pageConfig.chrome = "classic");
+
+  it("shows the classic page's own margins (10.6 / 42.3 / 21.2 / 10.6 mm) while the design chose none", () => {
+    setup(classic);
+    expect(field("Top margin (mm)")).toHaveValue("42.3");
+    expect(field("Right margin (mm)")).toHaveValue("10.6");
+    expect(field("Bottom margin (mm)")).toHaveValue("21.2");
+    expect(field("Left margin (mm)")).toHaveValue("10.6");
+  });
+
+  it("shows 15 mm on each side of the Standard page, as before", () => {
+    setup();
+    for (const side of ["Top", "Right", "Bottom", "Left"]) expect(field(`${side} margin (mm)`)).toHaveValue("15");
+  });
+
+  it("typing one side stores that side only and leaves the other three on the classic margins", async () => {
+    const view = setup(classic);
+    const top = field("Top margin (mm)");
+    await view.user.clear(top);
+    await view.user.type(top, "50");
+    // Nothing else is written: the other sides stay at the canvas default, which the classic page reads as its own.
+    expect(view.latest().pageConfig.marginsMm).toEqual({ top: 50, right: 15, bottom: 15, left: 15 });
+    expect(field("Top margin (mm)")).toHaveValue("50");
+    expect(field("Right margin (mm)")).toHaveValue("10.6");
+    expect(field("Bottom margin (mm)")).toHaveValue("21.2");
+    expect(field("Left margin (mm)")).toHaveValue("10.6");
+  });
+
+  it("focusing and leaving a field writes nothing", async () => {
+    const view = setup(classic);
+    const before = view.latest();
+    await view.user.click(field("Left margin (mm)"));
+    await view.user.tab();
+    expect(view.latest()).toBe(before);
+  });
+
+  it("a second side keeps the first: the chosen sides accumulate one at a time", async () => {
+    const view = setup(classic);
+    const bottom = field("Bottom margin (mm)");
+    await view.user.clear(bottom);
+    await view.user.type(bottom, "30");
+    const left = field("Left margin (mm)");
+    await view.user.clear(left);
+    await view.user.type(left, "20");
+    expect(view.latest().pageConfig.marginsMm).toEqual({ top: 15, right: 15, bottom: 30, left: 20 });
+  });
+
+  it("says the top and bottom margins are minimums under Classic, and not under Standard", () => {
+    setup(classic);
+    expect(screen.getByText(/The header keeps its own space/)).toBeInTheDocument();
+    expect(screen.getByText(/The footer keeps its own space/)).toBeInTheDocument();
+  });
+
+  it("does not say it under Standard", () => {
+    setup();
+    expect(screen.queryByText(/keeps its own space/)).toBeNull();
+  });
+});

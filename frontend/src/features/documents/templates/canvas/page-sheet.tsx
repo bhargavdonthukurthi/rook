@@ -6,6 +6,7 @@ import type {
 } from "../types/template-schema";
 import { SettingsLink } from "../template-controls";
 import { classicContactLine } from "../page-chrome";
+import { resolveMarginsMm } from "../page-settings";
 import { CompanyHeaderBlockView, type BlockRenderContext } from "./atomic-blocks";
 import {
   CLASSIC_HEADER_TOP_PT,
@@ -59,17 +60,6 @@ function findHeaderBlock(
   return null;
 }
 
-const isDefaultMargins = (mm: {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}) =>
-  mm.top === DEFAULT_MARGINS_MM.top &&
-  mm.right === DEFAULT_MARGINS_MM.right &&
-  mm.bottom === DEFAULT_MARGINS_MM.bottom &&
-  mm.left === DEFAULT_MARGINS_MM.left;
-
 /**
  * The paper: a sheet drawn at the template's real page size and orientation (A4 or Letter), with its margins as padding,
  * its fonts and brand colours, and its watermark. Zooming scales the sheet and reserves exactly the scaled space around
@@ -104,20 +94,17 @@ export const PageSheet: FC<PageSheetProps> = ({
   const headerOff =
     classic && headerLeftOutOnCanvas(pageConfig, organization, pdfLayout);
   const classicOn = classic && !headerOff;
+  // The PDF reads classic margins side by side (`resolveMarginsMm`): a side still at the canvas default is the Flutter
+  // page's own (over a letterhead the header is left out and the top is 105 pt), any other side is the design's.
   const designBase = pageConfig.marginsMm ?? DEFAULT_MARGINS_MM;
+  const resolved = resolveMarginsMm(designBase, classic);
   const base =
-    classic && isDefaultMargins(designBase)
-      ? {
-          top: ptToMm(
-            headerOff && shown
-              ? CLASSIC_PAGE_PT.topLetterhead
-              : CLASSIC_PAGE_PT.top,
-          ),
-          right: ptToMm(CLASSIC_PAGE_PT.margin),
-          bottom: ptToMm(CLASSIC_PAGE_PT.bottom),
-          left: ptToMm(CLASSIC_PAGE_PT.margin),
-        }
-      : designBase;
+    classic &&
+    headerOff &&
+    shown &&
+    designBase.top === DEFAULT_MARGINS_MM.top
+      ? { ...resolved, top: ptToMm(CLASSIC_PAGE_PT.topLetterhead) }
+      : resolved;
   const margins = shown
     ? {
         top: Math.max(base.top, LETTERHEAD_MIN_MM.top),

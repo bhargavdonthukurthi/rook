@@ -14,6 +14,8 @@ import {
   PAGE_BACKGROUND_SWATCHES,
   PAGE_BORDER_SWATCHES,
   PAPERS,
+  marginLabelMm,
+  resolveMarginsMm,
   resolvePaper,
 } from "../page-settings";
 import {
@@ -129,7 +131,11 @@ export function DocumentPanel({
   const [watermarkProblem, setWatermarkProblem] = useState<string>();
   // "Same on all sides" is a way of editing, not a stored setting: it starts off so each side can be typed on its own.
   const [linkedMargins, setLinkedMargins] = useState(false);
+  const classicPage = page.chrome === "classic";
+  // What each side holds in the design (15 mm is the canvas default) and what the page prints with: under Classic a side
+  // still at the default is the classic page's own margin, which is what the box shows (nothing is stored until it is typed).
   const margins = page.marginsMm ?? DEFAULT_MARGINS;
+  const shownMargins = resolveMarginsMm(margins, classicPage);
   const border = page.pageBorder;
   const paper = resolvePaper(page);
   const setBorder = (
@@ -321,15 +327,17 @@ export function DocumentPanel({
             // Linking evens the sides out at the top margin; nothing is written when they already agree.
             if (
               checked &&
-              MARGIN_SIDES.some(({ side }) => margins[side] !== margins.top)
+              MARGIN_SIDES.some(
+                ({ side }) => shownMargins[side] !== shownMargins.top,
+              )
             )
               onPageConfig(
                 {
                   marginsMm: {
-                    top: margins.top,
-                    right: margins.top,
-                    bottom: margins.top,
-                    left: margins.top,
+                    top: marginLabelMm(shownMargins.top),
+                    right: marginLabelMm(shownMargins.top),
+                    bottom: marginLabelMm(shownMargins.top),
+                    left: marginLabelMm(shownMargins.top),
                   },
                 },
                 "margin-all",
@@ -345,7 +353,19 @@ export function DocumentPanel({
               unit="mm"
               min={0}
               max={50}
-              value={margins[side]}
+              value={
+                classicPage ? marginLabelMm(shownMargins[side]) : margins[side]
+              }
+              {...(classicPage && side === "top"
+                ? {
+                    hint: "The header keeps its own space, so a smaller top margin still starts below it.",
+                  }
+                : {})}
+              {...(classicPage && side === "bottom"
+                ? {
+                    hint: "The footer keeps its own space, so a smaller bottom margin still stops above it.",
+                  }
+                : {})}
               onChange={(next) =>
                 linkedMargins
                   ? onPageConfig(
