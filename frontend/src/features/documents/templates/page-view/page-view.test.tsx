@@ -67,7 +67,22 @@ const baseProps = {
   zoom: ZOOM,
 };
 
-const region = (name: string) => screen.getByRole("button", { name });
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A region's name without its row, column and content: "Item table, row 4, page 1" is "Item table, page 1". */
+const short = (label: string) =>
+  label
+    .replace(/: .*?(?=, (row|page) \d)/, "")
+    .replace(/, row \d+/, "")
+    .replace(/, column \d+/, "");
+/** A region by its short name ("Item table, page 1"); its full name also says the row (see the unique-names tests). */
+const regionPattern = (name: string) => {
+  const [what, page] = name.split(", page ");
+  return new RegExp(
+    `^${escaped(what!)}(: .*)?(, row \\d+)?(, column \\d+)?, page ${page}$`,
+  );
+};
+const region = (name: string) =>
+  screen.getByRole("button", { name: regionPattern(name) });
 const frameOf = (page: number) =>
   document.querySelector<HTMLElement>(`.page-view-frame[data-page="${page}"]`)!;
 const rowSurface = (id: string) =>
@@ -109,10 +124,10 @@ describe("the overlay", () => {
   it("puts each region on the page it belongs to", () => {
     render(<Harness />);
     expect(
-      within(frameOf(1)).getByRole("button", { name: "Signatures, page 2" }),
+      within(frameOf(1)).getByRole("button", { name: regionPattern("Signatures, page 2") }),
     ).toBeInTheDocument();
     expect(
-      within(frameOf(0)).queryByRole("button", { name: "Signatures, page 2" }),
+      within(frameOf(0)).queryByRole("button", { name: regionPattern("Signatures, page 2") }),
     ).toBeNull();
   });
 
@@ -167,7 +182,7 @@ describe("pointer selection", () => {
       { rowId: "row_items", blockId: "items_table_1" },
       "pointer",
     );
-    expect(announce).toHaveBeenCalledWith("Item table, page 1 selected.");
+    expect(announce).toHaveBeenCalledWith("Item table, row 4, page 1 selected.");
     expect(region("Item table, page 1")).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -249,7 +264,7 @@ describe("pointer selection", () => {
     expect(rows).toHaveLength(3);
     await user.hover(rows[1]!);
     expect(rows[1]).toHaveAttribute("data-hovered");
-    expect(rows[1]).toHaveAttribute("aria-label", "Item table row 2, page 1");
+    expect(rows[1]).toHaveAttribute("aria-label", "Item table, row 4, table row 2, page 1");
     // Not a tab stop: table rows are for a later phase.
     expect(rows[1]).toHaveAttribute("tabindex", "-1");
   });
@@ -264,7 +279,7 @@ describe("keyboard", () => {
     const walked: string[] = [];
     for (let step = 0; step < 12; step += 1) {
       await user.keyboard("{ArrowDown}");
-      walked.push((document.activeElement as HTMLElement).getAttribute("aria-label") ?? "");
+      walked.push(short((document.activeElement as HTMLElement).getAttribute("aria-label") ?? ""));
     }
     expect(walked).toEqual([
       "Document title, page 1",
@@ -391,7 +406,7 @@ describe("double-click", () => {
 });
 
 describe("quick actions", () => {
-  it("anchors the block actions above the selected region and calls the shared commands", async () => {
+  it("anchors the block actions inside the top right of a tall selected region and calls the shared commands", async () => {
     const user = userEvent.setup();
     const commands = makeCommands();
     render(
@@ -402,7 +417,9 @@ describe("quick actions", () => {
     );
     const bar = screen.getByRole("toolbar", { name: "Block actions" });
     const box = regionBox(find("block", "items_table_1"), ZOOM);
-    expect(bar.style.top).toBe(`${box.top - 40}px`);
+    // The item table is 120px tall at this zoom (at least 90): inside its outline, at the top right, never above it.
+    expect(bar.style.top).toBe(`${box.top + 4}px`);
+    expect(bar.style.left).toBe(`${box.left + box.width - 176 - 4}px`);
     await user.click(within(bar).getByRole("button", { name: "Duplicate block" }));
     expect(commands.duplicateBlock).toHaveBeenCalledWith("items_table_1");
     await user.click(within(bar).getByRole("button", { name: "Delete block" }));
@@ -426,36 +443,113 @@ describe("quick actions", () => {
     expect(commands.duplicateRow).toHaveBeenCalledWith("row_notes");
   });
 
-  it("puts the bar below a region that starts at the very top of the page", () => {
+  it("never covers the block above: a short full-width region gets the bar level with its own top, at the page's right edge", () => {
     const layout = layoutOf(schema);
-    const header = layout.regions.find((entry) => entry.kind === "header")!;
-    header.y = 10;
+    const items = layout.regions.find((entry) => entry.kind === "block" && entry.id === "items_table_1")!;
+    items.h = 40; // 60px: under 90, and no room beside it on the page
     const model = modelOf(schema);
     model.shown = { ...model.shown!, layout };
     render(
       <Harness
         model={model}
         commands={makeCommands()}
-        initial={{ rowId: "row_header", blockId: "company_header_1" }}
+        initial={{ rowId: "row_items", blockId: "items_table_1" }}
       />,
     );
     const bar = screen.getByRole("toolbar", { name: "Block actions" });
-    const box = regionBox(header, ZOOM);
-    expect(bar.style.top).toBe(`${box.top + box.height}px`);
+    const box = regionBox(items, ZOOM);
+    expect(Number.parseFloat(bar.style.top)).toBeGreaterThanOrEqual(box.top);
+    expect(bar.style.top).toBe(`${box.top}px`);
+  });
+
+  it("docks the bar beside a short region when the page has room on its right", () => {
+    const layout = layoutOf(schema);
+    const items = layout.regions.find((entry) => entry.kind === "block" && entry.id === "items_table_1")!;
+    items.h = 40;
+    items.w = 200; // 300px wide: room on the right
+    const model = modelOf(schema);
+    model.shown = { ...model.shown!, layout };
+    render(
+      <Harness
+        model={model}
+        commands={makeCommands()}
+        initial={{ rowId: "row_items", blockId: "items_table_1" }}
+      />,
+    );
+    const bar = screen.getByRole("toolbar", { name: "Block actions" });
+    const box = regionBox(items, ZOOM);
+    expect(bar.style.left).toBe(`${box.left + box.width + 4}px`);
+    expect(bar.style.top).toBe(`${box.top}px`);
   });
 });
 
 describe("zoom", () => {
-  it("steps the zoom on Ctrl+wheel only", () => {
+  /** requestAnimationFrame that runs only when told to: the frames of a wheel burst. */
+  function manualFrames() {
+    const queue: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      queue.push(callback);
+      return queue.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      queue[id - 1] = () => undefined;
+    });
+    return {
+      pending: () => queue.length,
+      run: () => {
+        const batch = queue.splice(0);
+        act(() => batch.forEach((callback) => callback(0)));
+      },
+    };
+  }
+
+  it("steps the zoom on Ctrl+wheel only, one summed step count per animation frame", () => {
+    const frames = manualFrames();
     const onZoomStep = vi.fn();
     render(<Harness onZoomStep={onZoomStep} />);
     const view = screen.getByTestId("page-view");
     fireEvent.wheel(view, { deltaY: -100 });
-    expect(onZoomStep).not.toHaveBeenCalled();
+    expect(frames.pending()).toBe(0);
     fireEvent.wheel(view, { deltaY: -100, ctrlKey: true });
+    // Nothing is applied until the frame.
+    expect(onZoomStep).not.toHaveBeenCalled();
+    frames.run();
     expect(onZoomStep).toHaveBeenLastCalledWith(1);
     fireEvent.wheel(view, { deltaY: 100, ctrlKey: true });
+    frames.run();
     expect(onZoomStep).toHaveBeenLastCalledWith(-1);
+  });
+
+  it("accumulates a burst of Ctrl+wheel ticks inside one frame and applies the sum once", () => {
+    const frames = manualFrames();
+    const onZoomStep = vi.fn();
+    render(<Harness onZoomStep={onZoomStep} />);
+    const view = screen.getByTestId("page-view");
+    for (let tick = 0; tick < 5; tick += 1)
+      fireEvent.wheel(view, { deltaY: -40, ctrlKey: true });
+    fireEvent.wheel(view, { deltaY: 40, ctrlKey: true });
+    // One frame was asked for, however many ticks came.
+    expect(frames.pending()).toBe(1);
+    expect(onZoomStep).not.toHaveBeenCalled();
+    frames.run();
+    expect(onZoomStep).toHaveBeenCalledTimes(1);
+    expect(onZoomStep).toHaveBeenCalledWith(4);
+    // The next burst starts from zero, and a burst that cancels out asks for nothing.
+    fireEvent.wheel(view, { deltaY: -40, ctrlKey: true });
+    fireEvent.wheel(view, { deltaY: 40, ctrlKey: true });
+    frames.run();
+    expect(onZoomStep).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a pending frame when the view goes away", () => {
+    const frames = manualFrames();
+    const onZoomStep = vi.fn();
+    const { unmount } = render(<Harness onZoomStep={onZoomStep} />);
+    fireEvent.wheel(screen.getByTestId("page-view"), { deltaY: -40, ctrlKey: true });
+    unmount();
+    expect(window.cancelAnimationFrame).toHaveBeenCalled();
+    frames.run();
+    expect(onZoomStep).not.toHaveBeenCalled();
   });
 });
 
@@ -575,10 +669,13 @@ describe("dragging a region to reorder", () => {
     });
     expect(onMoveRow).toHaveBeenCalledWith(3, 2);
     expect(screen.queryByTestId("page-drop-line")).toBeNull();
-    expect(onSelect).not.toHaveBeenCalled();
+    // The click is not a selection of the block under the release, but the moved row is the selection now.
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenLastCalledWith({ rowId: "row_items", blockId: null }, "keyboard");
     // The next click is an ordinary one again.
     fireEvent.click(items);
-    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onSelect).toHaveBeenLastCalledWith({ rowId: "row_items", blockId: "items_table_1" }, "pointer");
   });
 
   it("shows no line, and moves nothing, when dropping would change nothing", async () => {

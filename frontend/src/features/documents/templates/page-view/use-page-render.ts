@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Organization } from "../../../../api/contracts";
 import type { RequestContext } from "../../../../api/client";
 import { isAbort } from "../../../../api/errors";
+import { PipelineTrace, bindTrace, holdTrace } from "../../../../api/pipeline-trace";
 import { useAuth } from "../../../../auth/provider";
 import { useWorkspace } from "../../../../app/workspace-context";
 import {
@@ -11,15 +12,23 @@ import type { PdfLayoutReport } from "../../../../document-engine/layout-report"
 import { previewDraft } from "../sample";
 import type { TemplateKind } from "../template-model";
 import type { TemplateValue } from "../template-value";
+import type { TemplateLayoutSchema } from "../types/template-schema";
+import { classifyEdit, type EditUrgency } from "./edit-class";
 
-/** How long the design must stay still before the page view draws it again (the classic preview waits 400). */
+/** How long the design must stay still before the page view draws it again while someone types (the classic preview waits 400). */
 export const PAGE_RENDER_DEBOUNCE_MS = 250;
+/** The wait after an edit that is not typing (a switch, a select, a block deleted, moved or dropped, an undo): nothing more is coming. */
+export const PAGE_RENDER_DISCRETE_DEBOUNCE_MS = 80;
 
 /** One drawn PDF with the layout the engine put on its pages. `id` is new for every drawing (it keys the page cache). */
 export interface PageRenderResult {
   id: string;
   blob: Blob;
   layout: PdfLayoutReport;
+  /** The design key this drawing was made from (the page view compares it with the current one to know it is stale). */
+  key?: string;
+  /** The design this drawing was made from (what `pendingIds` is computed against). */
+  schema?: TemplateLayoutSchema;
 }
 
 export interface PageRenderInput {
@@ -76,6 +85,8 @@ export interface PageRenderState {
   status: PageRenderStatus;
   /** Why the newest design could not be drawn; empty when it could. */
   error: string;
+  /** The key of the newest design (changes with every edit, before it is drawn): compare with `result.key`. */
+  key: string;
   retry: () => void;
 }
 
@@ -85,6 +96,7 @@ export interface UsePageRenderOptions {
   value: TemplateValue;
   /** Draw only while the page view is shown (a hidden one does no work). */
   active?: boolean;
+  /** The wait after typing; any other edit waits at most `PAGE_RENDER_DISCRETE_DEBOUNCE_MS` (and never more than this). */
   debounceMs?: number;
   /** Replaces the real drawing (tests and fixtures). */
   render?: PageRenderFn;
@@ -94,8 +106,9 @@ type Outcome = { token: string; error: string };
 let sequence = 0;
 
 /**
- * Draws the template with the real PDF engine for the page view, with the layout report. Changes are debounced
- * (`PAGE_RENDER_DEBOUNCE_MS`, the first drawing and a retry are immediate); a drawing that is overtaken is aborted and
+ * Draws the template with the real PDF engine for the page view, with the layout report. Changes are debounced by how
+ * the design changed: typing waits for a pause (`PAGE_RENDER_DEBOUNCE_MS`), every other edit starts after
+ * `PAGE_RENDER_DISCRETE_DEBOUNCE_MS`; the first drawing and a retry are immediate. A drawing that is overtaken is aborted and
  * never shown; a failure keeps the last good drawing and carries a message the engine worded for people, or a generic one.
  * Mirrors `useTemplatePreview` (the classic live preview), whose pipeline it shares.
  */
@@ -116,6 +129,12 @@ export function usePageRender({
   const finished = useRef<string | null>(null);
   const drawn = useRef(false);
   const retried = useRef(false);
+  /** The value the last scheduled drawing was made for, and how urgently the change to the current one is wanted. */
+  const seen = useRef<{ token: string; value: TemplateValue | null; urgency: EditUrgency }>({
+    token: "",
+    value: null,
+    urgency: "now",
+  });
   useEffect(() => {
     latest.current = { org, kind, value, render };
   });
@@ -128,13 +147,38 @@ export function usePageRender({
 
   useEffect(() => {
     if (!active || finished.current === token) return;
+    if (seen.current.token !== token) {
+      const before = seen.current.value;
+      seen.current = {
+        token,
+        value: latest.current.value,
+        urgency:
+          before === null
+            ? "now"
+            : classifyEdit(
+                [before.pdfLayout, before.layoutSchemaV2],
+                [latest.current.value.pdfLayout, latest.current.value.layoutSchemaV2],
+              ),
+      };
+    }
+    const urgency = seen.current.urgency;
     const owner = new AbortController();
+    const trace = new PipelineTrace(retried.current ? "retry" : "edit", urgency);
+    bindTrace(owner.signal, trace);
+    trace.begin("pv:debounce");
+    const wait = !drawn.current || retried.current
+      ? 0
+      : urgency === "typing"
+        ? debounceMs
+        : Math.min(debounceMs, PAGE_RENDER_DISCRETE_DEBOUNCE_MS);
     const timer = window.setTimeout(
       () => {
         void (async () => {
           try {
+            trace.end("pv:debounce");
             retried.current = false;
             const { org, kind, value, render } = latest.current;
+            trace.begin("pv:assets");
             const drawing = await render({
               org,
               kind,
@@ -147,7 +191,9 @@ export function usePageRender({
             finished.current = token;
             drawn.current = true;
             sequence += 1;
-            setResult({ id: `page-render-${sequence}`, ...drawing });
+            const id = `page-render-${sequence}`;
+            holdTrace(id, trace);
+            setResult({ id, ...drawing, key, ...(value.layoutSchemaV2 ? { schema: value.layoutSchemaV2 } : {}) });
             setOutcome({ token, error: "" });
           } catch (error) {
             if (owner.signal.aborted || isAbort(error)) return;
@@ -162,13 +208,13 @@ export function usePageRender({
           }
         })();
       },
-      drawn.current && !retried.current ? debounceMs : 0,
+      wait,
     );
     return () => {
       window.clearTimeout(timer);
       owner.abort();
     };
-  }, [active, token, debounceMs, store, context]);
+  }, [active, token, key, debounceMs, store, context]);
 
   const error = outcome?.token === token ? outcome.error : "";
   const settled = outcome?.token === token;
@@ -185,6 +231,7 @@ export function usePageRender({
     result,
     status,
     error,
+    key,
     retry: () => {
       // "Try again" is a request, not an edit: it draws at once.
       retried.current = true;

@@ -9,7 +9,12 @@ import {
 import type { PdfLayoutReport } from "../../../../document-engine/layout-report";
 import { rowLabel } from "../studio/block-catalog";
 import type { TemplateLayoutSchema } from "../types/template-schema";
-import { moveTarget, nearestBoundary, type BoundaryLine } from "./geometry";
+import {
+  moveTarget,
+  nearestBoundary,
+  pageAtPoint,
+  type BoundaryLine,
+} from "./geometry";
 
 /** The pointer must travel this far (CSS pixels) before a press on a region becomes a drag (a click stays a click). */
 export const DRAG_THRESHOLD_PX = 5;
@@ -25,6 +30,8 @@ export interface UseRowDragOptions {
   frames: RefObject<Map<number, HTMLElement>>;
   /** Applies the move (the editor's own move-row command, one undo step). */
   onMoveRow: (from: number, to: number) => void;
+  /** Called right after a drag moved a row, with the row's id (the moved row becomes the selection). */
+  onMoved?: (rowId: string) => void;
   announce?: (text: string) => void;
 }
 
@@ -39,27 +46,6 @@ export interface RowDrag {
   consumeClick: () => boolean;
 }
 
-/** Which page frame a screen point is on (the nearest one above or below when it is between pages) and the point's y in points. */
-function pageAt(
-  frames: Map<number, HTMLElement>,
-  clientY: number,
-  zoom: number,
-): { page: number; y: number } | null {
-  let best: { page: number; y: number; distance: number } | null = null;
-  for (const [page, element] of frames) {
-    const rect = element.getBoundingClientRect();
-    const distance =
-      clientY < rect.top
-        ? rect.top - clientY
-        : clientY > rect.bottom
-          ? clientY - rect.bottom
-          : 0;
-    if (!best || distance < best.distance)
-      best = { page, y: (clientY - rect.top) / zoom, distance };
-  }
-  return best ? { page: best.page, y: best.y } : null;
-}
-
 /**
  * Reordering by dragging a region of the page with the pointer. A press on any region of a row, moved past
  * `DRAG_THRESHOLD_PX`, shows an insertion line at the row boundary nearest the pointer (from the row regions of the layout
@@ -72,6 +58,7 @@ export function useRowDrag({
   zoom,
   frames,
   onMoveRow,
+  onMoved,
   announce,
 }: UseRowDragOptions): RowDrag {
   const [rowId, setRowId] = useState<string | null>(null);
@@ -79,9 +66,16 @@ export function useRowDrag({
   const suppress = useRef(false);
   const stop = useRef<(() => void) | null>(null);
   // The latest of everything a drag in progress reads, so a design that changes under the pointer is not read stale.
-  const latest = useRef({ schema, layout, zoom, onMoveRow, announce });
+  const latest = useRef({
+    schema,
+    layout,
+    zoom,
+    onMoveRow,
+    onMoved,
+    announce,
+  });
   useEffect(() => {
-    latest.current = { schema, layout, zoom, onMoveRow, announce };
+    latest.current = { schema, layout, zoom, onMoveRow, onMoved, announce };
   });
   // A drag in progress ends with the view.
   useEffect(() => () => stop.current?.(), []);
@@ -117,7 +111,7 @@ export function useRowDrag({
           setRowId(id);
         }
         const current = latest.current;
-        const at = pageAt(frames.current, moved.clientY, current.zoom);
+        const at = pageAtPoint(frames.current, moved.clientY, current.zoom);
         const nearest = at
           ? nearestBoundary(current.layout, current.schema, at.page, at.y)
           : null;
@@ -140,6 +134,7 @@ export function useRowDrag({
         if (to !== null) {
           const row = current.schema.rows[from];
           current.onMoveRow(from, to);
+          current.onMoved?.(id);
           if (row)
             current.announce?.(
               `${rowLabel(row)} moved from position ${from + 1} to ${to + 1}.`,

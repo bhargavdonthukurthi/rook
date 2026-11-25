@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { beforeAll, expect, test } from "vitest";
-import { clearFontMemo, fontMemoStats } from "./font-memo";
+import {
+  clearDeflatedFontStreams,
+  clearFontMemo,
+  fontMemoStats,
+  fontStreamStats,
+} from "./font-memo";
 import { renderPdfBytes } from "./renderer";
 import type { PdfDocumentSpec, PdfFonts } from "./types";
 import {
@@ -96,3 +101,37 @@ test("200 paragraphs draw in well under the 20 s the browser measured once the f
   // Generous: about 1 s on the machine this was written on (20 s before the memo).
   expect(warm).toBeLessThan(4000);
 }, 90_000);
+
+test("the whole-file font is deflated once; the next render reuses it and prints the same bytes", async () => {
+  clearFontMemo();
+  clearDeflatedFontStreams();
+  const d0 = fontStreamStats.deflated;
+  const r0 = fontStreamStats.reused;
+  const cold = await render(invoiceSpec());
+  clearFontMemo(); // the metric memo changes the ToUnicode maps (see above); only the deflate reuse is under test
+  // The regular face is the one whole-file font (the bold WOFF is a subset: a new array that is never reused).
+  expect(fontStreamStats.deflated - d0).toBe(1);
+  expect(fontStreamStats.reused - r0).toBe(0);
+  const warm = await render(invoiceSpec());
+  expect(fontStreamStats.deflated - d0).toBe(1);
+  expect(fontStreamStats.reused - r0).toBe(1);
+  // Every stream of the file (pages, both font programs, ToUnicode maps) is what the engine wrote before the reuse existed.
+  expect(await pdfDigest(cold)).toBe(BEFORE.invoice);
+  expect(await pdfDigest(warm)).toBe(BEFORE.invoice);
+});
+
+test("a different font file is never given another font's deflated stream", async () => {
+  clearDeflatedFontStreams();
+  const other = new Uint8Array(fonts.regular);
+  other[other.length - 1] = other[other.length - 1]! ^ 1;
+  clearFontMemo();
+  const first = await renderPdfBytes({ ...invoiceSpec(), fonts: freshFonts(), shaper: mockShaper });
+  clearFontMemo();
+  const second = await renderPdfBytes({
+    ...invoiceSpec(),
+    fonts: { regular: other, bold: fonts.bold },
+    shaper: mockShaper,
+  });
+  expect(await pdfDigest(first)).toBe(BEFORE.invoice);
+  expect(await pdfDigest(second)).not.toBe(BEFORE.invoice);
+});

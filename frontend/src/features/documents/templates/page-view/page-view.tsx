@@ -5,11 +5,13 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useDroppable } from "@dnd-kit/core";
+import { useDndContext, useDroppable } from "@dnd-kit/core";
 import { Plus } from "lucide-react";
 import { Button, InlineAlert, Skeleton } from "../../../../design-system";
 import type {
@@ -22,22 +24,28 @@ import type { RowCommands } from "../studio/row-commands";
 import { canvasShortcut } from "../studio/studio-keyboard";
 import { EndDropZone, useDropLine } from "../studio/studio-dnd";
 import type { StudioSelection } from "../studio/studio-actions";
+import { useMediaQuery } from "../use-media-query";
 import {
   boundaryLine,
   byReadingOrder,
   findBlock,
+  hitPaddings,
   isFocusableRegion,
   isRegionSelected,
+  quickActionsPlacement,
   regionBox,
   regionKey,
   regionLabel,
   regionName,
   rowIdOfRegion,
   selectionForRegion,
+  type BoundaryLine,
 } from "./geometry";
 import type { PageImage } from "./pdf-pages";
 import { RegionActions } from "./region-actions";
+import { usePaletteDrop } from "./use-palette-drop";
 import { useRowDrag } from "./use-row-drag";
+import { useVisiblePage } from "./use-visible-page";
 import type { PageViewModel } from "./use-page-view";
 import "../studio/studio.css";
 import "./page-view.css";
@@ -45,9 +53,22 @@ import "./page-view.css";
 const EMPTY_LAYOUT: PdfLayoutReport = { pages: [], regions: [] };
 /** Blocks whose text a double-click starts editing. */
 const TEXT_BLOCKS = new Set(["text", "rich_text_section"]);
-/** The quick-actions toolbar is about this wide (CSS pixels): it is kept inside the page. */
+/** The quick-actions toolbar is about this big (CSS pixels): it is kept inside the page. */
 const ACTIONS_WIDTH_PX = 176;
 const ACTIONS_HEIGHT_PX = 40;
+/** A touch screen: the quick actions dock in a bar at the bottom of the screen instead of floating over the page. */
+const COARSE_QUERY = "(pointer: coarse)";
+/** The height (CSS pixels) of the dashed placeholder a block that is still being drawn shows. */
+const GHOST_HEIGHT_PX = 28;
+const NO_IDS: ReadonlySet<string> = new Set();
+
+/** What the drawing side says is still on its way; both are optional so a model without them just shows nothing pending. */
+interface PendingFields {
+  /** Ids of rows and blocks changed since the pages on screen were drawn. */
+  pendingIds?: ReadonlySet<string>;
+  /** The design has changed and the drawing has not caught up (shown at once, without waiting for the debounce). */
+  stale?: boolean;
+}
 
 export interface PageViewProps {
   schema: TemplateLayoutSchema;
@@ -64,8 +85,8 @@ export interface PageViewProps {
   onMoveRow?: (from: number, to: number) => void;
   /** CSS pixels per PDF point: a region's box is its points times this. */
   zoom: number;
-  /** Ctrl+wheel on the pages: one zoom step in or out. */
-  onZoomStep?: (direction: 1 | -1) => void;
+  /** Ctrl+wheel on the pages: the zoom steps (positive in, negative out) of the wheel ticks of one animation frame, summed. */
+  onZoomStep?: (steps: number) => void;
   /** Double-click on a text block: select it and put the keyboard in the inspector's text editor. */
   onEditBlock?: (blockId: string) => void;
   /** Enter on a region: the inspector is wanted (on a phone, its tab). */
@@ -74,7 +95,38 @@ export interface PageViewProps {
   onInsertAt?: (index: number) => void;
   /** Says something to screen readers (the editor's live region). */
   announce?: (text: string) => void;
+  /** Enter or a click on the page footer: the Document tab with the page settings is wanted. */
+  onOpenDocument?: () => void;
+  /** The page most in view while scrolling (1-based), for the toolbar's "Page N of M". */
+  onVisiblePageChange?: (page: number) => void;
+  /** A new value asks for the focus to go to the selection's region once it exists (after Undo brings a block back). */
+  focusToken?: number;
+  /** Receives the row position a palette block would drop at, read from the last pointer position. */
+  paletteDropRef?: MutableRefObject<number | null>;
 }
+
+/** Whether a region is of a row or block that has been removed from the design while the pages still show it. */
+function isPendingRemoved(
+  schema: TemplateLayoutSchema,
+  region: LayoutRegion,
+  pendingIds: ReadonlySet<string>,
+): boolean {
+  if (pendingIds.size === 0) return false;
+  if (region.kind === "row")
+    return (
+      pendingIds.has(region.id) &&
+      !schema.rows.some((row) => row.id === region.id)
+    );
+  if (region.kind !== "block" && region.kind !== "table_row") return false;
+  if (findBlock(schema, region.id)) return false;
+  return (
+    pendingIds.has(region.id) ||
+    (region.rowId !== undefined && pendingIds.has(region.rowId))
+  );
+}
+
+/** The small text of the tag a table row shows on hover: its row number in the table. */
+const tableRowTag = (region: LayoutRegion) => `Row ${(region.rowIndex ?? 0) + 1}`;
 
 /** The size of every page: the report's, else the bitmaps', else the one page that is reserved while nothing has drawn. */
 function pageSizesOf(model: PageViewModel): LayoutPage[] {
@@ -115,6 +167,7 @@ function RowSurface({
   zoom,
   selected,
   droppable,
+  removed,
   onClick,
   onPointerDown,
 }: {
@@ -122,12 +175,13 @@ function RowSurface({
   zoom: number;
   selected: boolean;
   droppable: boolean;
+  removed: boolean;
   onClick: (event: MouseEvent<HTMLElement>) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const { setNodeRef } = useDroppable({
     id: entry.region.id,
-    disabled: !droppable,
+    disabled: !droppable || removed,
   });
   return (
     // A pointer-only surface (the block regions above it are the keyboard way in): it selects the row under a gap, and
@@ -139,6 +193,7 @@ function RowSurface({
       data-row-region=""
       data-row-id={entry.region.id}
       data-selected={selected || undefined}
+      data-pending={removed ? "removed" : undefined}
       style={{ ...regionBox(entry.region, zoom), zIndex: entry.order + 1 }}
       onClick={onClick}
       onPointerDown={onPointerDown}
@@ -170,6 +225,10 @@ export function PageView({
   onOpenInspector,
   onInsertAt,
   announce,
+  onOpenDocument,
+  onVisiblePageChange,
+  focusToken,
+  paletteDropRef,
 }: PageViewProps) {
   const uid = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -183,6 +242,9 @@ export function PageView({
   const bitmaps = model.shown?.pages;
   const sizes = pageSizesOf(model);
   const editable = !readOnly;
+  const coarse = useMediaQuery(COARSE_QUERY);
+  const { pendingIds = NO_IDS, stale = false } = model as PageViewModel &
+    PendingFields;
 
   const drag = useRowDrag({
     enabled: editable && !!onMoveRow,
@@ -191,12 +253,36 @@ export function PageView({
     zoom,
     frames,
     onMoveRow: onMoveRow ?? (() => undefined),
+    // The row that was moved is the selection afterwards (the block stays selected when it is one of its own).
+    onMoved: (rowId) => {
+      if (selection.rowId !== rowId)
+        onSelect({ rowId, blockId: null }, "keyboard");
+    },
     announce,
   });
+  const dnd = useDndContext();
+  const paletteDragging = dnd.active?.data.current?.kind === "palette";
+  const palettePointerLine = usePaletteDrop({
+    active: paletteDragging,
+    schema,
+    layout,
+    zoom,
+    frames,
+    root,
+    targetRef: paletteDropRef,
+  });
   const paletteLine = useDropLine(schema.rows.map((row) => row.id));
-  const line =
+  const line: BoundaryLine | null =
     drag.line ??
+    palettePointerLine ??
     (paletteLine !== null ? boundaryLine(layout, schema, paletteLine) : null);
+
+  useVisiblePage({
+    root,
+    frames,
+    pageCount: sizes.length,
+    onChange: onVisiblePageChange,
+  });
 
   const entries = useMemo<Entry[]>(() => {
     const seen = new Map<string, number>();
@@ -207,13 +293,41 @@ export function PageView({
       return { region, order, key: count ? `${base}#${count}` : base };
     });
   }, [layout]);
+  /** Regions of rows and blocks the design no longer has, until the pages are drawn again: dimmed, struck through, inert. */
+  const removedKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const entry of entries)
+      if (isPendingRemoved(schema, entry.region, pendingIds))
+        keys.add(entry.key);
+    return keys;
+  }, [entries, schema, pendingIds]);
+  /** Rows the design has but the pages do not show yet: a dashed placeholder stands where they will be. */
+  const ghosts = useMemo(() => {
+    const result: { id: string; line: BoundaryLine }[] = [];
+    if (pendingIds.size === 0) return result;
+    schema.rows.forEach((row, index) => {
+      if (!pendingIds.has(row.id)) return;
+      if (
+        layout.regions.some(
+          (region) => region.kind === "row" && region.id === row.id,
+        )
+      )
+        return;
+      const at = boundaryLine(layout, schema, index);
+      if (at) result.push({ id: row.id, line: at });
+    });
+    return result;
+  }, [pendingIds, schema, layout]);
   /** Every focusable region in reading order: the walk of Tab and the arrow keys. */
   const walk = useMemo(
     () =>
       entries
-        .filter((entry) => isFocusableRegion(entry.region))
+        .filter(
+          (entry) =>
+            isFocusableRegion(entry.region) && !removedKeys.has(entry.key),
+        )
         .sort((a, b) => byReadingOrder(a.region, b.region)),
-    [entries],
+    [entries, removedKeys],
   );
   /** The first region of each row takes the palette drops (a row can have a region on each page it crosses). */
   const droppableKeys = useMemo(() => {
@@ -242,7 +356,8 @@ export function PageView({
     [entries, schema, selection],
   );
 
-  // Ctrl+wheel zooms; the browser's own page zoom must not also run, so the listener cannot be passive.
+  // Ctrl+wheel zooms; the browser's own page zoom must not also run, so the listener cannot be passive. A burst of ticks
+  // inside one frame is summed and applied once (a trackpad pinch sends many), so no tick is lost to a stale zoom.
   const stepRef = useRef(onZoomStep);
   useEffect(() => {
     stepRef.current = onZoomStep;
@@ -250,13 +365,25 @@ export function PageView({
   useEffect(() => {
     const element = root.current;
     if (!element) return;
+    let pending = 0;
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const steps = pending;
+      pending = 0;
+      if (steps !== 0) stepRef.current?.(steps);
+    };
     const wheel = (event: WheelEvent) => {
       if (!stepRef.current || !(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      stepRef.current(event.deltaY < 0 ? 1 : -1);
+      pending += event.deltaY < 0 ? 1 : -1;
+      if (!frame) frame = window.requestAnimationFrame(flush);
     };
     element.addEventListener("wheel", wheel, { passive: false });
-    return () => element.removeEventListener("wheel", wheel);
+    return () => {
+      element.removeEventListener("wheel", wheel);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
   }, []);
 
   const focusableByKey = (key: string): HTMLElement | undefined =>
@@ -266,21 +393,36 @@ export function PageView({
       ) ?? []),
     ].find((element) => element.dataset.regionKey === key);
 
-  // After a keyboard command the selection (a neighbour, or the copy) may have no region yet: wait for the report.
+  // The editor asks for the focus to follow a selection it restored (Undo of a delete).
+  const lastToken = useRef(focusToken);
+  useEffect(() => {
+    if (focusToken === lastToken.current) return;
+    lastToken.current = focusToken;
+    refocus.current = true;
+  }, [focusToken]);
+
+  // After a command that moved or restored the selection it may have no region yet: wait for the report.
   useEffect(() => {
     if (!refocus.current || !selection.rowId) return;
     const wanted = walk.find(
       (entry) =>
-        entry.region.kind === "block" &&
+        entry.region.kind !== "footer" &&
         (selection.blockId
-          ? entry.region.id === selection.blockId
+          ? selectionForRegion(schema, entry.region)?.blockId ===
+            selection.blockId
           : rowIdOfRegion(schema, entry.region) === selection.rowId),
     );
     const element = wanted ? focusableByKey(wanted.key) : undefined;
     if (!element) return;
     refocus.current = false;
     element.focus();
+    element.scrollIntoView?.({ block: "nearest" });
   });
+
+  const openDocument = () => {
+    announce?.("Page settings");
+    onOpenDocument?.();
+  };
 
   const choose = (
     region: LayoutRegion,
@@ -299,6 +441,11 @@ export function PageView({
 
   const click = (region: LayoutRegion, event: MouseEvent<HTMLElement>) => {
     if (drag.consumeClick()) return;
+    // The footer belongs to no block: it opens the page settings, where its text is.
+    if (region.kind === "footer") {
+      openDocument();
+      return;
+    }
     choose(region, "pointer", event.shiftKey || event.altKey);
   };
 
@@ -379,11 +526,19 @@ export function PageView({
         break;
       case "Enter":
         event.preventDefault();
+        if (entry.region.kind === "footer") {
+          openDocument();
+          break;
+        }
         choose(entry.region, "keyboard", event.shiftKey);
         onOpenInspector?.();
         break;
       case " ":
         event.preventDefault();
+        if (entry.region.kind === "footer") {
+          openDocument();
+          break;
+        }
         choose(entry.region, "keyboard", event.shiftKey);
         break;
     }
@@ -391,9 +546,14 @@ export function PageView({
 
   const status = model.loading
     ? "Drawing the pages"
-    : model.updating
+    : model.updating || stale
       ? "Updating the pages"
       : "";
+  const actionsRowId =
+    selectedEntry && !readOnly && commands
+      ? rowIdOfRegion(schema, selectedEntry.region)
+      : null;
+  const dockActions = coarse && !!actionsRowId && !!commands;
 
   return (
     // Pointer input is only told apart from keyboard input here: every real control below is a named region or button.
@@ -401,7 +561,8 @@ export function PageView({
       ref={root}
       className="page-view"
       data-testid="page-view"
-      data-updating={model.updating || undefined}
+      data-updating={model.updating || stale || undefined}
+      data-bottom-bar={dockActions || undefined}
       onPointerDownCapture={() => {
         pointerInput.current = true;
       }}
@@ -410,19 +571,22 @@ export function PageView({
         {status}
       </p>
       {model.error && (
-        <InlineAlert
-          tone="error"
-          title="The pages could not be drawn"
-          action={
-            <Button variant="secondary" size="sm" onClick={model.retry}>
-              Try again
-            </Button>
-          }
-        >
-          {model.shown
-            ? `${model.error} The last pages drawn are shown.`
-            : model.error}
-        </InlineAlert>
+        // Over the pages, pinned to the top of the pane: an error that arrives must not push the pages down.
+        <div className="page-view-alerts" data-testid="page-view-alert">
+          <InlineAlert
+            tone="error"
+            title="The pages could not be drawn"
+            action={
+              <Button variant="secondary" size="sm" onClick={model.retry}>
+                Try again
+              </Button>
+            }
+          >
+            {model.shown
+              ? `${model.error} The last pages drawn are shown.`
+              : model.error}
+          </InlineAlert>
+        </div>
       )}
       {sizes.map((size, page) => {
         const image = bitmaps?.[page];
@@ -442,10 +606,16 @@ export function PageView({
           selectedEntry?.region.page === page
             ? regionBox(selectedEntry.region, zoom)
             : null;
-        const actionsRowId =
-          selectedEntry && !readOnly && commands
-            ? rowIdOfRegion(schema, selectedEntry.region)
-            : null;
+        // Regions smaller than a finger get invisible padding up to the touch size (see the stylesheet: coarse pointers only).
+        const padding = hitPaddings(
+          interactive
+            .filter((entry) => entry.region.kind !== "table_row")
+            .map((entry) => ({
+              id: entry.key,
+              box: regionBox(entry.region, zoom),
+            })),
+          { width, height },
+        );
         return (
           <section
             key={page}
@@ -484,6 +654,7 @@ export function PageView({
                         zoom={zoom}
                         selected={isRegionSelected(schema, entry.region, selection)}
                         droppable={droppableKeys.has(entry.key) && editable}
+                        removed={removedKeys.has(entry.key)}
                         onClick={(event) => click(entry.region, event)}
                         onPointerDown={(event) =>
                           drag.begin(event, entry.region.id)
@@ -493,10 +664,13 @@ export function PageView({
                   {interactive.map((entry) => {
                     const { region } = entry;
                     const selected = isRegionSelected(schema, region, selection);
-                    const focusable = isFocusableRegion(region);
+                    const tableRow = region.kind === "table_row";
+                    const removed = removedKeys.has(entry.key);
+                    const focusable = isFocusableRegion(region) && !removed;
                     const rowId = rowIdOfRegion(schema, region);
                     const hovered = hover === entry.key;
                     const dragging = drag.rowId !== null && drag.rowId === rowId;
+                    const pad = padding.get(entry.key);
                     return (
                       // A region is a named button over the picture: click or Enter selects it. It is a div because the
                       // design system's Button is a text button, and a region is sized by the engine's layout.
@@ -505,14 +679,19 @@ export function PageView({
                         role="button"
                         tabIndex={focusable ? 0 : -1}
                         aria-label={regionLabel(schema, region)}
-                        aria-pressed={focusable ? selected : undefined}
+                        aria-pressed={
+                          focusable && region.kind !== "footer"
+                            ? selected
+                            : undefined
+                        }
+                        aria-disabled={removed || undefined}
                         className="page-region"
                         data-region-focusable={focusable ? "" : undefined}
                         data-region-key={entry.key}
                         data-region-kind={region.kind}
                         data-region-id={region.id}
                         data-block-id={
-                          region.kind === "block" || region.kind === "table_row"
+                          region.kind === "block" || tableRow
                             ? region.id
                             : selectionForRegion(schema, region)?.blockId ??
                               undefined
@@ -520,11 +699,27 @@ export function PageView({
                         data-row-id={rowId ?? undefined}
                         data-hovered={hovered || undefined}
                         data-selected={selected || undefined}
+                        data-in-selected-table={
+                          tableRow && selection.blockId === region.id
+                            ? ""
+                            : undefined
+                        }
                         data-dragging={dragging || undefined}
-                        style={{
-                          ...regionBox(region, zoom),
-                          zIndex: entry.order + 1,
-                        }}
+                        data-pending={removed ? "removed" : undefined}
+                        style={
+                          {
+                            ...regionBox(region, zoom),
+                            zIndex: entry.order + 1,
+                            ...(pad
+                              ? {
+                                  "--hit-top": `${pad.top}px`,
+                                  "--hit-right": `${pad.right}px`,
+                                  "--hit-bottom": `${pad.bottom}px`,
+                                  "--hit-left": `${pad.left}px`,
+                                }
+                              : null),
+                          } as CSSProperties
+                        }
                         onClick={(event) => click(region, event)}
                         onDoubleClick={() => doubleClick(region)}
                         onKeyDown={(event) => keyDown(event, entry)}
@@ -539,17 +734,42 @@ export function PageView({
                           )
                         }
                         onPointerDown={(event) => {
-                          if (rowId) drag.begin(event, rowId);
+                          if (rowId && !removed) drag.begin(event, rowId);
                         }}
                       >
-                        {(hovered || selected) && (
+                        {(hovered || selected) && !removed && (
                           <span className="page-region-tag" aria-hidden="true">
-                            {regionName(schema, region)}
+                            {tableRow
+                              ? tableRowTag(region)
+                              : regionName(schema, region)}
                           </span>
                         )}
                       </div>
                     );
                   })}
+                  {ghosts
+                    .filter((ghost) => ghost.line.page === page)
+                    .map((ghost) => {
+                      const sibling = layout.regions.find(
+                        (candidate) =>
+                          candidate.kind === "row" && candidate.page === page,
+                      );
+                      return (
+                        <div
+                          key={ghost.id}
+                          className="page-region-ghost"
+                          data-testid="page-pending-ghost"
+                          data-row-id={ghost.id}
+                          aria-hidden="true"
+                          style={{
+                            left: sibling ? sibling.x * zoom : 0,
+                            width: sibling ? sibling.w * zoom : width,
+                            top: ghost.line.y * zoom - GHOST_HEIGHT_PX / 2,
+                            height: GHOST_HEIGHT_PX,
+                          }}
+                        />
+                      );
+                    })}
                   {line?.page === page && (
                     <div
                       className="page-view-drop-line"
@@ -559,23 +779,17 @@ export function PageView({
                       style={{ top: line.y * zoom }}
                     />
                   )}
-                  {actionsBox && actionsRowId && commands && (
+                  {actionsBox && actionsRowId && commands && !dockActions && (
                     <RegionActions
                       className="page-region-actions"
                       rowId={actionsRowId}
                       blockId={selection.blockId}
                       commands={commands}
-                      style={{
-                        left: Math.max(
-                          0,
-                          Math.min(actionsBox.left, width - ACTIONS_WIDTH_PX),
-                        ),
-                        // Above the region; below it when it starts at the very top of the page.
-                        top:
-                          actionsBox.top >= ACTIONS_HEIGHT_PX
-                            ? actionsBox.top - ACTIONS_HEIGHT_PX
-                            : actionsBox.top + actionsBox.height,
-                      }}
+                      style={quickActionsPlacement(
+                        actionsBox,
+                        { width, height },
+                        { width: ACTIONS_WIDTH_PX, height: ACTIONS_HEIGHT_PX },
+                      )}
                     />
                   )}
                 </div>
@@ -597,6 +811,15 @@ export function PageView({
             </Button>
           )}
         </EndDropZone>
+      )}
+      {dockActions && actionsRowId && commands && (
+        // On a touch screen the actions sit in a bar above the safe area, not over the page where a thumb would cover blocks.
+        <RegionActions
+          className="page-region-actions page-region-actions-bar"
+          rowId={actionsRowId}
+          blockId={selection.blockId}
+          commands={commands}
+        />
       )}
     </div>
   );

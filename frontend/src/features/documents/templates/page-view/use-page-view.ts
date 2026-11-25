@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Organization } from "../../../../api/contracts";
 import { isAbort } from "../../../../api/errors";
+import { PipelineTrace, takeTrace } from "../../../../api/pipeline-trace";
 import type {
   LayoutPage,
   PdfLayoutReport,
@@ -8,11 +9,19 @@ import type {
 import { sheetSizeMm } from "../canvas/sheet-metrics";
 import type { TemplateKind } from "../template-model";
 import type { TemplateValue } from "../template-value";
+import type { TemplateLayoutSchema } from "../types/template-schema";
+import {
+  NO_PENDING_EDITS,
+  diffPendingEdits,
+  pendingIdsOf,
+  type PendingEdits,
+} from "./pending-edits";
 import {
   quantizeRenderScale,
   sharedPageRenderer,
   type PageImage,
   type PageRenderer,
+  type PageWindow,
 } from "./pdf-pages";
 import {
   usePageRender,
@@ -29,6 +38,11 @@ export interface ShownPages {
   pages: PageImage[];
   /** The render scale the bitmaps were drawn at. */
   scale: number;
+  /** False while the pages of the drawing that were not on screen are still being drawn (they show an older bitmap meanwhile). */
+  complete?: boolean;
+  /** The design key and the design the drawing was made from (`stale` and `pendingIds` compare them with the current design). */
+  key?: string;
+  schema?: TemplateLayoutSchema;
 }
 
 /** Everything the page view draws from; tests build it by hand, the editor gets it from `usePageView`. */
@@ -44,10 +58,31 @@ export interface PageViewModel {
   retry: () => void;
   /** The page size to reserve before the first drawing says what the pages are (points). */
   fallbackPage: LayoutPage;
+  /**
+   * True from the moment the design changes until the pages that show it are on screen: the pages shown are older than
+   * the design. Absent (a hand-built model) means false.
+   */
+  stale?: boolean;
+  /**
+   * What the design changed structurally since the shown pages were drawn, by region id (see `pending-edits.ts`).
+   * Empty while nothing is stale and when only content or settings changed. Absent means empty.
+   */
+  pending?: PendingEdits;
+  /** `pending.removed`, `pending.added` and `pending.moved` together. Absent means empty. */
+  pendingIds?: ReadonlySet<string>;
+  /**
+   * Tells the model which pages are on screen (the scroll window), so the next drawing puts those on screen first and
+   * draws the rest afterwards. Optional to call: without it page 0 is the visible page. Takes effect from the next drawing.
+   */
+  setVisiblePages?: (window: PageWindow) => void;
 }
 
-/** How long a zoom must stay still before the pages are drawn at the new size (the old bitmaps are stretched meanwhile). */
-export const ZOOM_REDRAW_DEBOUNCE_MS = 150;
+/**
+ * How long a zoom must stay still before the pages are drawn at the new size (the old bitmaps are stretched meanwhile).
+ * Zero: the new size is drawn at once (a drawing that a newer zoom overtakes is cancelled), and a size drawn before comes
+ * straight from the bitmap cache.
+ */
+export const ZOOM_REDRAW_DEBOUNCE_MS = 0;
 const MM_TO_PT = 72 / 25.4;
 /** Pixel ratios above 2 only cost memory. */
 const MAX_PIXEL_RATIO = 2;
@@ -58,31 +93,58 @@ interface BitmapOptions {
   rawScale: number;
   renderer: PageRenderer;
   debounceMs: number;
+  /** The pages on screen, read when a drawing starts. */
+  visible: { current: PageWindow };
 }
 
-function usePageBitmaps({ result, rawScale, renderer, debounceMs }: BitmapOptions) {
+function usePageBitmaps({ result, rawScale, renderer, debounceMs, visible }: BitmapOptions) {
   const wanted = quantizeRenderScale(rawScale);
-  const [scale, setScale] = useState(wanted);
+  const [settled, setSettled] = useState(wanted);
   const [shown, setShown] = useState<ShownPages | null>(null);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(result);
+  const shownNow = useRef<ShownPages | null>(null);
+  const tracing = useRef<{ id: string; trace: PipelineTrace } | null>(null);
   useEffect(() => {
     latest.current = result;
+    shownNow.current = shown;
   });
 
-  // A new zoom redraws once it has stopped changing.
+  // A new zoom is drawn at once; with a wait set it redraws once the zoom has stopped changing.
   useEffect(() => {
-    if (wanted === scale) return;
-    const timer = window.setTimeout(() => setScale(wanted), debounceMs);
+    if (debounceMs <= 0 || wanted === settled) return;
+    const timer = window.setTimeout(() => setSettled(wanted), debounceMs);
     return () => window.clearTimeout(timer);
-  }, [wanted, scale, debounceMs]);
+  }, [wanted, settled, debounceMs]);
+  const scale = debounceMs <= 0 ? wanted : settled;
 
   const id = result?.id ?? null;
   const key = `${id}@${scale}#${attempt}`;
   useEffect(() => {
     const current = latest.current;
     if (!current || current.id !== id) return;
+    const from = (pages: PageImage[], complete: boolean): ShownPages => ({
+      id: current.id,
+      layout: current.layout,
+      pages,
+      scale,
+      complete,
+      ...(current.key !== undefined ? { key: current.key } : {}),
+      ...(current.schema ? { schema: current.schema } : {}),
+    });
+    // Every page of this drawing is already drawn at this scale (a zoom back, a second visit): on screen in this commit.
+    const drawn = renderer.peek?.(current.id, scale);
+    if (drawn) {
+      setShown(from(drawn, true));
+      setFailure(null);
+      return;
+    }
+    // The trace of the edit that made this drawing, carried on to the pixels; a zoom starts its own.
+    if (tracing.current?.id !== current.id)
+      tracing.current = { id: current.id, trace: takeTrace(current.id) ?? new PipelineTrace("zoom") };
+    const trace = tracing.current.trace;
+    let partial = false;
     const owner = new AbortController();
     void renderer
       .render({
@@ -90,10 +152,25 @@ function usePageBitmaps({ result, rawScale, renderer, debounceMs }: BitmapOption
         blobId: current.id,
         scale,
         signal: owner.signal,
+        visible: visible.current,
+        trace,
+        // The pages on screen are drawn: show them now, with the previous bitmap standing in for the pages still to draw.
+        onPriorityReady: (pages) => {
+          if (owner.signal.aborted) return;
+          const before = shownNow.current;
+          const filled = pages.map((page, index) => page ?? before?.pages[index]);
+          if (filled.some((page) => page === undefined)) return;
+          partial = true;
+          trace.finish({ pages: pages.length, scale, partial: true });
+          setShown(from(filled as PageImage[], false));
+          setFailure(null);
+        },
       })
       .then((pages) => {
         if (owner.signal.aborted) return;
-        setShown({ id: current.id, layout: current.layout, pages, scale });
+        trace.finish({ pages: pages.length, scale, partial });
+        tracing.current = null;
+        setShown(from(pages, true));
         setFailure(null);
       })
       .catch((error: unknown) => {
@@ -101,10 +178,11 @@ function usePageBitmaps({ result, rawScale, renderer, debounceMs }: BitmapOption
         setFailure({ key, message: "The page could not be drawn. Try again." });
       });
     return () => owner.abort();
-  }, [id, scale, renderer, attempt, key]);
+  }, [id, scale, renderer, attempt, key, visible]);
 
   const failed = failure?.key === key;
-  const upToDate = shown !== null && shown.id === id && shown.scale === scale;
+  const upToDate =
+    shown !== null && shown.id === id && shown.scale === scale && shown.complete !== false;
   return {
     shown,
     updating: id !== null && !upToDate && !failed,
@@ -145,6 +223,10 @@ export function usePageView({
   zoomDebounceMs = ZOOM_REDRAW_DEBOUNCE_MS,
 }: UsePageViewOptions): PageViewModel {
   const drawing = usePageRender({ org, kind, value, active, debounceMs, render });
+  const visible = useRef<PageWindow>({ first: 0, last: 0 });
+  const setVisiblePages = useCallback((window: PageWindow) => {
+    visible.current = window;
+  }, []);
   const pixelRatio =
     typeof window === "undefined"
       ? 1
@@ -154,6 +236,7 @@ export function usePageView({
     rawScale: zoomOf(scale) * pixelRatio,
     renderer: renderer ?? sharedPageRenderer(),
     debounceMs: zoomDebounceMs,
+    visible,
   });
   const schema = value.layoutSchemaV2;
   const fallbackPage = useMemo<LayoutPage>(() => {
@@ -161,7 +244,19 @@ export function usePageView({
     return { width: size.width * MM_TO_PT, height: size.height * MM_TO_PT };
   }, [schema?.pageConfig]);
   const error = drawing.error || pages.error;
+  // The pages shown are older than the design from the moment it changes until the drawing of it is on screen.
+  const shownPages = pages.shown;
+  const stale = shownPages !== null && shownPages.key !== undefined && shownPages.key !== drawing.key;
+  const pending = useMemo(
+    () => (stale ? diffPendingEdits(shownPages?.schema, schema) : NO_PENDING_EDITS),
+    [stale, shownPages?.schema, schema],
+  );
+  const pendingIds = useMemo(() => pendingIdsOf(pending), [pending]);
   return {
+    stale,
+    pending,
+    pendingIds,
+    setVisiblePages,
     shown: pages.shown,
     loading: pages.shown === null && !error,
     updating:

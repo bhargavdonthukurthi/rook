@@ -2,6 +2,8 @@ import type {
   LayoutRegion,
   PdfLayoutReport,
 } from "../../../../document-engine/layout-report";
+import { mmToPx } from "../canvas/sheet-metrics";
+import { htmlToLines } from "../html-text";
 import { blockLabel, rowLabel } from "../studio/block-catalog";
 import { rowOfBlock, type StudioSelection } from "../studio/studio-actions";
 import type {
@@ -16,12 +18,22 @@ import type {
 
 /** CSS pixels in one PDF point (96 per inch over 72): the editor's "100%" is real size, which is this many pixels per point. */
 export const PX_PER_PT = 96 / 72;
-/** The page view zooms between half and double size (the classic canvas goes down to 25%). */
-export const PAGE_MIN_SCALE = 0.5;
+/** The page view zooms between a quarter and double size, like the classic canvas. */
+export const PAGE_MIN_SCALE = 0.25;
 export const PAGE_MAX_SCALE = 2;
-export const PAGE_ZOOM_STEP = 0.1;
+/**
+ * "Fit to width" is not held to the manual minimum: on a very narrow pane the page must still fit, so it may go lower
+ * (the manual steps stop at `PAGE_MIN_SCALE`).
+ */
+export const PAGE_FIT_MIN_SCALE = 0.1;
+/** The round zoom steps the + and - buttons and Ctrl+wheel move between (1 = real size). */
+export const PAGE_ZOOM_STEPS = [
+  0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2,
+] as const;
+/** A zoom this close to a step counts as on it (the fitted zoom is rarely round). */
+const STEP_EPSILON = 0.005;
 
-/** The editor's zoom (1 = real size) kept in the page view's range. */
+/** A manual zoom (1 = real size) kept in the page view's range. */
 export function clampPageScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
   return Math.min(
@@ -30,9 +42,48 @@ export function clampPageScale(scale: number): number {
   );
 }
 
-/** CSS pixels per PDF point at the editor's zoom `scale` (the unit `PageView` draws in). */
+/** The zoom at which the page is exactly as wide as `availableWidthPx` (never held to the manual minimum). */
+export function fitPageScale(
+  sheetWidthMm: number,
+  availableWidthPx: number,
+): number {
+  if (!Number.isFinite(availableWidthPx) || availableWidthPx <= 0) return 1;
+  const raw = availableWidthPx / mmToPx(sheetWidthMm);
+  return Math.min(
+    PAGE_MAX_SCALE,
+    Math.max(PAGE_FIT_MIN_SCALE, Math.floor(raw * 100) / 100),
+  );
+}
+
+/** The next round step above (`1`) or below (`-1`) `scale`; the end of the range when there is none. */
+export function nextZoomStep(scale: number, direction: 1 | -1): number {
+  const current = Number.isFinite(scale) ? scale : 1;
+  if (direction > 0)
+    return (
+      PAGE_ZOOM_STEPS.find((step) => step > current + STEP_EPSILON) ??
+      PAGE_MAX_SCALE
+    );
+  for (let at = PAGE_ZOOM_STEPS.length - 1; at >= 0; at -= 1)
+    if (PAGE_ZOOM_STEPS[at]! < current - STEP_EPSILON)
+      return PAGE_ZOOM_STEPS[at]!;
+  return PAGE_MIN_SCALE;
+}
+
+/** `steps` round steps from `scale` (positive zooms in, negative out): a burst of wheel ticks applied at once. */
+export function stepZoom(scale: number, steps: number): number {
+  let next = Number.isFinite(scale) ? scale : 1;
+  const direction = steps < 0 ? -1 : 1;
+  for (let count = Math.abs(Math.round(steps)); count > 0; count -= 1)
+    next = nextZoomStep(next, direction);
+  return next;
+}
+
+/** CSS pixels per PDF point at the editor's zoom `scale` (the unit `PageView` draws in); a fitted zoom may be below the manual minimum. */
 export function zoomOf(scale: number): number {
-  return clampPageScale(scale) * PX_PER_PT;
+  if (!Number.isFinite(scale)) return PX_PER_PT;
+  return (
+    Math.min(PAGE_MAX_SCALE, Math.max(PAGE_FIT_MIN_SCALE, scale)) * PX_PER_PT
+  );
 }
 
 export interface PixelBox {
@@ -153,7 +204,8 @@ export function isRegionSelected(
   if (region.kind === "row")
     return selection.blockId === null && selection.rowId === region.id;
   if (!selection.blockId) return false;
-  if (region.kind === "footer") return false;
+  // The footer belongs to no block, and a printed table row is never selected on its own: only its table is.
+  if (region.kind === "footer" || region.kind === "table_row") return false;
   const target = selectionForRegion(schema, region);
   return target?.blockId === selection.blockId;
 }
@@ -198,12 +250,65 @@ export function regionName(
   }
 }
 
-/** The accessible name: "Item table, page 1". */
+/** How much of a text block's own words go into its accessible name. */
+const CONTENT_CHARS = 30;
+
+/** The first words of a text or rich text block, for its accessible name ("" when it has none). */
+function contentSnippet(block: TemplateBlock | undefined): string {
+  if (!block) return "";
+  let text = "";
+  if (block.type === "text") text = block.text;
+  else if (block.type === "rich_text_section")
+    text =
+      htmlToLines(block.contentHtml).find((line) => line.text.trim() !== "")
+        ?.text ??
+      block.title ??
+      "";
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > CONTENT_CHARS
+    ? `${flat.slice(0, CONTENT_CHARS - 1).trimEnd()}…`
+    : flat;
+}
+
+/**
+ * The accessible name, unique on the page: "Item table, row 3, page 1". A text block adds its first words ("Text: Thank
+ * you, row 2, page 1"), a block in a row of several columns that share a label adds its column, and a printed table row
+ * says which row of the table it is ("Item table, row 3, table row 2, page 1"). The footer belongs to no row.
+ */
 export function regionLabel(
   schema: TemplateLayoutSchema,
   region: LayoutRegion,
 ): string {
-  return `${regionName(schema, region)}, page ${region.page + 1}`;
+  const parts: string[] = [];
+  const block =
+    region.kind === "block" || region.kind === "table_row"
+      ? findBlock(schema, region.id)
+      : undefined;
+  const holder = schema.rows.find(
+    (row) => row.id === selectionForRegion(schema, region)?.rowId,
+  );
+  const snippet = region.kind === "block" ? contentSnippet(block) : "";
+  const name =
+    region.kind === "table_row"
+      ? block
+        ? blockLabel(block.type)
+        : "Table"
+      : regionName(schema, region);
+  parts.push(snippet ? `${name}: ${snippet}` : name);
+  if (holder) {
+    parts.push(`row ${schema.rows.indexOf(holder) + 1}`);
+    if (region.kind === "block" && holder.columns.length > 1) {
+      const own = holder.columns.findIndex((column) => column.block.id === region.id);
+      const twins = holder.columns.filter(
+        (column) => block && column.block.type === block.type,
+      );
+      if (own >= 0 && twins.length > 1) parts.push(`column ${own + 1}`);
+    }
+  }
+  if (region.kind === "table_row")
+    parts.push(`table row ${(region.rowIndex ?? 0) + 1}`);
+  parts.push(`page ${region.page + 1}`);
+  return parts.join(", ");
 }
 
 /** The (1-based) page the selection is on, or 1 when nothing is selected or the report does not know it yet. */
@@ -305,4 +410,156 @@ export function nearestBoundary(
 export function moveTarget(from: number, boundary: number): number | null {
   const to = boundary > from ? boundary - 1 : boundary;
   return to === from ? null : to;
+}
+
+/* -------------------------------------------------------------- touch targets */
+
+/** The smallest touch target (CSS pixels) a region is given on a touch screen. */
+export const MIN_HIT_PX = 44;
+
+export interface HitBox {
+  id: string;
+  box: PixelBox;
+}
+
+/** Invisible hit padding (CSS pixels) added around a region on each side. */
+export interface HitPadding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+const overlapsOn = (a0: number, a1: number, b0: number, b1: number) =>
+  Math.min(a1, b1) - Math.max(a0, b0) > 0;
+const contains = (outer: PixelBox, inner: PixelBox) =>
+  outer.left <= inner.left &&
+  outer.top <= inner.top &&
+  outer.left + outer.width >= inner.left + inner.width &&
+  outer.top + outer.height >= inner.top + inner.height;
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/** Splits `need` over the two sides of one axis, giving what one side cannot take to the other. */
+function share(need: number, roomBefore: number, roomAfter: number) {
+  let before = Math.min(need / 2, roomBefore);
+  const after = Math.min(need - before, roomAfter);
+  before = Math.min(need - after, roomBefore);
+  return { before: round(before), after: round(after) };
+}
+
+/**
+ * The invisible padding that makes every region at least `min` CSS pixels each way to hit with a finger. Padding never
+ * crosses the midpoint between a region and its neighbour (the one that would be hit instead), never leaves the page,
+ * and regions nested in one another (a table's rows) are not neighbours. Regions that need none are left out.
+ */
+export function hitPaddings(
+  boxes: readonly HitBox[],
+  page: { width: number; height: number },
+  min: number = MIN_HIT_PX,
+): Map<string, HitPadding> {
+  const result = new Map<string, HitPadding>();
+  for (const { id, box } of boxes) {
+    const needY = Math.max(0, min - box.height);
+    const needX = Math.max(0, min - box.width);
+    if (needX === 0 && needY === 0) continue;
+    const right = box.left + box.width;
+    const bottom = box.top + box.height;
+    const room = {
+      top: Math.max(0, box.top),
+      bottom: Math.max(0, page.height - bottom),
+      left: Math.max(0, box.left),
+      right: Math.max(0, page.width - right),
+    };
+    for (const other of boxes) {
+      if (other.id === id) continue;
+      const o = other.box;
+      if (contains(box, o) || contains(o, box)) continue;
+      const oRight = o.left + o.width;
+      const oBottom = o.top + o.height;
+      if (overlapsOn(box.left, right, o.left, oRight)) {
+        if (o.top + o.height / 2 < box.top + box.height / 2)
+          room.top = Math.min(room.top, Math.max(0, box.top - oBottom) / 2);
+        else room.bottom = Math.min(room.bottom, Math.max(0, o.top - bottom) / 2);
+      }
+      if (overlapsOn(box.top, bottom, o.top, oBottom)) {
+        if (o.left + o.width / 2 < box.left + box.width / 2)
+          room.left = Math.min(room.left, Math.max(0, box.left - oRight) / 2);
+        else room.right = Math.min(room.right, Math.max(0, o.left - right) / 2);
+      }
+    }
+    const y = share(needY, room.top, room.bottom);
+    const x = share(needX, room.left, room.right);
+    if (y.before + y.after + x.before + x.after > 0)
+      result.set(id, { top: y.before, bottom: y.after, left: x.before, right: x.after });
+  }
+  return result;
+}
+
+/* ------------------------------------------------------------ quick actions */
+
+/** A region at least this tall (CSS pixels) holds the quick actions inside its outline, at the top right. */
+export const ACTIONS_INSIDE_MIN_HEIGHT_PX = 90;
+
+/**
+ * Where the floating quick-actions bar goes for a selected region, so it never covers the block above: inside the
+ * outline at the top right when the region is tall enough, otherwise beside it on the right (or the left when the
+ * right has no room on the page), and as a last resort at the page's right edge level with the region's top. The
+ * bar's top is never above the region's top.
+ */
+export function quickActionsPlacement(
+  box: PixelBox,
+  page: { width: number; height: number },
+  size: { width: number; height: number },
+  gap = 4,
+): { left: number; top: number } {
+  const clampTop = (top: number) =>
+    Math.max(0, Math.min(top, Math.max(0, page.height - size.height)));
+  const clampLeft = (left: number) =>
+    Math.max(0, Math.min(left, Math.max(0, page.width - size.width)));
+  const right = box.left + box.width;
+  if (
+    box.height >= ACTIONS_INSIDE_MIN_HEIGHT_PX &&
+    box.width >= size.width + 2 * gap
+  )
+    return { left: right - size.width - gap, top: clampTop(box.top + gap) };
+  if (right + gap + size.width <= page.width)
+    return { left: right + gap, top: clampTop(box.top) };
+  if (box.left - gap - size.width >= 0)
+    return { left: box.left - gap - size.width, top: clampTop(box.top) };
+  return { left: clampLeft(right - size.width), top: clampTop(box.top) };
+}
+
+/* --------------------------------------------------------------- drop target */
+
+/** Which page frame a screen point is on (the nearest one above or below when it is between pages) and the point's y in points. */
+export function pageAtPoint(
+  frames: ReadonlyMap<number, HTMLElement>,
+  clientY: number,
+  zoom: number,
+): { page: number; y: number } | null {
+  let best: { page: number; y: number; distance: number } | null = null;
+  for (const [page, element] of frames) {
+    const rect = element.getBoundingClientRect();
+    const distance =
+      clientY < rect.top
+        ? rect.top - clientY
+        : clientY > rect.bottom
+          ? clientY - rect.bottom
+          : 0;
+    if (!best || distance < best.distance)
+      best = { page, y: (clientY - rect.top) / zoom, distance };
+  }
+  return best ? { page: best.page, y: best.y } : null;
+}
+
+/** The row boundary a block dropped at screen height `clientY` lands on, from where the pointer is, not from any earlier collision. */
+export function dropBoundaryAt(
+  frames: ReadonlyMap<number, HTMLElement>,
+  layout: PdfLayoutReport,
+  schema: TemplateLayoutSchema,
+  clientY: number,
+  zoom: number,
+): BoundaryLine | null {
+  const at = pageAtPoint(frames, clientY, zoom);
+  return at ? nearestBoundary(layout, schema, at.page, at.y) : null;
 }

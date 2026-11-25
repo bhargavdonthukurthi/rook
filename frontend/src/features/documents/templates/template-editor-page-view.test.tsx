@@ -105,7 +105,7 @@ describe("the editing view toggle", () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
     await user.click(within(view()).getByRole("button", { name: "Page view" }));
-    expect(await screen.findByRole("button", { name: "Item table, page 1" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Item table, row 4, page 1" })).toBeInTheDocument();
     expect(document.querySelector(".dnd-row-item")).toBeNull();
     expect(screen.getByRole("toolbar", { name: "Page view controls" })).toBeInTheDocument();
     expect(storedChoice()).toBe("page");
@@ -122,7 +122,7 @@ describe("the editing view toggle", () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
     await user.click(within(view()).getByRole("button", { name: "Page view" }));
-    const items = await screen.findByRole("button", { name: "Item table, page 1" });
+    const items = await screen.findByRole("button", { name: "Item table, row 4, page 1" });
     expect(status()).toBe("All changes saved");
     await user.click(items);
     expect(screen.queryByTestId("inspector-empty")).toBeNull();
@@ -140,10 +140,77 @@ describe("the editing view toggle", () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
     await user.click(within(view()).getByRole("button", { name: "Page view" }));
-    const items = await screen.findByRole("button", { name: "Item table, page 1" });
+    const items = await screen.findByRole("button", { name: "Item table, row 4, page 1" });
     items.focus();
     await user.keyboard("{Enter}");
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(document.activeElement?.closest(".studio-inspector")).not.toBeNull();
+  });
+});
+
+describe("selection and focus after commands (D13)", () => {
+  async function openPageView() {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    const items = await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    return { user, items };
+  }
+
+  it("selects the block again, and puts the keyboard on its region, when Undo brings a deleted row back", async () => {
+    const { user, items } = await openPageView();
+    await user.click(items);
+    items.focus();
+    await user.keyboard("{Delete}");
+    expect(status()).toBe("Unsaved changes");
+    await user.click(screen.getByTitle("Undo (Ctrl+Z)"));
+    expect(status()).toBe("All changes saved");
+    const restored = await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    await vi.waitFor(() => expect(restored).toHaveAttribute("aria-pressed", "true"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(restored));
+  });
+
+  it("selects the copy after Duplicate", async () => {
+    const { user, items } = await openPageView();
+    await user.click(items);
+    const bar = screen.getByRole("toolbar", { name: "Block actions" });
+    await user.click(within(bar).getByRole("button", { name: "Duplicate block" }));
+    await user.click(screen.getByRole("tab", { name: "Outline" }));
+    expect(screen.getByRole("button", { name: "Select Item table in row 5" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Select Item table in row 4" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+});
+
+describe("the page footer and the page number (D6, D9)", () => {
+  it("opens the Document tab at the footer text on a click on the footer, and says so", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    await user.click(await screen.findByRole("button", { name: "Page footer, page 1" }));
+    expect(screen.getByRole("tab", { name: "Document" })).toHaveAttribute("aria-selected", "true");
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Footer text on every page/ })),
+    );
+    expect(document.querySelector("p.sr-only[aria-live='polite']")?.textContent).toContain("Page settings");
+  });
+
+  it("goes to the next page from the toolbar's page number", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    const toolbar = screen.getByRole("toolbar", { name: "Page view controls" });
+    await user.click(within(toolbar).getByRole("button", { name: "Page 1 of 2. Go to the next page" }));
+    const target = scrolled.mock.contexts.at(-1) as HTMLElement;
+    expect(target.closest(".page-view-page")).toBe(target);
+    expect(within(target).getByText("Page 2 of 2")).toBeInTheDocument();
   });
 });

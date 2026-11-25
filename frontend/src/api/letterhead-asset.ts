@@ -32,6 +32,9 @@ export function reserveLetterheadSpace(
     top: Math.max(105, classicTop ? CLASSIC_PAGE.topLetterhead : (page?.top ?? 0)),
     bottom: Math.max(60, page?.bottom ?? 0),
     margin: Math.max(30, page?.margin ?? 0),
+    ...(page?.marginRight !== undefined
+      ? { marginRight: Math.max(30, page.marginRight) }
+      : {}),
   };
 }
 
@@ -54,4 +57,17 @@ export async function readOrgLetterhead(input: {
   } catch {
     return null;
   }
+}
+const letterheads = new WeakMap<Blob, Promise<PdfLetterhead>>();
+/** `letterheadFromBlob`, once per blob (see `pdfImageBytesOnce`: the same read-only use, a failure is not remembered). */
+export function letterheadFromBlobOnce(blob: Blob): Promise<PdfLetterhead> {
+  let known = letterheads.get(blob);
+  if (!known) {
+    known = letterheadFromBlob(blob);
+    letterheads.set(blob, known);
+    known.catch(() => {
+      if (letterheads.get(blob) === known) letterheads.delete(blob);
+    });
+  }
+  return known;
 }

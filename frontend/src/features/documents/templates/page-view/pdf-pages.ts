@@ -9,8 +9,13 @@
  * - pdf.js loads only when the first page is drawn (AGENTS rule 16). The PDF itself is opened once per blob and kept for
  *   zoom changes; at most two stay open.
  *
+ * - The pages on screen are drawn first (`visible`), then the page after them, then the page before, then the rest; the caller
+ *   hears about the first set through `onPriorityReady` and may put it on screen while the others are still being drawn.
+ * - Every PDF is opened on ONE long-lived pdf.js worker (a new PDF no longer starts a new Web Worker and loads its script).
+ *
  * The page view never touches pdf.js directly: tests inject an `OpenPdf` that returns fake pages.
  */
+import type { PipelineTrace } from "../../../../api/pipeline-trace";
 
 /** One drawn page. `element` is what is put on screen (a canvas); its pixel size is `pixelWidth` by `pixelHeight`. */
 export interface PageImage {
@@ -37,6 +42,12 @@ export interface PdfSession {
 
 export type OpenPdf = (blob: Blob, signal: AbortSignal) => Promise<PdfSession>;
 
+/** The pages on screen (zero-based, inclusive). */
+export interface PageWindow {
+  first: number;
+  last: number;
+}
+
 export interface RenderPagesInput {
   blob: Blob;
   /** Identifies the PDF for the cache: a new id means different bytes. */
@@ -46,10 +57,21 @@ export interface RenderPagesInput {
   signal: AbortSignal;
   /** Called with every page once the whole set is ready (just before `render` resolves). */
   onRendered?: (pages: PageImage[]) => void;
+  /**
+   * The pages on screen: they are drawn first, and `onPriorityReady` is called as soon as they are done (when more pages
+   * are still to draw) with every page drawn so far at its index and `undefined` for the rest. Without it the pages are
+   * drawn in order and only `onRendered` is called.
+   */
+  visible?: PageWindow;
+  onPriorityReady?: (pages: Array<PageImage | undefined>) => void;
+  /** Receives the `pv:openpdf` and `pv:raster` phases. */
+  trace?: PipelineTrace;
 }
 
 export interface PageRenderer {
   render: (input: RenderPagesInput) => Promise<PageImage[]>;
+  /** Every page of a PDF that is already drawn at this scale, at once (no waiting), or null when any is missing. */
+  peek?: (blobId: string, scale: number) => PageImage[] | null;
   /** Forgets every cached page and closes every open PDF. */
   dispose: () => void;
   /** For tests and diagnostics. */
@@ -82,6 +104,26 @@ export function capRenderScale(
   const area = widthPt * heightPt;
   if (area <= 0) return scale;
   return Math.min(scale, Math.sqrt(MAX_PAGE_PIXELS / area));
+}
+
+/**
+ * The order the pages are drawn in: the visible window, then the page after it, then the one before it, then the rest
+ * ascending. `priority` is how many of the first entries are the visible window.
+ */
+export function pageOrder(
+  count: number,
+  visible: PageWindow | undefined,
+): { order: number[]; priority: number } {
+  const all = Array.from({ length: Math.max(0, count) }, (_, index) => index);
+  if (!visible || count <= 0) return { order: all, priority: all.length };
+  const first = Math.min(count - 1, Math.max(0, visible.first));
+  const last = Math.min(count - 1, Math.max(first, visible.last));
+  const order: number[] = [];
+  for (let index = first; index <= last; index += 1) order.push(index);
+  const priority = order.length;
+  for (const index of [last + 1, first - 1]) if (index >= 0 && index < count) order.push(index);
+  for (const index of all) if (!order.includes(index)) order.push(index);
+  return { order, priority };
 }
 
 /** A stable text for a scale in cache keys (two decimals, no `toFixed`). */
@@ -202,38 +244,60 @@ export function createPageRenderer(
     return session;
   }
 
+  /** Every page of a PDF already drawn at this scale, or null. */
+  function cachedPages(blobId: string, scale: number): PageImage[] | null {
+    const known = counts.get(blobId);
+    if (known === undefined || known <= 0) return null;
+    const cached: PageImage[] = [];
+    for (let index = 0; index < known; index += 1) {
+      const hit = cache.get(blobId, index, scale);
+      if (!hit) return null;
+      cached.push(hit);
+    }
+    return cached;
+  }
+
   return {
-    async render({ blob, blobId, scale, signal, onRendered }) {
+    async render({ blob, blobId, scale, signal, onRendered, visible, onPriorityReady, trace }) {
       check(signal);
       touch(blobId);
-      const known = counts.get(blobId);
-      if (known !== undefined) {
-        const cached: PageImage[] = [];
-        for (let index = 0; index < known; index += 1) {
-          const hit = cache.get(blobId, index, scale);
-          if (!hit) break;
-          cached.push(hit);
-        }
-        if (cached.length === known && known > 0) {
-          onRendered?.(cached);
-          return cached;
-        }
+      const cached = cachedPages(blobId, scale);
+      if (cached) {
+        onRendered?.(cached);
+        return cached;
       }
+      const opening = !sessions.has(blobId);
+      if (opening) trace?.begin("pv:openpdf");
       const session = await sessionOf(blobId, blob);
+      if (opening) trace?.end("pv:openpdf");
       check(signal);
-      const pages: PageImage[] = [];
-      for (let index = 0; index < session.pageCount; index += 1) {
+      const { order, priority } = pageOrder(session.pageCount, visible);
+      const drawn: Array<PageImage | undefined> = new Array(session.pageCount).fill(undefined);
+      trace?.begin("pv:raster");
+      for (let step = 0; step < order.length; step += 1) {
         check(signal);
+        const index = order[step]!;
         let image = cache.get(blobId, index, scale);
         if (!image) {
           image = await session.renderPage(index, scale, signal);
           check(signal);
           cache.set(blobId, image, scale);
         }
-        pages.push(image);
+        drawn[index] = image;
+        if (step + 1 === priority && priority < order.length) {
+          trace?.end("pv:raster");
+          onPriorityReady?.([...drawn]);
+        }
       }
+      trace?.end("pv:raster");
+      const pages = drawn as PageImage[];
       onRendered?.(pages);
       return pages;
+    },
+    peek(blobId, scale) {
+      const cached = cachedPages(blobId, scale);
+      if (cached) touch(blobId);
+      return cached;
     },
     dispose() {
       owner.abort();
@@ -281,6 +345,17 @@ function loadPdfjs() {
   return pdfjs;
 }
 
+/**
+ * The one pdf.js worker every page-view PDF is opened on. Without it each `getDocument` starts its own Web Worker and loads
+ * the 1 MB worker script again, on every edit; a worker that was destroyed (it crashed) is replaced by a new one.
+ */
+let sharedWorker: InstanceType<typeof import("pdfjs-dist").PDFWorker> | null = null;
+function pdfjsWorker(lib: typeof import("pdfjs-dist")) {
+  if (!sharedWorker || sharedWorker.destroyed)
+    sharedWorker = new lib.PDFWorker();
+  return sharedWorker;
+}
+
 /** Opens a PDF with pdf.js (the same options the gallery thumbnails and the letterhead use). */
 export const openWithPdfjs: OpenPdf = async (blob, signal) => {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -289,6 +364,7 @@ export const openWithPdfjs: OpenPdf = async (blob, signal) => {
   check(signal);
   lib.GlobalWorkerOptions.workerSrc = worker;
   const task = lib.getDocument({
+    worker: pdfjsWorker(lib),
     data: bytes,
     useSystemFonts: false,
     standardFontDataUrl: "/pdfjs/standard_fonts/",
@@ -303,7 +379,14 @@ export const openWithPdfjs: OpenPdf = async (blob, signal) => {
   });
   const abort = () => void task.destroy();
   signal.addEventListener("abort", abort, { once: true });
-  const document_ = await task.promise;
+  let document_: Awaited<typeof task.promise>;
+  try {
+    document_ = await task.promise;
+  } catch (error) {
+    // A shared worker that died takes the next open down with it: start a new one then.
+    if (sharedWorker?.destroyed) sharedWorker = null;
+    throw error;
+  }
   check(signal);
   return {
     pageCount: document_.numPages,

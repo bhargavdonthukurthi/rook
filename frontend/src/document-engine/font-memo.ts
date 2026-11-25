@@ -1,4 +1,4 @@
-import type { PDFFont } from "pdf-lib";
+import type { PDFDocument, PDFFont } from "pdf-lib";
 
 /**
  * Measuring and encoding text with an embedded font runs fontkit's full OpenType layout (GSUB/GPOS lookups) on every
@@ -142,5 +142,55 @@ export function memoizeFont(font: PDFFont, store: MetricStore): void {
       encoded.set(text, { error });
       throw error;
     }
+  };
+}
+
+/* ------------------------------------------------------- embedded font streams */
+
+/**
+ * pdf-lib deflates a whole-file embedded font (0.9 MB for Inter, about 120 ms) every time a document is saved. Deflate is
+ * a pure function of the bytes (pako gives the same output for the same input), so the finished stream is remembered per
+ * font file and handed to the next document, which then writes exactly the bytes it would have computed.
+ */
+const MAX_DEFLATED_FONTS = 4;
+const deflatedFonts = new Map<string, Uint8Array>();
+
+/** Test probe: how many font streams were deflated for real, and how many were answered from memory. */
+export const fontStreamStats = { deflated: 0, reused: 0 };
+
+/** Forgets every remembered deflated font (tests). */
+export function clearDeflatedFontStreams(): void {
+  deflatedFonts.clear();
+}
+
+/**
+ * Makes `doc` reuse an earlier deflate of the whole-file fonts in `fonts` (the very arrays passed to `embedFont` with
+ * `subset: false`, which pdf-lib hands to `flateStream` untouched). Any other stream (page content, ToUnicode maps, a
+ * subset font program, which is a new array) goes through pdf-lib unchanged.
+ */
+export function reuseDeflatedFontStreams(
+  doc: PDFDocument,
+  fonts: readonly (Uint8Array | undefined)[],
+): void {
+  const wholeFiles = new Set<Uint8Array>();
+  for (const bytes of fonts) if (bytes) wholeFiles.add(bytes);
+  if (!wholeFiles.size) return;
+  const context = doc.context;
+  const flate = context.flateStream.bind(context);
+  context.flateStream = (contents, dict) => {
+    if (typeof contents === "string" || !wholeFiles.has(contents))
+      return flate(contents, dict);
+    const key = fontFingerprint(contents);
+    const known = deflatedFonts.get(key);
+    if (known) {
+      fontStreamStats.reused++;
+      // What `flateStream` does after deflating: a raw stream with the FlateDecode filter.
+      return context.stream(known, { ...dict, Filter: "FlateDecode" });
+    }
+    fontStreamStats.deflated++;
+    const stream = flate(contents, dict);
+    if (deflatedFonts.size >= MAX_DEFLATED_FONTS) deflatedFonts.clear();
+    deflatedFonts.set(key, stream.contents);
+    return stream;
   };
 }

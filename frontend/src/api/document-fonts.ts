@@ -1,10 +1,32 @@
 import type { PdfFonts } from "../document-engine/types";
-/** Fixed public theme font; never forwards tenant credentials or accepts arbitrary URLs. */
+type FixedFont = "Inter.ttf" | "Inter-Bold-latin.woff" | "NotoNaskhArabic-Regular.ttf";
+/**
+ * The fixed theme fonts, read once per session. They are static files that never change while the app is open, and the
+ * engine only reads them (they are copied, never transferred, into the PDF worker), so every later render takes them
+ * from memory: no request, no 1 MB copy, and the same array each time (the engine's font fingerprint is remembered per
+ * array). Only a complete read is kept; a failed or aborted one is read again next time.
+ */
+const readFonts = new Map<FixedFont, Uint8Array>();
+/** Forgets the fonts read so far (tests). */
+export function clearDocumentFontCache(): void {
+  readFonts.clear();
+}
 async function readFixedFont(
-  name:
-    | "Inter.ttf"
-    | "Inter-Bold-latin.woff"
-    | "NotoNaskhArabic-Regular.ttf",
+  name: FixedFont,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const known = readFonts.get(name);
+  if (known) {
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+    return known;
+  }
+  const bytes = await fetchFixedFont(name, signal);
+  readFonts.set(name, bytes);
+  return bytes;
+}
+/** Fixed public theme font; never forwards tenant credentials or accepts arbitrary URLs. */
+async function fetchFixedFont(
+  name: FixedFont,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   const origin = globalThis.location?.origin ?? "http://localhost";

@@ -6,6 +6,7 @@ import {
   renderPdfWithLayout as renderPdfWithLayoutOffMainThread,
 } from "../document-engine/render-client";
 import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
+import { traceOf } from "./pipeline-trace";
 /** Shared native raster shaping boundary. Caller retains record/session ownership;
  * this adapter owns fonts/shaper lifetime and never adds branding assets.
  * The render itself runs in the PDF worker when the browser has one (`render-client.ts`); the main-thread path below is
@@ -42,6 +43,7 @@ async function renderWith(
       throw new Error("Document workspace changed.");
   };
   check();
+  const trace = traceOf(signal);
   const fonts = await loadDocumentFonts(signal);
   const prepared = { ...spec, fonts };
   if (canUseRenderWorker()) {
@@ -51,6 +53,8 @@ async function renderWith(
       ? await loadArabicDocumentFont(signal)
       : undefined;
     check();
+    trace?.end("pv:assets");
+    trace?.begin("pv:worker");
     const { bytes, layout } = await renderPdfWithLayoutOffMainThread(
       prepared,
       { fonts, ...(arabic ? { arabic } : {}) },
@@ -72,12 +76,17 @@ async function renderWith(
       },
     );
     check();
+    trace?.end("pv:worker");
     return {
       blob: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
       layout,
     };
   }
-  return renderOnMainThread(prepared, check, signal, wantLayout);
+  trace?.end("pv:assets");
+  trace?.begin("pv:worker");
+  const rendered = await renderOnMainThread(prepared, check, signal, wantLayout);
+  trace?.end("pv:worker");
+  return rendered;
 }
 const NO_LAYOUT: PdfLayoutReport = { pages: [], regions: [] };
 async function renderOnMainThread(
