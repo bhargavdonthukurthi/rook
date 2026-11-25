@@ -822,12 +822,22 @@ pub async fn find_by_id_with_client(
 
     if let Some(items) = doc_obj.get("items_json").cloned() {
         if !doc_obj.contains_key("lines_json") {
-            doc_obj.insert("lines_json".to_string(), items);
+            let parsed_lines = if let Some(s) = items.as_str() {
+                serde_json::from_str::<Value>(s).unwrap_or_else(|_| items.clone())
+            } else {
+                items.clone()
+            };
+            doc_obj.insert("lines_json".to_string(), parsed_lines);
         }
     } else if let Some(lines) = doc_obj.get("lines_json").cloned()
         && !doc_obj.contains_key("items_json")
     {
-        doc_obj.insert("items_json".to_string(), lines);
+        let items_val = if lines.is_string() {
+            lines
+        } else {
+            Value::String(serde_json::to_string(&lines).unwrap_or_else(|_| "[]".to_string()))
+        };
+        doc_obj.insert("items_json".to_string(), items_val);
     }
 
     if let Some(cid) = doc_obj.get("client_id").and_then(|v| v.as_i64())
@@ -1046,57 +1056,75 @@ pub async fn save_document_with_opts(
             .unwrap_or(0.0)
     };
 
-    let (items_json_val, subtotal_minor) = if let Some(arr) = payload.items_json.as_array() {
-        let mut subtotal = 0i64;
-        let mut list = Vec::new();
-        for item in arr {
-            let itype = item
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("standard");
-            let desc = item
-                .get("description")
-                .or_else(|| item.get("desc"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let qty = item
-                .get("quantity")
-                .or_else(|| item.get("qty"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(1.0);
-            let price = item
-                .get("unitPrice")
-                .or_else(|| item.get("unit_price"))
-                .or_else(|| item.get("rate"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            subtotal += line_total_minor(itype, qty, price, exponent);
-            let mut obj = json!({
-                "description": desc,
-                "quantity": qty,
-                "unitPrice": price,
-                "type": itype,
-            });
-            if let Some(iid) = item
-                .get("itemId")
-                .or_else(|| item.get("item_id"))
-                .and_then(|v| v.as_i64())
-            {
-                obj["itemId"] = json!(iid);
-            }
-            list.push(obj);
-        }
-        if subtotal == 0 && payload.total > 0.0 {
-            subtotal = to_minor(payload.total, exponent);
-        }
-        (json!(list), subtotal)
-    } else {
-        let subtotal = if payload.total > 0.0 {
-            to_minor(payload.total, exponent)
+    let (items_json_val, subtotal_minor) = {
+        let items_array: Option<Vec<Value>> = if let Some(arr) = payload.items_json.as_array() {
+            Some(arr.clone())
+        } else if let Some(s) = payload.items_json.as_str() {
+            serde_json::from_str::<Vec<Value>>(s).ok()
         } else {
-            0i64
+            None
         };
-        (json!([]), subtotal)
+
+        if let Some(arr) = items_array {
+            let mut subtotal = 0i64;
+            let mut list = Vec::new();
+            for item in arr {
+                let itype = item
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard");
+                let desc = item
+                    .get("description")
+                    .or_else(|| item.get("desc"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let qty = item
+                    .get("quantity")
+                    .or_else(|| item.get("qty"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0);
+                let price = item
+                    .get("unitPrice")
+                    .or_else(|| item.get("unit_price"))
+                    .or_else(|| item.get("rate"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                subtotal += line_total_minor(itype, qty, price, exponent);
+                let mut obj = json!({
+                    "description": desc,
+                    "quantity": qty,
+                    "unitPrice": price,
+                    "type": itype,
+                });
+                if let Some(iid) = item
+                    .get("itemId")
+                    .or_else(|| item.get("item_id"))
+                    .and_then(|v| v.as_i64())
+                {
+                    obj["itemId"] = json!(iid);
+                }
+                list.push(obj);
+            }
+            if subtotal == 0 && payload.total > 0.0 {
+                subtotal = to_minor(payload.total, exponent);
+            }
+            (json!(list), subtotal)
+        } else if let Some(s) = payload.items_json.as_str() {
+            let subtotal = if payload.total > 0.0 {
+                to_minor(payload.total, exponent)
+            } else {
+                0i64
+            };
+            let val = serde_json::from_str::<Value>(s).unwrap_or(json!([]));
+            (val, subtotal)
+        } else {
+            let subtotal = if payload.total > 0.0 {
+                to_minor(payload.total, exponent)
+            } else {
+                0i64
+            };
+            (payload.items_json.clone(), subtotal)
+        }
     };
 
     let b = compute_breakdown(

@@ -33,7 +33,10 @@ export const documentRowSchema = z.object({
   due_date: z.string().nullish(),
   notes: rowText,
   tax_percent: rowNumber,
-  items_json: z.string().default("[]"),
+  items_json: z
+    .union([z.string(), z.array(z.unknown()), z.record(z.string(), z.unknown())])
+    .default("[]")
+    .transform((v) => (typeof v === "string" ? v : JSON.stringify(v))),
   project: rowText,
   payment_terms: rowText,
   bank_details: rowText,

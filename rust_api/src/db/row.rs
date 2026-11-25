@@ -30,22 +30,24 @@ pub fn row_to_json_map(row: &Row) -> Result<Map<String, JsonValue>, AppError> {
                 .map(JsonValue::Number)
                 .unwrap_or(JsonValue::Null),
             LibsqlValue::Text(s) => {
-                if col_name.ends_with("_json") || col_name == "enabled_modules" {
+                let should_parse_json =
+                    col_name.ends_with("_json") || col_name == "enabled_modules";
+
+                if should_parse_json {
+                    let is_array_col = col_name == "enabled_modules"
+                        || col_name == "items_json"
+                        || col_name == "lines_json"
+                        || col_name == "line_items_json";
+
                     if s.trim().is_empty() {
-                        if col_name == "enabled_modules"
-                            || col_name == "items_json"
-                            || col_name == "lines_json"
-                        {
+                        if is_array_col {
                             json!([])
                         } else {
                             json!({})
                         }
                     } else {
                         serde_json::from_str::<JsonValue>(&s).unwrap_or_else(|_| {
-                            if col_name == "enabled_modules"
-                                || col_name == "items_json"
-                                || col_name == "lines_json"
-                            {
+                            if is_array_col {
                                 json!([])
                             } else {
                                 json!({})
