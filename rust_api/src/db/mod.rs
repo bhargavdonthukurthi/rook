@@ -129,7 +129,14 @@ pub async fn init_db(
         return Ok(db);
     }
 
-    if let Some(local_path) = &config.local_db_path {
+    let is_remote_url = config.database_url.starts_with("libsql://")
+        || config.database_url.starts_with("https://")
+        || config.database_url.starts_with("http://");
+
+    // Guardrail 3: Only run PRAGMA quick_check and auto-wipe when BOTH local_db_path
+    // AND a remote sync URL are configured (embedded replica mode). Standalone local-only
+    // databases or direct remote connections must NEVER auto-wipe.
+    if let (Some(local_path), true) = (&config.local_db_path, is_remote_url) {
         if let Some(parent) = std::path::Path::new(local_path)
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -143,11 +150,21 @@ pub async fn init_db(
         );
 
         let cleanup_stale_replica = |path: &str| {
-            info!("Removing stale replica files at '{}' for clean resync", path);
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::remove_file(format!("{}-wal", path));
-            let _ = std::fs::remove_file(format!("{}-shm", path));
-            let _ = std::fs::remove_file(format!("{}-info", path));
+            info!("Removing stale replica files at '{}' and all sidecars for clean resync", path);
+            let p = std::path::Path::new(path);
+            let _ = std::fs::remove_file(p);
+            if let (Some(parent), Some(file_name)) = (p.parent(), p.file_name().and_then(|f| f.to_str())) {
+                let prefix = format!("{}-", file_name);
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        if let Ok(name) = entry.file_name().into_string() {
+                            if name.starts_with(&prefix) {
+                                let _ = std::fs::remove_file(entry.path());
+                            }
+                        }
+                    }
+                }
+            }
         };
 
         let create_and_verify_replica = |clean_first: bool| {
@@ -176,9 +193,15 @@ pub async fn init_db(
                 let conn = db.connect()?;
                 conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
-                // Verification query: ensure local SQLite can actually read from replica
-                let mut rows = conn.query("SELECT 1 FROM sqlite_master LIMIT 1", ()).await?;
-                let _ = rows.next().await?;
+                // Verification query: ensure local SQLite replica is structurally valid and readable
+                let mut rows = conn.query("PRAGMA quick_check", ()).await?;
+                if let Some(r) = rows.next().await? {
+                    let status: String = r.get(0)?;
+                    if status != "ok" {
+                        return Err(AppError::Internal(format!("Replica quick_check failed: {}", status)));
+                    }
+                }
+                while rows.next().await?.is_some() {}
 
                 Ok::<libsql::Database, AppError>(db)
             }

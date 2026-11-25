@@ -166,25 +166,22 @@ pub async fn create_api_key(
             .to_string()
     });
 
-    let stmt = conn
-        .prepare(
-            "INSERT INTO api_keys (org_id, name, key_prefix, key_hash, scopes_json, created_by_user_id, expires_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .await?;
-
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Text(payload.name.trim().to_string()),
-        LibsqlValue::Text(key_prefix.clone()),
-        LibsqlValue::Text(hashed),
-        LibsqlValue::Text(scopes_str),
-        LibsqlValue::Integer(user_id),
-        expires_at
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    conn.execute(
+        "INSERT INTO api_keys (org_id, name, key_prefix, key_hash, scopes_json, created_by_user_id, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(payload.name.trim().to_string()),
+            LibsqlValue::Text(key_prefix.clone()),
+            LibsqlValue::Text(hashed),
+            LibsqlValue::Text(scopes_str),
+            LibsqlValue::Integer(user_id),
+            expires_at
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
     let new_id = conn.last_insert_rowid();

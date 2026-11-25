@@ -379,27 +379,24 @@ pub async fn record_goods_receipt(
             created_by_user_id, meta_json
         ) VALUES (?, ?, 'IN', NULL, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(payload.client_id),
-        LibsqlValue::Text(payload.description.trim().to_string()),
-        LibsqlValue::Integer(payload.quantity_milli),
-        LibsqlValue::Text(payload.unit.trim().to_string()),
-        LibsqlValue::Text(entry_date),
-        LibsqlValue::Text(payload.ticket_ref.trim().to_string()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        LibsqlValue::Integer(user_id),
-        LibsqlValue::Text(meta_str),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(payload.client_id),
+            LibsqlValue::Text(payload.description.trim().to_string()),
+            LibsqlValue::Integer(payload.quantity_milli),
+            LibsqlValue::Text(payload.unit.trim().to_string()),
+            LibsqlValue::Text(entry_date),
+            LibsqlValue::Text(payload.ticket_ref.trim().to_string()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Text(meta_str),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows.next().await?.ok_or_else(|| {
-        AppError::Internal("Failed to retrieve goods_ledger insert id".to_string())
-    })?;
-    let entry_id = row.get::<i64>(0)?;
+    let entry_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -469,26 +466,23 @@ pub async fn record_goods_release(
             created_by_user_id, meta_json
         ) VALUES (?, ?, 'OUT', ?, '', ?, ?, ?, '', ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(parent_entry_id),
-        LibsqlValue::Integer(payload.quantity_milli),
-        LibsqlValue::Text(unit),
-        LibsqlValue::Text(entry_date),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        LibsqlValue::Integer(user_id),
-        LibsqlValue::Text(meta_str),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(parent_entry_id),
+            LibsqlValue::Integer(payload.quantity_milli),
+            LibsqlValue::Text(unit),
+            LibsqlValue::Text(entry_date),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Text(meta_str),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows.next().await?.ok_or_else(|| {
-        AppError::Internal("Failed to retrieve goods release insert id".to_string())
-    })?;
-    let release_id = row.get::<i64>(0)?;
+    let release_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -561,8 +555,7 @@ pub async fn update_goods_entry(
     params.push(LibsqlValue::Integer(goods_entry_id));
     params.push(LibsqlValue::Integer(org_id));
 
-    let stmt = db.prepare(&sql).await?;
-    stmt.query(params).await?;
+    db.execute(&sql, params).await?;
 
     emit_event(
         db,
@@ -594,11 +587,13 @@ pub async fn delete_goods_entry(
 
     let del_sql =
         "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'IN'";
-    let stmt = db.prepare(del_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(goods_entry_id),
-    ])
+    db.execute(
+        del_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(goods_entry_id),
+        ],
+    )
     .await?;
 
     emit_event(

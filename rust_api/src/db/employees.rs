@@ -740,66 +740,68 @@ pub async fn save_employee(
                 updated_at=datetime('now')
             WHERE org_id = ? AND id = ?
         "#;
-        let stmt = db.prepare(upd_sql).await?;
-        stmt.query([
-            LibsqlValue::Text(name),
-            LibsqlValue::Text(first_name),
-            LibsqlValue::Text(last_name),
-            LibsqlValue::Text(payload.middle_name.trim().to_string()),
-            LibsqlValue::Text(payload.preferred_name.trim().to_string()),
-            LibsqlValue::Text(payload.email.trim().to_string()),
-            LibsqlValue::Text(payload.personal_email.trim().to_string()),
-            LibsqlValue::Text(payload.phone.trim().to_string()),
-            LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
-            LibsqlValue::Text(payload.role.trim().to_string()),
-            LibsqlValue::Text(payload.department.trim().to_string()),
-            plain_salary
-                .map(LibsqlValue::Real)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(joining_date),
-            payload
-                .probation_end_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .notice_start_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .leaving_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.status),
-            plain_dob
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.nationality.trim().to_string()),
-            plain_nat
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            plain_pass
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .passport_expiry
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(meta_str),
-            pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.worker_type),
-            LibsqlValue::Text(emp_code),
-            LibsqlValue::Text(payload.employment_type),
-            payload
-                .manager_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.work_location.trim().to_string()),
-            LibsqlValue::Text(payload.address.trim().to_string()),
-            LibsqlValue::Text(payload.contractor_type.trim().to_string()),
-            LibsqlValue::Text(payload.termination_reason.trim().to_string()),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(id),
-        ])
+        db.execute(
+            upd_sql,
+            [
+                LibsqlValue::Text(name),
+                LibsqlValue::Text(first_name),
+                LibsqlValue::Text(last_name),
+                LibsqlValue::Text(payload.middle_name.trim().to_string()),
+                LibsqlValue::Text(payload.preferred_name.trim().to_string()),
+                LibsqlValue::Text(payload.email.trim().to_string()),
+                LibsqlValue::Text(payload.personal_email.trim().to_string()),
+                LibsqlValue::Text(payload.phone.trim().to_string()),
+                LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
+                LibsqlValue::Text(payload.role.trim().to_string()),
+                LibsqlValue::Text(payload.department.trim().to_string()),
+                plain_salary
+                    .map(LibsqlValue::Real)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(joining_date),
+                payload
+                    .probation_end_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .notice_start_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .leaving_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.status),
+                plain_dob
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.nationality.trim().to_string()),
+                plain_nat
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                plain_pass
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .passport_expiry
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(meta_str),
+                pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.worker_type),
+                LibsqlValue::Text(emp_code),
+                LibsqlValue::Text(payload.employment_type),
+                payload
+                    .manager_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.work_location.trim().to_string()),
+                LibsqlValue::Text(payload.address.trim().to_string()),
+                LibsqlValue::Text(payload.contractor_type.trim().to_string()),
+                LibsqlValue::Text(payload.termination_reason.trim().to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(id),
+            ],
+        )
         .await?;
 
         emit_event(
@@ -888,77 +890,73 @@ pub async fn save_employee(
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
         "#;
-        let stmt = db.prepare(ins_sql).await?;
-        stmt.query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(name),
-            LibsqlValue::Text(first_name),
-            LibsqlValue::Text(last_name),
-            LibsqlValue::Text(payload.middle_name.trim().to_string()),
-            LibsqlValue::Text(payload.preferred_name.trim().to_string()),
-            LibsqlValue::Text(payload.email.trim().to_string()),
-            LibsqlValue::Text(payload.personal_email.trim().to_string()),
-            LibsqlValue::Text(payload.phone.trim().to_string()),
-            LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
-            LibsqlValue::Text(payload.role.trim().to_string()),
-            LibsqlValue::Text(payload.department.trim().to_string()),
-            plain_salary
-                .map(LibsqlValue::Real)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(joining_date.clone()),
-            payload
-                .probation_end_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .notice_start_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .leaving_date
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.status),
-            plain_dob
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.nationality.trim().to_string()),
-            plain_nat
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            plain_pass
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .passport_expiry
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(meta_str),
-            pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.worker_type),
-            LibsqlValue::Text(emp_code),
-            LibsqlValue::Text(payload.employment_type.clone()),
-            payload
-                .manager_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.work_location.trim().to_string()),
-            LibsqlValue::Text(payload.address.trim().to_string()),
-            LibsqlValue::Text(payload.contractor_type.trim().to_string()),
-            LibsqlValue::Text(payload.termination_reason.trim().to_string()),
-            user_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-        ])
+        db.execute(
+            ins_sql,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(name),
+                LibsqlValue::Text(first_name),
+                LibsqlValue::Text(last_name),
+                LibsqlValue::Text(payload.middle_name.trim().to_string()),
+                LibsqlValue::Text(payload.preferred_name.trim().to_string()),
+                LibsqlValue::Text(payload.email.trim().to_string()),
+                LibsqlValue::Text(payload.personal_email.trim().to_string()),
+                LibsqlValue::Text(payload.phone.trim().to_string()),
+                LibsqlValue::Text(payload.alternate_phone.trim().to_string()),
+                LibsqlValue::Text(payload.role.trim().to_string()),
+                LibsqlValue::Text(payload.department.trim().to_string()),
+                plain_salary
+                    .map(LibsqlValue::Real)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(joining_date.clone()),
+                payload
+                    .probation_end_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .notice_start_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .leaving_date
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.status),
+                plain_dob
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.nationality.trim().to_string()),
+                plain_nat
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                plain_pass
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .passport_expiry
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(meta_str),
+                pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.worker_type),
+                LibsqlValue::Text(emp_code),
+                LibsqlValue::Text(payload.employment_type.clone()),
+                payload
+                    .manager_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.work_location.trim().to_string()),
+                LibsqlValue::Text(payload.address.trim().to_string()),
+                LibsqlValue::Text(payload.contractor_type.trim().to_string()),
+                LibsqlValue::Text(payload.termination_reason.trim().to_string()),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            ],
+        )
         .await?;
 
-        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-        let mut id_rows = id_stmt.query(()).await?;
-        let new_id = id_rows
-            .next()
-            .await?
-            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-            .get::<i64>(0)?;
+        let new_id = db.last_insert_rowid();
 
         emit_event(
             db,
@@ -1031,23 +1029,23 @@ pub async fn terminate_employee(
     let reassigned_count = if !direct_report_ids.is_empty() {
         if let Some(new_mgr) = payload.reassign_reports_to_manager_id {
             validate_manager_hierarchy(db, org_id, None, Some(new_mgr)).await?;
-            let upd = db
-                .prepare("UPDATE employees SET manager_id = ?, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?")
-                .await?;
-            upd.query([
-                LibsqlValue::Integer(new_mgr),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(employee_id),
-            ])
+            db.execute(
+                "UPDATE employees SET manager_id = ?, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?",
+                [
+                    LibsqlValue::Integer(new_mgr),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                ],
+            )
             .await?;
         } else {
-            let upd = db
-                .prepare("UPDATE employees SET manager_id = NULL, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?")
-                .await?;
-            upd.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(employee_id),
-            ])
+            db.execute(
+                "UPDATE employees SET manager_id = NULL, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                ],
+            )
             .await?;
         }
         direct_report_ids.len()
@@ -1061,26 +1059,27 @@ pub async fn terminate_employee(
             updated_at = datetime('now')
         WHERE org_id = ? AND id = ?
     "#;
-    let t_stmt = db.prepare(term_sql).await?;
-    t_stmt
-        .query([
+    db.execute(
+        term_sql,
+        [
             LibsqlValue::Text(payload.leaving_date.clone()),
             LibsqlValue::Text(payload.termination_reason.clone()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(employee_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let ass_stmt = db
-        .prepare("UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)")
-        .await?;
-    let _ = ass_stmt
-        .query([
-            LibsqlValue::Text(payload.leaving_date.clone()),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Text(payload.leaving_date.clone()),
-        ])
+    let _ = db
+        .execute(
+            "UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)",
+            [
+                LibsqlValue::Text(payload.leaving_date.clone()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+                LibsqlValue::Text(payload.leaving_date.clone()),
+            ],
+        )
         .await;
 
     emit_event(
@@ -1109,13 +1108,13 @@ pub async fn archive_employee(
     employee_id: i64,
 ) -> Result<Value, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
-    let stmt = db
-        .prepare("UPDATE employees SET status = 'Archived', updated_at = datetime('now') WHERE org_id = ? AND id = ?")
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(employee_id),
-    ])
+    db.execute(
+        "UPDATE employees SET status = 'Archived', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -1138,13 +1137,13 @@ pub async fn restore_employee(
     employee_id: i64,
 ) -> Result<Value, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
-    let stmt = db
-        .prepare("UPDATE employees SET status = 'Active', updated_at = datetime('now') WHERE org_id = ? AND id = ?")
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(employee_id),
-    ])
+    db.execute(
+        "UPDATE employees SET status = 'Active', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -1186,14 +1185,15 @@ pub async fn delete_employee(
     ];
 
     for sql in del_sqls {
-        if let Ok(stmt) = db.prepare(sql).await {
-            let _ = stmt
-                .query([
+        let _ = db
+            .execute(
+                sql,
+                [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(employee_id),
-                ])
-                .await;
-        }
+                ],
+            )
+            .await;
     }
 
     emit_event(
@@ -1385,44 +1385,40 @@ pub async fn save_employee_document(
             issue_date, expiry_date, status, file_url, attachment_id, notes, meta_json, created_by_user_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(employee_id),
-        LibsqlValue::Text(payload.document_type.to_uppercase().trim().to_string()),
-        LibsqlValue::Text(payload.title.trim().to_string()),
-        LibsqlValue::Text(masked.clone()),
-        payload
-            .issue_date
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        payload
-            .expiry_date
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(payload.status.clone()),
-        LibsqlValue::Text(payload.file_url.trim().to_string()),
-        payload
-            .attachment_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(payload.notes.trim().to_string()),
-        LibsqlValue::Text(meta_str),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(payload.document_type.to_uppercase().trim().to_string()),
+            LibsqlValue::Text(payload.title.trim().to_string()),
+            LibsqlValue::Text(masked.clone()),
+            payload
+                .issue_date
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .expiry_date
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.status.clone()),
+            LibsqlValue::Text(payload.file_url.trim().to_string()),
+            payload
+                .attachment_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.notes.trim().to_string()),
+            LibsqlValue::Text(meta_str),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let doc_id = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-        .get::<i64>(0)?;
+    let doc_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -1486,23 +1482,22 @@ pub async fn delete_employee_document(
         None => return Err(AppError::NotFound),
     };
 
-    let del_doc = db
-        .prepare("DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?")
-        .await?;
-    del_doc
-        .query([
+    db.execute(
+        "DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(employee_id),
             LibsqlValue::Integer(doc_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     if let Some(aid) = att_id {
-        let del_att = db
-            .prepare("DELETE FROM attachments WHERE org_id = ? AND id = ?")
-            .await?;
-        let _ = del_att
-            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(aid)])
+        let _ = db
+            .execute(
+                "DELETE FROM attachments WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(aid)],
+            )
             .await;
     }
 
@@ -1710,38 +1705,39 @@ pub async fn save_compensation(
                 pay_group_id = ?, status = ?, updated_at = datetime('now')
             WHERE org_id = ? AND id = ?
         "#;
-        let stmt = db.prepare(upd).await?;
-        stmt.query([
-            LibsqlValue::Text(payload.pay_type),
-            LibsqlValue::Integer(rate_minor),
-            LibsqlValue::Text(payload.currency),
-            LibsqlValue::Integer(ot_minor),
-            LibsqlValue::Real(payload.overtime_multiplier),
-            LibsqlValue::Text(payload.effective_from),
-            payload
-                .effective_to
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.notes),
-            LibsqlValue::Text(meta_str),
-            LibsqlValue::Real(payload.standard_hours_per_day),
-            LibsqlValue::Real(payload.standard_hours_per_week),
-            payload
-                .pay_group_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.status),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(cid),
-        ])
+        db.execute(
+            upd,
+            [
+                LibsqlValue::Text(payload.pay_type),
+                LibsqlValue::Integer(rate_minor),
+                LibsqlValue::Text(payload.currency),
+                LibsqlValue::Integer(ot_minor),
+                LibsqlValue::Real(payload.overtime_multiplier),
+                LibsqlValue::Text(payload.effective_from),
+                payload
+                    .effective_to
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.notes),
+                LibsqlValue::Text(meta_str),
+                LibsqlValue::Real(payload.standard_hours_per_day),
+                LibsqlValue::Real(payload.standard_hours_per_week),
+                payload
+                    .pay_group_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.status),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(cid),
+            ],
+        )
         .await?;
 
-        let del_comp = db
-            .prepare("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?")
-            .await?;
-        del_comp
-            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)])
-            .await?;
+        db.execute(
+            "DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)],
+        )
+        .await?;
 
         cid
     } else {
@@ -1752,39 +1748,35 @@ pub async fn save_compensation(
                 standard_hours_per_day, standard_hours_per_week, pay_group_id, status
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#;
-        let stmt = db.prepare(ins).await?;
-        stmt.query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Text(payload.pay_type),
-            LibsqlValue::Integer(rate_minor),
-            LibsqlValue::Text(payload.currency),
-            LibsqlValue::Integer(ot_minor),
-            LibsqlValue::Real(payload.overtime_multiplier),
-            LibsqlValue::Text(payload.effective_from),
-            payload
-                .effective_to
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.notes),
-            LibsqlValue::Text(meta_str),
-            LibsqlValue::Real(payload.standard_hours_per_day),
-            LibsqlValue::Real(payload.standard_hours_per_week),
-            payload
-                .pay_group_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.status),
-        ])
+        db.execute(
+            ins,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+                LibsqlValue::Text(payload.pay_type),
+                LibsqlValue::Integer(rate_minor),
+                LibsqlValue::Text(payload.currency),
+                LibsqlValue::Integer(ot_minor),
+                LibsqlValue::Real(payload.overtime_multiplier),
+                LibsqlValue::Text(payload.effective_from),
+                payload
+                    .effective_to
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.notes),
+                LibsqlValue::Text(meta_str),
+                LibsqlValue::Real(payload.standard_hours_per_day),
+                LibsqlValue::Real(payload.standard_hours_per_week),
+                payload
+                    .pay_group_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.status),
+            ],
+        )
         .await?;
 
-        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-        let mut id_rows = id_stmt.query(()).await?;
-        id_rows
-            .next()
-            .await?
-            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-            .get::<i64>(0)?
+        db.last_insert_rowid()
     };
 
     // Insert compensation components
@@ -1803,9 +1795,10 @@ pub async fn save_compensation(
                 percentage, frequency, is_taxable, meta_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#;
-        if let Ok(cstmt) = db.prepare(ins_c).await {
-            let _ = cstmt
-                .query([
+        let _ = db
+            .execute(
+                ins_c,
+                [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(target_comp_id),
                     LibsqlValue::Text(comp.component_type.to_uppercase()),
@@ -1815,9 +1808,9 @@ pub async fn save_compensation(
                     LibsqlValue::Text(comp.frequency),
                     LibsqlValue::Integer(if comp.is_taxable { 1 } else { 0 }),
                     LibsqlValue::Text(c_meta),
-                ])
-                .await;
-        }
+                ],
+            )
+            .await;
     }
 
     emit_event(
@@ -1853,23 +1846,20 @@ pub async fn delete_compensation(
 ) -> Result<(), AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
 
-    let del_comp = db
-        .prepare("DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?")
-        .await?;
-    del_comp
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(comp_id)])
-        .await?;
+    db.execute(
+        "DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(comp_id)],
+    )
+    .await?;
 
-    let del = db
-        .prepare(
-            "DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id = ?",
-        )
-        .await?;
-    del.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(employee_id),
-        LibsqlValue::Integer(comp_id),
-    ])
+    db.execute(
+        "DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Integer(comp_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -1960,20 +1950,22 @@ pub async fn save_employee_leave(
                 hours_count = ?, status = ?, reason = ?, meta_json = ?, updated_at = datetime('now')
             WHERE id = ? AND org_id = ? AND employee_id = ?
         "#;
-        let stmt = db.prepare(upd).await?;
-        stmt.query([
-            LibsqlValue::Text(payload.leave_type.clone()),
-            LibsqlValue::Text(payload.start_date),
-            LibsqlValue::Text(payload.end_date),
-            LibsqlValue::Real(payload.days_count),
-            LibsqlValue::Real(payload.hours_count),
-            LibsqlValue::Text(payload.status),
-            LibsqlValue::Text(payload.reason),
-            LibsqlValue::Text(meta_str),
-            LibsqlValue::Integer(lid),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-        ])
+        db.execute(
+            upd,
+            [
+                LibsqlValue::Text(payload.leave_type.clone()),
+                LibsqlValue::Text(payload.start_date),
+                LibsqlValue::Text(payload.end_date),
+                LibsqlValue::Real(payload.days_count),
+                LibsqlValue::Real(payload.hours_count),
+                LibsqlValue::Text(payload.status),
+                LibsqlValue::Text(payload.reason),
+                LibsqlValue::Text(meta_str),
+                LibsqlValue::Integer(lid),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ],
+        )
         .await?;
 
         emit_event(
@@ -1995,28 +1987,24 @@ pub async fn save_employee_leave(
                 days_count, hours_count, status, reason, meta_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#;
-        let stmt = db.prepare(ins).await?;
-        stmt.query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Text(payload.leave_type.clone()),
-            LibsqlValue::Text(payload.start_date),
-            LibsqlValue::Text(payload.end_date),
-            LibsqlValue::Real(payload.days_count),
-            LibsqlValue::Real(payload.hours_count),
-            LibsqlValue::Text(payload.status),
-            LibsqlValue::Text(payload.reason),
-            LibsqlValue::Text(meta_str),
-        ])
+        db.execute(
+            ins,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+                LibsqlValue::Text(payload.leave_type.clone()),
+                LibsqlValue::Text(payload.start_date),
+                LibsqlValue::Text(payload.end_date),
+                LibsqlValue::Real(payload.days_count),
+                LibsqlValue::Real(payload.hours_count),
+                LibsqlValue::Text(payload.status),
+                LibsqlValue::Text(payload.reason),
+                LibsqlValue::Text(meta_str),
+            ],
+        )
         .await?;
 
-        let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-        let mut id_rows = id_stmt.query(()).await?;
-        let new_id = id_rows
-            .next()
-            .await?
-            .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-            .get::<i64>(0)?;
+        let new_id = db.last_insert_rowid();
 
         emit_event(
             db,
@@ -2046,6 +2034,7 @@ pub async fn save_employee_leave(
         ])
         .await?;
     let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
+    while get_rows.next().await?.is_some() {}
     Ok(shape_employee_leave(r_json))
 }
 
@@ -2062,7 +2051,9 @@ pub async fn update_leave_status(
     let mut rows = check
         .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(leave_id)])
         .await?;
-    if rows.next().await?.is_none() {
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    if !exists {
         return Err(AppError::NotFound);
     }
 
@@ -2071,19 +2062,21 @@ pub async fn update_leave_status(
             status = ?, approved_by_user_id = ?, approved_date = datetime('now'), updated_at = datetime('now')
         WHERE id = ? AND org_id = ?
     "#;
-    let stmt = db.prepare(upd).await?;
-    stmt.query([
-        LibsqlValue::Text(status.to_string()),
-        if status == "APPROVED" {
-            user_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null)
-        } else {
-            LibsqlValue::Null
-        },
-        LibsqlValue::Integer(leave_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        upd,
+        [
+            LibsqlValue::Text(status.to_string()),
+            if status == "APPROVED" {
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null)
+            } else {
+                LibsqlValue::Null
+            },
+            LibsqlValue::Integer(leave_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     emit_event(

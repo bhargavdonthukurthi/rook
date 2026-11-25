@@ -513,6 +513,7 @@ pub async fn update_price_list_items(
 ) -> Result<Value, AppError> {
     let _ = get_price_list(db, org_id, price_list_id).await?;
 
+    let tx = db.transaction().await?;
     for item in &payload.items {
         if let Some(price) = item.price_minor {
             let upsert_sql = r#"
@@ -521,7 +522,7 @@ pub async fn update_price_list_items(
                 ON CONFLICT (org_id, price_list_id, item_id)
                 DO UPDATE SET price_minor = excluded.price_minor, updated_at = datetime('now')
             "#;
-            db.execute(
+            tx.execute(
                 upsert_sql,
                 [
                     LibsqlValue::Integer(org_id),
@@ -533,7 +534,7 @@ pub async fn update_price_list_items(
             .await?;
         } else {
             let del_sql = "DELETE FROM price_list_items WHERE org_id = ? AND price_list_id = ? AND item_id = ?";
-            db.execute(
+            tx.execute(
                 del_sql,
                 [
                     LibsqlValue::Integer(org_id),
@@ -544,6 +545,7 @@ pub async fn update_price_list_items(
             .await?;
         }
     }
+    tx.commit().await?;
 
     emit_event(
         db,

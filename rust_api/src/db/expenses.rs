@@ -87,14 +87,10 @@ pub async fn save_expense(
             return Err(AppError::ResourceNotFound);
         }
 
-        let stmt = db
-            .prepare(
-                "UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, \
-                 date_logged=?, meta_json=? WHERE id=? AND project_id=? RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
+        db.execute(
+            "UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, \
+             date_logged=?, meta_json=? WHERE id=? AND project_id=?",
+            [
                 LibsqlValue::Text(expense_type.clone()),
                 LibsqlValue::Text(description.clone()),
                 LibsqlValue::Real(payload.amount),
@@ -103,42 +99,25 @@ pub async fn save_expense(
                 LibsqlValue::Text(meta_json_str),
                 LibsqlValue::Integer(id),
                 LibsqlValue::Integer(project_id),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json.get("id").and_then(|v| v.as_i64()).unwrap_or(id);
-        } else {
-            final_id = id;
-        }
+            ],
+        )
+        .await?;
+        final_id = id;
     } else {
-        let stmt = db
-            .prepare(
-                "INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, meta_json) \
-                 VALUES (?, ?, ?, ?, ?, datetime('now'), ?) RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
+        db.execute(
+            "INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, meta_json) \
+             VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
+            [
                 LibsqlValue::Integer(project_id),
                 LibsqlValue::Text(expense_type.clone()),
                 LibsqlValue::Text(description.clone()),
                 LibsqlValue::Real(payload.amount),
                 LibsqlValue::Integer(amount_minor),
                 LibsqlValue::Text(meta_json_str),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+            ],
+        )
+        .await?;
+        final_id = db.last_insert_rowid();
     }
 
     let event_type = if expense_id.is_none() {

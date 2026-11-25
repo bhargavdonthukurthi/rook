@@ -180,28 +180,25 @@ pub async fn record_stock_movement(
             unit_cost_minor, note, movement_date, created_by_user_id
         ) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(payload.item_id),
-        LibsqlValue::Integer(payload.quantity_milli),
-        LibsqlValue::Text(payload.reason.clone()),
-        payload
-            .unit_cost_minor
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(payload.note),
-        LibsqlValue::Text(movement_date),
-        LibsqlValue::Integer(user_id),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(payload.item_id),
+            LibsqlValue::Integer(payload.quantity_milli),
+            LibsqlValue::Text(payload.reason.clone()),
+            payload
+                .unit_cost_minor
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.note),
+            LibsqlValue::Text(movement_date),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows.next().await?.ok_or_else(|| {
-        AppError::Internal("Failed to retrieve stock_movements insert id".to_string())
-    })?;
-    let mov_id = row.get::<i64>(0)?;
+    let mov_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -376,22 +373,25 @@ async fn stage_stock_delta(
             unit_cost_minor, note, movement_date, created_by_user_id
         ) VALUES (?, ?, ?, ?, 'account_entry', ?, NULL, '', ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
 
+    let tx = db.transaction().await?;
     let mut event_items = Vec::new();
     for (item_id, qty_milli) in &moved {
         let actual_delta = sign * qty_milli;
-        stmt.query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(*item_id),
-            LibsqlValue::Integer(actual_delta),
-            LibsqlValue::Text(reason.to_string()),
-            LibsqlValue::Integer(entry_id),
-            LibsqlValue::Text(movement_date.to_string()),
-            user_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-        ])
+        tx.execute(
+            ins_sql,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(*item_id),
+                LibsqlValue::Integer(actual_delta),
+                LibsqlValue::Text(reason.to_string()),
+                LibsqlValue::Integer(entry_id),
+                LibsqlValue::Text(movement_date.to_string()),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            ],
+        )
         .await?;
 
         event_items.push(json!({
@@ -399,6 +399,7 @@ async fn stage_stock_delta(
             "quantity_milli": actual_delta,
         }));
     }
+    tx.commit().await?;
 
     emit_event(
         db,
@@ -453,13 +454,14 @@ pub async fn stage_void_restore(
             unit_cost_minor, note, movement_date, created_by_user_id
         ) VALUES (?, ?, ?, 'void_restore', 'account_entry', ?, NULL, '', ?, ?)
     "#;
-    let ins_stmt = db.prepare(ins_sql).await?;
 
+    let tx = db.transaction().await?;
     let mut event_items = Vec::new();
     for (item_id, net_qty) in &to_reverse {
         let restore_qty = -net_qty;
-        ins_stmt
-            .query([
+        tx.execute(
+            ins_sql,
+            [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(*item_id),
                 LibsqlValue::Integer(restore_qty),
@@ -468,14 +470,16 @@ pub async fn stage_void_restore(
                 user_id
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
 
         event_items.push(json!({
             "item_id": item_id,
             "quantity_milli": restore_qty,
         }));
     }
+    tx.commit().await?;
 
     emit_event(
         db,

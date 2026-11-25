@@ -44,11 +44,8 @@ services:
     env_file: ./backend/.env.staging
     environment:
       - ENVIRONMENT=staging
-      - LOCAL_DB_PATH=/app/data/rook_replica_staging.db
       - PORT=8081
       - RUST_LOG=info,rust_api=debug,tower_http=debug
-    volumes:
-      - ./data/rust_api_staging:/app/data
     restart: unless-stopped
     expose:
       - "8081"

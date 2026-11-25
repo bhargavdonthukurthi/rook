@@ -349,40 +349,37 @@ pub async fn save_contract(
                     payment_terms, billing_frequency, notes, meta_json
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#;
-            let stmt = db.prepare(ins_sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(payload.project_id),
-                client_id
-                    .map(LibsqlValue::Integer)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(contract_num.clone()),
-                LibsqlValue::Text(payload.title.clone()),
-                LibsqlValue::Text(payload.contract_type.clone()),
-                LibsqlValue::Text(payload.billing_model.clone()),
-                LibsqlValue::Integer(payload.original_value_minor),
-                LibsqlValue::Integer(payload.original_value_minor),
-                LibsqlValue::Text(payload.currency.clone()),
-                LibsqlValue::Real(payload.retention_percent),
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Text(payload.start_date.clone()),
-                payload
-                    .end_date
-                    .map(LibsqlValue::Text)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.payment_terms.clone()),
-                LibsqlValue::Text(payload.billing_frequency.clone()),
-                LibsqlValue::Text(payload.notes.clone()),
-                LibsqlValue::Text(meta_str),
-            ])
+            db.execute(
+                ins_sql,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payload.project_id),
+                    client_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(contract_num.clone()),
+                    LibsqlValue::Text(payload.title.clone()),
+                    LibsqlValue::Text(payload.contract_type.clone()),
+                    LibsqlValue::Text(payload.billing_model.clone()),
+                    LibsqlValue::Integer(payload.original_value_minor),
+                    LibsqlValue::Integer(payload.original_value_minor),
+                    LibsqlValue::Text(payload.currency.clone()),
+                    LibsqlValue::Real(payload.retention_percent),
+                    LibsqlValue::Text(payload.status.clone()),
+                    LibsqlValue::Text(payload.start_date.clone()),
+                    payload
+                        .end_date
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.payment_terms.clone()),
+                    LibsqlValue::Text(payload.billing_frequency.clone()),
+                    LibsqlValue::Text(payload.notes.clone()),
+                    LibsqlValue::Text(meta_str),
+                ],
+            )
             .await?;
 
-            let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-            let mut id_rows = id_stmt.query(()).await?;
-            let row = id_rows.next().await?.ok_or_else(|| {
-                AppError::Internal("Failed to retrieve contract insert id".to_string())
-            })?;
-            let id = row.get::<i64>(0)?;
+            let id = db.last_insert_rowid();
 
             emit_event(
                 db,
@@ -435,33 +432,35 @@ pub async fn save_contract(
                     payment_terms=?, billing_frequency=?, notes=?, meta_json=?, updated_at=(datetime('now'))
                 WHERE org_id=? AND id=?
             "#;
-            let stmt = db.prepare(upd_sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(payload.project_id),
-                client_id
-                    .map(LibsqlValue::Integer)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(contract_num.clone()),
-                LibsqlValue::Text(payload.title.clone()),
-                LibsqlValue::Text(payload.contract_type.clone()),
-                LibsqlValue::Text(payload.billing_model.clone()),
-                LibsqlValue::Integer(payload.original_value_minor),
-                LibsqlValue::Integer(revised_m),
-                LibsqlValue::Text(payload.currency.clone()),
-                LibsqlValue::Real(payload.retention_percent),
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Text(payload.start_date.clone()),
-                payload
-                    .end_date
-                    .map(LibsqlValue::Text)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.payment_terms.clone()),
-                LibsqlValue::Text(payload.billing_frequency.clone()),
-                LibsqlValue::Text(payload.notes.clone()),
-                LibsqlValue::Text(meta_str),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(cid),
-            ])
+            db.execute(
+                upd_sql,
+                [
+                    LibsqlValue::Integer(payload.project_id),
+                    client_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(contract_num.clone()),
+                    LibsqlValue::Text(payload.title.clone()),
+                    LibsqlValue::Text(payload.contract_type.clone()),
+                    LibsqlValue::Text(payload.billing_model.clone()),
+                    LibsqlValue::Integer(payload.original_value_minor),
+                    LibsqlValue::Integer(revised_m),
+                    LibsqlValue::Text(payload.currency.clone()),
+                    LibsqlValue::Real(payload.retention_percent),
+                    LibsqlValue::Text(payload.status.clone()),
+                    LibsqlValue::Text(payload.start_date.clone()),
+                    payload
+                        .end_date
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.payment_terms.clone()),
+                    LibsqlValue::Text(payload.billing_frequency.clone()),
+                    LibsqlValue::Text(payload.notes.clone()),
+                    LibsqlValue::Text(meta_str),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(cid),
+                ],
+            )
             .await?;
 
             emit_event(
@@ -632,30 +631,27 @@ pub async fn save_contract_item(
                     status, sort_order
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
             "#;
-            let stmt = db.prepare(ins_sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(contract_id),
-                LibsqlValue::Text(payload.item_number.clone()),
-                LibsqlValue::Text(payload.description.clone()),
-                LibsqlValue::Text(payload.item_type.clone()),
-                LibsqlValue::Text(payload.unit_of_measure.clone()),
-                LibsqlValue::Real(payload.quantity),
-                LibsqlValue::Integer(payload.unit_rate_minor),
-                LibsqlValue::Integer(total_m),
-                LibsqlValue::Real(payload.progress_percent),
-                LibsqlValue::Integer(if payload.retention_applicable { 1 } else { 0 }),
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Integer(payload.sort_order),
-            ])
+            db.execute(
+                ins_sql,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(contract_id),
+                    LibsqlValue::Text(payload.item_number.clone()),
+                    LibsqlValue::Text(payload.description.clone()),
+                    LibsqlValue::Text(payload.item_type.clone()),
+                    LibsqlValue::Text(payload.unit_of_measure.clone()),
+                    LibsqlValue::Real(payload.quantity),
+                    LibsqlValue::Integer(payload.unit_rate_minor),
+                    LibsqlValue::Integer(total_m),
+                    LibsqlValue::Real(payload.progress_percent),
+                    LibsqlValue::Integer(if payload.retention_applicable { 1 } else { 0 }),
+                    LibsqlValue::Text(payload.status.clone()),
+                    LibsqlValue::Integer(payload.sort_order),
+                ],
+            )
             .await?;
 
-            let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-            let mut id_rows = id_stmt.query(()).await?;
-            let row = id_rows.next().await?.ok_or_else(|| {
-                AppError::Internal("Failed to retrieve contract_item insert id".to_string())
-            })?;
-            let id = row.get::<i64>(0)?;
+            let id = db.last_insert_rowid();
 
             emit_event(
                 db,
@@ -680,7 +676,9 @@ pub async fn save_contract_item(
             let mut check_rows = check_stmt
                 .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(iid)])
                 .await?;
-            if check_rows.next().await?.is_none() {
+            let found = check_rows.next().await?.is_some();
+            while check_rows.next().await?.is_some() {}
+            if !found {
                 return Err(AppError::ResourceNotFound);
             }
 
@@ -691,22 +689,24 @@ pub async fn save_contract_item(
                     progress_percent=?, retention_applicable=?, status=?, sort_order=?
                 WHERE org_id=? AND id=?
             "#;
-            let stmt = db.prepare(upd_sql).await?;
-            stmt.query([
-                LibsqlValue::Text(payload.item_number.clone()),
-                LibsqlValue::Text(payload.description.clone()),
-                LibsqlValue::Text(payload.item_type.clone()),
-                LibsqlValue::Text(payload.unit_of_measure.clone()),
-                LibsqlValue::Real(payload.quantity),
-                LibsqlValue::Integer(payload.unit_rate_minor),
-                LibsqlValue::Integer(total_m),
-                LibsqlValue::Real(payload.progress_percent),
-                LibsqlValue::Integer(if payload.retention_applicable { 1 } else { 0 }),
-                LibsqlValue::Text(payload.status.clone()),
-                LibsqlValue::Integer(payload.sort_order),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(iid),
-            ])
+            db.execute(
+                upd_sql,
+                [
+                    LibsqlValue::Text(payload.item_number.clone()),
+                    LibsqlValue::Text(payload.description.clone()),
+                    LibsqlValue::Text(payload.item_type.clone()),
+                    LibsqlValue::Text(payload.unit_of_measure.clone()),
+                    LibsqlValue::Real(payload.quantity),
+                    LibsqlValue::Integer(payload.unit_rate_minor),
+                    LibsqlValue::Integer(total_m),
+                    LibsqlValue::Real(payload.progress_percent),
+                    LibsqlValue::Integer(if payload.retention_applicable { 1 } else { 0 }),
+                    LibsqlValue::Text(payload.status.clone()),
+                    LibsqlValue::Integer(payload.sort_order),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(iid),
+                ],
+            )
             .await?;
 
             emit_event(
@@ -1224,8 +1224,7 @@ pub async fn update_change_order_status(
         ),
     };
 
-    let upd_stmt = db.prepare(update_sql).await?;
-    upd_stmt.query(update_args).await?;
+    db.execute(update_sql, update_args).await?;
 
     // Update revised_value_minor on contracts
     let contract_upd = r#"
@@ -1823,21 +1822,23 @@ pub async fn generate_contract_invoice(
         None => 0,
     };
 
+    let tx = db.transaction().await?;
+
     // Insert invoice_line_sources
-    let ils_stmt = db
-        .prepare("INSERT INTO invoice_line_sources (org_id, invoice_id, line_index, source_type, source_id, amount_minor) VALUES (?, ?, ?, ?, ?, ?)")
-        .await?;
+    let ils_sql = "INSERT INTO invoice_line_sources (org_id, invoice_id, line_index, source_type, source_id, amount_minor) VALUES (?, ?, ?, ?, ?, ?)";
     for (idx, (src_type, src_id, amt_m)) in source_records.iter().enumerate() {
-        ils_stmt
-            .query([
+        tx.execute(
+            ils_sql,
+            [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Integer(idx as i64),
                 LibsqlValue::Text(src_type.to_string()),
                 LibsqlValue::Integer(*src_id),
                 LibsqlValue::Integer(*amt_m),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
     }
 
     // Update timesheets
@@ -1852,7 +1853,6 @@ pub async fn generate_contract_invoice(
             "UPDATE timesheets SET status = 'LOCKED', invoice_id = ?, billed_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id IN ({})",
             placeholders
         );
-        let stmt = db.prepare(&sql).await?;
         let mut args = vec![
             LibsqlValue::Integer(invoice_id),
             LibsqlValue::Integer(org_id),
@@ -1860,7 +1860,7 @@ pub async fn generate_contract_invoice(
         for id in &payload.timesheet_ids {
             args.push(LibsqlValue::Integer(*id));
         }
-        stmt.query(args).await?;
+        tx.execute(&sql, args).await?;
     }
 
     // Update milestones
@@ -1875,7 +1875,6 @@ pub async fn generate_contract_invoice(
             "UPDATE project_milestones SET status = 'Billed', invoice_id = ? WHERE project_id = ? AND id IN ({})",
             placeholders
         );
-        let stmt = db.prepare(&sql).await?;
         let mut args = vec![
             LibsqlValue::Integer(invoice_id),
             LibsqlValue::Integer(project_id),
@@ -1883,7 +1882,7 @@ pub async fn generate_contract_invoice(
         for id in &payload.milestone_ids {
             args.push(LibsqlValue::Integer(*id));
         }
-        stmt.query(args).await?;
+        tx.execute(&sql, args).await?;
     }
 
     // Update contract items
@@ -1906,14 +1905,16 @@ pub async fn generate_contract_invoice(
                     status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
                 WHERE org_id = ? AND id = ?
             "#;
-            let stmt = db.prepare(sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(ci_amt_m),
-                LibsqlValue::Real(current_prog),
-                LibsqlValue::Integer(ci_amt_m),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(*ci_id),
-            ])
+            tx.execute(
+                sql,
+                [
+                    LibsqlValue::Integer(ci_amt_m),
+                    LibsqlValue::Real(current_prog),
+                    LibsqlValue::Integer(ci_amt_m),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(*ci_id),
+                ],
+            )
             .await?;
         } else {
             let sql = r#"
@@ -1922,16 +1923,19 @@ pub async fn generate_contract_invoice(
                     status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
                 WHERE org_id = ? AND id = ?
             "#;
-            let stmt = db.prepare(sql).await?;
-            stmt.query([
-                LibsqlValue::Integer(ci_amt_m),
-                LibsqlValue::Integer(ci_amt_m),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(*ci_id),
-            ])
+            tx.execute(
+                sql,
+                [
+                    LibsqlValue::Integer(ci_amt_m),
+                    LibsqlValue::Integer(ci_amt_m),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(*ci_id),
+                ],
+            )
             .await?;
         }
     }
+    tx.commit().await?;
 
     emit_event(
         db,

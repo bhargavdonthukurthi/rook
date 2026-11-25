@@ -812,46 +812,42 @@ pub async fn create_item(
             tax_rate, track_stock, reorder_level_milli, meta_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Text(payload.name.clone()),
-        payload
-            .sku
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        payload
-            .barcode
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(payload.unit),
-        LibsqlValue::Text(payload.category),
-        LibsqlValue::Integer(payload.price_minor),
-        payload
-            .cost_price_minor
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        payload
-            .tax_rate
-            .map(LibsqlValue::Real)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
-        payload
-            .reorder_level_milli
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(meta_str),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(payload.name.clone()),
+            payload
+                .sku
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .barcode
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.unit),
+            LibsqlValue::Text(payload.category),
+            LibsqlValue::Integer(payload.price_minor),
+            payload
+                .cost_price_minor
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .tax_rate
+                .map(LibsqlValue::Real)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
+            payload
+                .reorder_level_milli
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(meta_str),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("Failed to retrieve items insert id".to_string()))?;
-    let item_id = row.get::<i64>(0)?;
+    let item_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -927,38 +923,40 @@ pub async fn update_item(
             meta_json = ?, updated_at = datetime('now')
         WHERE id = ? AND org_id = ?
     "#;
-    let stmt = db.prepare(upd_sql).await?;
-    stmt.query([
-        LibsqlValue::Text(payload.name.clone()),
-        payload
-            .sku
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        payload
-            .barcode
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(payload.unit),
-        LibsqlValue::Text(payload.category),
-        LibsqlValue::Integer(payload.price_minor),
-        payload
-            .cost_price_minor
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        payload
-            .tax_rate
-            .map(LibsqlValue::Real)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
-        payload
-            .reorder_level_milli
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(meta_str),
-        LibsqlValue::Integer(item_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        upd_sql,
+        [
+            LibsqlValue::Text(payload.name.clone()),
+            payload
+                .sku
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .barcode
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(payload.unit),
+            LibsqlValue::Text(payload.category),
+            LibsqlValue::Integer(payload.price_minor),
+            payload
+                .cost_price_minor
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .tax_rate
+                .map(LibsqlValue::Real)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
+            payload
+                .reorder_level_milli
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Integer(item_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     emit_event(
@@ -989,8 +987,7 @@ pub async fn archive_item(
     let _ = get_item(db, org_id, item_id, false).await?;
 
     let sql = "UPDATE items SET archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    let stmt = db.prepare(sql).await?;
-    stmt.query([LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
+    db.execute(sql, [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
         .await?;
 
     emit_event(
@@ -1017,8 +1014,7 @@ pub async fn restore_item(
     let _ = get_item(db, org_id, item_id, false).await?;
 
     let sql = "UPDATE items SET archived_at = NULL, updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    let stmt = db.prepare(sql).await?;
-    stmt.query([LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
+    db.execute(sql, [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
         .await?;
 
     emit_event(
@@ -1089,19 +1085,17 @@ pub async fn delete_item(
         }
     }
 
-    let del_pli = db
-        .prepare("DELETE FROM price_list_items WHERE org_id = ? AND item_id = ?")
-        .await?;
-    del_pli
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
-        .await?;
+    db.execute(
+        "DELETE FROM price_list_items WHERE org_id = ? AND item_id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
+    )
+    .await?;
 
-    let del_item = db
-        .prepare("DELETE FROM items WHERE org_id = ? AND id = ?")
-        .await?;
-    del_item
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
-        .await?;
+    db.execute(
+        "DELETE FROM items WHERE org_id = ? AND id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
+    )
+    .await?;
 
     emit_event(
         db,

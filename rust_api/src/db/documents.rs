@@ -1582,22 +1582,13 @@ pub async fn save_document_with_opts(
 
         let placeholders = vec!["?"; cols.len()].join(", ");
         let sql = format!(
-            "INSERT INTO documents ({}) VALUES ({}) RETURNING id",
+            "INSERT INTO documents ({}) VALUES ({})",
             cols.join(", "),
             placeholders
         );
 
-        let stmt = db.prepare(&sql).await?;
-        let mut rows = stmt.query(args).await?;
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+        db.execute(&sql, args).await?;
+        final_id = db.last_insert_rowid();
     }
 
     let event_type = if document_id.is_none() {

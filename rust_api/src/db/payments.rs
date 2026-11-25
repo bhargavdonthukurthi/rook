@@ -252,18 +252,17 @@ pub async fn add_payment(
     let payment_id = row.get::<i64>(0)?;
 
     // Update document balance_due and status
-    let upd_doc = db
-        .prepare("UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?")
-        .await?;
-    upd_doc
-        .query([
+    db.execute(
+        "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Real(balance_due),
             LibsqlValue::Integer(balance_minor),
             LibsqlValue::Text(new_status.clone()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(invoice_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -377,28 +376,26 @@ pub async fn delete_payment(
         derive_invoice_state(total_minor, retention_minor, paid_after, current_status);
     let balance_due = from_minor(balance_minor, exp);
 
-    let del_stmt = db
-        .prepare("DELETE FROM invoice_payments WHERE org_id = ? AND id = ?")
-        .await?;
-    del_stmt
-        .query([
+    db.execute(
+        "DELETE FROM invoice_payments WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(payment_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let upd_doc = db
-        .prepare("UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?")
-        .await?;
-    upd_doc
-        .query([
+    db.execute(
+        "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Real(balance_due),
             LibsqlValue::Integer(balance_minor),
             LibsqlValue::Text(new_status.clone()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(invoice_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -464,15 +461,14 @@ pub async fn release_retention(
 
     let saved_invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;
 
-    let upd_orig = db
-        .prepare("UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?")
-        .await?;
-    upd_orig
-        .query([
+    db.execute(
+        "UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?",
+        [
             LibsqlValue::Integer(invoice_id),
             LibsqlValue::Integer(org_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,

@@ -115,10 +115,10 @@ pub async fn save_project(
         // Try update with contract_value_minor, fallback to legacy schema without it
         let update_full = "UPDATE projects SET client_id=?, name=?, tagline=?, contract_value=?, contract_value_minor=?, \
              status=?, start_date=?, end_date=?, meta_json=?, updated_at=datetime('now') \
-             WHERE id=? AND org_id=? RETURNING id";
+             WHERE id=? AND org_id=?";
         let update_legacy = "UPDATE projects SET client_id=?, name=?, tagline=?, contract_value=?, \
              status=?, start_date=?, end_date=?, meta_json=?, updated_at=datetime('now') \
-             WHERE id=? AND org_id=? RETURNING id";
+             WHERE id=? AND org_id=?";
 
         let mut full_args = args.clone();
         full_args.push(LibsqlValue::Integer(id));
@@ -174,12 +174,7 @@ pub async fn save_project(
             }
         };
 
-        let mut id_rows = db.query("SELECT last_insert_rowid()", ()).await?;
-        let row = id_rows.next().await?.ok_or_else(|| {
-            AppError::Internal("Failed to retrieve projects insert id".to_string())
-        })?;
-        final_id = row.get::<i64>(0)?;
-        drop(id_rows);
+        final_id = db.last_insert_rowid();
     }
 
     let event_type = if project_id.is_none() {

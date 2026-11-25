@@ -72,39 +72,34 @@ pub async fn create_project_from_quote(
             org_id, client_id, name, tagline, contract_value, status, start_date, meta_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        client_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(project_name),
-        LibsqlValue::Text(tagline),
-        LibsqlValue::Real(contract_value),
-        LibsqlValue::Text("Active".to_string()),
-        LibsqlValue::Text(start_date),
-        LibsqlValue::Text(json!({ "source": { "quote_id": quote_id } }).to_string()),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            client_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(project_name),
+            LibsqlValue::Text(tagline),
+            LibsqlValue::Real(contract_value),
+            LibsqlValue::Text("Active".to_string()),
+            LibsqlValue::Text(start_date),
+            LibsqlValue::Text(json!({ "source": { "quote_id": quote_id } }).to_string()),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("Failed to retrieve project insert id".to_string()))?;
-    let project_id = row.get::<i64>(0)?;
+    let project_id = db.last_insert_rowid();
 
-    let upd_quote = db
-        .prepare("UPDATE documents SET project_id = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?")
-        .await?;
-    upd_quote
-        .query([
+    db.execute(
+        "UPDATE documents SET project_id = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [
             LibsqlValue::Integer(project_id),
             LibsqlValue::Integer(quote_id),
             LibsqlValue::Integer(org_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -178,15 +173,14 @@ pub async fn create_milestone_invoice(
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Invoice missing id".to_string()))?;
 
-    let upd_m = db
-        .prepare("UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ?")
-        .await?;
-    upd_m
-        .query([
+    db.execute(
+        "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ?",
+        [
             LibsqlValue::Integer(invoice_id),
             LibsqlValue::Integer(milestone_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,

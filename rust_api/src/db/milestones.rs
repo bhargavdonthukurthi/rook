@@ -93,14 +93,10 @@ pub async fn save_milestone(
             return Err(AppError::ResourceNotFound);
         }
 
-        let stmt = db
-            .prepare(
-                "UPDATE project_milestones SET title=?, billing_percentage=?, amount=?, amount_minor=?, \
-                 status=?, invoice_id=?, meta_json=? WHERE id=? AND project_id=? RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
+        db.execute(
+            "UPDATE project_milestones SET title=?, billing_percentage=?, amount=?, amount_minor=?, \
+             status=?, invoice_id=?, meta_json=? WHERE id=? AND project_id=?",
+            [
                 LibsqlValue::Text(payload.title.clone()),
                 LibsqlValue::Real(payload.billing_percentage),
                 LibsqlValue::Real(payload.amount),
@@ -110,24 +106,15 @@ pub async fn save_milestone(
                 LibsqlValue::Text(meta_json_str),
                 LibsqlValue::Integer(id),
                 LibsqlValue::Integer(project_id),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json.get("id").and_then(|v| v.as_i64()).unwrap_or(id);
-        } else {
-            final_id = id;
-        }
+            ],
+        )
+        .await?;
+        final_id = id;
     } else {
-        let stmt = db
-            .prepare(
-                "INSERT INTO project_milestones (project_id, title, billing_percentage, amount, amount_minor, status, invoice_id, meta_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt
-            .query([
+        db.execute(
+            "INSERT INTO project_milestones (project_id, title, billing_percentage, amount, amount_minor, status, invoice_id, meta_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
                 LibsqlValue::Integer(project_id),
                 LibsqlValue::Text(payload.title.clone()),
                 LibsqlValue::Real(payload.billing_percentage),
@@ -136,18 +123,10 @@ pub async fn save_milestone(
                 LibsqlValue::Text(status),
                 invoice_id_val,
                 LibsqlValue::Text(meta_json_str),
-            ])
-            .await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+            ],
+        )
+        .await?;
+        final_id = db.last_insert_rowid();
     }
 
     let event_type = if milestone_id.is_none() {

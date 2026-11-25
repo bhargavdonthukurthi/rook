@@ -662,67 +662,66 @@ pub async fn save_payment_application(
             tax_amount_minor, total_amount_minor, currency, status, meta_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(payload.project_id),
-        payload
-            .contract_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(payload.application_number),
-        LibsqlValue::Text(payload.reference.clone()),
-        LibsqlValue::Text(payload.issue_date.clone()),
-        LibsqlValue::Text(payload.subject.clone()),
-        LibsqlValue::Text(payload.attention.clone()),
-        LibsqlValue::Text(payload.client_name.clone()),
-        LibsqlValue::Text(payload.client_address.clone()),
-        LibsqlValue::Text(payload.project_name.clone()),
-        LibsqlValue::Real(payload.retention_percent),
-        LibsqlValue::Real(payload.tax_percent),
-        LibsqlValue::Integer(contract_total_m),
-        LibsqlValue::Integer(previous_work_m),
-        LibsqlValue::Integer(current_work_m),
-        LibsqlValue::Integer(cumulative_work_m),
-        LibsqlValue::Integer(retention_m),
-        LibsqlValue::Integer(overall_current_m),
-        LibsqlValue::Integer(tax_m),
-        LibsqlValue::Integer(total_m),
-        LibsqlValue::Text(payload.currency.clone()),
-        LibsqlValue::Text(payload.status.clone()),
-        LibsqlValue::Text(meta_str),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(payload.project_id),
+            payload
+                .contract_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(payload.application_number),
+            LibsqlValue::Text(payload.reference.clone()),
+            LibsqlValue::Text(payload.issue_date.clone()),
+            LibsqlValue::Text(payload.subject.clone()),
+            LibsqlValue::Text(payload.attention.clone()),
+            LibsqlValue::Text(payload.client_name.clone()),
+            LibsqlValue::Text(payload.client_address.clone()),
+            LibsqlValue::Text(payload.project_name.clone()),
+            LibsqlValue::Real(payload.retention_percent),
+            LibsqlValue::Real(payload.tax_percent),
+            LibsqlValue::Integer(contract_total_m),
+            LibsqlValue::Integer(previous_work_m),
+            LibsqlValue::Integer(current_work_m),
+            LibsqlValue::Integer(cumulative_work_m),
+            LibsqlValue::Integer(retention_m),
+            LibsqlValue::Integer(overall_current_m),
+            LibsqlValue::Integer(tax_m),
+            LibsqlValue::Integer(total_m),
+            LibsqlValue::Text(payload.currency.clone()),
+            LibsqlValue::Text(payload.status.clone()),
+            LibsqlValue::Text(meta_str),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows.next().await?.ok_or_else(|| {
-        AppError::Internal("Failed to retrieve payment_applications insert id".to_string())
-    })?;
-    let app_id = row.get::<i64>(0)?;
+    let app_id = db.last_insert_rowid();
 
+    let tx = db.transaction().await?;
+    let upd_sql = r#"
+        UPDATE contract_items SET
+            progress_percent = ?,
+            billed_amount_minor = billed_amount_minor + ?,
+            status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+        WHERE org_id = ? AND id = ?
+    "#;
     for line in &payload.lines {
         if let Some(ci_id) = line.contract_item_id {
-            let upd_item = db
-                .prepare(r#"
-                    UPDATE contract_items SET
-                        progress_percent = ?,
-                        billed_amount_minor = billed_amount_minor + ?,
-                        status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
-                    WHERE org_id = ? AND id = ?
-                "#)
-                .await?;
-            let _ = upd_item
-                .query([
+            tx.execute(
+                upd_sql,
+                [
                     LibsqlValue::Real(line.overall_progress_percent),
                     LibsqlValue::Integer(line.current_amount_minor),
                     LibsqlValue::Integer(line.current_amount_minor),
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(ci_id),
-                ])
-                .await;
+                ],
+            )
+            .await?;
         }
     }
+    tx.commit().await?;
 
     emit_event(
         db,
@@ -843,37 +842,39 @@ pub async fn update_payment_application(
             updated_at = datetime('now')
         WHERE id = ? AND org_id = ?
     "#;
-    let stmt = db.prepare(upd_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(payload.project_id),
-        payload
-            .contract_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Integer(payload.application_number),
-        LibsqlValue::Text(payload.reference.clone()),
-        LibsqlValue::Text(payload.issue_date.clone()),
-        LibsqlValue::Text(payload.subject.clone()),
-        LibsqlValue::Text(payload.attention.clone()),
-        LibsqlValue::Text(payload.client_name.clone()),
-        LibsqlValue::Text(payload.client_address.clone()),
-        LibsqlValue::Text(payload.project_name.clone()),
-        LibsqlValue::Real(payload.retention_percent),
-        LibsqlValue::Real(payload.tax_percent),
-        LibsqlValue::Integer(contract_total_m),
-        LibsqlValue::Integer(previous_work_m),
-        LibsqlValue::Integer(current_work_m),
-        LibsqlValue::Integer(cumulative_work_m),
-        LibsqlValue::Integer(retention_m),
-        LibsqlValue::Integer(overall_current_m),
-        LibsqlValue::Integer(tax_m),
-        LibsqlValue::Integer(total_m),
-        LibsqlValue::Text(payload.currency.clone()),
-        LibsqlValue::Text(payload.status.clone()),
-        LibsqlValue::Text(meta_str),
-        LibsqlValue::Integer(app_id),
-        LibsqlValue::Integer(org_id),
-    ])
+    db.execute(
+        upd_sql,
+        [
+            LibsqlValue::Integer(payload.project_id),
+            payload
+                .contract_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(payload.application_number),
+            LibsqlValue::Text(payload.reference.clone()),
+            LibsqlValue::Text(payload.issue_date.clone()),
+            LibsqlValue::Text(payload.subject.clone()),
+            LibsqlValue::Text(payload.attention.clone()),
+            LibsqlValue::Text(payload.client_name.clone()),
+            LibsqlValue::Text(payload.client_address.clone()),
+            LibsqlValue::Text(payload.project_name.clone()),
+            LibsqlValue::Real(payload.retention_percent),
+            LibsqlValue::Real(payload.tax_percent),
+            LibsqlValue::Integer(contract_total_m),
+            LibsqlValue::Integer(previous_work_m),
+            LibsqlValue::Integer(current_work_m),
+            LibsqlValue::Integer(cumulative_work_m),
+            LibsqlValue::Integer(retention_m),
+            LibsqlValue::Integer(overall_current_m),
+            LibsqlValue::Integer(tax_m),
+            LibsqlValue::Integer(total_m),
+            LibsqlValue::Text(payload.currency.clone()),
+            LibsqlValue::Text(payload.status.clone()),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Integer(app_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
     .await?;
 
     // Reconcile contract items billed amounts
@@ -907,31 +908,33 @@ pub async fn update_payment_application(
         all_item_ids.insert(*k);
     }
 
+    let tx = db.transaction().await?;
+    let upd_sql = r#"
+        UPDATE contract_items SET
+            progress_percent = ?,
+            billed_amount_minor = billed_amount_minor + ?,
+            status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
+        WHERE org_id = ? AND id = ?
+    "#;
     for item_id in all_item_ids {
         let old_val = *old_billed_by_item.get(&item_id).unwrap_or(&0);
         let (new_val, progress) = *new_billed_by_item.get(&item_id).unwrap_or(&(0, 0.0));
         let delta = new_val - old_val;
         if delta != 0 || new_billed_by_item.contains_key(&item_id) {
-            let upd_item = db
-                .prepare(r#"
-                    UPDATE contract_items SET
-                        progress_percent = ?,
-                        billed_amount_minor = billed_amount_minor + ?,
-                        status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
-                    WHERE org_id = ? AND id = ?
-                "#)
-                .await?;
-            let _ = upd_item
-                .query([
+            tx.execute(
+                upd_sql,
+                [
                     LibsqlValue::Real(progress),
                     LibsqlValue::Integer(delta),
                     LibsqlValue::Integer(delta),
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(item_id),
-                ])
-                .await;
+                ],
+            )
+            .await?;
         }
     }
+    tx.commit().await?;
 
     emit_event(
         db,
@@ -1007,16 +1010,15 @@ pub async fn update_payment_application_status(
         return Ok(existing);
     }
 
-    let upd_stmt = db
-        .prepare("UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?")
-        .await?;
-    upd_stmt
-        .query([
+    db.execute(
+        "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+        [
             LibsqlValue::Text(target_status.clone()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(app_id),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -1101,26 +1103,24 @@ pub async fn convert_payment_application_to_invoice(
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Invoice missing id".to_string()))?;
 
-    let upd_stmt = db
-        .prepare("UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')")
-        .await?;
-    let res = upd_stmt
-        .query([LibsqlValue::Integer(app_id), LibsqlValue::Integer(org_id)])
-        .await?;
-    drop(res);
+    db.execute(
+        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
+        [LibsqlValue::Integer(app_id), LibsqlValue::Integer(org_id)],
+    )
+    .await?;
 
     // Update meta_json with invoice_id and invoice_reference
     let inv_ref = payload.reference.clone().unwrap_or_default();
-    let meta_upd_stmt = db
-        .prepare("UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?")
-        .await?;
-    let _ = meta_upd_stmt
-        .query([
-            LibsqlValue::Integer(invoice_id),
-            LibsqlValue::Text(inv_ref.clone()),
-            LibsqlValue::Integer(app_id),
-            LibsqlValue::Integer(org_id),
-        ])
+    let _ = db
+        .execute(
+            "UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(invoice_id),
+                LibsqlValue::Text(inv_ref.clone()),
+                LibsqlValue::Integer(app_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
         .await;
 
     let invoice_total = saved_invoice.get("total").cloned().unwrap_or(json!(0.0));

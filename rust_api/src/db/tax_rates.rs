@@ -85,18 +85,15 @@ pub async fn save_tax_rate(
             id
         }
         None => {
-            let stmt = conn
-                .prepare(
-                    "INSERT INTO tax_rates (org_id, name, percent, is_default) VALUES (?, ?, ?, ?)",
-                )
-                .await?;
-
-            stmt.query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(payload.name.clone()),
-                LibsqlValue::Real(payload.percent),
-                LibsqlValue::Integer(is_default_int),
-            ])
+            conn.execute(
+                "INSERT INTO tax_rates (org_id, name, percent, is_default) VALUES (?, ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(payload.name.clone()),
+                    LibsqlValue::Real(payload.percent),
+                    LibsqlValue::Integer(is_default_int),
+                ],
+            )
             .await?;
 
             let new_id = conn.last_insert_rowid();

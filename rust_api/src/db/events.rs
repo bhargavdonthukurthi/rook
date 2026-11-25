@@ -65,21 +65,18 @@ pub async fn emit_event_full(
         None => LibsqlValue::Null,
     };
 
-    let stmt = db
-        .prepare(
-            "INSERT INTO events (org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .await?;
-
-    stmt.query([
-        org_id_val,
-        LibsqlValue::Text(event_type.to_string()),
-        entity_type_val,
-        entity_id_val,
-        LibsqlValue::Text(payload_str),
-        user_id_val,
-    ])
+    db.execute(
+        "INSERT INTO events (org_id, event_type, entity_type, entity_id, payload_json, created_by_user_id) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            org_id_val,
+            LibsqlValue::Text(event_type.to_string()),
+            entity_type_val,
+            entity_id_val,
+            LibsqlValue::Text(payload_str),
+            user_id_val,
+        ],
+    )
     .await?;
 
     Ok(())

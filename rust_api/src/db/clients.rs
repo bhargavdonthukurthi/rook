@@ -75,37 +75,26 @@ pub async fn save_client(
         args.push(LibsqlValue::Integer(org_id));
         args.push(LibsqlValue::Integer(id));
 
-        let stmt = db
-            .prepare(
-                "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, \
-                 website=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \
-                 WHERE org_id = ? AND id = ? RETURNING id",
-            )
-            .await?;
-        stmt.query(args).await?;
+        db.execute(
+            "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, \
+             website=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \
+             WHERE org_id = ? AND id = ?",
+            args,
+        )
+        .await?;
         final_id = id;
     } else {
         // INSERT
         let mut insert_args = vec![LibsqlValue::Integer(org_id)];
         insert_args.extend(args);
 
-        let stmt = db
-            .prepare(
-                "INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-            )
-            .await?;
-        let mut rows = stmt.query(insert_args).await?;
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row)?;
-            final_id = row_json
-                .get("id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| AppError::Internal("Insert failed to return ID".to_string()))?;
-        } else {
-            return Err(AppError::Internal("Insert failed to return ID".to_string()));
-        }
+        db.execute(
+            "INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            insert_args,
+        )
+        .await?;
+        final_id = db.last_insert_rowid();
     }
 
     // Domain Event emission (matching migration 6 schema)
@@ -152,13 +141,13 @@ pub async fn delete_client(
         return Err(AppError::ResourceNotFound);
     }
 
-    let stmt = db
-        .prepare("DELETE FROM clients WHERE org_id = ? AND id = ?")
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-    ])
+    db.execute(
+        "DELETE FROM clients WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+        ],
+    )
     .await?;
 
     // Domain event

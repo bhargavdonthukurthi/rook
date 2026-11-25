@@ -816,6 +816,7 @@ pub async fn org_settings(db: &Connection, org_id: i64) -> Result<(String, i64),
             .get::<Option<String>>(0)?
             .unwrap_or_else(|| "USD".to_string());
         let days = r.get::<Option<i64>>(1)?.unwrap_or(0);
+        while rows.next().await?.is_some() {}
         Ok((cur, days))
     } else {
         Err(AppError::ResourceNotFound)
@@ -867,7 +868,9 @@ pub async fn next_reference(
         .await?;
 
     let max_n = if let Some(r) = rows.next().await? {
-        r.get::<Option<i64>>(0)?.unwrap_or(0).max(0)
+        let val = r.get::<Option<i64>>(0)?.unwrap_or(0).max(0);
+        while rows.next().await?.is_some() {}
+        val
     } else {
         0
     };
@@ -886,10 +889,16 @@ pub async fn prefix_for(db: &Connection, org_id: i64, kind: &str) -> Result<Stri
         .prepare(&format!("SELECT {} FROM orgs WHERE id = ?", col))
         .await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    if let Some(r) = rows.next().await?
+    let prefix_res = if let Some(r) = rows.next().await?
         && let Some(p) = r.get::<Option<String>>(0)?
         && !p.is_empty()
     {
+        Some(p)
+    } else {
+        None
+    };
+    while rows.next().await?.is_some() {}
+    if let Some(p) = prefix_res {
         return Ok(p);
     }
     Ok(match kind {
@@ -904,28 +913,29 @@ pub async fn get_walk_in_client(db: &Connection, org_id: i64) -> Result<Value, A
     let find_sql = "SELECT id, name FROM clients WHERE org_id = ? AND json_extract(meta_json, '$.walk_in') = 1 ORDER BY id LIMIT 1";
     let stmt = db.prepare(find_sql).await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    if let Some(r) = rows.next().await? {
+    let found = if let Some(r) = rows.next().await? {
         let id: i64 = r.get(0)?;
         let name: String = r.get(1)?;
-        return Ok(json!({ "client_id": id, "name": name }));
+        Some(json!({ "client_id": id, "name": name }))
+    } else {
+        None
+    };
+    while rows.next().await?.is_some() {}
+    if let Some(f) = found {
+        return Ok(f);
     }
 
     let ins_sql = "INSERT INTO clients (org_id, name, status, meta_json) VALUES (?, 'Walk-in customer', 'Active', ?)";
-    let ins_stmt = db.prepare(ins_sql).await?;
-    ins_stmt
-        .query([
+    db.execute(
+        ins_sql,
+        [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(json!({ "walk_in": true }).to_string()),
-        ])
-        .await?;
+        ],
+    )
+    .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No insert id".to_string()))?;
-    let client_id = row.get::<i64>(0)?;
+    let client_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -949,18 +959,22 @@ pub async fn record_sale(
     payload: AccountSalePayload,
     role: Option<&str>,
 ) -> Result<Value, AppError> {
-    let client_stmt = db
-        .prepare("SELECT * FROM clients WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut c_rows = client_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(client_id),
-        ])
-        .await?;
-    let client = match c_rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => return Err(AppError::ResourceNotFound),
+    let client = {
+        let client_stmt = db
+            .prepare("SELECT * FROM clients WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut c_rows = client_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+            ])
+            .await?;
+        let res = match c_rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => return Err(AppError::ResourceNotFound),
+        };
+        while c_rows.next().await?.is_some() {}
+        res
     };
 
     check_date(&payload.entry_date)?;
@@ -989,13 +1003,18 @@ pub async fn record_sale(
                 ));
             }
             if let Some(item_id) = l.item_id {
-                let stmt = db
-                    .prepare("SELECT id FROM items WHERE org_id = ? AND id = ?")
-                    .await?;
-                let mut rows = stmt
-                    .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
-                    .await?;
-                if rows.next().await?.is_none() {
+                let found = {
+                    let stmt = db
+                        .prepare("SELECT id FROM items WHERE org_id = ? AND id = ?")
+                        .await?;
+                    let mut rows = stmt
+                        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
+                        .await?;
+                    let res = rows.next().await?.is_some();
+                    while rows.next().await?.is_some() {}
+                    res
+                };
+                if !found {
                     return Err(AppError::ResourceNotFound);
                 }
             }
@@ -1042,24 +1061,28 @@ pub async fn record_sale(
     }
 
     // Pricing & Tax
-    let org_tax_stmt = db.prepare(
-        "SELECT account_sales_tax_enabled, account_sales_prices_include_tax, account_sales_tax_rate, account_sales_tax_label FROM orgs WHERE id = ?"
-    ).await?;
-    let mut tax_rows = org_tax_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let tax_row = tax_rows.next().await?;
-    let tax_enabled = tax_row
-        .as_ref()
-        .and_then(|r| r.get::<Option<i64>>(0).ok().flatten())
-        .unwrap_or(0)
-        == 1;
-    let inclusive = tax_row
-        .as_ref()
-        .and_then(|r| r.get::<Option<i64>>(1).ok().flatten())
-        .unwrap_or(0)
-        == 1;
-    let org_tax_rate = tax_row
-        .as_ref()
-        .and_then(|r| r.get::<Option<f64>>(2).ok().flatten());
+    let (tax_enabled, inclusive, org_tax_rate) = {
+        let org_tax_stmt = db.prepare(
+            "SELECT account_sales_tax_enabled, account_sales_prices_include_tax, account_sales_tax_rate, account_sales_tax_label FROM orgs WHERE id = ?"
+        ).await?;
+        let mut tax_rows = org_tax_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let tax_row = tax_rows.next().await?;
+        let enabled = tax_row
+            .as_ref()
+            .and_then(|r| r.get::<Option<i64>>(0).ok().flatten())
+            .unwrap_or(0)
+            == 1;
+        let inc = tax_row
+            .as_ref()
+            .and_then(|r| r.get::<Option<i64>>(1).ok().flatten())
+            .unwrap_or(0)
+            == 1;
+        let rate = tax_row
+            .as_ref()
+            .and_then(|r| r.get::<Option<f64>>(2).ok().flatten());
+        while tax_rows.next().await?.is_some() {}
+        (enabled, inc, rate)
+    };
 
     let mut tax_minor = 0i64;
     let mut tax_meta: Option<Value> = None;
@@ -1093,10 +1116,12 @@ pub async fn record_sale(
                     let mut ir_rows = ir_stmt
                         .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(iid)])
                         .await?;
-                    ir_rows
+                    let rate = ir_rows
                         .next()
                         .await?
-                        .and_then(|r| r.get::<Option<f64>>(0).ok().flatten())
+                        .and_then(|r| r.get::<Option<f64>>(0).ok().flatten());
+                    while ir_rows.next().await?.is_some() {}
+                    rate
                 } else {
                     None
                 };
@@ -1159,15 +1184,19 @@ pub async fn record_sale(
     if let Some(limit) = limit_minor
         && credit_amount > 0
     {
-        let policy_stmt = db
-            .prepare("SELECT credit_limit_policy FROM orgs WHERE id = ?")
-            .await?;
-        let mut pol_rows = policy_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-        let policy = pol_rows
-            .next()
-            .await?
-            .and_then(|r| r.get::<Option<String>>(0).ok().flatten())
-            .unwrap_or_else(|| "off".to_string());
+        let policy = {
+            let policy_stmt = db
+                .prepare("SELECT credit_limit_policy FROM orgs WHERE id = ?")
+                .await?;
+            let mut pol_rows = policy_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+            let pol = pol_rows
+                .next()
+                .await?
+                .and_then(|r| r.get::<Option<String>>(0).ok().flatten())
+                .unwrap_or_else(|| "off".to_string());
+            while pol_rows.next().await?.is_some() {}
+            pol
+        };
         if policy != "off" {
             let existing = client_entries(db, org_id, client_id).await?;
             let comp = compute_statement(&existing, &today);
@@ -1202,16 +1231,21 @@ pub async fn record_sale(
     }
 
     let sale_ref = if let Some(ref r) = payload.reference_no {
-        let chk = db
-            .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
-            .await?;
-        let mut rows = chk
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(r.trim().to_string()),
-            ])
-            .await?;
-        if rows.next().await?.is_some() {
+        let exists = {
+            let chk = db
+                .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
+                .await?;
+            let mut rows = chk
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(r.trim().to_string()),
+                ])
+                .await?;
+            let found = rows.next().await?.is_some();
+            while rows.next().await?.is_some() {}
+            found
+        };
+        if exists {
             return Err(AppError::Conflict(format!(
                 "Reference number {} is already in use",
                 r.trim()
@@ -1230,37 +1264,33 @@ pub async fn record_sale(
             tax_minor, meta_json, created_by_user_id
         ) VALUES (?, ?, 'SALE', 'DEBIT', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(amount),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        due_date
-            .clone()
-            .map(LibsqlValue::Text)
-            .unwrap_or(LibsqlValue::Null),
-        LibsqlValue::Text(sale_ref.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        LibsqlValue::Text(json!(stored_lines).to_string()),
-        LibsqlValue::Integer(tax_minor),
-        tax_meta
-            .map(|m| LibsqlValue::Text(m.to_string()))
-            .unwrap_or(LibsqlValue::Null),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(amount),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            due_date
+                .clone()
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(sale_ref.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            LibsqlValue::Text(json!(stored_lines).to_string()),
+            LibsqlValue::Integer(tax_minor),
+            tax_meta
+                .map(|m| LibsqlValue::Text(m.to_string()))
+                .unwrap_or(LibsqlValue::Null),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let sale_id = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-        .get::<i64>(0)?;
+    let sale_id = db.last_insert_rowid();
 
     let mut event_payload = json!({
         "client_id": client_id,
@@ -1312,9 +1342,10 @@ pub async fn record_sale(
                 related_entry_id, created_by_user_id
             ) VALUES (?, ?, 'PAYMENT', 'CREDIT', ?, ?, ?, NULL, ?, ?, 'Cash sale', '[]', ?, ?)
         "#;
-        let p_stmt = db.prepare(ins_pay).await?;
-        p_stmt
-            .query([
+        let tx = db.transaction().await?;
+        tx.execute(
+            ins_pay,
+            [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(client_id),
                 LibsqlValue::Integer(paid_now),
@@ -1326,30 +1357,24 @@ pub async fn record_sale(
                 user_id
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
 
-        let pid_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-        let pid_row = pid_stmt
-            .query(())
-            .await?
-            .next()
-            .await?
-            .ok_or_else(|| AppError::Internal("No pay id".to_string()))?;
-        let pid: i64 = pid_row.get(0)?;
+        let pid = tx.last_insert_rowid();
         payment_id = Some(pid);
 
         // Link back from sale to payment
-        let link_stmt = db
-            .prepare("UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?")
-            .await?;
-        link_stmt
-            .query([
+        tx.execute(
+            "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
+            [
                 LibsqlValue::Integer(pid),
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(sale_id),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
+        tx.commit().await?;
 
         emit_event(
             db,
@@ -1432,16 +1457,21 @@ pub async fn record_payment(
 
     let (currency, _) = org_settings(db, org_id).await?;
     let pay_ref = if let Some(ref r) = payload.reference_no {
-        let chk = db
-            .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
-            .await?;
-        let mut rows = chk
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(r.trim().to_string()),
-            ])
-            .await?;
-        if rows.next().await?.is_some() {
+        let exists = {
+            let chk = db
+                .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
+                .await?;
+            let mut rows = chk
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(r.trim().to_string()),
+                ])
+                .await?;
+            let found = rows.next().await?.is_some();
+            while rows.next().await?.is_some() {}
+            found
+        };
+        if exists {
             return Err(AppError::Conflict(format!(
                 "Reference number {} is already in use",
                 r.trim()
@@ -1460,30 +1490,25 @@ pub async fn record_payment(
             created_by_user_id
         ) VALUES (?, ?, 'PAYMENT', 'CREDIT', ?, ?, ?, NULL, ?, ?, ?, '[]', ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(payload.amount_minor),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        LibsqlValue::Text(pay_ref.clone()),
-        LibsqlValue::Text(payload.method.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(payload.amount_minor),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            LibsqlValue::Text(pay_ref.clone()),
+            LibsqlValue::Text(payload.method.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let pid = id_stmt
-        .query(())
-        .await?
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No pay id".to_string()))?
-        .get::<i64>(0)?;
+    let pid = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -1702,25 +1727,29 @@ pub async fn set_credit_terms(
     }
 
     if let Some(days_opt) = payload.credit_days {
-        let stmt = db.prepare("UPDATE clients SET credit_days = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?").await?;
-        stmt.query([
-            days_opt
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(client_id),
-        ])
+        db.execute(
+            "UPDATE clients SET credit_days = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                days_opt
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+            ],
+        )
         .await?;
     }
     if let Some(limit_opt) = payload.credit_limit_minor {
-        let stmt = db.prepare("UPDATE clients SET credit_limit_minor = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?").await?;
-        stmt.query([
-            limit_opt
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(client_id),
-        ])
+        db.execute(
+            "UPDATE clients SET credit_limit_minor = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                limit_opt
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+            ],
+        )
         .await?;
     }
 
@@ -1858,30 +1887,25 @@ pub async fn record_return(
             tax_minor, meta_json, created_by_user_id
         ) VALUES (?, ?, 'RETURN', 'CREDIT', ?, ?, ?, NULL, ?, '', ?, ?, 0, NULL, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(raw_amount),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        LibsqlValue::Text(return_ref.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        LibsqlValue::Text(json!(stored_lines).to_string()),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(raw_amount),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            LibsqlValue::Text(return_ref.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            LibsqlValue::Text(json!(stored_lines).to_string()),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let return_id = id_stmt
-        .query(())
-        .await?
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No ret id".to_string()))?
-        .get::<i64>(0)?;
+    let return_id = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -1924,9 +1948,10 @@ pub async fn record_return(
                 related_entry_id, created_by_user_id
             ) VALUES (?, ?, 'REFUND', 'DEBIT', ?, ?, ?, NULL, ?, ?, 'Refund for return', '[]', ?, ?)
         "#;
-        let r_stmt = db.prepare(ins_ref).await?;
-        r_stmt
-            .query([
+        let tx = db.transaction().await?;
+        tx.execute(
+            ins_ref,
+            [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(client_id),
                 LibsqlValue::Integer(raw_amount),
@@ -1938,29 +1963,23 @@ pub async fn record_return(
                 user_id
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
 
-        let rid_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-        let rid = rid_stmt
-            .query(())
-            .await?
-            .next()
-            .await?
-            .ok_or_else(|| AppError::Internal("No ref id".to_string()))?
-            .get::<i64>(0)?;
+        let rid = tx.last_insert_rowid();
         refund_id = Some(rid);
 
-        let link_stmt = db
-            .prepare("UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?")
-            .await?;
-        link_stmt
-            .query([
+        tx.execute(
+            "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
+            [
                 LibsqlValue::Integer(rid),
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(return_id),
-            ])
-            .await?;
+            ],
+        )
+        .await?;
+        tx.commit().await?;
 
         emit_event(
             db,
@@ -2061,30 +2080,25 @@ pub async fn set_opening_balance(
             created_by_user_id
         ) VALUES (?, ?, 'OPENING', 'DEBIT', ?, ?, ?, ?, ?, '', ?, '[]', ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(payload.amount_minor),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        LibsqlValue::Text(due_date.clone()),
-        LibsqlValue::Text(ref_no.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(payload.amount_minor),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            LibsqlValue::Text(due_date.clone()),
+            LibsqlValue::Text(ref_no.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let oid = id_stmt
-        .query(())
-        .await?
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No open id".to_string()))?
-        .get::<i64>(0)?;
+    let oid = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -2158,30 +2172,25 @@ pub async fn record_account_adjustment(
             created_by_user_id
         ) VALUES (?, ?, 'ADJUSTMENT', ?, ?, ?, ?, NULL, ?, '', ?, '[]', ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Text(dir.clone()),
-        LibsqlValue::Integer(payload.amount_minor),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        LibsqlValue::Text(ref_no.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Text(dir.clone()),
+            LibsqlValue::Integer(payload.amount_minor),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            LibsqlValue::Text(ref_no.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let aid = id_stmt
-        .query(())
-        .await?
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No adj id".to_string()))?
-        .get::<i64>(0)?;
+    let aid = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -2262,34 +2271,29 @@ pub async fn record_refund(
             related_entry_id, created_by_user_id
         ) VALUES (?, ?, 'REFUND', 'DEBIT', ?, ?, ?, NULL, ?, ?, ?, '[]', ?, ?)
     "#;
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query([
-        LibsqlValue::Integer(org_id),
-        LibsqlValue::Integer(client_id),
-        LibsqlValue::Integer(payload.amount_minor),
-        LibsqlValue::Text(currency.clone()),
-        LibsqlValue::Text(payload.entry_date.clone()),
-        LibsqlValue::Text(ref_no.clone()),
-        LibsqlValue::Text(payload.method.clone()),
-        LibsqlValue::Text(payload.note.trim().to_string()),
-        payload
-            .related_entry_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-        user_id
-            .map(LibsqlValue::Integer)
-            .unwrap_or(LibsqlValue::Null),
-    ])
+    db.execute(
+        ins_sql,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Integer(payload.amount_minor),
+            LibsqlValue::Text(currency.clone()),
+            LibsqlValue::Text(payload.entry_date.clone()),
+            LibsqlValue::Text(ref_no.clone()),
+            LibsqlValue::Text(payload.method.clone()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            payload
+                .related_entry_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
     .await?;
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let rfid = id_stmt
-        .query(())
-        .await?
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("No ref id".to_string()))?
-        .get::<i64>(0)?;
+    let rfid = db.last_insert_rowid();
 
     emit_event(
         db,
@@ -2380,16 +2384,15 @@ pub async fn void_account_entry(
                 let rel_st: String = rel_r.get(1)?;
                 let back_link: Option<i64> = rel_r.get(2)?;
                 if rel_st == "active" && back_link == Some(entry_id) {
-                    let void_linked = db.prepare(
-                        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?"
-                    ).await?;
-                    void_linked
-                        .query([
+                    db.execute(
+                        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                        [
                             LibsqlValue::Text(payload.reason.trim().to_string()),
                             LibsqlValue::Integer(org_id),
                             LibsqlValue::Integer(rel_id),
-                        ])
-                        .await?;
+                        ],
+                    )
+                    .await?;
                     also_voided = Some(rel_id);
                 }
             }
@@ -2401,17 +2404,15 @@ pub async fn void_account_entry(
         retail_stock::stage_void_restore(db, org_id, entry_id, &today, user_id).await?;
     }
 
-    let void_stmt = db.prepare(
-        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'active'"
-    ).await?;
-    let res = void_stmt
-        .query([
+    db.execute(
+        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'active'",
+        [
             LibsqlValue::Text(payload.reason.trim().to_string()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(entry_id),
-        ])
-        .await?;
-    drop(res);
+        ],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -3193,25 +3194,26 @@ pub async fn import_customers(
             }
             if !dry_run {
                 let up_sql = "UPDATE clients SET phone = CASE WHEN phone = '' THEN ? ELSE phone END, email = CASE WHEN email = '' THEN ? ELSE email END, address = CASE WHEN address = '' THEN ? ELSE address END, updated_at = datetime('now') WHERE org_id = ? AND id = ?";
-                let u_stmt = db.prepare(up_sql).await?;
-                u_stmt
-                    .query([
+                db.execute(
+                    up_sql,
+                    [
                         LibsqlValue::Text(phone),
                         LibsqlValue::Text(email),
                         LibsqlValue::Text(address),
                         LibsqlValue::Integer(org_id),
                         LibsqlValue::Integer(cid),
-                    ])
-                    .await?;
+                    ],
+                )
+                .await?;
             }
             updated += 1;
             cid
         } else {
             let cid = if !dry_run {
                 let ins_sql = "INSERT INTO clients (org_id, name, phone, email, address, status, credit_days, credit_limit_minor, meta_json) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?, '{}')";
-                let i_stmt = db.prepare(ins_sql).await?;
-                i_stmt
-                    .query([
+                db.execute(
+                    ins_sql,
+                    [
                         LibsqlValue::Integer(org_id),
                         LibsqlValue::Text(name.clone()),
                         LibsqlValue::Text(phone),
@@ -3223,16 +3225,10 @@ pub async fn import_customers(
                         credit_limit
                             .map(LibsqlValue::Integer)
                             .unwrap_or(LibsqlValue::Null),
-                    ])
-                    .await?;
-                let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-                id_stmt
-                    .query(())
-                    .await?
-                    .next()
-                    .await?
-                    .ok_or_else(|| AppError::Internal("No insert id".to_string()))?
-                    .get::<i64>(0)?
+                    ],
+                )
+                .await?;
+                db.last_insert_rowid()
             } else {
                 0
             };
