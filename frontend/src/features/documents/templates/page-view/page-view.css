@@ -1,0 +1,135 @@
+/* The page view: the real PDF pages with an invisible overlay of the engine's regions. Tokens only (design standard). */
+.page-view {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.page-view > .inline-alert,
+.page-view > .studio-end-drop {
+  justify-self: stretch;
+}
+.page-view-page {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 100%;
+}
+.page-view-caption {
+  margin: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+/* The paper. Its size is set inline from the engine's page size and the zoom, so it is reserved before the bitmap arrives. */
+.page-view-frame {
+  position: relative;
+  flex: none;
+  max-width: none;
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+.page-view-bitmap,
+.page-view-skeleton {
+  position: absolute;
+  inset: 0;
+}
+.page-view-bitmap > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.page-view-skeleton {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Stacking inside the overlay is the engine's drawing order (inline), kept apart from the rest of the page. */
+.page-view-overlay {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+.page-region,
+.page-region-row {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.page-region-row {
+  border-radius: var(--radius-control);
+}
+.page-region:hover,
+.page-region[data-hovered] {
+  outline: 1px dashed var(--border-strong);
+  outline-offset: 0;
+}
+.page-region:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}
+.page-region[data-selected],
+.page-region-row[data-selected] {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}
+.page-region[data-region-kind="table_row"] {
+  cursor: default;
+}
+.page-region[data-dragging] {
+  opacity: 0.6;
+}
+.page-region-tag {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: 0;
+  max-width: 100%;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  color: var(--surface);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.page-region[data-region-kind="table_row"] .page-region-tag {
+  display: none;
+}
+/* Where a dragged row or palette block would land: a line across the page, never in the way of the pointer. */
+.page-view-drop-line {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--space-4);
+  margin-block-start: calc(-1 * var(--space-2));
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  pointer-events: none;
+}
+.page-region-actions {
+  position: absolute;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+.page-view-status {
+  display: inline-flex;
+  min-width: var(--space-64);
+}
+.page-view-toggle {
+  flex-shrink: 0;
+}
+/* While a newer drawing is on its way the pages stay, just a little quieter: the pill says why. */
+.page-view[data-updating] .page-view-bitmap {
+  opacity: 0.92;
+}

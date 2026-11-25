@@ -1,0 +1,149 @@
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { server } from "../../../test/identity-fixtures";
+import {
+  libraryWith,
+  setViewport,
+  setupTemplates,
+  stubObjectUrls,
+  templateItem,
+  templateWorld,
+} from "../../../test/template-fixtures";
+import { fakeImage, layoutOf } from "../../../test/page-view-fixtures";
+import { renderDocumentPdf } from "../../../api/render-document-pdf";
+import type { PdfLayoutReport } from "../../../document-engine/layout-report";
+
+const drawn = vi.hoisted(() => ({
+  layout: null as unknown as PdfLayoutReport,
+  fakes: [] as unknown[],
+}));
+
+vi.mock("../../../api/render-document-pdf", () => ({
+  renderDocumentPdf: vi.fn(),
+}));
+vi.mock("../../../api/branding-assets", () => ({
+  readBrandingAsset: vi.fn(async () => {
+    throw new Error("no asset");
+  }),
+}));
+// The engine's layout report (pdf.ts) and pdf.js are the seams: the editor is tested against fixtures.
+vi.mock("../pdf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../pdf")>()),
+  createDocumentPdfWithLayout: vi.fn(async () => ({
+    blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }),
+    layout: drawn.layout,
+  })),
+}));
+vi.mock("./page-view/pdf-pages", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./page-view/pdf-pages")>()),
+  sharedPageRenderer: () => ({
+    render: async () => drawn.layout.pages.map((_, index) => fakeImage(index)),
+    dispose: () => undefined,
+    stats: () => ({ cachedPages: 0, openPdfs: 0 }),
+  }),
+}));
+
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+beforeEach(() => {
+  stubObjectUrls();
+  vi.mocked(renderDocumentPdf).mockImplementation(
+    async () => new Blob(["%PDF-1.7"], { type: "application/pdf" }),
+  );
+  setViewport(1200);
+  window.localStorage.clear();
+  drawn.layout = layoutOf(standard.layoutSchemaV2!);
+});
+afterEach(() => {
+  server.resetHandlers();
+  cleanup();
+  setViewport(0);
+  window.localStorage.clear();
+});
+afterAll(() => server.close());
+
+const EDITOR = "/org/21/documents/templates";
+const standard = templateItem("q1", "Standard quote", "quote", "classic_corporate");
+const world = () => templateWorld(libraryWith([standard]));
+
+async function ready() {
+  await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
+}
+const view = () => screen.getByRole("group", { name: "Editing view" });
+const status = () => document.querySelector(".tpl-status")!.textContent;
+const storedChoice = () =>
+  Object.entries({ ...window.localStorage }).find(([key]) =>
+    key.startsWith("solohq-template-page-view:"),
+  )?.[1];
+
+describe("the editing view toggle", () => {
+  it("starts on the classic canvas and leaves the editor as it was", async () => {
+    await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    expect(within(view()).getByRole("button", { name: "Classic canvas" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(view()).getByRole("button", { name: "Page view" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(document.querySelector(".dnd-row-item")).not.toBeNull();
+    expect(screen.queryByTestId("page-view")).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "Page view" })).toBeInTheDocument();
+  });
+
+  it("shows the real pages with regions in Page view, remembers the choice, and goes back", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    expect(await screen.findByRole("button", { name: "Item table, page 1" })).toBeInTheDocument();
+    expect(document.querySelector(".dnd-row-item")).toBeNull();
+    expect(screen.getByRole("toolbar", { name: "Page view controls" })).toBeInTheDocument();
+    expect(storedChoice()).toBe("page");
+    // The inspector is the editor's own.
+    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+
+    await user.click(within(view()).getByRole("button", { name: "Classic canvas" }));
+    expect(screen.queryByTestId("page-view")).toBeNull();
+    expect(document.querySelector(".dnd-row-item")).not.toBeNull();
+    expect(storedChoice()).toBe("classic");
+  });
+
+  it("selects a block into the editor's inspector and deletes its row from the keyboard as one edit", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    const items = await screen.findByRole("button", { name: "Item table, page 1" });
+    expect(status()).toBe("All changes saved");
+    await user.click(items);
+    expect(screen.queryByTestId("inspector-empty")).toBeNull();
+    expect(screen.getByRole("group", { name: "Inspector view" })).toBeInTheDocument();
+    expect(items).toHaveAttribute("aria-pressed", "true");
+    items.focus();
+    await user.keyboard("{Delete}");
+    expect(status()).toBe("Unsaved changes");
+    // Undo brings the row back, as on the classic canvas.
+    await user.click(screen.getByTitle("Undo (Ctrl+Z)"));
+    expect(status()).toBe("All changes saved");
+  });
+
+  it("opens the inspector on Enter and moves the keyboard into it", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    const items = await screen.findByRole("button", { name: "Item table, page 1" });
+    items.focus();
+    await user.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(document.activeElement?.closest(".studio-inspector")).not.toBeNull();
+  });
+});

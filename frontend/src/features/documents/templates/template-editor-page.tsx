@@ -107,6 +107,18 @@ import {
 import { useEditHistory, useUndoRedoShortcuts } from "./use-edit-history";
 import { useLivePreviewPreference } from "./use-live-preview";
 import { WIDE_QUERY, useMediaQuery } from "./use-media-query";
+import {
+  PAGE_ZOOM_STEP,
+  clampPageScale,
+  pageOfSelection,
+  zoomOf,
+} from "./page-view/geometry";
+import { focusInspector, focusInspectorEditor } from "./page-view/focus-inspector";
+import { PageView } from "./page-view/page-view";
+import { PageViewToggle } from "./page-view/page-view-toggle";
+import { PageViewToolbar } from "./page-view/page-view-toolbar";
+import { usePageViewPreference } from "./page-view/use-page-view-preference";
+import { usePageView } from "./page-view/use-page-view";
 import "./templates.css";
 import "./studio/studio.css";
 import "./studio/studio-shell.css";
@@ -208,6 +220,7 @@ function TemplateEditor({
   const [selectedSignerId, setSelectedSignerId] = useState<string>("s1");
   const [fieldPlacement, setFieldPlacement] = useState<FieldPlacement>("end");
   const [livePreview, setLivePreview] = useLivePreviewPreference(context.userId);
+  const [pageViewChoice, setPageViewChoice] = usePageViewPreference(context.userId);
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const failure = useRef("");
   const stage = useRef<HTMLDivElement>(null);
@@ -253,7 +266,9 @@ function TemplateEditor({
   const wide = useMediaQuery(WIDE_QUERY);
   const phone = useMediaQuery(PHONE_QUERY);
   // The live preview pane sits beside the sheet on wide screens; narrow ones keep the PDF Preview dialog.
-  const showLive = wide && !!schema && livePreview;
+  // The page view IS the real PDF, so the pane beside the sheet would draw the same thing twice.
+  const pageViewOn = pageViewChoice && !!schema;
+  const showLive = wide && !!schema && livePreview && !pageViewOn;
   const preview = useTemplatePreview({
     org: organization,
     kind,
@@ -571,6 +586,19 @@ function TemplateEditor({
   const pageCount = schema ? pageCountOf(schema) : 1;
   const currentPage = schema ? pageOfRow(schema, live.rowId) : 1;
 
+  // The page view draws the real PDF (with the engine's layout report) at the zoom on screen.
+  const pageScale = clampPageScale(scale);
+  const pageModel = usePageView({
+    org: organization,
+    kind,
+    value,
+    scale: pageScale,
+    active: pageViewOn,
+  });
+  const shownLayout = pageModel.shown?.layout ?? null;
+  const pageViewPages =
+    shownLayout?.pages.length || pageModel.shown?.pages.length || pageCount;
+
   const isDefault = !!item && isDefaultTemplate(library, item);
   const itemType = item ? categoryOf(item) : null;
   const status = dirty ? "Unsaved changes" : "All changes saved";
@@ -800,7 +828,13 @@ function TemplateEditor({
             <Eye aria-hidden="true" />
             PDF Preview
           </Button>
-          {wide && schema && (
+          {schema && (
+            <PageViewToggle
+              pageView={pageViewOn}
+              onChange={setPageViewChoice}
+            />
+          )}
+          {wide && schema && !pageViewOn && (
             <Button
               variant={livePreview ? "primary" : "secondary"}
               aria-pressed={livePreview}
@@ -889,14 +923,26 @@ function TemplateEditor({
               />
             </div>
             <div className="studio-pane studio-pane-canvas">
-              <StudioToolbar
-                scale={scale}
-                fitting={zoom === "fit"}
-                onZoomChange={setZoom}
-                onFit={() => setZoom("fit")}
-                currentPage={currentPage}
-                totalPages={pageCount}
-              />
+              {pageViewOn ? (
+                <PageViewToolbar
+                  scale={pageScale}
+                  fitting={zoom === "fit"}
+                  onZoomChange={setZoom}
+                  onFit={() => setZoom("fit")}
+                  currentPage={pageOfSelection(shownLayout, live)}
+                  totalPages={pageViewPages}
+                  updating={pageModel.updating}
+                />
+              ) : (
+                <StudioToolbar
+                  scale={scale}
+                  fitting={zoom === "fit"}
+                  onZoomChange={setZoom}
+                  onFit={() => setZoom("fit")}
+                  currentPage={currentPage}
+                  totalPages={pageCount}
+                />
+              )}
               {/* Focusable so a click on the sheet puts the keyboard here: Delete, Ctrl+D and Alt+Arrows act on the row. */}
               {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
               <div
@@ -913,7 +959,34 @@ function TemplateEditor({
                 }}
               >
                 <div ref={stage} className="studio-canvas-stage">
-                  {readOnly ? (
+                  {pageViewOn ? (
+                    <PageView
+                      schema={schema}
+                      model={pageModel}
+                      selection={live}
+                      onSelect={(next, via) => {
+                        select(next);
+                        if (via === "pointer" && !wide) setPane("inspector");
+                      }}
+                      readOnly={readOnly}
+                      commands={commands}
+                      onMoveRow={moveRowTo}
+                      zoom={zoomOf(pageScale)}
+                      onZoomStep={(direction) =>
+                        setZoom(clampPageScale(pageScale + direction * PAGE_ZOOM_STEP))
+                      }
+                      onEditBlock={() => {
+                        if (!wide) setPane("inspector");
+                        focusInspectorEditor();
+                      }}
+                      onOpenInspector={() => {
+                        if (!wide) setPane("inspector");
+                        focusInspector();
+                      }}
+                      onInsertAt={openInsertAt}
+                      announce={announce}
+                    />
+                  ) : readOnly ? (
                     <DocumentCanvas
                       schema={schema}
                       sampleMode={true}
