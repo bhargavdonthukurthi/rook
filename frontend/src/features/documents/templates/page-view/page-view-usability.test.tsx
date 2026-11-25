@@ -279,7 +279,9 @@ describe("rows that are still being drawn (D2)", () => {
     );
     const ghost = screen.getByTestId("page-pending-ghost");
     expect(ghost).toHaveAttribute("data-row-id", "row_new");
-    expect(ghost).toHaveAttribute("aria-hidden", "true");
+    // It is named (not hidden), so a screen reader knows a block is on its way.
+    expect(ghost).toHaveAttribute("role", "img");
+    expect(ghost).toHaveAccessibleName("New block (adding)");
     // Halfway through the gap between totals (ends at 600) and notes (starts at 620), centred on the line.
     expect(ghost.style.top).toBe(`${610 * ZOOM - 14}px`);
     expect(ghost.style.height).toBe("28px");
@@ -492,11 +494,13 @@ describe("touch targets and the bottom bar (D11, D13)", () => {
     expect(commands.duplicateBlock).toHaveBeenCalledWith("items_table_1");
     // One bar in the document, whichever page the selection is on.
     expect(screen.getAllByRole("toolbar", { name: "Block actions" })).toHaveLength(1);
-    // The stylesheet pins it above the safe area, with room kept for it under the last page.
-    const barRule = rule(".page-region-actions-bar {");
-    expect(barRule).toMatch(/position:\s*fixed/);
-    expect(barRule).toMatch(/safe-area-inset-bottom/);
-    expect(rule(".page-view[data-bottom-bar]")).toMatch(/padding-block-end/);
+    // The four actions sit in the dock with the row's block chips and the previous / next walk (see page-view-touch.test).
+    expect(bar.closest(".page-actions-dock")).toBe(screen.getByTestId("page-actions-dock"));
+    // The stylesheet pins the dock above the save bar (the safe area when there is none), with room kept under the pages.
+    const dockRule = rule(".page-actions-dock {");
+    expect(dockRule).toMatch(/position:\s*fixed/);
+    expect(dockRule).toMatch(/inset-block-end:\s*var\(--studio-save-bar-height,\s*env\(safe-area-inset-bottom/);
+    expect(rule(".page-view[data-bottom-bar]")).toMatch(/padding-block-end[^;]*--studio-save-bar-height/);
   });
 
   it("keeps the floating bar over the page on a fine pointer", () => {

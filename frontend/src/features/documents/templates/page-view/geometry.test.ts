@@ -14,6 +14,7 @@ import {
   fitPageScale,
   hitPaddings,
   isRegionSelected,
+  isSmallTarget,
   moveTarget,
   nearestBoundary,
   nextZoomStep,
@@ -24,7 +25,9 @@ import {
   regionLabel,
   selectionForRegion,
   stepZoom,
+  walkTargets,
   zoomOf,
+  type WalkStop,
 } from "./geometry";
 
 const schema = createDefaultTemplateSchema("quote");
@@ -367,5 +370,62 @@ describe("the drop target from the pointer", () => {
     const frames = new Map([[0, frame(300, 1263)]]);
     expect(dropBoundaryAt(frames, layout, schema, 300 + 1.5 * 511, 1.5)?.index).toBe(4);
     expect(dropBoundaryAt(new Map(), layout, schema, 100, 1)).toBeNull();
+  });
+});
+
+describe("touch targets too small for a finger (D2)", () => {
+  const box = (width: number, height: number) => ({ width, height });
+  const pad = (top: number, bottom: number, left = 0, right = 0) => ({ top, bottom, left, right });
+
+  it("is small when the box plus its padding is under 44px either way", () => {
+    expect(isSmallTarget(box(300, 32), undefined)).toBe(true);
+    expect(isSmallTarget(box(300, 32), pad(4, 4))).toBe(true);
+    expect(isSmallTarget(box(30, 80), undefined)).toBe(true);
+    expect(isSmallTarget(box(30, 80), pad(0, 0, 7, 7))).toBe(false);
+  });
+
+  it("is not small once the padding reaches 44px, or when the box is big", () => {
+    expect(isSmallTarget(box(300, 32), pad(6, 6))).toBe(false);
+    expect(isSmallTarget(box(300, 120), undefined)).toBe(false);
+    expect(isSmallTarget(box(44, 44), undefined)).toBe(false);
+    // Padding is kept to hundredths: a sliver of rounding is not small.
+    expect(isSmallTarget(box(300, 43.97), undefined)).toBe(false);
+  });
+
+  it("agrees with hitPaddings: a stack of small rows stays small, a lone one is rescued", () => {
+    const stacked = [
+      { id: "a", box: { left: 0, top: 0, width: 300, height: 32 } },
+      { id: "b", box: { left: 0, top: 40, width: 300, height: 32 } },
+    ];
+    const clipped = hitPaddings(stacked, { width: 300, height: 400 });
+    expect(isSmallTarget(stacked[0]!.box, clipped.get("a"))).toBe(true);
+    const lone = hitPaddings([stacked[0]!], { width: 300, height: 400 });
+    expect(isSmallTarget(stacked[0]!.box, lone.get("a"))).toBe(false);
+  });
+});
+
+describe("the previous / next block walk (D2)", () => {
+  const stop = (rowId: string, blockId: string): WalkStop => ({ rowId, blockId, key: `block:${blockId}:0` });
+  const stops = [stop("r1", "a"), stop("r2", "b"), stop("r2", "c"), stop("r3", "d")];
+
+  it("is the neighbours of the selected block", () => {
+    expect(walkTargets(stops, { rowId: "r2", blockId: "b" })).toEqual({ previous: stops[0], next: stops[2] });
+    expect(walkTargets(stops, { rowId: "r2", blockId: "c" })).toEqual({ previous: stops[1], next: stops[3] });
+  });
+
+  it("has no previous at the start and no next at the end (it does not wrap)", () => {
+    expect(walkTargets(stops, { rowId: "r1", blockId: "a" })).toEqual({ previous: null, next: stops[1] });
+    expect(walkTargets(stops, { rowId: "r3", blockId: "d" })).toEqual({ previous: stops[2], next: null });
+  });
+
+  it("starts from a selected row: next is its first block, previous the one before it", () => {
+    expect(walkTargets(stops, { rowId: "r2", blockId: null })).toEqual({ previous: stops[0], next: stops[1] });
+    expect(walkTargets(stops, { rowId: "r1", blockId: null })).toEqual({ previous: null, next: stops[0] });
+  });
+
+  it("starts at the first block with nothing selected, or a selection the walk does not know", () => {
+    expect(walkTargets(stops, { rowId: null, blockId: null })).toEqual({ previous: null, next: stops[0] });
+    expect(walkTargets(stops, { rowId: "gone", blockId: "gone" })).toEqual({ previous: null, next: stops[0] });
+    expect(walkTargets([], { rowId: "r1", blockId: "a" })).toEqual({ previous: null, next: null });
   });
 });

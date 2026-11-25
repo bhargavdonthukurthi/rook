@@ -182,22 +182,59 @@
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
 }
-/* On a touch screen the quick actions live in a bar at the bottom of the screen, above the safe area. */
-.page-region-actions-bar {
+/* On a touch screen the touch bar (the row's blocks, previous / the quick actions / next) lives at the bottom of the screen.
+   The editor's sticky save bar (z-index 20, the form's .form-actions) is at the very bottom, so the bar sits ABOVE it:
+   the page view measures the save bar and sets --studio-save-bar-height (the safe area when there is none). */
+.page-actions-dock {
   position: fixed;
   inset-inline: 0;
-  inset-block-end: 0;
+  inset-block-end: var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px));
   z-index: var(--z-sticky);
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+.page-actions-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: var(--space-8);
-  padding: var(--space-8) var(--space-16)
-    calc(var(--space-8) + env(safe-area-inset-bottom, 0px));
-  border-width: 1px 0 0;
-  border-radius: 0;
+  min-width: 0;
 }
+/* The four actions inside the bar are plain: the bar itself carries the border and the background. */
+.page-actions-dock .page-region-actions {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* "Blocks in this row": one scrolling line of 44px chips (the page is small on a phone, so a tap often lands on the row). */
+.page-block-chips {
+  display: flex;
+  gap: var(--space-8);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.page-block-chips .page-block-chip {
+  flex: none;
+  min-height: calc(var(--touch-target) - var(--space-4));
+  min-width: calc(var(--touch-target) - var(--space-4));
+  white-space: nowrap;
+}
+/* Room under the last page for the touch bar and the save bar below it. */
 .page-view[data-bottom-bar] {
   padding-block-end: calc(
-    var(--touch-target) + var(--space-16) * 2 + env(safe-area-inset-bottom, 0px)
+    var(--page-actions-height, calc(var(--touch-target) * 2 + var(--space-16)))
+      + var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px)) +
+      var(--space-16)
   );
 }
 .page-view-status {

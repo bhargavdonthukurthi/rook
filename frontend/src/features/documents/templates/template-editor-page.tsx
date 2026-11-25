@@ -123,6 +123,8 @@ import { PageView } from "./page-view/page-view";
 import { PageViewToggle } from "./page-view/page-view-toggle";
 import { PageViewToolbar } from "./page-view/page-view-toolbar";
 import { usePageViewPreference } from "./page-view/use-page-view-preference";
+import { usePanelVisibility } from "./page-view/use-panel-visibility";
+import { scrollToPage } from "./page-view/scroll-to-page";
 import { usePageView, type PageViewModel } from "./page-view/use-page-view";
 import "./templates.css";
 import "./studio/studio.css";
@@ -229,6 +231,8 @@ function TemplateEditor({
   const [fieldPlacement, setFieldPlacement] = useState<FieldPlacement>("end");
   const [livePreview, setLivePreview] = useLivePreviewPreference(context.userId);
   const [pageViewChoice, setPageViewChoice] = usePageViewPreference(context.userId);
+  // Page view on a wide screen: the Tools and Inspector panels can be hidden, so the pages get the room (Focus hides both).
+  const sidePanels = usePanelVisibility(context.userId);
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const failure = useRef("");
   const stage = useRef<HTMLDivElement>(null);
@@ -653,15 +657,18 @@ function TemplateEditor({
   const pageStale = (pageModel as PageViewModel & { stale?: boolean }).stale === true;
   const goToNextPage = () => {
     const next = pageInView >= pageViewPages ? 1 : pageInView + 1;
-    stage.current
-      ?.querySelector(`.page-view-frame[data-page="${next - 1}"]`)
-      ?.closest(".page-view-page")
-      ?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    scrollToPage(
+      scroller.current,
+      stage.current
+        ?.querySelector(`.page-view-frame[data-page="${next - 1}"]`)
+        ?.closest(".page-view-page") ?? null,
+    );
   };
   // A click or Enter on the page footer opens the Document tab, at its footer text.
   const openDocumentSettings = () => {
     setLeftTab("document");
     if (!wide) setPane("tools");
+    else if (!sidePanels.panels.tools) sidePanels.setTools(true);
     focusDocumentFooter();
   };
 
@@ -974,6 +981,8 @@ function TemplateEditor({
             className="studio-shell"
             data-wide={wide || undefined}
             data-preview={showLive || undefined}
+            data-tools-hidden={(pageViewOn && wide && !sidePanels.panels.tools) || undefined}
+            data-inspector-hidden={(pageViewOn && wide && !sidePanels.panels.inspector) || undefined}
             data-pane={wide ? undefined : pane}
           >
             <div className="studio-pane studio-pane-tools">
@@ -1003,8 +1012,23 @@ function TemplateEditor({
                   onFit={() => setZoom("fit")}
                   currentPage={pageInView}
                   totalPages={pageViewPages}
-                  updating={pageModel.updating || pageStale}
+                  updating={!pageModel.error && (pageModel.updating || pageStale)}
+                  failed={!!pageModel.error}
                   onNextPage={goToNextPage}
+                  panels={
+                    wide
+                      ? {
+                          tools: sidePanels.panels.tools,
+                          inspector: sidePanels.panels.inspector,
+                          onToolsChange: sidePanels.setTools,
+                          onInspectorChange: sidePanels.setInspector,
+                          onFocusChange: (focus) => {
+                            sidePanels.setFocus(focus);
+                            if (focus) setZoom("fit");
+                          },
+                        }
+                      : undefined
+                  }
                 />
               ) : (
                 <StudioToolbar
@@ -1055,10 +1079,12 @@ function TemplateEditor({
                       }
                       onEditBlock={() => {
                         if (!wide) setPane("inspector");
+                        else if (!sidePanels.panels.inspector) sidePanels.setInspector(true);
                         focusInspectorEditor();
                       }}
                       onOpenInspector={() => {
                         if (!wide) setPane("inspector");
+                        else if (!sidePanels.panels.inspector) sidePanels.setInspector(true);
                         focusInspector();
                       }}
                       onInsertAt={openInsertAt}

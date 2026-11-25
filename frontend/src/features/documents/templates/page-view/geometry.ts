@@ -495,6 +495,51 @@ export function hitPaddings(
   return result;
 }
 
+/**
+ * Whether a region is too small to hit with a finger even with its hit padding (the padding stops at the midpoint to a
+ * neighbour, so a stack of small rows cannot all reach `min`). A tap on such a region selects its row instead, and the
+ * row's blocks are picked from a list.
+ */
+export function isSmallTarget(
+  box: Pick<PixelBox, "width" | "height">,
+  padding: HitPadding | undefined,
+  min: number = MIN_HIT_PX,
+): boolean {
+  const width = box.width + (padding ? padding.left + padding.right : 0);
+  const height = box.height + (padding ? padding.top + padding.bottom : 0);
+  // Padding is rounded to hundredths: a sliver under that is not "small".
+  return width < min - 0.05 || height < min - 0.05;
+}
+
+/** One stop of the "previous / next block" walk: a block, in reading order, once. */
+export interface WalkStop {
+  rowId: string;
+  blockId: string;
+  /** The key of the region that stands for it (to scroll it into view). */
+  key: string;
+}
+
+/**
+ * The stops before and after the selection in a reading-order walk of blocks. With a block selected they are its
+ * neighbours; with only a row selected, "next" is the row's first block and "previous" the block before it; with nothing
+ * selected "next" is the first block and there is no "previous". Never wraps.
+ */
+export function walkTargets(
+  stops: readonly WalkStop[],
+  selection: StudioSelection,
+): { previous: WalkStop | null; next: WalkStop | null } {
+  const at = selection.blockId
+    ? stops.findIndex((stop) => stop.blockId === selection.blockId)
+    : -1;
+  if (at >= 0) return { previous: stops[at - 1] ?? null, next: stops[at + 1] ?? null };
+  if (selection.rowId) {
+    const first = stops.findIndex((stop) => stop.rowId === selection.rowId);
+    if (first >= 0)
+      return { previous: stops[first - 1] ?? null, next: stops[first] ?? null };
+  }
+  return { previous: null, next: stops[0] ?? null };
+}
+
 /* ------------------------------------------------------------ quick actions */
 
 /** A region at least this tall (CSS pixels) holds the quick actions inside its outline, at the top right. */

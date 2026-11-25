@@ -8,7 +8,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { server } from "../../../test/identity-fixtures";
 import {
   libraryWith,
@@ -200,17 +200,105 @@ describe("the page footer and the page number (D6, D9)", () => {
     expect(document.querySelector("p.sr-only[aria-live='polite']")?.textContent).toContain("Page settings");
   });
 
-  it("goes to the next page from the toolbar's page number", async () => {
+  it("goes to the next page from the toolbar's page number, scrolling the canvas itself (not the window)", async () => {
     const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = scrolled;
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrolled as unknown as typeof Element.prototype.scrollTo;
+    try {
+      const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+      await ready();
+      await user.click(within(view()).getByRole("button", { name: "Page view" }));
+      await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+      const toolbar = screen.getByRole("toolbar", { name: "Page view controls" });
+      await user.click(within(toolbar).getByRole("button", { name: "Page 1 of 2. Go to the next page" }));
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled.mock.contexts[0]).toBe(document.querySelector(".studio-canvas-scroll"));
+      expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth", top: expect.any(Number) }));
+    } finally {
+      Element.prototype.scrollTo = original;
+    }
+  });
+});
+
+describe("hiding the side panels on a wide screen (D13)", () => {
+  const shell = () => document.querySelector<HTMLElement>(".studio-shell")!;
+  const panelsKeyIn = () =>
+    Object.entries({ ...window.localStorage }).find(([key]) => key.startsWith("solohq-template-panels:"))?.[1];
+  async function pageView() {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
     await user.click(within(view()).getByRole("button", { name: "Page view" }));
     await screen.findByRole("button", { name: "Item table, row 4, page 1" });
-    const toolbar = screen.getByRole("toolbar", { name: "Page view controls" });
-    await user.click(within(toolbar).getByRole("button", { name: "Page 1 of 2. Go to the next page" }));
-    const target = scrolled.mock.contexts.at(-1) as HTMLElement;
-    expect(target.closest(".page-view-page")).toBe(target);
-    expect(within(target).getByText("Page 2 of 2")).toBeInTheDocument();
+    const toolbar = () => screen.getByRole("toolbar", { name: "Page view controls" });
+    return { user, toolbar };
+  }
+
+  it("hides and shows the Tools and the Inspector from the toolbar, remembers it, and Focus does both", async () => {
+    const { user, toolbar } = await pageView();
+    expect(shell()).not.toHaveAttribute("data-tools-hidden");
+    expect(shell()).not.toHaveAttribute("data-inspector-hidden");
+    await user.click(within(toolbar()).getByRole("button", { name: "Tools panel" }));
+    expect(shell()).toHaveAttribute("data-tools-hidden");
+    expect(within(toolbar()).getByRole("button", { name: "Tools panel" })).toHaveAttribute("aria-pressed", "false");
+    expect(JSON.parse(panelsKeyIn()!)).toEqual({ tools: false, inspector: true });
+    await user.click(within(toolbar()).getByRole("button", { name: "Inspector panel" }));
+    expect(shell()).toHaveAttribute("data-inspector-hidden");
+    await user.click(within(toolbar()).getByRole("button", { name: "Focus mode" }));
+    // Focus from two hidden panels brings both back.
+    expect(shell()).not.toHaveAttribute("data-tools-hidden");
+    expect(shell()).not.toHaveAttribute("data-inspector-hidden");
+    await user.click(within(toolbar()).getByRole("button", { name: "Focus mode" }));
+    expect(shell()).toHaveAttribute("data-tools-hidden");
+    expect(shell()).toHaveAttribute("data-inspector-hidden");
+    expect(within(toolbar()).getByRole("button", { name: "Focus mode" })).toHaveAttribute("aria-pressed", "true");
+    // Focus also fits the page to the width.
+    expect(within(toolbar()).getByRole("button", { name: "Fit to width" })).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("fits the page again when Focus is turned on after a manual zoom", async () => {
+    const { user, toolbar } = await pageView();
+    await user.click(within(toolbar()).getByRole("button", { name: "Zoom in" }));
+    expect(within(toolbar()).getByRole("button", { name: "Fit to width" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(toolbar()).getByRole("button", { name: "Focus mode" }));
+    expect(within(toolbar()).getByRole("button", { name: "Fit to width" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows the Inspector again when Enter on a region asks for it", async () => {
+    const { user, toolbar } = await pageView();
+    await user.click(within(toolbar()).getByRole("button", { name: "Inspector panel" }));
+    expect(shell()).toHaveAttribute("data-inspector-hidden");
+    const region = screen.getByRole("button", { name: "Item table, row 4, page 1" });
+    act(() => region.focus());
+    await user.keyboard("{Enter}");
+    expect(shell()).not.toHaveAttribute("data-inspector-hidden");
+  });
+
+  it("starts with the panels the person left hidden", async () => {
+    const first = await pageView();
+    await first.user.click(within(first.toolbar()).getByRole("button", { name: "Focus mode" }));
+    expect(shell()).toHaveAttribute("data-tools-hidden");
+    cleanup();
+    // The page view choice and the panels were kept (both are per user, in this browser).
+    await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    expect(shell()).toHaveAttribute("data-tools-hidden");
+    expect(shell()).toHaveAttribute("data-inspector-hidden");
+  });
+
+  it("has no panel toggles in the classic canvas or on a narrow screen", async () => {
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    expect(shell()).not.toHaveAttribute("data-tools-hidden");
+    await user.click(within(view()).getByRole("button", { name: "Page view" }));
+    await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    cleanup();
+    setViewport(700);
+    await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    await ready();
+    await screen.findByRole("button", { name: "Item table, row 4, page 1" });
+    expect(screen.queryByRole("button", { name: "Tools panel" })).toBeNull();
+    expect(shell()).not.toHaveAttribute("data-tools-hidden");
+  });
+
 });
