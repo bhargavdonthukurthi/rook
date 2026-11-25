@@ -1,12 +1,19 @@
 import type { PdfLayoutReport } from "./layout-report";
+import { fontFingerprint } from "./font-memo";
 import { specNeedsShaping } from "./spec-text";
-import { DocumentEngineError, type PdfDocumentSpec } from "./types";
-import type {
-  RenderAssets,
-  RenderRequest,
-  WireError,
-  WireSpec,
-  WorkerReply,
+import { DocumentEngineError, type PdfBranding, type PdfDocumentSpec } from "./types";
+import {
+  RENDER_PROTOCOL_VERSION,
+  type BytesRef,
+  type RenderAssets,
+  type RenderRequest,
+  type WarmRequest,
+  type WireAssets,
+  type WireBranding,
+  type WireError,
+  type WireSpec,
+  type WorkerReply,
+  type WorkerRequest,
 } from "./render-protocol";
 
 /**
@@ -26,6 +33,11 @@ import type {
  * crashes, when a spec needs the Arabic shaper the worker cannot provide, or when a message cannot be cloned, the same
  * spec renders on the main thread (`options.mainThread`, else the engine in this thread). A crash disables the worker for
  * the rest of the session (logged once) so a broken environment is not retried on every keystroke.
+ *
+ * Big byte arrays (the fonts, the logo and letterhead pictures) cross to the worker once per worker: a request names them
+ * by fingerprint and carries the bytes only for a fingerprint the worker was not sent yet (a copy, transferred; the
+ * caller's own array stays whole for the main-thread fallback). `prewarmRenderWorker` starts the worker early and has it
+ * draw a one-line page, so the first real render does not pay for the cold engine.
  */
 
 export type RenderProgress = {
@@ -60,18 +72,26 @@ export type RenderOptions = {
 
 /** The worker, as far as the client uses it (the real `Worker` satisfies it; tests supply a fake). */
 export type RenderWorkerLike = {
-  postMessage: (message: RenderRequest, transfer?: Transferable[]) => void;
+  // Method syntax on purpose: a test double that only understands render requests is still a worker.
+  postMessage(message: WorkerRequest, transfer?: Transferable[]): void;
   terminate: () => void;
   onmessage: ((event: { data: WorkerReply }) => void) | null;
   onerror: ((event: unknown) => void) | null;
   onmessageerror: ((event: unknown) => void) | null;
 };
 
-/** How long an idle worker is kept before it is terminated (its memory goes; the next render starts a new one). */
-export const WORKER_IDLE_MS = 60_000;
+/**
+ * How long an idle worker is kept before it is terminated (its memory goes; the next render starts a new one, cold).
+ * Long enough that someone who pauses to think does not come back to a cold engine.
+ */
+export const WORKER_IDLE_MS = 300_000;
 
 type Job = {
   id: number;
+  /** `warm` jobs are the pre-warm of a new worker: no spec, they only send the fonts and wait for `warmed`. */
+  kind: "render" | "warm";
+  /** Set once the worker answered that it lacked bytes and the request was sent again with them. */
+  resent?: boolean;
   spec: PdfDocumentSpec;
   assets: RenderAssets;
   options: RenderOptions;
@@ -91,6 +111,12 @@ const state = {
   nextId: 1,
   idleTimer: undefined as ReturnType<typeof setTimeout> | undefined,
   idleMs: WORKER_IDLE_MS,
+  /** The fingerprints of the byte arrays the CURRENT worker was sent (empty again with every new worker). */
+  sent: new Set<string>(),
+  /** True once the current worker answered a warm-up. */
+  warmed: false,
+  /** A warm-up that is queued or running, so a second call shares it. */
+  warming: null as Promise<boolean> | null,
   /** Set after a crash, a construction failure or a spec the worker cannot shape: the worker is not tried again. */
   disabled: false,
   /** False once a worker reported it cannot shape Arabic: shaping specs go straight to the main thread. */
@@ -126,16 +152,24 @@ export function resetRenderClient() {
   state.idleTimer = undefined;
   state.worker?.terminate();
   state.worker = null;
+  forgetWorkerState();
   for (const job of [state.running, ...state.queue]) {
     if (job && !job.settled) fail(job, abortError("Render client reset"));
   }
   state.running = null;
   state.queue = [];
   state.disabled = false;
+  state.warming = null;
   state.shaperSupported = true;
   state.logged = false;
   state.factory = null;
   state.idleMs = WORKER_IDLE_MS;
+}
+
+/** A worker is gone: what it was sent and how warm it was go with it. */
+function forgetWorkerState() {
+  state.sent.clear();
+  state.warmed = false;
 }
 
 /** Terminates the worker now (the next render starts a fresh one). */
@@ -144,6 +178,7 @@ export function shutdownRenderWorker() {
   state.idleTimer = undefined;
   state.worker?.terminate();
   state.worker = null;
+  forgetWorkerState();
 }
 
 /** True when a render would try a worker: not disabled, and either a test factory or a real `Worker` outside tests. */
@@ -203,6 +238,8 @@ function fail(job: Job, error: unknown) {
 /** Renders `job` here, on the main thread; used for every fallback. */
 function runOnMainThread(job: Job) {
   if (job.settled) return;
+  // A warm-up has nothing to draw here: no worker, no warm-up.
+  if (job.kind === "warm") return fail(job, new Error("The render worker is not available."));
   job.options.onProgress?.({ stage: "rendering", where: "main" });
   const render = job.options.mainThread ?? defaultMainThread;
   void render(job.spec, job.assets).then(
@@ -244,8 +281,25 @@ function onWorkerMessage(reply: WorkerReply) {
       job.options.onProgress?.({ stage: "rendering", where: "worker" });
     return;
   }
+  if (reply.type === "need") {
+    // The worker does not hold bytes the request named (it forgot them): send them once more, with the bytes.
+    for (const key of reply.keys) state.sent.delete(key);
+    if (!job.resent && !job.settled && !job.abandoned) {
+      job.resent = true;
+      if (post(job)) return;
+    }
+    state.running = null;
+    if (!job.abandoned) {
+      runOnMainThread(job);
+    }
+    pump();
+    return;
+  }
   state.running = null;
-  if (reply.type === "done") {
+  if (reply.type === "warmed") {
+    state.warmed = true;
+    if (!job.abandoned) succeed(job, { bytes: new Uint8Array(0) }, "worker");
+  } else if (reply.type === "done") {
     if (!job.abandoned)
       succeed(
         job,
@@ -256,13 +310,87 @@ function onWorkerMessage(reply: WorkerReply) {
         "worker",
       );
   } else if (!job.abandoned) {
-    if (reply.error.shaperUnavailable) {
+    if (job.kind === "warm") fail(job, fromWireError(reply.error));
+    else if (reply.error.shaperUnavailable) {
       // This worker cannot shape Arabic: the spec (and later ones like it) render here instead.
       state.shaperSupported = false;
       runOnMainThread(job);
     } else fail(job, fromWireError(reply.error));
   }
   pump();
+}
+
+/**
+ * A byte array as the wire carries it: its fingerprint, with a copy of the bytes in `blobs` unless this worker was sent
+ * them before. The copy is made ONCE here and transferred (not cloned again by the message), so the caller's array stays
+ * whole (the main-thread fallback needs it) and the worker gets the bytes without a second copy.
+ */
+function ref(bytes: Uint8Array, blobs: Record<string, Uint8Array>): BytesRef {
+  const key = fontFingerprint(bytes);
+  if (!state.sent.has(key) && !(key in blobs)) blobs[key] = bytes.slice();
+  return { ref: key };
+}
+
+function wireBranding(branding: PdfBranding, blobs: Record<string, Uint8Array>): WireBranding {
+  const wire: Record<string, unknown> = { ...branding };
+  for (const slot of ["logo", "stamp", "signature", "letterhead"] as const) {
+    const image = branding[slot];
+    if (image) wire[slot] = { ...image, bytes: ref(image.bytes, blobs) };
+  }
+  return wire as unknown as WireBranding;
+}
+
+function wireAssets(assets: RenderAssets, blobs: Record<string, Uint8Array>): WireAssets {
+  const wire: WireAssets = {};
+  if (assets.fonts) {
+    wire.fonts = { regular: ref(assets.fonts.regular, blobs) };
+    if (assets.fonts.bold) wire.fonts.bold = ref(assets.fonts.bold, blobs);
+    if (assets.fonts.arabic) wire.fonts.arabic = ref(assets.fonts.arabic, blobs);
+  }
+  if (assets.arabic) wire.arabic = ref(assets.arabic, blobs);
+  return wire;
+}
+
+/** Sends `job` to the worker. False when the message could not be sent (it is not cloneable): nothing was kept. */
+function post(job: Job): boolean {
+  const blobs: Record<string, Uint8Array> = {};
+  let request: WorkerRequest;
+  if (job.kind === "warm") {
+    const warm: WarmRequest = {
+      type: "warm",
+      v: RENDER_PROTOCOL_VERSION,
+      id: job.id,
+      assets: wireAssets(job.assets, blobs),
+    };
+    request = warm;
+  } else {
+    const wire: PdfDocumentSpec = { ...job.spec };
+    // Fonts travel in the assets and the shaper is a function: neither belongs in the cloned spec.
+    delete wire.fonts;
+    delete wire.shaper;
+    const render: RenderRequest = {
+      type: "render",
+      v: RENDER_PROTOCOL_VERSION,
+      id: job.id,
+      spec: { ...wire, branding: wireBranding(job.spec.branding, blobs) } as WireSpec,
+      assets: wireAssets(job.assets, blobs),
+    };
+    request = render;
+  }
+  const keys = Object.keys(blobs);
+  if (keys.length) request.blobs = blobs;
+  try {
+    state.worker!.postMessage(
+      request,
+      keys.map((key) => blobs[key]!.buffer as ArrayBuffer),
+    );
+  } catch (error) {
+    // Not cloneable (a stray function in the spec) is this spec's problem, not the worker's.
+    logOnce("A spec could not be sent to the render worker; rendering it on the main thread.", error);
+    return false;
+  }
+  for (const key of keys) state.sent.add(key);
+  return true;
 }
 
 function pump() {
@@ -281,6 +409,7 @@ function pump() {
         worker.onerror = (event) => onWorkerFailure(event);
         worker.onmessageerror = (event) => onWorkerFailure(event);
         state.worker = worker;
+        forgetWorkerState();
       } catch (error) {
         logOnce("The render worker could not be created; rendering on the main thread.", error);
         state.disabled = true;
@@ -290,24 +419,9 @@ function pump() {
     }
     clearTimeout(state.idleTimer);
     state.idleTimer = undefined;
-    const wire: PdfDocumentSpec = { ...job.spec };
-    // Fonts travel in the assets and the shaper is a function: neither belongs in the cloned spec.
-    delete wire.fonts;
-    delete wire.shaper;
-    const request: RenderRequest = {
-      type: "render",
-      id: job.id,
-      spec: wire as WireSpec,
-      assets: job.assets,
-    };
     state.running = job;
-    try {
-      // Copied (structured clone), not transferred: the caller still owns these bytes, and a fallback needs them.
-      state.worker.postMessage(request);
-    } catch (error) {
-      // Not cloneable (a stray function in the spec) is this spec's problem, not the worker's.
+    if (!post(job)) {
       state.running = null;
-      logOnce("A spec could not be sent to the render worker; rendering it on the main thread.", error);
       runOnMainThread(job);
       continue;
     }
@@ -355,6 +469,7 @@ function submit(
   return new Promise<RenderOutput>((resolve, reject) => {
     const job: Job = {
       id: state.nextId++,
+      kind: "render",
       spec,
       assets,
       options,
@@ -391,4 +506,48 @@ function submit(
     state.queue.push(job);
     pump();
   });
+}
+
+/** The spec a warm-up job carries (never sent: the worker draws its own one-line page). */
+const WARM_SPEC: PdfDocumentSpec = {
+  orgId: 1,
+  title: "Warm-up",
+  reference: "",
+  branding: { orgId: 1, name: "Warm-up" },
+  blocks: [],
+};
+
+/**
+ * Starts the render worker now and has it get ready (keep the fonts, parse them, draw a one-line page), so the first real
+ * render of a session does not pay for a cold engine (about a second). It queues like any render: a real render that
+ * arrives meanwhile simply waits behind it, and finds everything warm. Resolves true when the worker answered, false
+ * when it did not (no worker here, a test, a crashed or busy worker); it never rejects and never touches the network:
+ * the caller supplies the font bytes.
+ */
+export function prewarmRenderWorker(assets: RenderAssets): Promise<boolean> {
+  if (!canUseRenderWorker()) return Promise.resolve(false);
+  if (state.worker && state.warmed) return Promise.resolve(true);
+  if (state.warming) return state.warming;
+  // A worker that is rendering is warming up by itself.
+  if (state.running || state.queue.length) return Promise.resolve(false);
+  const warming = new Promise<boolean>((resolve) => {
+    const job: Job = {
+      id: state.nextId++,
+      kind: "warm",
+      spec: WARM_SPEC,
+      assets,
+      options: {},
+      resolve: () => resolve(true),
+      reject: () => resolve(false),
+      settled: false,
+      abandoned: false,
+      detach: () => undefined,
+    };
+    state.queue.push(job);
+    pump();
+  }).finally(() => {
+    if (state.warming === warming) state.warming = null;
+  });
+  state.warming = warming;
+  return warming;
 }

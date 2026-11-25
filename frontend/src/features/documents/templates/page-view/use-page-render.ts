@@ -15,8 +15,26 @@ import type { TemplateValue } from "../template-value";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { classifyEdit, type EditUrgency } from "./edit-class";
 
-/** How long the design must stay still before the page view draws it again while someone types (the classic preview waits 400). */
+/**
+ * How long the design must stay still before the page view draws it again while someone types, until a drawing has been
+ * timed (the classic preview waits 400). After that the wait follows the machine: see `adaptiveTypingDebounce`.
+ */
 export const PAGE_RENDER_DEBOUNCE_MS = 250;
+/** The adaptive typing wait never goes below / above these (a fast machine reacts sooner, a slow one is not hammered). */
+export const PAGE_RENDER_DEBOUNCE_MIN_MS = 150;
+export const PAGE_RENDER_DEBOUNCE_MAX_MS = 300;
+
+/**
+ * The wait after typing, from how long the last drawing took: half of it, between 150 and 300 ms. A machine that draws in
+ * 100 ms waits 150 ms for a pause in the typing (a keystroke every 150 ms still starts a drawing), a slow one that needs a
+ * second waits 300 ms and is not started on every keystroke. With no drawing timed yet it is the fixed default.
+ */
+export function adaptiveTypingDebounce(lastRenderMs: number | null): number {
+  if (lastRenderMs === null || !Number.isFinite(lastRenderMs) || lastRenderMs < 0) return PAGE_RENDER_DEBOUNCE_MS;
+  return Math.round(
+    Math.min(PAGE_RENDER_DEBOUNCE_MAX_MS, Math.max(PAGE_RENDER_DEBOUNCE_MIN_MS, lastRenderMs * 0.5)),
+  );
+}
 /** The wait after an edit that is not typing (a switch, a select, a block deleted, moved or dropped, an undo): nothing more is coming. */
 export const PAGE_RENDER_DISCRETE_DEBOUNCE_MS = 80;
 
@@ -96,7 +114,10 @@ export interface UsePageRenderOptions {
   value: TemplateValue;
   /** Draw only while the page view is shown (a hidden one does no work). */
   active?: boolean;
-  /** The wait after typing; any other edit waits at most `PAGE_RENDER_DISCRETE_DEBOUNCE_MS` (and never more than this). */
+  /**
+   * The wait after typing; any other edit waits at most `PAGE_RENDER_DISCRETE_DEBOUNCE_MS` (and never more than this).
+   * Absent: it follows the last drawing's time (`adaptiveTypingDebounce`); a number fixes it (tests, fixtures).
+   */
   debounceMs?: number;
   /** Replaces the real drawing (tests and fixtures). */
   render?: PageRenderFn;
@@ -117,7 +138,7 @@ export function usePageRender({
   kind,
   value,
   active = true,
-  debounceMs = PAGE_RENDER_DEBOUNCE_MS,
+  debounceMs,
   render = renderTemplateWithLayout,
 }: UsePageRenderOptions): PageRenderState {
   const { store } = useAuth();
@@ -129,6 +150,8 @@ export function usePageRender({
   const finished = useRef<string | null>(null);
   const drawn = useRef(false);
   const retried = useRef(false);
+  /** How long the last successful drawing took (ms), for the adaptive typing wait. */
+  const lastRenderMs = useRef<number | null>(null);
   /** The value the last scheduled drawing was made for, and how urgently the change to the current one is wanted. */
   const seen = useRef<{ token: string; value: TemplateValue | null; urgency: EditUrgency }>({
     token: "",
@@ -166,11 +189,12 @@ export function usePageRender({
     const trace = new PipelineTrace(retried.current ? "retry" : "edit", urgency);
     bindTrace(owner.signal, trace);
     trace.begin("pv:debounce");
+    const typingWait = debounceMs ?? adaptiveTypingDebounce(lastRenderMs.current);
     const wait = !drawn.current || retried.current
       ? 0
       : urgency === "typing"
-        ? debounceMs
-        : Math.min(debounceMs, PAGE_RENDER_DISCRETE_DEBOUNCE_MS);
+        ? typingWait
+        : Math.min(typingWait, PAGE_RENDER_DISCRETE_DEBOUNCE_MS);
     const timer = window.setTimeout(
       () => {
         void (async () => {
@@ -179,6 +203,7 @@ export function usePageRender({
             retried.current = false;
             const { org, kind, value, render } = latest.current;
             trace.begin("pv:assets");
+            const started = performance.now();
             const drawing = await render({
               org,
               kind,
@@ -188,6 +213,7 @@ export function usePageRender({
               signal: owner.signal,
             });
             if (owner.signal.aborted) return;
+            lastRenderMs.current = performance.now() - started;
             finished.current = token;
             drawn.current = true;
             sequence += 1;

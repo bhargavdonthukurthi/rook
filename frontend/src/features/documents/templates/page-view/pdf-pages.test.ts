@@ -1,13 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PipelineTrace } from "../../../../api/pipeline-trace";
 import { fakeImage } from "../../../../test/page-view-fixtures";
 import {
+  PAINT_FALLBACK_MS,
   PageCache,
   capRenderScale,
   createPageRenderer,
   pageOrder,
+  pacedContinue,
+  paceStep,
+  preloadPdfjs,
   quantizeRenderScale,
+  type FrameTarget,
   type OpenPdf,
+  type PaceEnv,
   type PdfSession,
 } from "./pdf-pages";
 
@@ -237,5 +243,138 @@ describe("bitmaps drawn before", () => {
     // Already open: no `pv:openpdf`, only the drawing.
     expect(spans).toEqual(["pv:raster"]);
     end.mockRestore();
+  });
+});
+
+/** A browser whose frames and timers the test drives by hand. */
+function fakeEnv(options: { hidden?: boolean; raf?: boolean } = {}) {
+  const frames: Array<() => void> = [];
+  const tasks: Array<() => void> = [];
+  const timers = new Map<number, { callback: () => void; ms: number }>();
+  let next = 1;
+  const env: PaceEnv = {
+    hidden: () => options.hidden ?? false,
+    ...(options.raf === false ? {} : { raf: (callback: () => void) => frames.push(callback) }),
+    setTimer: (callback, ms) => {
+      timers.set(next, { callback, ms });
+      return next++;
+    },
+    clearTimer: (handle) => void timers.delete(handle as number),
+    macrotask: (callback) => void tasks.push(callback),
+  };
+  return {
+    env,
+    frames,
+    tasks,
+    timers,
+    fireTimer: () => [...timers.values()][0]?.callback(),
+  };
+}
+
+describe("paint pacing", () => {
+  it("waits for the frame while the document is visible, and runs the step once when it comes", () => {
+    const { env, frames, timers, tasks } = fakeEnv();
+    const step = vi.fn();
+    paceStep(step, env);
+    expect(step).not.toHaveBeenCalled();
+    expect([...timers.values()].map((timer) => timer.ms)).toEqual([PAINT_FALLBACK_MS]);
+    frames[0]!();
+    expect(step).toHaveBeenCalledTimes(1);
+    // The fallback is cancelled and a late frame would not run it again.
+    expect(timers.size).toBe(0);
+    frames[0]!();
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(tasks).toHaveLength(0);
+  });
+
+  it("goes ahead without the frame after 100 ms when the browser throttles animation frames", () => {
+    const { env, frames, fireTimer } = fakeEnv();
+    const step = vi.fn();
+    paceStep(step, env);
+    fireTimer();
+    expect(step).toHaveBeenCalledTimes(1);
+    // The frame that arrives late does not run it a second time.
+    frames[0]!();
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps on a task of its own while the document is hidden (no frame is requested at all)", () => {
+    const { env, frames, tasks, timers } = fakeEnv({ hidden: true });
+    const step = vi.fn();
+    paceStep(step, env);
+    expect(frames).toHaveLength(0);
+    expect(timers.size).toBe(0);
+    expect(step).not.toHaveBeenCalled();
+    tasks[0]!();
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps on a task when there is no requestAnimationFrame", () => {
+    const { env, tasks } = fakeEnv({ raf: false });
+    const step = vi.fn();
+    paceStep(step, env);
+    tasks[0]!();
+    expect(step).toHaveBeenCalledTimes(1);
+  });
+
+  it("with real timers, a throttled frame still lets the step through", async () => {
+    vi.useFakeTimers();
+    try {
+      const step = vi.fn();
+      // A browser whose frames never come.
+      paceStep(step, {
+        hidden: () => false,
+        raf: () => 1,
+        setTimer: (callback, ms) => setTimeout(callback, ms),
+        clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+        macrotask: (callback) => void setTimeout(callback, 0),
+      });
+      await vi.advanceTimersByTimeAsync(PAINT_FALLBACK_MS - 1);
+      expect(step).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(step).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pdf.js's frame request inside a continuation is paced, and the real function is put back right after", () => {
+    const { env, tasks } = fakeEnv({ hidden: true });
+    const realRaf = vi.fn(() => 7);
+    const target: FrameTarget = { requestAnimationFrame: realRaf };
+    const next = vi.fn();
+    // What pdf.js's `_scheduleNext` does: ask for a frame and continue from it.
+    const continuation = () => target.requestAnimationFrame(() => next());
+    pacedContinue(continuation, target, env);
+    expect(realRaf).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+    // Anyone else asking for a frame afterwards gets the browser's own.
+    expect(target.requestAnimationFrame).toBe(realRaf);
+    tasks[0]!();
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the real requestAnimationFrame back even when the continuation throws", () => {
+    const realRaf = vi.fn(() => 1);
+    const target: FrameTarget = { requestAnimationFrame: realRaf };
+    expect(() =>
+      pacedContinue(
+        () => {
+          throw new Error("boom");
+        },
+        target,
+        fakeEnv().env,
+      ),
+    ).toThrow("boom");
+    expect(target.requestAnimationFrame).toBe(realRaf);
+  });
+});
+
+describe("preloading pdf.js", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does nothing where there is no Worker (tests, old browsers), and never throws", () => {
+    vi.stubGlobal("Worker", undefined);
+    expect(() => preloadPdfjs()).not.toThrow();
   });
 });

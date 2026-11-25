@@ -3,6 +3,7 @@ import type { PdfLayoutReport } from "../document-engine/layout-report";
 import { specNeedsShaping } from "../document-engine/spec-text";
 import {
   canUseRenderWorker,
+  prewarmRenderWorker,
   renderPdfWithLayout as renderPdfWithLayoutOffMainThread,
 } from "../document-engine/render-client";
 import { loadDocumentFonts, loadArabicDocumentFont } from "./document-fonts";
@@ -17,6 +18,20 @@ export async function renderDocumentPdf(
   signal?: AbortSignal,
 ): Promise<Blob> {
   return (await renderWith(spec, current, signal, false)).blob;
+}
+/**
+ * Gets the PDF worker ready before the first render of a session: the fonts are read (the same fixed theme fonts the first
+ * render needs, so nothing is fetched that would not be fetched anyway), the worker is started and draws a one-line page,
+ * so the first real render does not pay for a cold engine (about a second). Does nothing without a worker (tests, old
+ * browsers), never throws, and answers whether the worker is warm.
+ */
+export async function prewarmDocumentRender(signal?: AbortSignal): Promise<boolean> {
+  if (!canUseRenderWorker()) return false;
+  try {
+    return await prewarmRenderWorker({ fonts: await loadDocumentFonts(signal) });
+  } catch {
+    return false;
+  }
 }
 /**
  * `renderDocumentPdf` and the layout report of the same render (where each design block, row, table row, header, title

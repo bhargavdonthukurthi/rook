@@ -12,6 +12,8 @@
  * - The pages on screen are drawn first (`visible`), then the page after them, then the page before, then the rest; the caller
  *   hears about the first set through `onPriorityReady` and may put it on screen while the others are still being drawn.
  * - Every PDF is opened on ONE long-lived pdf.js worker (a new PDF no longer starts a new Web Worker and loads its script).
+ * - pdf.js can be loaded before the first page is wanted (`preloadPdfjs`), and a render does not stall when the browser
+ *   throttles `requestAnimationFrame` (a hidden tab, a pane that is not painting): see `paceStep`.
  *
  * The page view never touches pdf.js directly: tests inject an `OpenPdf` that returns fake pages.
  */
@@ -356,6 +358,105 @@ function pdfjsWorker(lib: typeof import("pdfjs-dist")) {
   return sharedWorker;
 }
 
+/**
+ * Loads pdf.js and starts its worker now, so the first page of a session does not pay for the 1 MB library and its worker
+ * script. Safe to call more than once and from anywhere; never throws (a failed load is retried by the first real use).
+ * It does nothing where there is no Worker (tests, old browsers).
+ */
+export function preloadPdfjs(): void {
+  if (typeof Worker === "undefined" || typeof window === "undefined") return;
+  void loadPdfjs()
+    .then(({ lib, worker }) => {
+      lib.GlobalWorkerOptions.workerSrc = worker;
+      pdfjsWorker(lib);
+    })
+    .catch(() => undefined);
+}
+
+/* ---------------------------------------------------------- paint pacing */
+
+/** How long a paced step waits for `requestAnimationFrame` before it goes ahead without it. */
+export const PAINT_FALLBACK_MS = 100;
+
+/** What `paceStep` needs from the browser (a test supplies fakes). */
+export interface PaceEnv {
+  hidden: () => boolean;
+  raf?: (callback: () => void) => number;
+  setTimer: (callback: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+  /** Runs the callback soon, as a task of its own (not throttled like a timer in a background tab). */
+  macrotask: (callback: () => void) => void;
+}
+
+function browserPaceEnv(): PaceEnv {
+  return {
+    hidden: () => typeof document !== "undefined" && document.hidden,
+    ...(typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+      ? { raf: window.requestAnimationFrame.bind(window) }
+      : {}),
+    setTimer: (callback, ms) => window.setTimeout(callback, ms),
+    clearTimer: (handle) => window.clearTimeout(handle as number),
+    macrotask: (callback) => {
+      if (typeof MessageChannel === "function") {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          callback();
+        };
+        channel.port2.postMessage(null);
+      } else window.setTimeout(callback, 0);
+    },
+  };
+}
+
+/**
+ * Runs one step of a render once the browser is ready to paint. pdf.js draws a page in steps and waits for
+ * `requestAnimationFrame` between them, which a browser does not call for a hidden tab (and some embedded panes throttle
+ * hard), so the page would not be drawn until someone looked at it. So: a hidden document steps on a task of its own, and a
+ * visible one waits for the frame but goes ahead after `PAINT_FALLBACK_MS` if none comes. Each step runs exactly once.
+ */
+export function paceStep(step: () => void, env: PaceEnv = browserPaceEnv()): void {
+  if (!env.raf || env.hidden()) {
+    env.macrotask(step);
+    return;
+  }
+  let ran = false;
+  const run = () => {
+    if (ran) return;
+    ran = true;
+    env.clearTimer(timer);
+    step();
+  };
+  // `run` only reads `timer` when it fires, after this line.
+  const timer = env.setTimer(run, PAINT_FALLBACK_MS);
+  env.raf(run);
+}
+
+/** The part of `window` `pacedContinue` swaps for a moment. */
+export type FrameTarget = { requestAnimationFrame: (callback: FrameRequestCallback) => number };
+
+/**
+ * Continues a pdf.js render (`RenderTask.onContinue`'s callback) so its next step is paced by `paceStep`. pdf.js asks for
+ * its next frame inside `continuation()` with a plain `requestAnimationFrame` call; during that one synchronous call the
+ * function is replaced by a paced one, then put back, so nothing else on the page ever sees the replacement.
+ */
+export function pacedContinue(
+  continuation: () => void,
+  target: FrameTarget = window,
+  env?: PaceEnv,
+): void {
+  const original = target.requestAnimationFrame;
+  target.requestAnimationFrame = (callback) => {
+    paceStep(() => callback(typeof performance !== "undefined" ? performance.now() : 0), env);
+    return 0;
+  };
+  try {
+    continuation();
+  } finally {
+    target.requestAnimationFrame = original;
+  }
+}
+
 /** Opens a PDF with pdf.js (the same options the gallery thumbnails and the letterhead use). */
 export const openWithPdfjs: OpenPdf = async (blob, signal) => {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -401,6 +502,8 @@ export const openWithPdfjs: OpenPdf = async (blob, signal) => {
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
         const render = page.render({ canvas, viewport });
+        // Steps between frames are paced so a hidden or throttled pane still draws (see `paceStep`).
+        render.onContinue = (continuation: () => void) => pacedContinue(continuation);
         const stop = () => render.cancel();
         pageSignal.addEventListener("abort", stop, { once: true });
         try {

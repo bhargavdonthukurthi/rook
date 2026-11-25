@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, test, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
-import { renderDocumentPdf, renderDocumentPdfWithLayout } from "./render-document-pdf";
+import { prewarmDocumentRender, renderDocumentPdf, renderDocumentPdfWithLayout } from "./render-document-pdf";
 import {
   resetRenderClient,
   setRenderWorkerFactory,
@@ -9,9 +9,10 @@ import {
 } from "../document-engine/render-client";
 import {
   handleRender,
+  handleWarm,
   transferList,
 } from "../document-engine/render-handler";
-import type { RenderRequest, WorkerReply } from "../document-engine/render-protocol";
+import type { WorkerReply, WorkerRequest } from "../document-engine/render-protocol";
 import { mockShaper } from "../document-engine/engine-fixtures.test-util";
 import type { PdfDocumentSpec } from "../document-engine/types";
 
@@ -58,7 +59,7 @@ function worker(
     onerror: null,
     onmessageerror: null,
     terminate: () => undefined,
-    postMessage(message: RenderRequest) {
+    postMessage(message: WorkerRequest) {
       w.handled++;
       const request = structuredClone(message);
       setTimeout(() => {
@@ -66,9 +67,12 @@ function worker(
           w.onerror?.(new Error("worker script failed"));
           return;
         }
-        void handleRender(request, {
-          ...(options.shaperFor ? { shaperFor: async () => mockShaper } : {}),
-        }).then((reply) =>
+        void (request.type === "warm"
+          ? handleWarm(request)
+          : handleRender(request, {
+              ...(options.shaperFor ? { shaperFor: async () => mockShaper } : {}),
+            })
+        ).then((reply) =>
           w.onmessage?.({
             data: structuredClone(reply, {
               transfer: transferList(reply),
@@ -201,4 +205,28 @@ test("the main-thread paths (no worker, and a crashed worker) report the same la
   resetRenderClient();
   const noWorker = await renderDocumentPdfWithLayout(tagged(), () => true);
   expect(noWorker.layout).toEqual(viaWorker.layout);
+});
+
+test("the warm-up reads the fixed fonts, warms the worker, and the first render after it still produces the same document", async () => {
+  const w = worker();
+  setRenderWorkerFactory(() => w);
+  await expect(prewarmDocumentRender()).resolves.toBe(true);
+  expect(w.handled).toBe(1);
+  // Warm already: a second call asks nothing of the worker.
+  await expect(prewarmDocumentRender()).resolves.toBe(true);
+  expect(w.handled).toBe(1);
+  const blob = await renderDocumentPdf(spec(), () => true);
+  expect(w.handled).toBe(2);
+  expect((await PDFDocument.load(await blob.arrayBuffer())).getTitle()).toBe("Statement S1");
+});
+
+test("without a worker the warm-up does nothing (it does not even read the fonts)", async () => {
+  await expect(prewarmDocumentRender()).resolves.toBe(false);
+});
+
+test("a worker that crashes during the warm-up is a failed warm-up (nothing is drawn on the main thread), not an error", async () => {
+  const w = worker({ crash: true });
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  setRenderWorkerFactory(() => w);
+  await expect(prewarmDocumentRender()).resolves.toBe(false);
 });

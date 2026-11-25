@@ -1,10 +1,16 @@
 // @vitest-environment node
 import { beforeAll, expect, test } from "vitest";
+import { PDFDocument } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import {
+  canEncode,
   clearDeflatedFontStreams,
   clearFontMemo,
+  cmapStreamStats,
   fontMemoStats,
   fontStreamStats,
+  memoizeFont,
+  metricStoreFor,
 } from "./font-memo";
 import { renderPdfBytes } from "./renderer";
 import type { PdfDocumentSpec, PdfFonts } from "./types";
@@ -134,4 +140,114 @@ test("a different font file is never given another font's deflated stream", asyn
   });
   expect(await pdfDigest(first)).toBe(BEFORE.invoice);
   expect(await pdfDigest(second)).not.toBe(BEFORE.invoice);
+});
+
+/* ---------------------------------------------------------------- round 2: one layout, shared tables, replay */
+
+test.each(specs)("%s: a render that takes everything from memory prints every stream of the cold render (ToUnicode maps included)", async (name, build) => {
+  clearFontMemo();
+  clearDeflatedFontStreams();
+  expect(await pdfDigest(await render(build()))).toBe(BEFORE[name]);
+  // Warm: every string, every width, the inflated bold tables and the ToUnicode deflates come from memory.
+  const layouts = fontMemoStats.metricLayouts;
+  const warm = await render(build());
+  expect(fontMemoStats.metricLayouts).toBe(layouts);
+  expect(await pdfDigest(warm)).toBe(BEFORE[name]);
+});
+
+test("an edited letter prints the same bytes whether the font memo is cold or warm from the render before the edit", async () => {
+  const body = variedParagraphs(12);
+  const edited = body.replace("<p>", "<p>Zzz urgent edit with a ﬁne ligature and Ünïcode: ");
+  clearFontMemo();
+  const cold = await pdfDigest(await render(letterSpec(edited)));
+  clearFontMemo();
+  await render(letterSpec(body));
+  const warm = await pdfDigest(await render(letterSpec(edited)));
+  expect(warm).toBe(cold);
+});
+
+test("the bold WOFF's tables are inflated once, then shared by every later render", async () => {
+  clearFontMemo();
+  const i0 = fontMemoStats.inflatedTables;
+  await render(invoiceSpec());
+  const first = fontMemoStats.inflatedTables - i0;
+  expect(first).toBeGreaterThan(0);
+  const i1 = fontMemoStats.inflatedTables;
+  await render(invoiceSpec());
+  expect(fontMemoStats.inflatedTables).toBe(i1);
+});
+
+test("the ToUnicode map of a render is deflated once and handed to the next one", async () => {
+  clearFontMemo();
+  clearDeflatedFontStreams();
+  const d0 = cmapStreamStats.deflated;
+  const r0 = cmapStreamStats.reused;
+  await render(invoiceSpec());
+  expect(cmapStreamStats.deflated - d0).toBeGreaterThan(0);
+  expect(cmapStreamStats.reused - r0).toBe(0);
+  const d1 = cmapStreamStats.deflated;
+  await render(invoiceSpec());
+  // The big map of the whole-file font is the same text again; the rest (small maps) may be new or not.
+  expect(cmapStreamStats.reused - r0).toBeGreaterThanOrEqual(1);
+  expect(cmapStreamStats.deflated).toBe(d1);
+});
+
+/** A document with the memoized whole-file font, and the fontkit font behind it. */
+async function memoizedDoc() {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(fonts.regular, { subset: false });
+  memoizeFont(font, metricStoreFor(fonts.regular));
+  const embedder = (font as unknown as { embedder: { font: { layout: (t: string) => unknown; _glyphs: Record<string, { codePoints: number[] }> } } }).embedder;
+  return { doc, font, fk: embedder.font };
+}
+
+test("measuring and then encoding a string lays it out once, and the next document lays it out zero times", async () => {
+  clearFontMemo();
+  const first = await memoizedDoc();
+  const layout = first.fk.layout.bind(first.fk);
+  let layouts = 0;
+  first.fk.layout = (text: string) => {
+    layouts++;
+    return layout(text);
+  };
+  first.font.widthOfTextAtSize("Quotation total", 12);
+  first.font.encodeText("Quotation total");
+  first.font.widthOfTextAtSize("Quotation total", 9);
+  expect(layouts).toBe(1);
+  const second = await memoizedDoc();
+  let again = 0;
+  const layout2 = second.fk.layout.bind(second.fk);
+  second.fk.layout = (text: string) => {
+    again++;
+    return layout2(text);
+  };
+  expect(second.font.widthOfTextAtSize("Quotation total", 12)).toBe(first.font.widthOfTextAtSize("Quotation total", 12));
+  expect(second.font.encodeText("Quotation total").toString()).toBe(first.font.encodeText("Quotation total").toString());
+  expect(again).toBe(0);
+});
+
+test("a document that takes a string from memory still creates the glyph objects the layout would have (what ToUnicode is built from)", async () => {
+  clearFontMemo();
+  const text = "ﬁne office: Ünïcode 12/34 fi ffl";
+  const first = await memoizedDoc();
+  first.font.encodeText(text);
+  const second = await memoizedDoc();
+  expect(Object.keys(second.fk._glyphs)).toHaveLength(0);
+  second.font.encodeText(text);
+  const shape = (fk: typeof first.fk) =>
+    Object.entries(fk._glyphs)
+      .map(([id, glyph]) => `${id}:${glyph.codePoints.join(",")}`)
+      .sort();
+  expect(shape(second.fk)).toEqual(shape(first.fk));
+  expect(Object.keys(second.fk._glyphs).length).toBeGreaterThan(5);
+});
+
+test("whether a string can be encoded is answered from memory too, and a string the font cannot lay out stays an error", async () => {
+  clearFontMemo();
+  const { font } = await memoizedDoc();
+  expect(canEncode(font, "Plain text")).toBe(true);
+  const layouts = fontMemoStats.metricLayouts;
+  expect(canEncode(font, "Plain text")).toBe(true);
+  expect(fontMemoStats.metricLayouts).toBe(layouts);
 });

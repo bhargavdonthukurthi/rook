@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Organization } from "../../../../api/contracts";
 import { isAbort } from "../../../../api/errors";
+import { prewarmDocumentRender } from "../../../../api/render-document-pdf";
 import { PipelineTrace, takeTrace } from "../../../../api/pipeline-trace";
 import type {
   LayoutPage,
@@ -17,6 +18,7 @@ import {
   type PendingEdits,
 } from "./pending-edits";
 import {
+  preloadPdfjs,
   quantizeRenderScale,
   sharedPageRenderer,
   type PageImage,
@@ -191,6 +193,18 @@ function usePageBitmaps({ result, rawScale, renderer, debounceMs, visible }: Bit
   };
 }
 
+/**
+ * Gets the two things the first drawing of a session waits for ready while the editor is still being looked at: the PDF
+ * worker (its fonts are read, the engine is compiled and draws a one-line page) and pdf.js with its own worker. Both are
+ * idempotent, never throw, and do nothing in tests (`MODE` test) or without a Worker. It reads only the fixed theme
+ * fonts the first drawing would read anyway.
+ */
+export function prewarmPageView(): void {
+  if (import.meta.env.MODE === "test") return;
+  void prewarmDocumentRender();
+  preloadPdfjs();
+}
+
 export interface UsePageViewOptions {
   org: Organization;
   kind: TemplateKind;
@@ -222,6 +236,10 @@ export function usePageView({
   renderer,
   zoomDebounceMs = ZOOM_REDRAW_DEBOUNCE_MS,
 }: UsePageViewOptions): PageViewModel {
+  // Only while the page view is the editing view: a person on the classic canvas pays for none of it.
+  useEffect(() => {
+    if (active) prewarmPageView();
+  }, [active]);
   const drawing = usePageRender({ org, kind, value, active, debounceMs, render });
   const visible = useRef<PageWindow>({ first: 0, last: 0 });
   const setVisiblePages = useCallback((window: PageWindow) => {

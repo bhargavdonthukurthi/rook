@@ -3,7 +3,9 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createCanvasShaper, type ShaperContext } from "./canvas-text-shaper";
 import { clearFontMemo } from "./font-memo";
 import {
+  MAX_CACHED_BLOBS,
   handleRender,
+  handleWarm,
   ShaperUnavailableError,
   transferList,
   type HandlerEnv,
@@ -417,4 +419,169 @@ describe("the layout report crosses the boundary with the PDF", () => {
 
 test("no worker is used in tests unless one is injected", () => {
   expect(canUseRenderWorker()).toBe(false);
+});
+
+describe("bytes sent once (protocol 2)", () => {
+  const specWith = (logo?: Uint8Array): WireSpec => ({
+    orgId: 1,
+    title: "t",
+    reference: "r",
+    branding: {
+      orgId: 1,
+      name: "Org",
+      ...(logo ? { logo: { bytes: { ref: "logo-key" }, format: "png" as const } } : {}),
+    },
+    blocks: [],
+  });
+  const stub = () => {
+    const seen: PdfDocumentSpec[] = [];
+    const env: HandlerEnv & { seen: PdfDocumentSpec[] } = {
+      bytes: new Map(),
+      seen,
+      render: async (spec) => {
+        seen.push(spec);
+        return new Uint8Array([1]);
+      },
+    };
+    return env;
+  };
+
+  test("references are resolved from the bytes of the same message, then from what the worker kept", async () => {
+    const env = stub();
+    const regular = new Uint8Array([1, 2, 3]);
+    const logo = new Uint8Array([9, 9]);
+    const first = await handleRender(
+      {
+        type: "render",
+        id: 1,
+        spec: specWith(logo),
+        assets: { fonts: { regular: { ref: "regular-key" } } },
+        blobs: { "regular-key": regular, "logo-key": logo },
+      },
+      env,
+    );
+    expect(first.type).toBe("done");
+    expect(env.seen[0]!.fonts!.regular).toBe(regular);
+    expect(env.seen[0]!.branding.logo!.bytes).toBe(logo);
+    // The next message carries no bytes at all.
+    const second = await handleRender(
+      { type: "render", id: 2, spec: specWith(logo), assets: { fonts: { regular: { ref: "regular-key" } } } },
+      env,
+    );
+    expect(second.type).toBe("done");
+    // The very same array again: the engine's per-array font caches stay valid from one render to the next.
+    expect(env.seen[1]!.fonts!.regular).toBe(regular);
+    expect(env.seen[1]!.branding.logo!.bytes).toBe(logo);
+  });
+
+  test("a reference the worker does not hold is answered with a need reply naming it, and nothing is drawn", async () => {
+    const env = stub();
+    const reply = await handleRender(
+      {
+        type: "render",
+        id: 5,
+        spec: specWith(new Uint8Array([1])),
+        assets: { fonts: { regular: { ref: "gone" } } },
+        blobs: { "logo-key": new Uint8Array([1]) },
+      },
+      env,
+    );
+    expect(reply).toEqual({ type: "need", id: 5, keys: ["gone"] });
+    expect(env.seen).toHaveLength(0);
+    expect(transferList(reply)).toEqual([]);
+  });
+
+  test("inline bytes still work (a caller that does not use references)", async () => {
+    const env = stub();
+    const regular = new Uint8Array([4, 5]);
+    await handleRender({ type: "render", id: 1, spec: specWith(), assets: { fonts: { regular } } }, env);
+    expect(env.seen[0]!.fonts!.regular).toBe(regular);
+  });
+
+  test("the worker forgets the oldest arrays past its limit, never the ones just sent", async () => {
+    const env = stub();
+    const many: Record<string, Uint8Array> = {};
+    for (let i = 0; i < MAX_CACHED_BLOBS + 5; i++) many[`k${i}`] = new Uint8Array([i]);
+    await handleRender(
+      { type: "render", id: 1, spec: specWith(), assets: {}, blobs: many },
+      env,
+    );
+    expect(env.bytes!.size).toBe(MAX_CACHED_BLOBS + 5);
+    await handleRender(
+      { type: "render", id: 2, spec: specWith(), assets: {}, blobs: { extra: new Uint8Array([1]) } },
+      env,
+    );
+    expect(env.bytes!.size).toBe(MAX_CACHED_BLOBS);
+    expect(env.bytes!.has("extra")).toBe(true);
+    expect(env.bytes!.has("k0")).toBe(false);
+  });
+
+  test("a request from a newer protocol than this worker speaks is an error, not a misread", async () => {
+    const reply = await handleRender(
+      { type: "render", v: 99, id: 1, spec: specWith(), assets: {} },
+      stub(),
+    );
+    expect(reply.type).toBe("error");
+  });
+
+  test("a warm request keeps the fonts and draws the one-line page once with them", async () => {
+    const env = stub();
+    const regular = new Uint8Array([1, 2, 3]);
+    const bold = new Uint8Array([4]);
+    const reply = await handleWarm(
+      {
+        type: "warm",
+        id: 7,
+        assets: { fonts: { regular: { ref: "r" }, bold: { ref: "b" } } },
+        blobs: { r: regular, b: bold },
+      },
+      env,
+    );
+    expect(reply).toEqual({ type: "warmed", id: 7 });
+    expect(env.seen).toHaveLength(1);
+    expect(env.seen[0]!.fonts).toEqual({ regular, bold });
+    expect(env.seen[0]!.blocks.length).toBeGreaterThan(0);
+    // The fonts stay for the first real render.
+    expect(env.bytes!.get("r")).toBe(regular);
+  });
+
+  test("a warm request for fonts the worker does not hold asks for them; an engine failure is an error reply, not a throw", async () => {
+    const env = stub();
+    expect(
+      await handleWarm({ type: "warm", id: 1, assets: { fonts: { regular: { ref: "x" } } } }, env),
+    ).toEqual({ type: "need", id: 1, keys: ["x"] });
+    env.render = async () => {
+      throw new Error("bad font");
+    };
+    const reply = await handleWarm(
+      { type: "warm", id: 2, assets: { fonts: { regular: new Uint8Array([1]) } } },
+      env,
+    );
+    expect(reply).toMatchObject({ type: "error", id: 2 });
+  });
+
+  test("the real engine draws the warm-up page with the real fonts, and the first real render is the same bytes after it", async () => {
+    clearFontMemo();
+    const env: HandlerEnv = { bytes: new Map() };
+    const blobs = { r: new Uint8Array(fonts.regular), b: new Uint8Array(fonts.bold!) };
+    const warmed = await handleWarm(
+      { type: "warm", id: 1, assets: { fonts: { regular: { ref: "r" }, bold: { ref: "b" } } }, blobs },
+      env,
+    );
+    expect(warmed.type).toBe("warmed");
+    const spec = wireOf(invoiceSpec());
+    const reply = await handleRender(
+      { type: "render", id: 2, spec, assets: { fonts: { regular: { ref: "r" }, bold: { ref: "b" } } } },
+      env,
+    );
+    expect(reply.type).toBe("done");
+    // Reference: the main-thread engine, cold, with the same fonts.
+    clearFontMemo();
+    const reference = await renderPdfBytes({
+      ...invoiceSpec(),
+      fonts: { regular: new Uint8Array(fonts.regular), bold: new Uint8Array(fonts.bold!) },
+      shaper: mockShaper,
+    });
+    expect(await pdfDigest(new Uint8Array((reply as { bytes: ArrayBuffer }).bytes))).toBe(await pdfDigest(reference));
+  }, 60_000);
 });

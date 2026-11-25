@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   WORKER_IDLE_MS,
   canUseRenderWorker,
+  prewarmRenderWorker,
   renderPdf,
   renderPdfWithLayout,
   resetRenderClient,
@@ -11,7 +12,7 @@ import {
   type RenderWorkerLike,
 } from "./render-client";
 import type { PdfLayoutReport } from "./layout-report";
-import type { RenderRequest, WorkerReply } from "./render-protocol";
+import type { RenderRequest, WarmRequest, WorkerReply, WorkerRequest } from "./render-protocol";
 import { DocumentEngineError, type PdfDocumentSpec } from "./types";
 
 /** A worker the test drives by hand: it records what was posted and answers when told to. */
@@ -108,10 +109,14 @@ describe("protocol", () => {
     const sent = worker.posted[0]!;
     expect(sent.spec).not.toHaveProperty("fonts");
     expect(sent.spec).not.toHaveProperty("shaper");
-    expect(sent.assets.fonts).toBe(fonts);
-    expect([...sent.assets.arabic!]).toEqual([9]);
-    // Inputs are copied, not transferred: the caller's bytes stay usable.
+    // The bytes travel once, as a copy keyed by fingerprint; the assets and the spec name them by that fingerprint.
+    const fontRef = (sent.assets.fonts!.regular as { ref: string }).ref;
+    expect(typeof fontRef).toBe("string");
+    expect([...sent.blobs![fontRef]!]).toEqual([1, 2, 3]);
+    expect([...sent.blobs![(sent.assets.arabic as { ref: string }).ref]!]).toEqual([9]);
+    // The caller's bytes stay usable (the copy is what crosses): the main-thread fallback needs them.
     expect(fonts.regular.byteLength).toBe(3);
+    expect(sent.blobs![fontRef]).not.toBe(fonts.regular);
     worker.reply({ type: "started", id: sent.id });
     worker.done(sent.id, "pdf-a");
     expect(text(await promise)).toBe("pdf-a");
@@ -376,7 +381,7 @@ describe("fallback to the main thread", () => {
 });
 
 describe("idle worker", () => {
-  test("is terminated after 60 s without work and started again by the next render", async () => {
+  test("is terminated after the idle time without work and started again by the next render", async () => {
     vi.useFakeTimers();
     const workers: ReturnType<typeof manualWorker>[] = [];
     setRenderWorkerFactory(() => {
@@ -384,11 +389,10 @@ describe("idle worker", () => {
       workers.push(worker);
       return worker;
     });
-    expect(WORKER_IDLE_MS).toBe(60_000);
     const first = renderPdf(specOf("a"), {}, { mainThread });
     workers[0]!.done(workers[0]!.posted[0]!.id, "a");
     await first;
-    vi.advanceTimersByTime(59_000);
+    vi.advanceTimersByTime(WORKER_IDLE_MS - 1_000);
     expect(workers[0]!.terminated).toBe(false);
     vi.advanceTimersByTime(2_000);
     expect(workers[0]!.terminated).toBe(true);
@@ -408,11 +412,244 @@ describe("idle worker", () => {
       await promise;
     };
     await run("a");
-    vi.advanceTimersByTime(50_000);
+    vi.advanceTimersByTime(WORKER_IDLE_MS - 10_000);
     await run("b");
-    vi.advanceTimersByTime(50_000);
+    vi.advanceTimersByTime(WORKER_IDLE_MS - 10_000);
     expect(worker.terminated).toBe(false);
     vi.advanceTimersByTime(11_000);
     expect(worker.terminated).toBe(true);
+  });
+});
+
+/** A worker that behaves like the real boundary for transfers: what a message transfers is detached on the sender's side. */
+function transferringWorker() {
+  const worker = manualWorker();
+  const posted: WorkerRequest[] = [];
+  worker.postMessage = (message: RenderRequest, transfer?: Transferable[]) => {
+    posted.push(structuredClone(message, { transfer }) as WorkerRequest);
+    worker.posted.push(message);
+  };
+  return Object.assign(worker, { requests: posted });
+}
+const idOf = (request: WorkerRequest | undefined) => request!.id;
+const refOf = (value: unknown) => (value as { ref: string }).ref;
+
+describe("fonts and pictures cross once", () => {
+  const fonts = () => ({ regular: new Uint8Array(1000).fill(7), bold: new Uint8Array(500).fill(9) });
+  const withLogo = (title: string, logo: Uint8Array): PdfDocumentSpec =>
+    specOf(title, { branding: { orgId: 1, name: "Org", logo: { bytes: logo, format: "png" } } });
+
+  test("the first render carries the font bytes; later renders name them by fingerprint only", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const shared = fonts();
+    const first = renderPdf(specOf("a"), { fonts: shared }, { mainThread });
+    const one = worker.requests[0] as RenderRequest;
+    expect(Object.keys(one.blobs ?? {})).toHaveLength(2);
+    expect(one.v).toBe(2);
+    worker.done(idOf(one), "a");
+    await first;
+    const second = renderPdf(specOf("b"), { fonts: shared }, { mainThread });
+    const two = worker.requests[1] as RenderRequest;
+    expect(two.blobs).toBeUndefined();
+    // The same references as the first message: the worker resolves them from what it kept.
+    expect(two.assets).toEqual(one.assets);
+    worker.done(idOf(two), "b");
+    await second;
+    // A different array with the same bytes is the same font.
+    const third = renderPdf(specOf("c"), { fonts: fonts() }, { mainThread });
+    expect((worker.requests[2] as RenderRequest).blobs).toBeUndefined();
+    worker.done(idOf(worker.requests[2]), "c");
+    await third;
+  });
+
+  test("the caller's arrays survive the transfer (a main-thread fallback still has the bytes)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const shared = fonts();
+    const logo = new Uint8Array([1, 2, 3, 4]);
+    const mainThreadSeen: number[] = [];
+    const promise = renderPdf(
+      withLogo("a", logo),
+      { fonts: shared },
+      {
+        mainThread: async (spec, assets) => {
+          mainThreadSeen.push(assets.fonts!.regular.byteLength, spec.branding.logo!.bytes.byteLength);
+          return new TextEncoder().encode("main");
+        },
+      },
+    );
+    expect(shared.regular.byteLength).toBe(1000);
+    expect(logo.byteLength).toBe(4);
+    // The worker crashes: the same job renders on the main thread with the original, whole arrays.
+    worker.onerror?.(new Error("boom"));
+    expect(text(await promise)).toBe("main");
+    expect(mainThreadSeen).toEqual([1000, 4]);
+  });
+
+  test("logo and letterhead pictures are named by fingerprint and sent once", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const logo = new Uint8Array(300).fill(5);
+    const render = async (title: string) => {
+      const promise = renderPdf(withLogo(title, logo), {}, { mainThread });
+      worker.done(idOf(worker.requests.at(-1)), title);
+      await promise;
+    };
+    await render("a");
+    await render("b");
+    const [one, two] = worker.requests as RenderRequest[];
+    const key = refOf(one!.spec.branding.logo!.bytes);
+    expect(one!.blobs![key]).toHaveLength(300);
+    expect(two!.blobs).toBeUndefined();
+    expect(two!.spec.branding.logo).toEqual({ bytes: { ref: key }, format: "png" });
+  });
+
+  test("a new worker (after the idle shutdown) is sent the bytes again", async () => {
+    vi.useFakeTimers();
+    const workers: ReturnType<typeof transferringWorker>[] = [];
+    setRenderWorkerFactory(() => {
+      const worker = transferringWorker();
+      workers.push(worker);
+      return worker;
+    });
+    const shared = fonts();
+    const first = renderPdf(specOf("a"), { fonts: shared }, { mainThread });
+    workers[0]!.done(idOf(workers[0]!.requests[0]), "a");
+    await first;
+    vi.advanceTimersByTime(WORKER_IDLE_MS + 1);
+    expect(workers[0]!.terminated).toBe(true);
+    const second = renderPdf(specOf("b"), { fonts: shared }, { mainThread });
+    expect(Object.keys((workers[1]!.requests[0] as RenderRequest).blobs ?? {})).toHaveLength(2);
+    workers[1]!.done(idOf(workers[1]!.requests[0]), "b");
+    await second;
+  });
+
+  test("a worker that lacks bytes it was sent asks for them and the request is sent again, with the bytes, once", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const shared = fonts();
+    const first = renderPdf(specOf("a"), { fonts: shared }, { mainThread });
+    worker.done(idOf(worker.requests[0]), "a");
+    await first;
+    const second = renderPdf(specOf("b"), { fonts: shared }, { mainThread });
+    const sent = worker.requests[1] as RenderRequest;
+    expect(sent.blobs).toBeUndefined();
+    // The worker forgot the fonts: it names what it needs.
+    worker.reply({ type: "need", id: idOf(sent), keys: Object.values(sent.assets.fonts!).map(refOf) });
+    const again = worker.requests[2] as RenderRequest;
+    expect(again.id).toBe(sent.id);
+    expect(Object.keys(again.blobs ?? {})).toHaveLength(2);
+    worker.done(idOf(again), "b");
+    expect(text(await second)).toBe("b");
+  });
+
+  test("a worker that still lacks them after the second send leaves the render to the main thread", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const promise = renderPdf(specOf("a"), { fonts: fonts() }, { mainThread });
+    const sent = worker.requests[0] as RenderRequest;
+    const keys = Object.keys(sent.blobs!);
+    worker.reply({ type: "need", id: idOf(sent), keys });
+    worker.reply({ type: "need", id: idOf(sent), keys });
+    expect(text(await promise)).toBe("main:a");
+  });
+});
+
+describe("warm-up", () => {
+  const fonts = () => ({ regular: new Uint8Array(100).fill(1), bold: new Uint8Array(50).fill(2) });
+
+  test("without a worker (tests, old browsers) it does nothing", async () => {
+    await expect(prewarmRenderWorker({ fonts: fonts() })).resolves.toBe(false);
+  });
+
+  test("starts the worker, sends the fonts once with a warm request, and resolves when it answers", async () => {
+    const worker = transferringWorker();
+    let created = 0;
+    setRenderWorkerFactory(() => {
+      created++;
+      return worker;
+    });
+    const shared = fonts();
+    const warm = prewarmRenderWorker({ fonts: shared });
+    // A second call while warming shares the first.
+    const again = prewarmRenderWorker({ fonts: shared });
+    expect(worker.requests).toHaveLength(1);
+    const request = worker.requests[0] as unknown as WarmRequest;
+    expect(request.type).toBe("warm");
+    expect(Object.keys(request.blobs ?? {})).toHaveLength(2);
+    worker.reply({ type: "warmed", id: request.id });
+    await expect(warm).resolves.toBe(true);
+    await expect(again).resolves.toBe(true);
+    expect(created).toBe(1);
+    // Warm already: nothing more is sent.
+    await expect(prewarmRenderWorker({ fonts: shared })).resolves.toBe(true);
+    expect(worker.requests).toHaveLength(1);
+    // The first render finds the fonts there: references only.
+    const render = renderPdf(specOf("a"), { fonts: shared }, { mainThread });
+    expect((worker.requests[1] as RenderRequest).blobs).toBeUndefined();
+    worker.done(idOf(worker.requests[1]), "a");
+    await render;
+  });
+
+  test("a render that arrives while the worker warms up waits behind the warm-up", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const shared = fonts();
+    const warm = prewarmRenderWorker({ fonts: shared });
+    const render = renderPdf(specOf("a"), { fonts: shared }, { mainThread });
+    expect(worker.requests).toHaveLength(1);
+    worker.reply({ type: "warmed", id: idOf(worker.requests[0]) });
+    await warm;
+    expect(worker.requests).toHaveLength(2);
+    expect((worker.requests[1] as RenderRequest).type).toBe("render");
+    expect((worker.requests[1] as RenderRequest).blobs).toBeUndefined();
+    worker.done(idOf(worker.requests[1]), "a");
+    await render;
+  });
+
+  test("a busy worker is already warming up: no warm-up is queued", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const render = renderPdf(specOf("a"), { fonts: fonts() }, { mainThread });
+    await expect(prewarmRenderWorker({ fonts: fonts() })).resolves.toBe(false);
+    expect(worker.requests).toHaveLength(1);
+    worker.done(idOf(worker.requests[0]), "a");
+    await render;
+  });
+
+  test("a failed warm-up resolves false and leaves the worker usable", async () => {
+    const worker = transferringWorker();
+    setRenderWorkerFactory(() => worker);
+    const warm = prewarmRenderWorker({ fonts: fonts() });
+    worker.reply({
+      type: "error",
+      id: idOf(worker.requests[0]),
+      error: { name: "Error", message: "no" },
+    });
+    await expect(warm).resolves.toBe(false);
+    const render = renderPdf(specOf("a"), {}, { mainThread });
+    worker.done(idOf(worker.requests[1]), "a");
+    expect(text(await render)).toBe("a");
+  });
+
+  test("a new worker is warm-started again after the idle shutdown", async () => {
+    vi.useFakeTimers();
+    const workers: ReturnType<typeof transferringWorker>[] = [];
+    setRenderWorkerFactory(() => {
+      const worker = transferringWorker();
+      workers.push(worker);
+      return worker;
+    });
+    const shared = fonts();
+    const first = prewarmRenderWorker({ fonts: shared });
+    workers[0]!.reply({ type: "warmed", id: idOf(workers[0]!.requests[0]) });
+    await first;
+    vi.advanceTimersByTime(WORKER_IDLE_MS + 1);
+    const second = prewarmRenderWorker({ fonts: shared });
+    expect(workers).toHaveLength(2);
+    workers[1]!.reply({ type: "warmed", id: idOf(workers[1]!.requests[0]) });
+    await expect(second).resolves.toBe(true);
   });
 });
