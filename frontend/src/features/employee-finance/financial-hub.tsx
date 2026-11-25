@@ -27,6 +27,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
 import { normalizeCurrency } from "../../domain/money";
 import { useFinanceRows, useFinanceSummary, useEmployeeLedger } from "./hooks";
+import { PayslipsSection } from "./payslips-section";
 import { FinanceDialog, FinanceActionDialog } from "./finance-dialog";
 import {
   financeActions,
@@ -41,7 +42,13 @@ import {
   type FinanceAction,
 } from "./model";
 
-const SECTIONS = ["overview", "advances", "loans", "reimbursements"] as const;
+const SECTIONS = [
+  "overview",
+  "payslips",
+  "advances",
+  "loans",
+  "reimbursements",
+] as const;
 type Section = (typeof SECTIONS)[number];
 const CLAIM_STATUSES = ["DRAFT", "SUBMITTED", "APPROVED", "PAID", "REJECTED"];
 const typeLabel = (value: string) =>
@@ -694,6 +701,7 @@ function FinancialHub({
       >
         <TabsList label="Financial sections">
           <TabsTrigger value="overview">Overview & ledger</TabsTrigger>
+          <TabsTrigger value="payslips">Payslips</TabsTrigger>
           <TabsTrigger value="advances">Advances</TabsTrigger>
           <TabsTrigger value="loans">Loans</TabsTrigger>
           <TabsTrigger value="reimbursements">Reimbursements</TabsTrigger>
@@ -708,6 +716,9 @@ function FinancialHub({
           <Gate queries={[ledger]} label="the financial ledger">
             {renderLedger}
           </Gate>
+        </TabsContent>
+        <TabsContent value="payslips" className="page-content">
+          <PayslipsSection employeeId={employeeId} currency={currency} />
         </TabsContent>
         {(["advances", "loans", "reimbursements"] as const).map((kind) => (
           <TabsContent key={kind} value={kind} className="page-content">

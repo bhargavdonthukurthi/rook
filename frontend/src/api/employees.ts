@@ -6,6 +6,7 @@ import type {
   EmployeeTerminatePayload,
   EmployeeDocumentPayload,
   CompensationPayload,
+  PayGroupPayload,
 } from "./generated";
 import {
   employeeSchema,
@@ -220,5 +221,35 @@ export const employeesApi = {
       context: c,
       signal,
       schema: z.array(payGroupSchema),
+    }),
+  /** The backend UPDATE replaces every column, so callers pass the existing meta_json through. */
+  createPayGroup: (a: ApiClient, c: RequestContext, body: PayGroupPayload) =>
+    a.request(`${orgPath(c)}/pay-groups`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: payGroupSchema,
+      refresh: false,
+    }),
+  updatePayGroup: (
+    a: ApiClient,
+    c: RequestContext,
+    id: number,
+    body: PayGroupPayload,
+  ) =>
+    a.request(`${orgPath(c)}/pay-groups/${id}`, {
+      context: c,
+      method: "PUT",
+      body,
+      schema: payGroupSchema,
+      refresh: false,
+    }),
+  removePayGroup: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${orgPath(c)}/pay-groups/${id}`, {
+      context: c,
+      method: "DELETE",
+      response: "void",
+      refresh: false,
     }),
 };

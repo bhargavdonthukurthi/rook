@@ -659,6 +659,7 @@ export const attachmentSchema = z.object({
 });
 export type EmployeeDocument = z.infer<typeof employeeDocumentSchema>;
 export type Attachment = z.infer<typeof attachmentSchema>;
+export type PayGroup = z.infer<typeof payGroupSchema>;
 export const payGroupSchema = z.object({
   id: idSchema,
   name: z.string(),

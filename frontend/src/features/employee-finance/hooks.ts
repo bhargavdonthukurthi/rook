@@ -4,6 +4,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { financeApi } from "../../api/employee-finance";
+import { payrollApi } from "../../api/payroll";
 import { safeMessage, isAbort } from "../../api/errors";
 import type { FinanceKind, Advance, Loan, Reimbursement } from "./model";
 import { findWriteRecovery, financeRecoveryKey } from "./recovery";
@@ -66,6 +67,21 @@ export function useEmployeeLedger(id: number) {
   return useQuery({
     queryKey: queryKey(context, "employee-finance", id, "ledger"),
     queryFn: ({ signal }) => financeApi.ledger(store.api, context, id, signal),
+    retry: false,
+  });
+}
+/**
+ * Payslip history for one worker, read through the typed payroll adapter.
+ * The key mirrors payroll's usePayslips(context, "payslips", "all", employeeId)
+ * so payroll run writes invalidate it like every other payslips query.
+ */
+export function useEmployeePayslips(employeeId: number) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "payslips", "all", employeeId),
+    queryFn: ({ signal }) =>
+      payrollApi.slips(store.api, context, { employee_id: employeeId }, signal),
     retry: false,
   });
 }

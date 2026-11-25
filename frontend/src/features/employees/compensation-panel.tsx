@@ -1,5 +1,5 @@
 import { localCalendarDate } from "../../domain/dates";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -11,8 +11,9 @@ import {
   DateField,
   DateText,
   ButtonGroup,
+  Dialog,
+  DialogClose,
   FilterField,
-  FormDialog,
   MoneyText,
   StatusBadge,
   RHFField,
@@ -29,8 +30,10 @@ import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import "./employees.css";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { employeesApi } from "../../api/employees";
+import { PayGroupsManager } from "./pay-groups-manager";
 import { safeMessage } from "../../api/errors";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployeeResource, workforceResources } from "./hooks";
@@ -72,8 +75,10 @@ export function CompensationDialog({
   close: () => void;
 }) {
   const { store } = useAuth();
-  const { context, organization } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
   const action = useResourceAction();
+  const formId = useId();
+  const [managingGroups, setManagingGroups] = useState(false);
   const form = useForm<CompensationForm>({
     resolver: zodResolver(compensationFormSchema),
     defaultValues: compensationDefaults(current, organization.currency),
@@ -116,43 +121,84 @@ export function CompensationDialog({
     retry: false,
   });
   return (
-    <FormDialog
+    <Dialog
       open
       size="lg"
       title={
-        current ? "Edit compensation revision" : "Add compensation revision"
+        managingGroups
+          ? "Manage pay groups"
+          : current
+            ? "Edit compensation revision"
+            : "Add compensation revision"
       }
-      description="Effective pay agreement and all components."
-      dirty={form.formState.isDirty}
-      submitLabel="Save revision"
-      submitDisabled={!!window.error}
-      pending={action.pending}
-      error={action.error}
+      description={
+        managingGroups
+          ? "Shared pay frequencies and standard hours selectable on any compensation agreement."
+          : "Effective pay agreement and all components."
+      }
+      dirty={!managingGroups && form.formState.isDirty}
       onOpenChange={(open) => {
-        if (!open && !action.pending) close();
+        if (open) return;
+        setManagingGroups(false);
+        if (!action.pending) close();
       }}
-      onSubmit={form.handleSubmit(async (v) => {
-        if (window.error) {
-          form.setError("effective_from", { message: window.error });
-          return;
-        }
-        await action.run(async () => {
-          await employeesApi.saveCompensation(
-            store.api,
-            context,
-            employeeId,
-            compensationPayload(v, current),
-            current?.id,
-          );
-          if (store.isCurrent(context)) {
-            form.reset(v);
-            close();
-          }
-        }, workforceResources);
-      })}
+      footer={
+        managingGroups ? null : (
+          <>
+            <DialogClose>
+              <Button variant="secondary" disabled={action.pending}>
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              form={formId}
+              variant="primary"
+              pending={action.pending}
+              disabled={!!window.error}
+            >
+              Save revision
+            </Button>
+          </>
+        )
+      }
     >
       <UnsavedChangesGuard unsaved={form.formState.isDirty} />
-      <div className="field-stack">
+      {/*
+        The compensation form stays mounted (hidden) while the pay-group manager is
+        visible so unsaved edits survive the round-trip; the manager mounts fresh on
+        every entry so its inner form/confirm state never goes stale.
+      */}
+      <form
+        id={formId}
+        noValidate
+        hidden={managingGroups}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (action.pending) return;
+          void form.handleSubmit(async (v) => {
+            if (window.error) {
+              form.setError("effective_from", { message: window.error });
+              return;
+            }
+            await action.run(async () => {
+              await employeesApi.saveCompensation(
+                store.api,
+                context,
+                employeeId,
+                compensationPayload(v, current),
+                current?.id,
+              );
+              if (store.isCurrent(context)) {
+                form.reset(v);
+                close();
+              }
+            }, workforceResources);
+          })(event);
+        }}
+      >
+        <fieldset className="field-stack" disabled={action.pending}>
+          <div className="field-stack">
         <FormSection title="Pay">
           <div className="field-grid">
             <div className="field-grid-wide">
@@ -516,6 +562,18 @@ export function CompensationDialog({
                   : []),
               ]}
             />
+            {canManage(role) && (
+              <div className="pay-group-manage">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={groups.isPending || groups.isError}
+                  onClick={() => setManagingGroups(true)}
+                >
+                  Manage pay groups
+                </Button>
+              </div>
+            )}
             <RHFSelect
               control={form.control}
               name="status"
@@ -545,8 +603,28 @@ export function CompensationDialog({
             )}
           </div>
         </details>
-      </div>
-    </FormDialog>
+          </div>
+        </fieldset>
+        {action.error && !managingGroups && (
+          <p role="alert" className="field-error">
+            {action.error}
+          </p>
+        )}
+      </form>
+      {managingGroups && (
+        <PayGroupsManager
+          groups={groups.data ?? []}
+          selectedId={Number(values.pay_group_id) || null}
+          onCreated={(id) =>
+            form.setValue("pay_group_id", String(id), { shouldDirty: true })
+          }
+          onSelectedCleared={() =>
+            form.setValue("pay_group_id", "", { shouldDirty: true })
+          }
+          back={() => setManagingGroups(false)}
+        />
+      )}
+    </Dialog>
   );
 }
 export function CompensationPanel({ employeeId }: { employeeId: number }) {

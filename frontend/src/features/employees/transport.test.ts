@@ -89,3 +89,63 @@ test("oversize uploads and foreign-owner attachment actions are rejected before 
     ),
   ).toThrow("5 MB");
 });
+test("pay-group writes use snake_case payloads and pass existing metadata through on update", async () => {
+  const writes: Record<string, unknown>[] = [];
+  const group = {
+    id: 5,
+    org_id: 21,
+    name: "Site crew",
+    frequency: "WEEKLY",
+    standard_hours_per_day: 9,
+    standard_hours_per_week: 45,
+    description: "Site teams",
+    meta_json: { shift: "A" },
+  };
+  server.use(
+    http.post(`${base}/organizations/21/pay-groups`, async ({ request }) => {
+      writes.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(group);
+    }),
+    http.put(`${base}/organizations/21/pay-groups/5`, async ({ request }) => {
+      writes.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(group);
+    }),
+  );
+  await employeesApi.createPayGroup(api, context, {
+    name: "Site crew",
+    frequency: "WEEKLY",
+    standard_hours_per_day: 9,
+    standard_hours_per_week: 45,
+    description: "Site teams",
+  });
+  await employeesApi.updatePayGroup(api, context, 5, {
+    name: "Site crew A",
+    frequency: "WEEKLY",
+    standard_hours_per_day: 9,
+    standard_hours_per_week: 45,
+    description: "Site teams",
+    meta_json: { shift: "A" },
+  });
+  expect(writes[0]).toMatchObject({
+    name: "Site crew",
+    frequency: "WEEKLY",
+    standard_hours_per_day: 9,
+    standard_hours_per_week: 45,
+  });
+  expect(writes[0]).not.toHaveProperty("meta_json");
+  expect(writes[1]).toMatchObject({
+    name: "Site crew A",
+    meta_json: { shift: "A" },
+  });
+});
+test("pay-group delete resolves void against the group path", async () => {
+  let deleted = "";
+  server.use(
+    http.delete(`${base}/organizations/21/pay-groups/5`, ({ request }) => {
+      deleted = new URL(request.url).pathname;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  await employeesApi.removePayGroup(api, context, 5);
+  expect(deleted).toBe("/api/v1/organizations/21/pay-groups/5");
+});
