@@ -68,3 +68,6 @@ data/
 
 # Dependencies are installed per package (frontend/), never tracked
 node_modules/
+
+# Git worktrees
+.worktrees/
