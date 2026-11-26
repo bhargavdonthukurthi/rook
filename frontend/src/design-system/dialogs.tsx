@@ -23,12 +23,14 @@ export type DialogProps = {
   initialFocusRef?: RefObject<HTMLElement | null>;
   className?: string;
   icon?: ReactNode;
-  /** Width preset: sm 400, md 560 (default), lg 800, full viewport. */
+  /** Width preset: sm 400, md 560 (default), lg 800, pos 1160, full viewport. */
   size?: DialogSize;
   /** When true, closing via Esc, the X or the overlay asks "Discard changes?" first. */
   dirty?: boolean;
+  /** When true, clicking the backdrop overlay will not close or dismiss the dialog. */
+  preventOutsideClose?: boolean;
 };
-export type DialogSize = "sm" | "md" | "lg" | "full";
+export type DialogSize = "sm" | "md" | "lg" | "pos" | "full";
 function errorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.trim()) return error.message;
   if (
@@ -59,6 +61,7 @@ export function Dialog({
   icon,
   size = "md",
   dirty = false,
+  preventOutsideClose = false,
 }: DialogProps) {
   const returnFocus = useRef<HTMLElement | null>(null);
   const [localOpen, setLocalOpen] = useState(false);
@@ -82,16 +85,23 @@ export function Dialog({
           <DialogPrimitive.Overlay className="dialog-overlay" />
           <DialogPrimitive.Content
             className={cn("dialog-content", `dialog-${size}`, className)}
-            // An open dropdown list takes Escape first: close the list, not the whole dialog.
+            // An open dropdown list or popover takes Escape first: close it, not the whole dialog.
             onEscapeKeyDown={(event) => {
               const target = event.target;
               if (
-                target instanceof Element &&
-                target.closest(
-                  '.combobox-input[aria-expanded="true"]:not([data-dialog-escape="close"])',
-                )
+                (target instanceof Element &&
+                  target.closest(
+                    '.combobox-input[aria-expanded="true"]:not([data-dialog-escape="close"]), [data-combobox-open="true"]:not(:has([data-dialog-escape="close"]))',
+                  )) ||
+                document.querySelector('[data-popover-open="true"]')
               )
                 event.preventDefault();
+            }}
+            onPointerDownOutside={(event) => {
+              if (preventOutsideClose) event.preventDefault();
+            }}
+            onInteractOutside={(event) => {
+              if (preventOutsideClose) event.preventDefault();
             }}
             onOpenAutoFocus={(event) => {
               returnFocus.current =

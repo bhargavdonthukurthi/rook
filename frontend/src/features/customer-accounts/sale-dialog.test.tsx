@@ -43,9 +43,9 @@ async function openSaleDialog(
   return { ...route, dialog };
 }
 
-test("the sale form is split into headed sections, with the fixed customer shown as plain text", async () => {
-  const { dialog } = await openSaleDialog();
-  for (const heading of ["Customer", "Details", "Items", "Payment", "Note"])
+test("the sale form uses a 2-column POS layout with metadata strip popovers and fixed customer badge", async () => {
+  const { user, dialog } = await openSaleDialog();
+  for (const heading of ["Items", "Payment"])
     expect(
       within(dialog).getByRole("heading", { name: heading }),
     ).toBeVisible();
@@ -53,17 +53,23 @@ test("the sale form is split into headed sections, with the fixed customer shown
     within(dialog).queryByRole("combobox", { name: "Customer" }),
   ).toBeNull();
   expect(within(dialog).getByText("Short Client")).toBeVisible();
-  // Details: three labelled fields, hints under them.
-  expect(within(dialog).getByLabelText(/^Sale date/)).toBeVisible();
   expect(within(dialog).getByLabelText("Due date")).toBeVisible();
-  expect(within(dialog).getByLabelText("Bill number")).toBeVisible();
-  expect(
-    within(dialog).getByText("Leave empty to number it automatically."),
-  ).toBeVisible();
   expect(within(dialog).getByLabelText("Note")).toHaveAttribute(
     "placeholder",
     expect.stringContaining("optional"),
   );
+
+  // Date & Bill # live in the compact metadata strip and open via lightweight popovers.
+  await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
+  expect(within(dialog).getByLabelText(/^Sale date/)).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog")).toBeVisible();
+
+  await user.click(within(dialog).getByRole("button", { name: "Edit bill number" }));
+  expect(within(dialog).getByLabelText("Bill number")).toBeVisible();
+  expect(
+    within(dialog).getByText("Leave empty to number it automatically."),
+  ).toBeVisible();
 });
 
 test("the item lines have a header row and every row field has a visible label for the card layout", async () => {
@@ -377,7 +383,7 @@ test("clicking + Add discount reveals discount input and deducts from total", as
   expect(within(dialog).getByText("Discount (10%)")).toBeVisible();
 });
 
-test("defaults outlet and salesperson from organization meta_json", async () => {
+test("defaults outlet and salesperson from organization meta_json inside the Counter & Staff popover", async () => {
   const orgWithStaff = {
     ...coreOrg,
     meta_json: {
@@ -397,8 +403,134 @@ test("defaults outlet and salesperson from organization meta_json", async () => 
   await route.user.click(screen.getByRole("button", { name: "Record sale" }));
   const dialog = await screen.findByRole("dialog");
 
+  const staffPill = within(dialog).getByRole("button", {
+    name: "Edit counter and salesperson",
+  });
+  expect(staffPill).toHaveTextContent("Outlet North");
+  expect(staffPill).toHaveTextContent("Nikith Store Manager");
+
+  await route.user.click(staffPill);
   const outletInput = within(dialog).getByLabelText("Outlet / Counter");
   const staffInput = within(dialog).getByLabelText("Salesperson / Attendant");
   expect(outletInput).toHaveValue("Outlet North");
   expect(staffInput).toHaveValue("Nikith Store Manager");
+  expect(
+    within(dialog).getByRole("link", { name: /Configure Outlets & Staff/ }),
+  ).toBeVisible();
+});
+
+test("1-click Cash/UPI fills Paid now, partial payment reveals Due date, and Walk-in disables Credit and enforces full payment", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.post(`${accounts}/walk-in`, () =>
+      HttpResponse.json({ client_id: 99, name: "Walk-in customer" }),
+    ),
+    http.post(`${accounts}/4/sales`, async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(
+        { sale: cashSale, payment: cashSalePayment },
+        { status: 201 },
+      );
+    }),
+  );
+  const { user, dialog } = await openSaleDialog("/org/21/customer_accounts");
+
+  // Pick a regular account customer and enter 20.000
+  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  await user.type(within(dialog).getByLabelText("Item 1 description"), "Rice");
+  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "2");
+  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "10");
+
+  // Credit by default: Due date is visible
+  expect(within(dialog).getByLabelText("Due date")).toBeVisible();
+
+  // Click Cash: auto-fills Paid now = 20.000 and hides Due date
+  await user.click(within(dialog).getByRole("button", { name: "Cash" }));
+  expect(within(dialog).getByLabelText(/^Paid now/)).toHaveValue("20.000");
+  expect(within(dialog).queryByLabelText("Due date")).toBeNull();
+
+  // Edit Paid now to partial (5.000 < 20.000): Due date reappears cleanly
+  const paidInput = within(dialog).getByLabelText(/^Paid now/);
+  await user.clear(paidInput);
+  await user.type(paidInput, "5");
+  expect(within(dialog).getByLabelText("Due date")).toBeVisible();
+
+  // Switch to Walk-in: Credit is disabled and Paid now syncs to full total (20.000)
+  await user.click(
+    within(dialog).getByRole("button", { name: "Walk-in customer (no account)" }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+    ).toBeDisabled(),
+  );
+  await waitFor(() =>
+    expect(within(dialog).getByLabelText(/^Paid now/)).toHaveValue("20.000"),
+  );
+
+  // Lowering Paid now on Walk-in is blocked by validation
+  await user.clear(within(dialog).getByLabelText(/^Paid now/));
+  await user.type(within(dialog).getByLabelText(/^Paid now/), "10");
+  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  expect(
+    await within(dialog).findByText("Walk-in sales must be paid in full."),
+  ).toBeVisible();
+});
+
+test("Ctrl+Enter saves the sale from inside the POS editor", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.post(`${accounts}/4/sales`, async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(
+        { sale: cashSale, payment: cashSalePayment },
+        { status: 201 },
+      );
+    }),
+  );
+  const { user, dialog } = await openSaleDialog();
+  const desc = within(dialog).getByLabelText("Item 1 description");
+  await user.type(desc, "Tea");
+  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "5");
+  await user.click(within(dialog).getByRole("button", { name: "Cash" }));
+  await user.click(desc);
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  await waitFor(() => expect(bodies).toHaveLength(1));
+});
+
+test("flat currency bill discount converts major units to minor units and Walk-in omits due_date", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  server.use(
+    http.post(`${accounts}/walk-in`, () =>
+      HttpResponse.json({ client_id: 99, name: "Walk-in customer" }),
+    ),
+    http.post(`${accounts}/99/sales`, async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return HttpResponse.json(
+        { sale: cashSale, payment: cashSalePayment },
+        { status: 201 },
+      );
+    }),
+  );
+  const { user, dialog } = await openSaleDialog("/org/21/customer_accounts");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Walk-in customer (no account)" }),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Single total" }));
+  await user.type(within(dialog).getByLabelText(/^Sale total/), "50");
+  await user.click(within(dialog).getByRole("button", { name: "+ Add discount" }));
+  await user.click(within(dialog).getByRole("button", { name: "KWD" }));
+  await user.type(within(dialog).getByLabelText("Discount amount"), "10");
+
+  const summary = within(dialog).getByLabelText("Sale summary");
+  expect(plain(summary.textContent)).toContain(plain(formatMoney(40000, "KWD")));
+
+  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).not.toHaveProperty("due_date");
+  expect(bodies[0]).toMatchObject({
+    amount_minor: 40000,
+    paid_now_minor: 40000,
+  });
 });

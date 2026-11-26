@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   Controller,
@@ -8,13 +16,29 @@ import {
   type UseFormSetValue,
 } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { UserRound } from "lucide-react";
+import {
+  Banknote,
+  Calendar,
+  ChevronDown,
+  CreditCard,
+  FileClock,
+  Hash,
+  Landmark,
+  Lock,
+  QrCode,
+  Store,
+  Truck,
+  User,
+  UserRound,
+} from "lucide-react";
 import {
   Button,
   FormDialog,
   FormErrorSummary,
   InlineAlert,
   Input,
+  MoneyInput,
+  Popover,
   RHFCombobox,
   RHFField,
   RHFMoneyInput,
@@ -29,7 +53,7 @@ import {
 import { useClient } from "../../api/clients";
 import { useWriteKey } from "../../api/idempotency";
 import { useResourceAction } from "../../api/resource-hooks";
-import { canManage, canReadBackOffice } from "../../auth/permissions";
+import { canBackdate, canManage, canReadBackOffice } from "../../auth/permissions";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
@@ -47,7 +71,6 @@ import { creditPolicyOf } from "./credit-model";
 import { CustomerCombobox } from "./customer-search";
 import {
   EntryDateField,
-  EntrySection,
   EntrySummary,
   ModeToggle,
   NoteField,
@@ -57,6 +80,7 @@ import {
   addDays,
   creditDaysFor,
   entryTotals,
+  isWalkIn as isWalkInMeta,
   methodOptions,
   type TaxContext,
 } from "./model";
@@ -84,6 +108,7 @@ const labels: Record<string, string> = {
   method: "Payment method",
   tax_rate_milli: "Tax %",
 };
+
 export function fieldLabel(path: string): string {
   const line = /^lines\.(\d+)\.(\w+)$/.exec(path);
   if (line) {
@@ -107,6 +132,12 @@ const DUE_CHIPS = [
   { label: "15 days", days: 15 },
   { label: "30 days", days: 30 },
 ] as const;
+
+function formatChipDate(iso: string | undefined): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "Today";
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
 
 /** The customer box of the sale form (server search, see CustomerCombobox) with the walk-in shortcut next to it. */
 function CustomerPicker({
@@ -196,20 +227,26 @@ function CustomerPicker({
 }
 
 /**
- * The payment block: "Paid now", the method (only when something is paid) and the live totals. It watches the lines
- * itself, so typing in a line re-renders this block and the line, not the whole dialog.
+ * The POS payment & live totals sidebar: 1-click payment modes, editable "Paid now" (supports partial payments),
+ * conditional Due date (Credit or partial payment, disabled for walk-in), credit limit notice, and live totals.
  */
 function PaymentSection({
   control,
   setValue,
   currency,
   tax,
+  isWalkIn,
+  dueDateSlot,
+  creditNoticeSlot,
 }: {
   control: Control<SaleForm>;
   setValue: UseFormSetValue<SaleForm>;
   currency: string;
   /** The organization charges sales tax: the summary shows the subtotal and the tax, and the total includes it. */
   tax: TaxContext | null;
+  isWalkIn: boolean;
+  dueDateSlot: ReactNode;
+  creditNoticeSlot?: ReactNode;
 }) {
   const [
     mode,
@@ -236,6 +273,8 @@ function PaymentSection({
   const [showDiscount, setShowDiscount] = useState(
     billDiscount !== null && billDiscount !== undefined && billDiscount > 0,
   );
+  const discountInputId = useId();
+  const [autoPayFull, setAutoPayFull] = useState(false);
   const isGst = tax?.label?.trim().toUpperCase() === "GST";
   const isIndianGst = isGst && currency === "INR";
   const [isInterstate, setIsInterstate] = useState(false);
@@ -261,24 +300,71 @@ function PaymentSection({
     [organization?.meta_json],
   );
   const isCredit = paid === 0;
+  const prevWalkIn = useRef(isWalkIn);
+  const prevTotal = useRef(total);
+
+  // When Walk-in customer is selected, switch to Cash & auto-fill full payment; keep syncing while auto-pay is active.
+  useEffect(() => {
+    const justSwitchedToWalkIn = isWalkIn && !prevWalkIn.current;
+    const justLeftWalkIn = !isWalkIn && prevWalkIn.current;
+    prevWalkIn.current = isWalkIn;
+    const totalChanged = total !== prevTotal.current;
+    prevTotal.current = total;
+
+    if (justLeftWalkIn) {
+      setAutoPayFull(false);
+      return;
+    }
+
+    if (justSwitchedToWalkIn) {
+      setAutoPayFull(true);
+      if (!method) {
+        setValue("method", "cash", { shouldDirty: true, shouldValidate: true });
+      }
+      if (total !== null && total > 0) {
+        setValue("paid_now_minor", total, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+      return;
+    }
+
+    if ((isWalkIn || autoPayFull) && totalChanged && total !== null) {
+      setValue("paid_now_minor", total > 0 ? total : null, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }, [isWalkIn, autoPayFull, total, method, setValue]);
+
+  // Due date is needed whenever Credit is chosen OR Paid now < Sale Total (never for Walk-in).
+  const needsDueDate =
+    !isWalkIn && (isCredit || (total !== null && total > 0 && paid < total));
+
+  function pickInstantMode(targetMethod: "cash" | "upi" | "card" | "bank") {
+    setAutoPayFull(true);
+    setValue("method", targetMethod, { shouldDirty: true, shouldValidate: true });
+    if (total !== null && total > 0) {
+      setValue("paid_now_minor", total, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }
 
   return (
-    <div className="entry-payment">
-      <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
-        <span className="text-xs font-semibold text-muted mr-1">Payment:</span>
+    <div className="pos-payment-panel">
+      <div className="pos-mode-bar" role="group" aria-label="Payment mode">
         {paymentConfig.cash && (
           <Button
             type="button"
             size="xs"
             variant={!isCredit && method === "cash" ? "primary" : "secondary"}
-            onClick={() => {
-              setValue("method", "cash", { shouldDirty: true, shouldValidate: true });
-              if (total !== null && total > 0) {
-                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
+            onClick={() => pickInstantMode("cash")}
           >
-            💵 Cash
+            <Banknote size={14} aria-hidden="true" />
+            Cash
           </Button>
         )}
         {paymentConfig.upi && (
@@ -286,14 +372,10 @@ function PaymentSection({
             type="button"
             size="xs"
             variant={!isCredit && method === "upi" ? "primary" : "secondary"}
-            onClick={() => {
-              setValue("method", "upi", { shouldDirty: true, shouldValidate: true });
-              if (total !== null && total > 0) {
-                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
+            onClick={() => pickInstantMode("upi")}
           >
-            📱 UPI / QR
+            <QrCode size={14} aria-hidden="true" />
+            UPI / QR
           </Button>
         )}
         {paymentConfig.card && (
@@ -301,14 +383,10 @@ function PaymentSection({
             type="button"
             size="xs"
             variant={!isCredit && method === "card" ? "primary" : "secondary"}
-            onClick={() => {
-              setValue("method", "card", { shouldDirty: true, shouldValidate: true });
-              if (total !== null && total > 0) {
-                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
+            onClick={() => pickInstantMode("card")}
           >
-            💳 Card
+            <CreditCard size={14} aria-hidden="true" />
+            Card
           </Button>
         )}
         {paymentConfig.bank && (
@@ -316,50 +394,68 @@ function PaymentSection({
             type="button"
             size="xs"
             variant={!isCredit && method === "bank" ? "primary" : "secondary"}
-            onClick={() => {
-              setValue("method", "bank", { shouldDirty: true, shouldValidate: true });
-              if (total !== null && total > 0) {
-                setValue("paid_now_minor", total, { shouldDirty: true, shouldValidate: true });
-              }
-            }}
+            onClick={() => pickInstantMode("bank")}
           >
-            🏦 Bank
+            <Landmark size={14} aria-hidden="true" />
+            Bank
           </Button>
         )}
         {paymentConfig.credit && (
           <Button
             type="button"
             size="xs"
-            variant={isCredit ? "primary" : "secondary"}
+            disabled={isWalkIn}
+            title={
+              isWalkIn
+                ? "Credit is not available for walk-in customers"
+                : undefined
+            }
+            variant={!isWalkIn && isCredit ? "primary" : "secondary"}
             onClick={() => {
-              setValue("paid_now_minor", 0, { shouldDirty: true, shouldValidate: true });
+              setAutoPayFull(false);
+              setValue("paid_now_minor", 0, {
+                shouldDirty: true,
+                shouldValidate: true,
+              });
             }}
           >
-            📝 Credit (Unpaid)
+            <FileClock size={14} aria-hidden="true" />
+            Credit (Unpaid)
           </Button>
         )}
       </div>
 
-      <div className="entry-grid entry-grid-2">
+      <div className="pos-paid-grid">
         <RHFMoneyInput
           control={control}
           name="paid_now_minor"
           label={labels.paid_now_minor!}
           currency={currency}
           placeholder={placeholder}
-          hint="Leave empty for a credit sale."
+          hint={
+            isWalkIn
+              ? "Walk-in sales require full payment."
+              : "Leave empty for credit, or edit for partial payment."
+          }
+          onValueChange={(nextVal) => {
+            setAutoPayFull(false);
+            if ((nextVal ?? 0) > 0 && !method) {
+              setValue("method", "cash");
+            }
+          }}
           labelAction={
             <Button
               className="entry-paid-action"
               variant="ghost"
               size="xs"
               disabled={total === null || total <= 0}
-              onClick={() =>
+              onClick={() => {
+                setAutoPayFull(true);
                 setValue("paid_now_minor", total, {
                   shouldDirty: true,
                   shouldValidate: true,
-                })
-              }
+                });
+              }}
             >
               Paid in full
             </Button>
@@ -373,18 +469,19 @@ function PaymentSection({
             options={methodOptions}
           />
         )}
-        {paid > 0 && method !== "cash" && (
-          <RHFField
-            control={control}
-            name="payment_reference"
-            label="UTR / Reference #"
-            inputProps={{ placeholder: "e.g. UTR / Auth / Cheque #" }}
-            hint="Optional transaction reference"
-          />
-        )}
       </div>
+
+      {paid > 0 && method !== "cash" && (
+        <RHFField
+          control={control}
+          name="payment_reference"
+          label="UTR / Reference #"
+          inputProps={{ placeholder: "e.g. UTR / Auth / Cheque #" }}
+        />
+      )}
+
       {!showDiscount ? (
-        <div className="pt-2 flex items-center gap-2">
+        <div className="pos-quick-links">
           <Button
             type="button"
             variant="ghost"
@@ -403,64 +500,76 @@ function PaymentSection({
               size="xs"
               onClick={() => setIsInterstate((prev) => !prev)}
             >
-              GST Regime: {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST + SGST)"}
+              GST: {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST+SGST)"}
             </Button>
           )}
         </div>
       ) : (
-        <div className="pt-2">
-          <div className="entry-grid entry-grid-2">
-            <div className="form-field">
-              <div className="field-label-row flex items-center justify-between">
-                <label htmlFor="bill-discount-input" className="field-label">
-                  {isPercent ? "Discount %" : "Discount amount"}
-                </label>
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    variant={isPercent ? "secondary" : "ghost"}
-                    size="xs"
-                    onClick={() => {
-                      setValue("bill_discount_is_percent", true, { shouldDirty: true });
-                    }}
-                  >
-                    %
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={!isPercent ? "secondary" : "ghost"}
-                    size="xs"
-                    onClick={() => {
-                      setValue("bill_discount_is_percent", false, { shouldDirty: true });
-                    }}
-                  >
-                    {currency}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => {
-                      setShowDiscount(false);
+        <div className="pos-discount-box">
+          <div className="form-field">
+            <div className="field-label-row flex items-center justify-between">
+              <label htmlFor={discountInputId} className="field-label">
+                {isPercent ? "Discount %" : "Discount amount"}
+              </label>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant={isPercent ? "secondary" : "ghost"}
+                  size="xs"
+                  onClick={() => {
+                    if (!isPercent) {
                       setValue("bill_discount_value", null, { shouldDirty: true });
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </div>
+                    }
+                    setValue("bill_discount_is_percent", true, {
+                      shouldDirty: true,
+                    });
+                  }}
+                >
+                  %
+                </Button>
+                <Button
+                  type="button"
+                  variant={!isPercent ? "secondary" : "ghost"}
+                  size="xs"
+                  onClick={() => {
+                    if (isPercent) {
+                      setValue("bill_discount_value", null, { shouldDirty: true });
+                    }
+                    setValue("bill_discount_is_percent", false, {
+                      shouldDirty: true,
+                    });
+                  }}
+                >
+                  {currency}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setShowDiscount(false);
+                    setValue("bill_discount_value", null, {
+                      shouldDirty: true,
+                    });
+                  }}
+                >
+                  Remove
+                </Button>
               </div>
-              <Controller
-                control={control}
-                name="bill_discount_value"
-                render={({ field }) => (
+            </div>
+            <Controller
+              control={control}
+              name="bill_discount_value"
+              render={({ field }) =>
+                isPercent ? (
                   <Input
-                    id="bill-discount-input"
-                    aria-label={isPercent ? "Discount %" : "Discount amount"}
+                    id={discountInputId}
+                    aria-label="Discount %"
                     type="number"
                     min={0}
-                    max={isPercent ? 100 : undefined}
+                    max={100}
                     step="any"
-                    placeholder={isPercent ? "e.g. 10" : "e.g. 50"}
+                    placeholder="e.g. 10"
                     value={
                       field.value !== null && field.value !== undefined
                         ? String(field.value)
@@ -468,49 +577,48 @@ function PaymentSection({
                     }
                     onChange={(e) => {
                       const raw = e.target.value.trim();
-                      const num = raw === "" ? null : Math.max(0, Number(raw));
-                      field.onChange(num);
+                      if (raw === "") {
+                        field.onChange(null);
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (!Number.isFinite(parsed)) return;
+                      field.onChange(Math.max(0, Math.min(100, parsed)));
                     }}
                   />
-                )}
-              />
-              <p className="line-hint">
-                {isPercent
-                  ? "Percentage discount applied to entire sale"
-                  : `Flat ${currency} discount applied to entire sale`}
-              </p>
-            </div>
-            {isIndianGst && (
-              <div className="form-field">
-                <span className="field-label">GST Tax Regime</span>
-                <div className="flex items-center gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant={!isInterstate ? "secondary" : "ghost"}
-                    size="xs"
-                    onClick={() => setIsInterstate(false)}
-                  >
-                    Intra-State (CGST + SGST)
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={isInterstate ? "secondary" : "ghost"}
-                    size="xs"
-                    onClick={() => setIsInterstate(true)}
-                  >
-                    Inter-State (IGST)
-                  </Button>
-                </div>
-                <p className="line-hint">
-                  {!isInterstate
-                    ? "Splits equally into Central GST (CGST) and State GST (SGST)"
-                    : "Applies Integrated GST (IGST) for interstate transactions"}
-                </p>
-              </div>
-            )}
+                ) : (
+                  <MoneyInput
+                    id={discountInputId}
+                    aria-label="Discount amount"
+                    currency={currency}
+                    placeholder={placeholder}
+                    value={typeof field.value === "number" ? field.value : null}
+                    onChange={(minor) =>
+                      field.onChange(minor !== null ? Math.max(0, minor) : null)
+                    }
+                  />
+                )
+              }
+            />
           </div>
+          {isIndianGst && (
+            <div className="pos-quick-links">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setIsInterstate((prev) => !prev)}
+              >
+                GST: {isInterstate ? "Inter-State (IGST)" : "Intra-State (CGST+SGST)"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
+
+      {needsDueDate && dueDateSlot}
+      {creditNoticeSlot}
+
       <EntrySummary
         label="Sale summary"
         currency={currency}
@@ -522,7 +630,7 @@ function PaymentSection({
                   ? [
                       { label: "Gross subtotal", minor: totals.gross_minor },
                       {
-                        label: `Discount${billDiscount ? ` (${billDiscount}${isPercent ? "%" : ""})` : ""}`,
+                        label: `Discount${billDiscount && isPercent ? ` (${billDiscount}%)` : ""}`,
                         minor: totals.discount_minor,
                       },
                     ]
@@ -537,7 +645,7 @@ function PaymentSection({
                   ? [
                       { label: "Subtotal", minor: totals.gross_minor },
                       {
-                        label: `Discount${billDiscount ? ` (${billDiscount}${isPercent ? "%" : ""})` : ""}`,
+                        label: `Discount${billDiscount && isPercent ? ` (${billDiscount}%)` : ""}`,
                         minor: totals.discount_minor,
                       },
                     ]
@@ -561,9 +669,9 @@ function PaymentSection({
 }
 
 /**
- * Record a sale. With `clientId` the customer is fixed (statement page); without it the dialog asks for one, and offers
- * the walk-in customer shortcut. "Paid now" turns it into a cash sale (a linked payment is created by the server).
- * `onRecorded` receives the saved sale; the dialog confirms with a toast unless `quiet` (the caller announces it).
+ * Record a sale in a wide 2-column POS workspace: Customer & compact metadata strip at top,
+ * Itemised/Single-total lines + Note on the left (65%), and 1-click Payment + Live Totals on the right (35%).
+ * Everything stays visible at one glance with internal scrolling restricted to the line items list.
  */
 export function SaleDialog({
   clientId,
@@ -583,23 +691,22 @@ export function SaleDialog({
   const { context, organization, role } = useWorkspace();
   const currency = organization.currency;
   const toast = useOptionalToast();
-  // The credit-limit policy (Settings): "off" changes nothing about the dialog. The notice reports back whether Save is blocked.
   const creditPolicy = creditPolicyOf(organization);
   const [credit, setCredit] = useState<CreditState>(NO_CREDIT_BLOCK);
   const onCreditChange = useCallback((next: CreditState) => setCredit(next), []);
-  // Null while the organization does not charge sales tax: nothing about the dialog changes then.
   const tax = useSalesTax();
   const fixed = clientId !== undefined;
   const [walkIn, setWalkIn] = useState<{ id: number; name: string } | null>(
     null,
   );
   const dueTouched = useRef(false);
-  // Whether the user chose the due date (a render-visible copy of the ref): only a chosen date is sent.
   const [dueChosen, setDueChosen] = useState(false);
-  // The picked customer's name, for the confirmation after saving.
   const [pickedName, setPickedName] = useState("");
-  // The picked customer's credit days as the search row carries them: the only source for a cashier.
   const [pickedCreditDays, setPickedCreditDays] = useState<number | null>(null);
+  const [dateOpen, setDateOpen] = useState(false);
+  const [staffOpen, setStaffOpen] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const customerTitleId = useId();
   const noteTitleId = useId();
   const write = useWriteKey();
@@ -641,8 +748,13 @@ export function SaleDialog({
   }, [staffConfig, storedVehicleKey]);
 
   const startDate = useMemo(() => today(organization), [organization]);
+  const resolver = useMemo(
+    () => zodResolver(saleFormSchema(!fixed, tax)),
+    [fixed, tax],
+  );
+
   const form = useForm<SaleForm>({
-    resolver: zodResolver(saleFormSchema(!fixed, tax)),
+    resolver,
     defaultValues: {
       ...saleDefaults(
         startDate,
@@ -662,12 +774,15 @@ export function SaleDialog({
     { waitForRefresh: false },
   );
   const walkInAction = useResourceAction();
-  // Only what drives this shell; the lines and the totals are watched by their own components.
+
   const [
     pickedClient,
     entryDate,
     dueDate,
+    referenceNo,
     mode,
+    watchedLines,
+    watchedAmount,
     currentOutlet,
     currentSalesperson,
     currentVehicle,
@@ -677,7 +792,10 @@ export function SaleDialog({
       "client_id",
       "entry_date",
       "due_date",
+      "reference_no",
       "mode",
+      "lines",
+      "amount_minor",
       "outlet",
       "salesperson",
       "vehicle",
@@ -702,7 +820,6 @@ export function SaleDialog({
     }
   }, [initialVehicle, form]);
 
-  // Terminal persistence: remember active counter, staff & vehicle on this physical workstation
   useEffect(() => {
     if (currentOutlet?.trim()) {
       try {
@@ -780,13 +897,18 @@ export function SaleDialog({
   }, [staffConfig, initialVehicle, currentVehicle]);
 
   const selectedId = fixed ? clientId : Number(pickedClient) || null;
-  const isWalkIn = walkIn !== null && selectedId === walkIn.id;
+  const customer = useClient(
+    selectedId,
+    !(walkIn !== null && selectedId === walkIn.id) && canReadBackOffice(role),
+  );
+  const isWalkIn =
+    (walkIn !== null && selectedId === walkIn.id) ||
+    (fixed && isWalkInMeta(customer.data?.meta_json));
 
-  // The due date follows the customer's credit days (else the organization default) and the sale date, until the user
-  // sets it. The customer's credit days arrive after the dialog opens, so this runs again when they do.
-  // The customer record is a back-office read a cashier cannot make; the cashier's days come from the search row. This is only
-  // the date shown: the sale is sent without a due date until the user sets one, so the server applies the customer's terms.
-  const customer = useClient(selectedId, !isWalkIn && canReadBackOffice(role));
+  useEffect(() => {
+    form.setValue("is_walk_in", isWalkIn);
+  }, [isWalkIn, form]);
+
   const days = isWalkIn
     ? 0
     : creditDaysFor(
@@ -800,6 +922,15 @@ export function SaleDialog({
     form.setValue("due_date", addDays(entryDate ?? startDate, days));
   }, [entryDate, days, form, startDate]);
 
+  function focusFirstItem() {
+    queueMicrotask(() => {
+      const itemInput = shellRef.current?.querySelector<HTMLElement>(
+        'input[aria-label="Item 1 description"]',
+      );
+      itemInput?.focus();
+    });
+  }
+
   async function chooseWalkIn() {
     let found: { client_id: number; name: string } | undefined;
     const done = await walkInAction.run(
@@ -811,82 +942,203 @@ export function SaleDialog({
     );
     if (!done || !found) return;
     setWalkIn({ id: found.client_id, name: found.name });
+    dueTouched.current = false;
+    setDueChosen(false);
+    form.setValue("is_walk_in", true);
     form.setValue("client_id", String(found.client_id), {
       shouldValidate: true,
     });
+    focusFirstItem();
   }
+
+  const hasLineItem = useMemo(() => {
+    if (mode === "total") return (watchedAmount ?? 0) > 0;
+    const lines = watchedLines ?? [];
+    return (
+      lines.length > 1 ||
+      lines.some(
+        (l) =>
+          l.description.trim() !== "" ||
+          l.item_id !== null ||
+          l.unit_price_minor !== null,
+      )
+    );
+  }, [mode, watchedLines, watchedAmount]);
+
+  const submitDisabled =
+    (credit.blocked && !credit.override) || credit.checking;
+
+  const submitFormRef = useRef<(() => void) | null>(null);
+  const handleSaleSubmit = form.handleSubmit(async (v) => {
+    const target = fixed ? clientId : Number(v.client_id);
+    await write.once(async () => {
+      let result: SaleResult | undefined;
+      const ok = await action.run(
+        async () => {
+          const body = salePayload(v, { tax });
+          if (!dueChosen || isWalkIn) delete body.due_date;
+          if (credit.blocked && credit.override)
+            body.override_credit_limit = true;
+          result = await accountsApi.recordSale(
+            store.api,
+            context,
+            target,
+            body,
+            { idempotencyKey: write.key() },
+          );
+        },
+        accountResources,
+        quiet
+          ? ""
+          : (v.paid_now_minor ?? 0) > 0
+            ? "Cash sale recorded."
+            : "Sale recorded.",
+      );
+      if (!ok) return;
+      try {
+        if (v.outlet?.trim())
+          localStorage.setItem(storedOutletKey, v.outlet.trim());
+        if (v.salesperson?.trim())
+          localStorage.setItem(storedSalespersonKey, v.salesperson.trim());
+      } catch {
+        // ignore
+      }
+      write.renew();
+      form.reset(v);
+      close();
+      if (result?.credit_warning)
+        toast?.notify({
+          tone: "warning",
+          title: "Customer is over their credit limit",
+        });
+      if (result) onRecorded?.(result, clientName ?? pickedName);
+    });
+  });
+
+  useEffect(() => {
+    submitFormRef.current = () => {
+      void handleSaleSubmit();
+    };
+  });
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key === "Enter" &&
+        !event.isComposing
+      ) {
+        if (
+          document.querySelector('[data-popover-open="true"]') ||
+          document.querySelector('[data-combobox-open="true"]') ||
+          document.querySelector(".combobox-popup")
+        ) {
+          return;
+        }
+        const el = shellRef.current;
+        if (!el) return;
+        const active = document.activeElement;
+        if (active && !el.contains(active) && !el.closest('[role="dialog"]')?.contains(active)) {
+          return;
+        }
+        if (!action.pending && !submitDisabled) {
+          event.preventDefault();
+          event.stopPropagation();
+          const formEl = el.closest("form");
+          const btn = formEl?.id
+            ? document.querySelector<HTMLButtonElement>(
+                `button[type="submit"][form="${formEl.id}"]`,
+              )
+            : null;
+          if (btn) btn.click();
+          else submitFormRef.current?.();
+        }
+      }
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [action.pending, submitDisabled]);
 
   const title = clientName ? `Record sale for ${clientName}` : "Record sale";
   const amountPlaceholder = decimalMoney(0, exponentForCurrency(currency));
   const clientsHref = `/org/${context.orgId}/clients`;
+  const cashierLocked = !canBackdate(role);
+
+  const dueDateControl = (
+    <div className="pos-due-box">
+      <RHFField
+        control={form.control}
+        name="due_date"
+        label={labels.due_date!}
+        hint="Defaults from the customer's credit days."
+        inputProps={{ type: "date" }}
+        onValueChange={() => {
+          dueTouched.current = true;
+          setDueChosen(true);
+        }}
+      />
+      <div className="entry-chips" role="group" aria-label="Quick due dates">
+        {DUE_CHIPS.map((chip) => {
+          const date = /^\d{4}-\d{2}-\d{2}$/.test(entryDate ?? "")
+            ? addDays(entryDate ?? startDate, chip.days)
+            : "";
+          return (
+            <Button
+              key={chip.label}
+              variant="secondary"
+              size="xs"
+              aria-pressed={date !== "" && dueDate === date}
+              disabled={date === ""}
+              onClick={() => {
+                dueTouched.current = true;
+                setDueChosen(true);
+                form.setValue("due_date", date, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+              }}
+            >
+              {chip.label}
+            </Button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const creditNoticeControl =
+    creditPolicy !== "off" ? (
+      <CreditNotice
+        control={form.control}
+        tax={tax}
+        currency={currency}
+        customerId={isWalkIn ? null : selectedId}
+        customerName={clientName ?? pickedName}
+        policy={creditPolicy}
+        canOverride={canManage(role)}
+        onChange={onCreditChange}
+      />
+    ) : undefined;
+
   return (
     <FormDialog
       open
-      size="lg"
-      className="entry-dialog"
+      size="pos"
+      className="entry-dialog dialog-pos"
       title={title}
-      description="Add what was sold. Enter an amount in Paid now to record a cash sale."
+      description="Add items on the left; payment and live totals stay in view on the right."
       submitLabel="Save sale"
-      submitDisabled={(credit.blocked && !credit.override) || credit.checking}
-      dirty={form.formState.isDirty}
+      submitDisabled={submitDisabled}
+      dirty={form.formState.isDirty || hasLineItem}
+      preventOutsideClose={form.formState.isDirty || hasLineItem}
       pending={action.pending}
       error={action.error}
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-      onSubmit={form.handleSubmit(async (v) => {
-        const target = fixed ? clientId : Number(v.client_id);
-        // One request per attempt even if Save is hit twice before the dialog re-renders; a retry after a failure
-        // reuses the key, so the server replays the first outcome instead of recording a second sale.
-        await write.once(async () => {
-          let result: SaleResult | undefined;
-          const ok = await action.run(
-            async () => {
-              const body = salePayload(v, { tax });
-              // The server defaults the due date from the customer's credit days (else the organization's); only a date the user
-              // chose, or the walk-in customer's same-day due date, is sent.
-              if (!dueChosen && !isWalkIn) delete body.due_date;
-              // Only an owner or admin who ticked "Allow this sale anyway" while the limit blocks it.
-              if (credit.blocked && credit.override)
-                body.override_credit_limit = true;
-              result = await accountsApi.recordSale(
-                store.api,
-                context,
-                target,
-                body,
-                { idempotencyKey: write.key() },
-              );
-            },
-            accountResources,
-            quiet
-              ? ""
-              : (v.paid_now_minor ?? 0) > 0
-                ? "Cash sale recorded."
-                : "Sale recorded.",
-          );
-          if (!ok) return;
-          try {
-            if (v.outlet?.trim())
-              localStorage.setItem(`rook:active_outlet:${organization.id}`, v.outlet.trim());
-            if (v.salesperson?.trim())
-              localStorage.setItem(`rook:active_salesperson:${organization.id}`, v.salesperson.trim());
-          } catch {
-            // ignore
-          }
-          write.renew();
-          form.reset(v);
-          close();
-          // "warn" policy: the sale is recorded and the server says how far over the limit the customer now is.
-          if (result?.credit_warning)
-            toast?.notify({
-              tone: "warning",
-              title: "Customer is over their credit limit",
-            });
-          if (result) onRecorded?.(result, clientName ?? pickedName);
-        });
-      })}
+      onSubmit={handleSaleSubmit}
     >
-      <div className="entry-form">
+      <div ref={shellRef} className="pos-shell">
         {form.formState.submitCount > 0 && (
           <FormErrorSummary
             errors={form.formState.errors}
@@ -896,246 +1148,316 @@ export function SaleDialog({
         {walkInAction.error && (
           <InlineAlert tone="error">{walkInAction.error}</InlineAlert>
         )}
-        <EntrySection title="Customer" titleId={customerTitleId}>
-          {fixed ? (
-            <p className="entry-readonly">
-              {clientName ?? `Customer ${clientId}`}
-            </p>
-          ) : (
-            <CustomerPicker
-              control={form.control}
-              titleId={customerTitleId}
-              walkIn={walkIn}
-              currency={currency}
-              clientsHref={clientsHref}
-              onValueChange={(_id, name, creditDays) => {
-                setPickedName(name);
-                setPickedCreditDays(creditDays);
-              }}
-              onWalkIn={() => void chooseWalkIn()}
-              walkInPending={walkInAction.pending}
-            />
-          )}
-        </EntrySection>
 
-        <EntrySection title="Details">
-          <div className="entry-grid entry-grid-3">
-            <EntryDateField
-              control={form.control}
-              name="entry_date"
-              label={labels.entry_date!}
-            />
-            <div className="entry-due">
+        <div className="pos-top-bar">
+          <div className="pos-customer-row">
+            {fixed ? (
+              <div className="pos-customer-fixed">
+                <UserRound size={15} aria-hidden="true" />
+                <span>{clientName ?? `Customer ${clientId}`}</span>
+              </div>
+            ) : (
+              <div className="pos-customer-inline">
+                <span id={customerTitleId} className="pos-customer-label">
+                  Customer
+                </span>
+                <CustomerPicker
+                  control={form.control}
+                  titleId={customerTitleId}
+                  walkIn={walkIn}
+                  currency={currency}
+                  clientsHref={clientsHref}
+                  onValueChange={(id, name, creditDays) => {
+                    setPickedName(name);
+                    setPickedCreditDays(creditDays);
+                    form.setValue(
+                      "is_walk_in",
+                      walkIn !== null && id === walkIn.id,
+                    );
+                    if (id !== null) focusFirstItem();
+                  }}
+                  onWalkIn={() => void chooseWalkIn()}
+                  walkInPending={walkInAction.pending}
+                />
+              </div>
+            )}
+          </div>
+
+          <div
+            className="pos-meta-strip"
+            role="group"
+            aria-label="Sale details"
+          >
+            <Popover
+              open={dateOpen}
+              onOpenChange={setDateOpen}
+              label="Date picker"
+              trigger={
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="pos-meta-pill"
+                  aria-expanded={dateOpen}
+                  aria-label="Edit sale date"
+                  onClick={() => {
+                    setDateOpen((prev) => !prev);
+                    setStaffOpen(false);
+                    setBillOpen(false);
+                  }}
+                >
+                  <Calendar size={13} aria-hidden="true" />
+                  <span>{formatChipDate(entryDate)}</span>
+                  {cashierLocked ? (
+                    <Lock size={11} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={12} aria-hidden="true" />
+                  )}
+                </Button>
+              }
+            >
+              <EntryDateField
+                control={form.control}
+                name="entry_date"
+                label={labels.entry_date!}
+              />
+            </Popover>
+
+            <span className="pos-meta-dot" aria-hidden="true">
+              •
+            </span>
+
+            <Popover
+              open={staffOpen}
+              onOpenChange={setStaffOpen}
+              label="Counter and staff picker"
+              trigger={
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="pos-meta-pill"
+                  aria-expanded={staffOpen}
+                  aria-label="Edit counter and salesperson"
+                  onClick={() => {
+                    setStaffOpen((prev) => !prev);
+                    setDateOpen(false);
+                    setBillOpen(false);
+                  }}
+                >
+                  <Store size={13} aria-hidden="true" />
+                  <span>{currentOutlet || "Default counter"}</span>
+                  <span className="pos-meta-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <User size={13} aria-hidden="true" />
+                  <span>{currentSalesperson || "Staff"}</span>
+                  {currentVehicle && (
+                    <>
+                      <span className="pos-meta-sep" aria-hidden="true">
+                        /
+                      </span>
+                      <Truck size={13} aria-hidden="true" />
+                      <span>{currentVehicle}</span>
+                    </>
+                  )}
+                  <ChevronDown size={12} aria-hidden="true" />
+                </Button>
+              }
+            >
+              <div className="pos-popover-fields">
+                <RHFCombobox
+                  control={form.control}
+                  name="outlet"
+                  label="Outlet / Counter"
+                  placeholder="Select outlet or counter"
+                  options={outletOptions}
+                  hint={
+                    currentOutlet && currentOutlet === initialOutlet
+                      ? "Remembered on this device"
+                      : staffConfig.default_outlet
+                        ? `Default: ${staffConfig.default_outlet}`
+                        : "Store location or billing counter"
+                  }
+                  onCreate={(query) => {
+                    form.setValue("outlet", query, {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
+                  }}
+                />
+                <RHFCombobox
+                  control={form.control}
+                  name="salesperson"
+                  label="Salesperson / Attendant"
+                  placeholder="Select salesperson or attendant"
+                  options={salespersonOptions}
+                  hint={
+                    currentSalesperson &&
+                    currentSalesperson === initialSalesperson
+                      ? "Remembered on this device"
+                      : staffConfig.default_salesperson
+                        ? `Default: ${staffConfig.default_salesperson}`
+                        : "Staff member who assisted the customer"
+                  }
+                  onCreate={(query) => {
+                    form.setValue("salesperson", query, {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
+                  }}
+                />
+                {vehicleOptions.length > 0 && (
+                  <RHFCombobox
+                    control={form.control}
+                    name="vehicle"
+                    label="Delivery Vehicle / Dispatch"
+                    placeholder="Select delivery vehicle (optional)"
+                    options={vehicleOptions}
+                    onCreate={(query) => {
+                      form.setValue("vehicle", query, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    }}
+                  />
+                )}
+                <div className="pos-popover-footer">
+                  <Link
+                    to={`/org/${context.orgId}/settings/outlets`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pos-popover-link"
+                  >
+                    Configure Outlets & Staff ↗
+                  </Link>
+                </div>
+              </div>
+            </Popover>
+
+            <span className="pos-meta-dot" aria-hidden="true">
+              •
+            </span>
+
+            <Popover
+              open={billOpen}
+              onOpenChange={setBillOpen}
+              label="Bill number picker"
+              trigger={
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="pos-meta-pill"
+                  aria-expanded={billOpen}
+                  aria-label="Edit bill number"
+                  onClick={() => {
+                    setBillOpen((prev) => !prev);
+                    setDateOpen(false);
+                    setStaffOpen(false);
+                  }}
+                >
+                  <Hash size={13} aria-hidden="true" />
+                  <span>
+                    {referenceNo?.trim()
+                      ? `Bill #${referenceNo.trim()}`
+                      : "Bill: Auto"}
+                  </span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                </Button>
+              }
+            >
               <RHFField
                 control={form.control}
-                name="due_date"
-                label={labels.due_date!}
-                hint="Defaults from the customer's credit days."
-                inputProps={{ type: "date" }}
-                onValueChange={() => {
-                  dueTouched.current = true;
-                  setDueChosen(true);
-                }}
+                name="reference_no"
+                label={labels.reference_no!}
+                hint="Leave empty to number it automatically."
+                inputProps={{ placeholder: "Automatic" }}
               />
-              <div
-                className="entry-chips"
-                role="group"
-                aria-label="Quick due dates"
-              >
-                {DUE_CHIPS.map((chip) => {
-                  const date = /^\d{4}-\d{2}-\d{2}$/.test(entryDate ?? "")
-                    ? addDays(entryDate ?? startDate, chip.days)
-                    : "";
-                  return (
-                    <Button
-                      key={chip.label}
-                      variant="secondary"
-                      size="xs"
-                      aria-pressed={date !== "" && dueDate === date}
-                      disabled={date === ""}
-                      onClick={() => {
-                        dueTouched.current = true;
-                        setDueChosen(true);
-                        form.setValue("due_date", date, {
-                          shouldDirty: true,
-                          shouldValidate: true,
-                        });
-                      }}
-                    >
-                      {chip.label}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
-            <RHFField
-              control={form.control}
-              name="reference_no"
-              label={labels.reference_no!}
-              hint="Leave empty to number it automatically."
-              inputProps={{ placeholder: "Automatic" }}
-            />
+            </Popover>
           </div>
-          <div className="entry-grid entry-grid-2 pt-2">
-            <RHFCombobox
-              control={form.control}
-              name="outlet"
-              label="Outlet / Counter"
-              placeholder="Select outlet or counter"
-              options={outletOptions}
-              hint={
-                currentOutlet && currentOutlet === initialOutlet
-                  ? "Remembered on this device"
-                  : staffConfig.default_outlet
-                    ? `Default: ${staffConfig.default_outlet}`
-                    : "Store location or billing counter"
-              }
-              onCreate={(query) => {
-                form.setValue("outlet", query, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-              }}
-            />
-            <RHFCombobox
-              control={form.control}
-              name="salesperson"
-              label="Salesperson / Attendant"
-              placeholder="Select salesperson or attendant"
-              options={salespersonOptions}
-              hint={
-                currentSalesperson && currentSalesperson === initialSalesperson
-                  ? "Remembered on this device"
-                  : staffConfig.default_salesperson
-                    ? `Default: ${staffConfig.default_salesperson}`
-                    : "Staff member who assisted the customer"
-              }
-              onCreate={(query) => {
-                form.setValue("salesperson", query, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-              }}
-            />
-          </div>
-          {vehicleOptions.length > 0 && (
-            <div className="pt-2">
-              <RHFCombobox
-                control={form.control}
-                name="vehicle"
-                label="Delivery Vehicle / Dispatch"
-                placeholder="Select delivery vehicle (optional)"
-                options={vehicleOptions}
-                hint={
-                  currentVehicle && currentVehicle === initialVehicle
-                    ? "Remembered on this device"
-                    : staffConfig.default_vehicle
-                      ? `Default: ${staffConfig.default_vehicle}`
-                      : "Assigned delivery vehicle or tempo"
-                }
-                onCreate={(query) => {
-                  form.setValue("vehicle", query, {
-                    shouldDirty: true,
-                    shouldValidate: true,
-                  });
-                }}
-              />
-            </div>
-          )}
-          <div className="pt-1 flex items-center justify-between text-xs text-muted">
-            <span>
-              {staffConfig.outlets.length > 0 || staffConfig.salespersons.length > 0
-                ? "Outlets and staff are defaulted automatically."
-                : "Configure store outlets and default cashiers in Settings."}
-            </span>
-            <Link
-              to={`/org/${context.orgId}/settings/outlets`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-brand hover:underline font-medium"
-            >
-              Configure Outlets & Staff ↗
-            </Link>
-          </div>
-        </EntrySection>
+        </div>
 
-        <EntrySection
-          title="Items"
-          action={
-            <ModeToggle
-              label={labels.mode!}
-              value={mode ?? "lines"}
-              onChange={(next) =>
-                form.setValue("mode", next, { shouldDirty: true })
-              }
-            />
-          }
-        >
-          {mode === "total" ? (
-            <div className="entry-grid entry-grid-2">
-              <RHFMoneyInput
-                control={form.control}
-                name="amount_minor"
-                label={
-                  tax?.inclusive
-                    ? `${labels.amount_minor!} (incl. tax)`
-                    : labels.amount_minor!
+        <div className="pos-grid">
+          <section className="pos-main-col" aria-label="Items">
+            <div className="entry-section-head">
+              <h3 className="entry-section-title">Items</h3>
+              <ModeToggle
+                label={labels.mode!}
+                value={mode ?? "lines"}
+                onChange={(next) =>
+                  form.setValue("mode", next, { shouldDirty: true })
                 }
-                currency={currency}
-                placeholder={amountPlaceholder}
-                required
               />
-              {tax && (
-                <TaxRateField
+            </div>
+
+            <div className="pos-lines-scroll">
+              {mode === "total" ? (
+                <div className="entry-grid entry-grid-2">
+                  <RHFMoneyInput
+                    control={form.control}
+                    name="amount_minor"
+                    label={
+                      tax?.inclusive
+                        ? `${labels.amount_minor!} (incl. tax)`
+                        : labels.amount_minor!
+                    }
+                    currency={currency}
+                    placeholder={amountPlaceholder}
+                    required
+                  />
+                  {tax && (
+                    <TaxRateField
+                      control={form.control}
+                      name="tax_rate_milli"
+                      tax={tax}
+                    />
+                  )}
+                </div>
+              ) : (
+                <LineFields
                   control={form.control}
-                  name="tax_rate_milli"
+                  setValue={form.setValue}
+                  getValues={form.getValues}
+                  errors={form.formState.errors}
+                  currency={currency}
+                  clientId={selectedId}
+                  stockWarning
                   tax={tax}
                 />
               )}
             </div>
-          ) : (
-            <LineFields
+
+            <div className="pos-note-bar">
+              <h3 id={noteTitleId} className="sr-only">
+                Note
+              </h3>
+              <NoteField
+                control={form.control}
+                name="note"
+                labelId={noteTitleId}
+                placeholder="Note: Anything to remember about this sale (optional)"
+              />
+            </div>
+          </section>
+
+          <section className="pos-side-col" aria-label="Payment and totals">
+            <div className="entry-section-head">
+              <h3 className="entry-section-title">Payment</h3>
+              <span className="pos-shortcut-hint">Ctrl/Cmd+Enter to save</span>
+            </div>
+
+            <PaymentSection
               control={form.control}
               setValue={form.setValue}
-              getValues={form.getValues}
-              errors={form.formState.errors}
               currency={currency}
-              clientId={selectedId}
-              stockWarning
               tax={tax}
+              isWalkIn={isWalkIn}
+              dueDateSlot={dueDateControl}
+              creditNoticeSlot={creditNoticeControl}
             />
-          )}
-        </EntrySection>
-
-        <EntrySection title="Payment">
-          <PaymentSection
-            control={form.control}
-            setValue={form.setValue}
-            currency={currency}
-            tax={tax}
-          />
-          {creditPolicy !== "off" && (
-            <CreditNotice
-              control={form.control}
-              tax={tax}
-              currency={currency}
-              customerId={isWalkIn ? null : selectedId}
-              customerName={clientName ?? pickedName}
-              policy={creditPolicy}
-              canOverride={canManage(role)}
-              onChange={onCreditChange}
-            />
-          )}
-        </EntrySection>
-
-        <EntrySection title="Note" titleId={noteTitleId}>
-          <NoteField
-            control={form.control}
-            name="note"
-            labelId={noteTitleId}
-            placeholder="Anything to remember about this sale (optional)"
-          />
-        </EntrySection>
+          </section>
+        </div>
       </div>
     </FormDialog>
   );

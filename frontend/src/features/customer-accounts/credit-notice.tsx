@@ -51,16 +51,27 @@ export function CreditNotice({
   canOverride: boolean;
   onChange: (state: CreditState) => void;
 }) {
-  const [mode, lines, amount, paidNow, rate] = useWatch({
-    control,
-    name: ["mode", "lines", "amount_minor", "paid_now_minor", "tax_rate_milli"],
-  });
+  const [mode, lines, amount, paidNow, rate, billDiscount, billDiscIsPercent] =
+    useWatch({
+      control,
+      name: [
+        "mode",
+        "lines",
+        "amount_minor",
+        "paid_now_minor",
+        "tax_rate_milli",
+        "bill_discount_value",
+        "bill_discount_is_percent",
+      ],
+    });
   const totals = entryTotals(
     {
       mode: mode ?? "lines",
       lines: lines ?? [],
       amount_minor: amount ?? null,
       tax_rate_milli: rate ?? null,
+      bill_discount_value: billDiscount ?? null,
+      bill_discount_is_percent: billDiscIsPercent !== false,
     },
     tax,
   );

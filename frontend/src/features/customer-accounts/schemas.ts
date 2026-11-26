@@ -209,6 +209,7 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
   return z
     .object({
       client_id: text,
+      is_walk_in: z.boolean().optional(),
       entry_date: dateField,
       due_date: optionalDate,
       reference_no: text,
@@ -235,7 +236,13 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
           message: "Choose a customer.",
         });
       checkLines(value, ctx);
+      const total = entryTotal(value, tax);
+      const paid = value.paid_now_minor ?? 0;
+      const dueVisible =
+        !value.is_walk_in &&
+        (paid === 0 || (total !== null && total > 0 && paid < total));
       if (
+        dueVisible &&
         value.due_date &&
         validDate(value.entry_date) &&
         value.due_date < value.entry_date
@@ -245,7 +252,6 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
           path: ["due_date"],
           message: "The due date cannot be before the sale date.",
         });
-      const paid = value.paid_now_minor ?? 0;
       if (paid < 0)
         ctx.addIssue({
           code: "custom",
@@ -273,6 +279,15 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
             message: "Paid now cannot be more than the sale total.",
           });
       }
+      if (value.is_walk_in) {
+        const total = entryTotal(value, tax);
+        if (total !== null && total > 0 && paid !== total)
+          ctx.addIssue({
+            code: "custom",
+            path: ["paid_now_minor"],
+            message: "Walk-in sales must be paid in full.",
+          });
+      }
     });
 }
 export type SaleForm = z.infer<ReturnType<typeof saleFormSchema>>;
@@ -280,6 +295,7 @@ export type SaleForm = z.infer<ReturnType<typeof saleFormSchema>>;
 export function saleDefaults(today: string, dueDate: string): SaleForm {
   return {
     client_id: "",
+    is_walk_in: false,
     entry_date: today,
     due_date: dueDate,
     reference_no: "",

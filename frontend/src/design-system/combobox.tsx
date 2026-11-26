@@ -316,6 +316,7 @@ export function Combobox({
     <div
       ref={wrapperRef}
       className={cn("combobox", className)}
+      data-combobox-open={open ? "true" : undefined}
       data-invalid={isInvalid || undefined}
       data-disabled={disabled || undefined}
     >

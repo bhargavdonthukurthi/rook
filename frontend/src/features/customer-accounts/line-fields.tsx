@@ -151,7 +151,13 @@ const LineRow = memo(function LineRow({
 
   /** Enter in Quantity or Price: finish the line and start the next, or go to what is still missing. */
   function onEnter(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (
+      event.key !== "Enter" ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing
+    )
+      return;
     // Never submit the sale from a line field; Save is the button.
     event.preventDefault();
     const current = getValues(`lines.${index}`) as DraftLine;
@@ -178,7 +184,12 @@ const LineRow = memo(function LineRow({
             placeholder: "Search or type an item",
             onKeyDown: (event) => {
               // The picker has already picked or kept the text; Enter moves on to the quantity, never submits.
-              if (event.key !== "Enter" || event.nativeEvent.isComposing)
+              if (
+                event.key !== "Enter" ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.nativeEvent.isComposing
+              )
                 return;
               event.preventDefault();
               if (event.currentTarget.value.trim() !== "") focusById(ids.qty);

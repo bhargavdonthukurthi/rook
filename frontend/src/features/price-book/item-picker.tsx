@@ -257,6 +257,7 @@ function PriceBookPicker({
     <div
       ref={wrapperRef}
       className="combobox"
+      data-combobox-open={open ? "true" : undefined}
       data-disabled={disabled || undefined}
     >
       <Input

@@ -211,6 +211,11 @@ test("a cashier's sale, payment and return dates are fixed to today with the rea
         await user.click(screen.getByRole("menuitem", { name: open }));
       } else await user.click(screen.getByRole("button", { name: open }));
       const dialog = await screen.findByRole("dialog");
+      if (open === "Record sale") {
+        await user.click(
+          within(dialog).getByRole("button", { name: "Edit sale date" }),
+        );
+      }
       const date = within(dialog).getByLabelText(label);
       const who = `${role} ${open}`;
       expect(date, who).toHaveValue(today);
@@ -243,9 +248,13 @@ test("a cashier's sale is sent dated today", async () => {
 });
 
 test("?new=sale opens the sale dialog for a cashier", async () => {
-  await setup("/org/21/customer_accounts?new=sale", "cashier");
-  expect(await screen.findByRole("dialog")).toBeVisible();
-  expect(screen.getByLabelText(/^Sale date/)).toBeDisabled();
+  const { user } = await setup("/org/21/customer_accounts?new=sale", "cashier");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toBeVisible();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Edit sale date" }),
+  );
+  expect(within(dialog).getByLabelText(/^Sale date/)).toBeDisabled();
 });
 
 test("a viewer gets no dialog from ?new=payment", async () => {
