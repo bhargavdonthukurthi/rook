@@ -9,6 +9,27 @@ use crate::error::AppError;
 pub const MAX_MINOR: i64 = 10_000_000_000_000;
 pub const MAX_DAYS: i64 = 3650;
 
+pub const ALLOWED_SALE_METHODS: &[&str] = &["cash", "upi", "card", "bank", "cheque", "other"];
+
+pub const POS_META_KEYS: &[&str] = &[
+    "bill_discount_value",
+    "bill_discount_is_percent",
+    "bill_discount_minor",
+    "outlet",
+    "salesperson",
+    "vehicle",
+    "payment_reference",
+    "is_interstate",
+];
+
+#[derive(Debug, Clone)]
+pub struct SaleIdempotencyRecord {
+    pub principal: String,
+    pub idem_key: String,
+    pub path: String,
+    pub request_hash: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AccountSaleLine {
     pub description: String,
@@ -18,6 +39,16 @@ pub struct AccountSaleLine {
     pub item_id: Option<i64>,
     #[serde(default)]
     pub tax_rate: Option<f64>,
+    #[serde(default)]
+    pub sku: Option<String>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub hsn_code: Option<String>,
+    #[serde(default)]
+    pub discount_value: Option<f64>,
+    #[serde(default)]
+    pub discount_is_percent: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -41,6 +72,20 @@ pub struct AccountSalePayload {
     pub method: Option<String>,
     #[serde(default)]
     pub override_credit_limit: bool,
+    #[serde(default)]
+    pub bill_discount_value: Option<f64>,
+    #[serde(default)]
+    pub bill_discount_is_percent: Option<bool>,
+    #[serde(default)]
+    pub outlet: Option<String>,
+    #[serde(default)]
+    pub salesperson: Option<String>,
+    #[serde(default)]
+    pub vehicle: Option<String>,
+    #[serde(default)]
+    pub payment_reference: Option<String>,
+    #[serde(default)]
+    pub is_interstate: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -140,46 +185,242 @@ pub fn days_between(later: &str, earlier: &str) -> i64 {
     }
 }
 
-pub fn parse_lines(raw: &Value) -> Vec<Value> {
-    let items_str = match raw {
-        Value::String(s) => s.as_str(),
-        _ => return Vec::new(),
-    };
-    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(items_str) {
-        let mut out = Vec::new();
-        for item in arr {
-            if let Value::Object(obj) = item {
-                let desc = obj
-                    .get("description")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let qty = obj.get("quantity").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let unit_price = obj
-                    .get("unitPriceMinor")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let amt = obj.get("amountMinor").and_then(|v| v.as_i64()).unwrap_or(0);
-                let item_id = obj.get("itemId").and_then(|v| v.as_i64());
+fn parse_json_value(raw: Option<&Value>, default: Value) -> Value {
+    match raw {
+        Some(Value::Object(_)) | Some(Value::Array(_)) => raw.unwrap().clone(),
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            serde_json::from_str::<Value>(s).unwrap_or(default)
+        }
+        _ => default,
+    }
+}
 
-                let mut line = json!({
-                    "description": desc,
-                    "quantity": qty,
-                    "unit_price_minor": unit_price,
-                    "amount_minor": amt,
-                    "item_id": item_id,
-                });
-                if let Some(tm) = obj.get("taxMinor").and_then(|v| v.as_i64()) {
-                    let tr = obj.get("taxRate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    line["tax_minor"] = json!(tm);
-                    line["tax_rate"] = json!(tr);
-                }
-                out.push(line);
+fn validate_sale_quantity(quantity: f64) -> Result<i64, AppError> {
+    if !quantity.is_finite() || quantity <= 0.0 {
+        return Err(AppError::UnprocessableEntity(
+            "quantity must be greater than 0".to_string(),
+        ));
+    }
+    let scaled = quantity * 1000.0;
+    let rounded = scaled.round();
+    if (scaled - rounded).abs() > 1e-6 || rounded < 1.0 || rounded > (MAX_MINOR as f64) {
+        return Err(AppError::UnprocessableEntity(
+            "quantity must have at most 3 decimal places and be within allowed bounds".to_string(),
+        ));
+    }
+    Ok(rounded as i64)
+}
+
+fn validate_rate_opt(rate: Option<f64>) -> Result<Option<f64>, AppError> {
+    match rate {
+        None => Ok(None),
+        Some(r) if r.is_finite() && (0.0..=100.0).contains(&r) => Ok(Some(r)),
+        Some(_) => Err(AppError::UnprocessableEntity(
+            "The tax rate must be between 0 and 100".to_string(),
+        )),
+    }
+}
+
+fn normalize_opt_text(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn normalize_sale_method(method: Option<&str>, paid_now: i64) -> Result<String, AppError> {
+    match method {
+        None => Ok("cash".to_string()),
+        Some(raw) => {
+            let trimmed = raw.trim().to_ascii_lowercase();
+            if trimmed.is_empty() && paid_now == 0 {
+                return Ok("cash".to_string());
+            }
+            if ALLOWED_SALE_METHODS.contains(&trimmed.as_str()) {
+                Ok(trimmed)
+            } else {
+                Err(AppError::UnprocessableEntity(format!(
+                    "method must be one of: {}",
+                    ALLOWED_SALE_METHODS.join(", ")
+                )))
             }
         }
-        out
-    } else {
-        Vec::new()
     }
+}
+
+fn calculate_discount_minor(
+    base_minor: i64,
+    value: Option<f64>,
+    is_percent: Option<bool>,
+) -> Result<i64, AppError> {
+    let Some(val) = value else {
+        return Ok(0);
+    };
+    if !val.is_finite() || val < 0.0 {
+        return Err(AppError::UnprocessableEntity(
+            "discount must be a non-negative finite number".to_string(),
+        ));
+    }
+    if base_minor <= 0 || val == 0.0 {
+        return Ok(0);
+    }
+    let pct_mode = is_percent.unwrap_or(true);
+    if pct_mode {
+        if val > 100.0 {
+            return Err(AppError::UnprocessableEntity(
+                "percentage discount must be between 0 and 100".to_string(),
+            ));
+        }
+        let pct_milli = (val * 1000.0).round() as i128;
+        let disc = ((base_minor as i128 * pct_milli) + 50_000) / 100_000;
+        Ok(disc.clamp(0, base_minor as i128) as i64)
+    } else {
+        let flat = val.round();
+        if flat > (MAX_MINOR as f64) {
+            return Err(AppError::UnprocessableEntity(
+                "discount amount is too large".to_string(),
+            ));
+        }
+        Ok((flat as i64).clamp(0, base_minor))
+    }
+}
+
+fn allocate_bill_discount(lines_net: &[i64], bill_discount_minor: i64) -> Vec<i64> {
+    if lines_net.is_empty() || bill_discount_minor <= 0 {
+        return vec![0; lines_net.len()];
+    }
+    let total_net: i128 = lines_net.iter().map(|&n| n.max(0) as i128).sum();
+    if total_net <= 0 {
+        return vec![0; lines_net.len()];
+    }
+    let effective = (bill_discount_minor.max(0) as i128).min(total_net);
+    let mut allocated_sum: i128 = 0;
+    let mut out = Vec::with_capacity(lines_net.len());
+
+    for (i, &net_i64) in lines_net.iter().enumerate() {
+        let net = net_i64.max(0) as i128;
+        if i == lines_net.len() - 1 {
+            let rem = (effective - allocated_sum).clamp(0, net);
+            out.push(rem as i64);
+        } else {
+            let share = ((net * effective) / total_net).min(net);
+            out.push(share as i64);
+            allocated_sum += share;
+        }
+    }
+
+    out
+}
+
+pub fn copy_pos_meta_fields(src: &Value, dest: &mut Map<String, Value>) {
+    for &k in POS_META_KEYS {
+        if let Some(v) = src.get(k)
+            && !v.is_null()
+        {
+            dest.insert(k.to_string(), v.clone());
+        }
+    }
+}
+
+pub fn parse_lines(raw: &Value) -> Vec<Value> {
+    let arr_val = match raw {
+        Value::Array(arr) => Value::Array(arr.clone()),
+        Value::String(s) => match serde_json::from_str::<Value>(s) {
+            Ok(v @ Value::Array(_)) => v,
+            _ => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let Value::Array(arr) = arr_val else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Value::Object(obj) = item {
+            let desc = obj
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let qty = obj.get("quantity").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let unit_price = obj
+                .get("unitPriceMinor")
+                .or_else(|| obj.get("unit_price_minor"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let amt = obj
+                .get("amountMinor")
+                .or_else(|| obj.get("amount_minor"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let item_id = obj
+                .get("itemId")
+                .or_else(|| obj.get("item_id"))
+                .and_then(|v| v.as_i64());
+
+            let mut line = json!({
+                "description": desc,
+                "quantity": qty,
+                "unit_price_minor": unit_price,
+                "amount_minor": amt,
+                "item_id": item_id,
+            });
+            if let Some(sku) = obj.get("sku").and_then(|v| v.as_str()) {
+                line["sku"] = json!(sku);
+            }
+            if let Some(unit) = obj.get("unit").and_then(|v| v.as_str()) {
+                line["unit"] = json!(unit);
+            }
+            if let Some(hsn) = obj
+                .get("hsnCode")
+                .or_else(|| obj.get("hsn_code"))
+                .and_then(|v| v.as_str())
+            {
+                line["hsn_code"] = json!(hsn);
+            }
+            if let Some(dv) = obj
+                .get("discountValue")
+                .or_else(|| obj.get("discount_value"))
+                .and_then(|v| v.as_f64())
+            {
+                let is_pct = obj
+                    .get("discountIsPercent")
+                    .or_else(|| obj.get("discount_is_percent"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                line["discount_value"] = json!(dv);
+                line["discount_is_percent"] = json!(is_pct);
+            }
+            if let Some(dm) = obj
+                .get("discountMinor")
+                .or_else(|| obj.get("discount_minor"))
+                .and_then(|v| v.as_i64())
+            {
+                line["discount_minor"] = json!(dm);
+            }
+            if let Some(taxable) = obj
+                .get("taxableMinor")
+                .or_else(|| obj.get("taxable_minor"))
+                .and_then(|v| v.as_i64())
+            {
+                line["taxable_minor"] = json!(taxable);
+            }
+            if let Some(tm) = obj
+                .get("taxMinor")
+                .or_else(|| obj.get("tax_minor"))
+                .and_then(|v| v.as_i64())
+            {
+                let tr = obj
+                    .get("taxRate")
+                    .or_else(|| obj.get("tax_rate"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                line["tax_minor"] = json!(tm);
+                line["tax_rate"] = json!(tr);
+            }
+            out.push(line);
+        }
+    }
+    out
 }
 
 pub fn row_to_entry(row: &Value) -> Value {
@@ -216,11 +457,7 @@ pub fn row_to_entry(row: &Value) -> Value {
     let lines = parse_lines(row.get("items_json").unwrap_or(&Value::Null));
 
     let tax_minor = row.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-    let meta_json_str = row
-        .get("meta_json")
-        .and_then(|v| v.as_str())
-        .unwrap_or("{}");
-    let meta: Value = serde_json::from_str(meta_json_str).unwrap_or(json!({}));
+    let meta = parse_json_value(row.get("meta_json"), json!({}));
     let tax_meta = meta.get("tax");
 
     let mut entry = json!({
@@ -244,6 +481,10 @@ pub fn row_to_entry(row: &Value) -> Value {
         "created_by_user_id": created_by_user_id,
     });
 
+    if let Value::Object(ref mut entry_map) = entry {
+        copy_pos_meta_fields(&meta, entry_map);
+    }
+
     if tax_meta.is_some() || tax_minor > 0 {
         let inclusive = tax_meta
             .and_then(|t| t.get("inclusive"))
@@ -264,11 +505,15 @@ pub fn row_to_entry(row: &Value) -> Value {
         if !taxed_lines.is_empty() {
             for l in taxed_lines {
                 let l_amt = l.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let l_taxable = l
+                    .get("taxable_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(l_amt);
                 let l_tax = l.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
                 let l_rate = (l.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1000.0)
                     .round() as i64;
                 let slot = groups.entry(l_rate).or_insert((0, 0));
-                slot.0 += if inclusive { l_amt - l_tax } else { l_amt };
+                slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
                 slot.1 += l_tax;
             }
         } else if let Some(r) = rate {
@@ -294,7 +539,11 @@ pub fn row_to_entry(row: &Value) -> Value {
             for l in arr {
                 if let Some(tm) = l.get("tax_minor").and_then(|v| v.as_i64()) {
                     let l_amt = l.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-                    l["total_minor"] = json!(l_amt + if inclusive { 0 } else { tm });
+                    let l_base = l
+                        .get("taxable_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(l_amt);
+                    l["total_minor"] = json!(l_base + if inclusive { 0 } else { tm });
                 }
             }
         }
@@ -779,6 +1028,8 @@ pub fn entry_view(computed: &Value) -> Value {
         }
     }
 
+    copy_pos_meta_fields(computed, &mut map);
+
     if let Some(lines_val) = map.get_mut("lines")
         && let Some(arr) = lines_val.as_array_mut()
     {
@@ -951,6 +1202,51 @@ pub async fn get_walk_in_client(db: &Connection, org_id: i64) -> Result<Value, A
     Ok(json!({ "client_id": client_id, "name": "Walk-in customer" }))
 }
 
+pub async fn lookup_idempotency_key(
+    db: &Connection,
+    org_id: i64,
+    principal: &str,
+    idem_key: &str,
+    request_hash: &str,
+) -> Result<Option<Value>, AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT request_hash, response_json FROM idempotency_keys \
+             WHERE org_id = ? AND principal = ? AND idem_key = ?",
+        )
+        .await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(principal.to_string()),
+            LibsqlValue::Text(idem_key.to_string()),
+        ])
+        .await?;
+    let found = match rows.next().await? {
+        Some(r) => Some((r.get::<String>(0)?, r.get::<Option<String>>(1)?)),
+        None => None,
+    };
+    while rows.next().await?.is_some() {}
+
+    let Some((stored_hash, resp_str)) = found else {
+        return Ok(None);
+    };
+    if stored_hash != request_hash {
+        return Err(AppError::UnprocessableEntity(
+            "This Idempotency-Key was already used with a different request".to_string(),
+        ));
+    }
+    match resp_str {
+        Some(s) if !s.trim().is_empty() => {
+            let parsed = serde_json::from_str::<Value>(&s).map_err(|e| {
+                AppError::Internal(format!("Corrupt stored idempotency response: {}", e))
+            })?;
+            Ok(Some(parsed))
+        }
+        _ => Ok(None),
+    }
+}
+
 pub async fn record_sale(
     db: &Connection,
     org_id: i64,
@@ -958,6 +1254,18 @@ pub async fn record_sale(
     client_id: i64,
     payload: AccountSalePayload,
     role: Option<&str>,
+) -> Result<Value, AppError> {
+    record_sale_with_idempotency(db, org_id, user_id, client_id, payload, role, None).await
+}
+
+pub async fn record_sale_with_idempotency(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    payload: AccountSalePayload,
+    role: Option<&str>,
+    idempotency: Option<&SaleIdempotencyRecord>,
 ) -> Result<Value, AppError> {
     let client = {
         let client_stmt = db
@@ -977,21 +1285,44 @@ pub async fn record_sale(
         res
     };
 
-    check_date(&payload.entry_date)?;
+    let client_meta = parse_json_value(client.get("meta_json"), json!({}));
+    let is_walk_in = client_meta
+        .get("walk_in")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let entry_date = check_date(&payload.entry_date)?;
     let today = org_today(db, org_id).await?;
-    if role == Some("cashier") && payload.entry_date != today {
+    if role == Some("cashier") && entry_date != today {
         return Err(AppError::CustomForbidden(
             "A cashier can only record entries dated today".to_string(),
         ));
     }
 
+    if payload.lines.is_some() && payload.amount_minor.is_some() {
+        return Err(AppError::UnprocessableEntity(
+            "Send either lines or amount_minor, not both".to_string(),
+        ));
+    }
+    if let Some(paid) = payload.paid_now_minor
+        && paid < 0
+    {
+        return Err(AppError::UnprocessableEntity(
+            "paid_now_minor cannot be negative".to_string(),
+        ));
+    }
+    validate_rate_opt(payload.tax_rate)?;
+
+    let paid_now = payload.paid_now_minor.unwrap_or(0);
+    let payment_method = normalize_sale_method(payload.method.as_deref(), paid_now)?;
     let (currency, default_days) = org_settings(db, org_id).await?;
 
     let mut stored_lines = Vec::new();
+    let mut line_nets = Vec::new();
     let mut raw_amount = 0i64;
 
     if let Some(ref lines) = payload.lines {
-        if lines.is_empty() && payload.amount_minor.is_none() {
+        if lines.is_empty() {
             return Err(AppError::UnprocessableEntity(
                 "send at least one line, or amount_minor greater than 0".to_string(),
             ));
@@ -1002,6 +1333,13 @@ pub async fn record_sale(
                     "description is required".to_string(),
                 ));
             }
+            let qty_milli = validate_sale_quantity(l.quantity)?;
+            if l.unit_price_minor < 0 || l.unit_price_minor > MAX_MINOR {
+                return Err(AppError::UnprocessableEntity(
+                    "unit_price_minor must be between 0 and MAX_MINOR".to_string(),
+                ));
+            }
+            let line_tax_rate = validate_rate_opt(l.tax_rate)?;
             if let Some(item_id) = l.item_id {
                 let found = {
                     let stmt = db
@@ -1018,23 +1356,47 @@ pub async fn record_sale(
                     return Err(AppError::ResourceNotFound);
                 }
             }
-            let line_amt = ((l.quantity * (l.unit_price_minor as f64)) + 0.5).floor() as i64;
-            if line_amt > MAX_MINOR {
+
+            let gross_i128 = ((qty_milli as i128 * l.unit_price_minor as i128) + 500) / 1000;
+            if gross_i128 > (MAX_MINOR as i128) {
                 return Err(AppError::UnprocessableEntity(
                     "A line amount is too large".to_string(),
                 ));
             }
+            let gross_minor = gross_i128 as i64;
+            let disc_minor =
+                calculate_discount_minor(gross_minor, l.discount_value, l.discount_is_percent)?;
+            let line_net = gross_minor - disc_minor;
+
             let mut line_obj = json!({
                 "description": l.description.trim(),
                 "quantity": l.quantity,
                 "unitPriceMinor": l.unit_price_minor,
-                "amountMinor": line_amt,
+                "amountMinor": line_net,
             });
             if let Some(item_id) = l.item_id {
                 line_obj["itemId"] = json!(item_id);
             }
+            if let Some(rate) = line_tax_rate {
+                line_obj["taxRate"] = json!(rate);
+            }
+            if let Some(sku) = normalize_opt_text(l.sku.as_deref()) {
+                line_obj["sku"] = json!(sku);
+            }
+            if let Some(unit) = normalize_opt_text(l.unit.as_deref()) {
+                line_obj["unit"] = json!(unit);
+            }
+            if let Some(hsn) = normalize_opt_text(l.hsn_code.as_deref()) {
+                line_obj["hsnCode"] = json!(hsn);
+            }
+            if let Some(dv) = l.discount_value {
+                line_obj["discountValue"] = json!(dv);
+                line_obj["discountIsPercent"] = json!(l.discount_is_percent.unwrap_or(true));
+                line_obj["discountMinor"] = json!(disc_minor);
+            }
             stored_lines.push(line_obj);
-            raw_amount += line_amt;
+            line_nets.push(line_net);
+            raw_amount += line_net;
         }
     } else if let Some(amt) = payload.amount_minor {
         if amt <= 0 {
@@ -1060,11 +1422,25 @@ pub async fn record_sale(
         ));
     }
 
+    let bill_discount_minor = calculate_discount_minor(
+        raw_amount,
+        payload.bill_discount_value,
+        payload.bill_discount_is_percent,
+    )?;
+    let discounted_subtotal = raw_amount - bill_discount_minor;
+    if discounted_subtotal <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "The amount must be greater than 0".to_string(),
+        ));
+    }
+
     // Pricing & Tax
     let (tax_enabled, inclusive, org_tax_rate) = {
-        let org_tax_stmt = db.prepare(
-            "SELECT account_sales_tax_enabled, account_sales_prices_include_tax, account_sales_tax_rate, account_sales_tax_label FROM orgs WHERE id = ?"
-        ).await?;
+        let org_tax_stmt = db
+            .prepare(
+                "SELECT account_sales_tax_enabled, account_sales_prices_include_tax, account_sales_tax_rate FROM orgs WHERE id = ?",
+            )
+            .await?;
         let mut tax_rows = org_tax_stmt.query([LibsqlValue::Integer(org_id)]).await?;
         let tax_row = tax_rows.next().await?;
         let enabled = tax_row
@@ -1085,8 +1461,8 @@ pub async fn record_sale(
     };
 
     let mut tax_minor = 0i64;
-    let mut tax_meta: Option<Value> = None;
-    let mut amount = raw_amount;
+    let mut meta_map = Map::new();
+    let mut amount = discounted_subtotal;
 
     if tax_enabled {
         if stored_lines.is_empty() {
@@ -1094,22 +1470,30 @@ pub async fn record_sale(
             if rate > 0.0 {
                 let milli = (rate * 1000.0).round() as i64;
                 tax_minor = if !inclusive {
-                    ((raw_amount as f64) * rate / 100.0).round() as i64
+                    ((discounted_subtotal as f64) * rate / 100.0).round() as i64
                 } else {
                     let divisor = 100_000 + milli;
-                    let pre_tax = (2 * raw_amount * 100_000 + divisor) / (2 * divisor);
-                    raw_amount - pre_tax
+                    let pre_tax = (2 * discounted_subtotal * 100_000 + divisor) / (2 * divisor);
+                    discounted_subtotal - pre_tax
                 };
                 if !inclusive {
                     amount += tax_minor;
                 }
-                tax_meta = Some(json!({ "tax": { "inclusive": inclusive, "rate": rate } }));
+                meta_map.insert(
+                    "tax".to_string(),
+                    json!({ "inclusive": inclusive, "rate": rate }),
+                );
             }
         } else {
+            let allocated_bill = allocate_bill_discount(&line_nets, bill_discount_minor);
             let mut total_tax = 0i64;
-            for line in &mut stored_lines {
+            for (line, alloc_bill) in stored_lines.iter_mut().zip(allocated_bill.iter()) {
                 let l_amt = line["amountMinor"].as_i64().unwrap_or(0);
-                let item_tax_rate = if let Some(iid) = line.get("itemId").and_then(|v| v.as_i64()) {
+                let taxable_amt = (l_amt - *alloc_bill).max(0);
+                let explicit_rate = line.get("taxRate").and_then(|v| v.as_f64());
+                let item_tax_rate = if explicit_rate.is_none()
+                    && let Some(iid) = line.get("itemId").and_then(|v| v.as_i64())
+                {
                     let ir_stmt = db
                         .prepare("SELECT tax_rate FROM items WHERE org_id = ? AND id = ?")
                         .await?;
@@ -1125,52 +1509,67 @@ pub async fn record_sale(
                 } else {
                     None
                 };
-                let rate = payload
-                    .tax_rate
+                let rate = explicit_rate
                     .or(item_tax_rate)
                     .or(org_tax_rate)
                     .unwrap_or(0.0);
-                let l_tax = if rate <= 0.0 {
+                let l_tax = if rate <= 0.0 || taxable_amt <= 0 {
                     0
                 } else if !inclusive {
-                    ((l_amt as f64) * rate / 100.0).round() as i64
+                    ((taxable_amt as f64) * rate / 100.0).round() as i64
                 } else {
                     let milli = (rate * 1000.0).round() as i64;
                     let divisor = 100_000 + milli;
-                    let pre_tax = (2 * l_amt * 100_000 + divisor) / (2 * divisor);
-                    l_amt - pre_tax
+                    let pre_tax = (2 * taxable_amt * 100_000 + divisor) / (2 * divisor);
+                    taxable_amt - pre_tax
                 };
                 line["taxRate"] = json!(rate);
                 line["taxMinor"] = json!(l_tax);
+                if *alloc_bill > 0 {
+                    line["taxableMinor"] = json!(taxable_amt);
+                }
                 total_tax += l_tax;
             }
             tax_minor = total_tax;
             if !inclusive {
                 amount += tax_minor;
             }
-            tax_meta = Some(json!({ "tax": { "inclusive": inclusive } }));
+            meta_map.insert("tax".to_string(), json!({ "inclusive": inclusive }));
         }
     }
 
-    let paid_now = payload.paid_now_minor.unwrap_or(0);
+    if amount <= 0 || amount > MAX_MINOR {
+        return Err(AppError::UnprocessableEntity(
+            "The total amount must be greater than 0 and within allowed bounds".to_string(),
+        ));
+    }
+
     if paid_now > amount {
         return Err(AppError::UnprocessableEntity(
             "paid_now_minor cannot be more than the sale total".to_string(),
         ));
     }
+    if is_walk_in && paid_now != amount {
+        return Err(AppError::UnprocessableEntity(
+            "Walk-in sales must be paid in full".to_string(),
+        ));
+    }
 
     let client_credit_days = client.get("credit_days").and_then(|v| v.as_i64());
-    let due_date = if let Some(ref d) = payload.due_date {
-        check_date(d)?;
-        if d < &payload.entry_date {
+    let explicit_due = normalize_opt_text(payload.due_date.as_deref());
+    let due_date = if let Some(d) = explicit_due {
+        let d = check_date(&d)?;
+        if d < entry_date {
             return Err(AppError::UnprocessableEntity(
                 "due_date cannot be before entry_date".to_string(),
             ));
         }
-        Some(d.clone())
+        Some(d)
+    } else if is_walk_in || paid_now >= amount {
+        None
     } else {
         Some(add_days(
-            &payload.entry_date,
+            &entry_date,
             client_credit_days.unwrap_or(default_days),
         ))
     };
@@ -1230,130 +1629,98 @@ pub async fn record_sale(
         }
     }
 
-    let sale_ref = if let Some(ref r) = payload.reference_no {
-        let exists = {
-            let chk = db
-                .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
-                .await?;
-            let mut rows = chk
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text(r.trim().to_string()),
-                ])
-                .await?;
-            let found = rows.next().await?.is_some();
-            while rows.next().await?.is_some() {}
-            found
-        };
-        if exists {
+    // Structured POS payload metadata -> account_entries.meta_json
+    if let Some(bdv) = payload.bill_discount_value {
+        meta_map.insert("bill_discount_value".to_string(), json!(bdv));
+        meta_map.insert(
+            "bill_discount_is_percent".to_string(),
+            json!(payload.bill_discount_is_percent.unwrap_or(true)),
+        );
+        meta_map.insert("bill_discount_minor".to_string(), json!(bill_discount_minor));
+    }
+    if let Some(outlet) = normalize_opt_text(payload.outlet.as_deref()) {
+        meta_map.insert("outlet".to_string(), json!(outlet));
+    }
+    if let Some(salesperson) = normalize_opt_text(payload.salesperson.as_deref()) {
+        meta_map.insert("salesperson".to_string(), json!(salesperson));
+    }
+    if let Some(vehicle) = normalize_opt_text(payload.vehicle.as_deref()) {
+        meta_map.insert("vehicle".to_string(), json!(vehicle));
+    }
+    let payment_reference = normalize_opt_text(payload.payment_reference.as_deref());
+    if let Some(ref pay_ref_txt) = payment_reference {
+        meta_map.insert("payment_reference".to_string(), json!(pay_ref_txt));
+    }
+    if let Some(is_interstate) = payload.is_interstate {
+        meta_map.insert("is_interstate".to_string(), json!(is_interstate));
+    }
+
+    let meta_json_val = if meta_map.is_empty() {
+        None
+    } else {
+        Some(Value::Object(meta_map).to_string())
+    };
+    let payment_meta_val = payment_reference
+        .as_ref()
+        .map(|pr| json!({ "payment_reference": pr }).to_string());
+
+    let explicit_ref = normalize_opt_text(payload.reference_no.as_deref());
+    if let Some(ref r) = explicit_ref {
+        let chk = db
+            .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
+            .await?;
+        let mut rows = chk
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Text(r.clone())])
+            .await?;
+        let found = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        if found {
             return Err(AppError::Conflict(format!(
                 "Reference number {} is already in use",
-                r.trim()
+                r
             )));
         }
-        r.trim().to_string()
-    } else {
-        let prefix = prefix_for(db, org_id, "SALE").await?;
-        next_reference(db, org_id, &prefix).await?
-    };
-
-    let ins_sql = r#"
-        INSERT INTO account_entries (
-            org_id, client_id, entry_type, direction, amount_minor, currency,
-            entry_date, due_date, reference_no, method, note, items_json,
-            tax_minor, meta_json, created_by_user_id
-        ) VALUES (?, ?, 'SALE', 'DEBIT', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
-    "#;
-    db.execute(
-        ins_sql,
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(client_id),
-            LibsqlValue::Integer(amount),
-            LibsqlValue::Text(currency.clone()),
-            LibsqlValue::Text(payload.entry_date.clone()),
-            due_date
-                .clone()
-                .map(LibsqlValue::Text)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(sale_ref.clone()),
-            LibsqlValue::Text(payload.note.trim().to_string()),
-            LibsqlValue::Text(json!(stored_lines).to_string()),
-            LibsqlValue::Integer(tax_minor),
-            tax_meta
-                .map(|m| LibsqlValue::Text(m.to_string()))
-                .unwrap_or(LibsqlValue::Null),
-            user_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-        ],
-    )
-    .await?;
-
-    let sale_id = db.last_insert_rowid();
-
-    let mut event_payload = json!({
-        "client_id": client_id,
-        "entry_type": "SALE",
-        "amount_minor": amount,
-        "reference_no": sale_ref,
-        "currency": currency,
-        "paid_now_minor": paid_now,
-        "due_date": due_date,
-    });
-    if tax_minor > 0 {
-        event_payload["tax_minor"] = json!(tax_minor);
     }
-    if let Some(ov) = override_payload {
-        event_payload["credit_limit_override"] = ov;
-    }
-    emit_event(
-        db,
-        org_id,
-        "account.sale_recorded",
-        "account_entries",
-        sale_id,
-        Some(&event_payload),
-        user_id,
-    )
-    .await?;
 
-    // Stock deduction
-    retail_stock::stage_sale_deduction(
-        db,
-        org_id,
-        sale_id,
-        &stored_lines,
-        &payload.entry_date,
-        user_id,
-    )
-    .await?;
+    let inventory_enabled = retail_stock::inventory_enabled(db, org_id).await?;
 
-    let mut payment_id: Option<i64> = None;
-    if paid_now > 0 {
-        let pay_prefix = prefix_for(db, org_id, "PAYMENT").await?;
-        let pay_ref = next_reference(db, org_id, &pay_prefix).await?;
-        let method = payload.method.unwrap_or_else(|| "cash".to_string());
+    // Single atomic transaction wrapping SALE + events + stock deduction + linked PAYMENT + idempotency record
+    let tx = db.transaction().await?;
+    let tx_res: Result<Value, AppError> = async {
+        let sale_ref = match explicit_ref {
+            Some(r) => r,
+            None => {
+                let prefix = prefix_for(&tx, org_id, "SALE").await?;
+                next_reference(&tx, org_id, &prefix).await?
+            }
+        };
 
-        let ins_pay = r#"
+        let ins_sql = r#"
             INSERT INTO account_entries (
                 org_id, client_id, entry_type, direction, amount_minor, currency,
                 entry_date, due_date, reference_no, method, note, items_json,
-                related_entry_id, created_by_user_id
-            ) VALUES (?, ?, 'PAYMENT', 'CREDIT', ?, ?, ?, NULL, ?, ?, 'Cash sale', '[]', ?, ?)
+                tax_minor, meta_json, created_by_user_id
+            ) VALUES (?, ?, 'SALE', 'DEBIT', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
         "#;
-        let tx = db.transaction().await?;
         tx.execute(
-            ins_pay,
+            ins_sql,
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(client_id),
-                LibsqlValue::Integer(paid_now),
+                LibsqlValue::Integer(amount),
                 LibsqlValue::Text(currency.clone()),
-                LibsqlValue::Text(payload.entry_date.clone()),
-                LibsqlValue::Text(pay_ref.clone()),
-                LibsqlValue::Text(method.clone()),
-                LibsqlValue::Integer(sale_id),
+                LibsqlValue::Text(entry_date.clone()),
+                due_date
+                    .clone()
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(sale_ref.clone()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(json!(stored_lines).to_string()),
+                LibsqlValue::Integer(tax_minor),
+                meta_json_val
+                    .map(LibsqlValue::Text)
+                    .unwrap_or(LibsqlValue::Null),
                 user_id
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
@@ -1361,64 +1728,164 @@ pub async fn record_sale(
         )
         .await?;
 
-        let pid = tx.last_insert_rowid();
-        payment_id = Some(pid);
+        let sale_id = tx.last_insert_rowid();
 
-        // Link back from sale to payment
-        tx.execute(
-            "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
-            [
-                LibsqlValue::Integer(pid),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(sale_id),
-            ],
-        )
-        .await?;
-        tx.commit().await?;
-
+        let mut event_payload = json!({
+            "client_id": client_id,
+            "entry_type": "SALE",
+            "amount_minor": amount,
+            "reference_no": sale_ref,
+            "currency": currency,
+            "paid_now_minor": paid_now,
+            "due_date": due_date,
+        });
+        if tax_minor > 0 {
+            event_payload["tax_minor"] = json!(tax_minor);
+        }
+        if let Some(ov) = override_payload {
+            event_payload["credit_limit_override"] = ov;
+        }
         emit_event(
-            db,
+            &tx,
             org_id,
-            "account.payment_recorded",
+            "account.sale_recorded",
             "account_entries",
-            pid,
-            Some(&json!({
-                "client_id": client_id,
-                "entry_type": "PAYMENT",
-                "amount_minor": paid_now,
-                "reference_no": pay_ref,
-                "currency": currency,
-                "method": method,
-                "sale_reference_no": sale_ref,
-            })),
+            sale_id,
+            Some(&event_payload),
             user_id,
         )
         .await?;
-    }
 
-    let all_entries = client_entries(db, org_id, client_id).await?;
-    let comp = compute_statement(&all_entries, &today);
-    let sale_view = comp
-        .entries
-        .iter()
-        .find(|e| e["id"] == json!(sale_id))
-        .map(entry_view);
-    let pay_view = payment_id.and_then(|pid| {
-        comp.entries
+        if inventory_enabled {
+            retail_stock::stage_sale_deduction_tx(
+                &tx,
+                org_id,
+                sale_id,
+                &stored_lines,
+                &entry_date,
+                user_id,
+            )
+            .await?;
+        }
+
+        let mut payment_id: Option<i64> = None;
+        if paid_now > 0 {
+            let pay_prefix = prefix_for(&tx, org_id, "PAYMENT").await?;
+            let pay_ref = next_reference(&tx, org_id, &pay_prefix).await?;
+
+            let ins_pay = r#"
+                INSERT INTO account_entries (
+                    org_id, client_id, entry_type, direction, amount_minor, currency,
+                    entry_date, due_date, reference_no, method, note, items_json,
+                    related_entry_id, meta_json, created_by_user_id
+                ) VALUES (?, ?, 'PAYMENT', 'CREDIT', ?, ?, ?, NULL, ?, ?, 'Cash sale', '[]', ?, ?, ?)
+            "#;
+            tx.execute(
+                ins_pay,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(client_id),
+                    LibsqlValue::Integer(paid_now),
+                    LibsqlValue::Text(currency.clone()),
+                    LibsqlValue::Text(entry_date.clone()),
+                    LibsqlValue::Text(pay_ref.clone()),
+                    LibsqlValue::Text(payment_method.clone()),
+                    LibsqlValue::Integer(sale_id),
+                    payment_meta_val
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    user_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                ],
+            )
+            .await?;
+
+            let pid = tx.last_insert_rowid();
+            payment_id = Some(pid);
+
+            tx.execute(
+                "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
+                [
+                    LibsqlValue::Integer(pid),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(sale_id),
+                ],
+            )
+            .await?;
+
+            emit_event(
+                &tx,
+                org_id,
+                "account.payment_recorded",
+                "account_entries",
+                pid,
+                Some(&json!({
+                    "client_id": client_id,
+                    "entry_type": "PAYMENT",
+                    "amount_minor": paid_now,
+                    "reference_no": pay_ref,
+                    "currency": currency,
+                    "method": payment_method,
+                    "sale_reference_no": sale_ref,
+                })),
+                user_id,
+            )
+            .await?;
+        }
+
+        let all_entries = client_entries(&tx, org_id, client_id).await?;
+        let comp = compute_statement(&all_entries, &today);
+        let sale_view = comp
+            .entries
             .iter()
-            .find(|e| e["id"] == json!(pid))
-            .map(entry_view)
-    });
+            .find(|e| e["id"] == json!(sale_id))
+            .map(entry_view);
+        let pay_view = payment_id.and_then(|pid| {
+            comp.entries
+                .iter()
+                .find(|e| e["id"] == json!(pid))
+                .map(entry_view)
+        });
 
-    let mut res = json!({
-        "sale": sale_view,
-        "payment": pay_view,
-    });
-    if let Some(cw) = credit_warning {
-        res["credit_warning"] = cw;
+        let mut res = json!({
+            "sale": sale_view,
+            "payment": pay_view,
+        });
+        if let Some(cw) = credit_warning {
+            res["credit_warning"] = cw;
+        }
+
+        if let Some(idem) = idempotency {
+            tx.execute(
+                "INSERT INTO idempotency_keys (org_id, principal, idem_key, method, path, request_hash, status_code, response_json) \
+                 VALUES (?, ?, ?, 'POST', ?, ?, 200, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(idem.principal.clone()),
+                    LibsqlValue::Text(idem.idem_key.clone()),
+                    LibsqlValue::Text(idem.path.clone()),
+                    LibsqlValue::Text(idem.request_hash.clone()),
+                    LibsqlValue::Text(res.to_string()),
+                ],
+            )
+            .await?;
+        }
+
+        Ok(res)
     }
+    .await;
 
-    Ok(res)
+    match tx_res {
+        Ok(res) => {
+            tx.commit().await?;
+            Ok(res)
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
 }
 
 pub async fn record_payment(

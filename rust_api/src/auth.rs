@@ -627,79 +627,7 @@ impl OrgContext {
         db: &Connection,
         module_name: &str,
     ) -> Result<bool, AppError> {
-        // Base modules are always enabled
-        if Self::BASE_MODULES.contains(&module_name) {
-            return Ok(true);
-        }
-
-        // 1. Try checking org_modules table first
-        let org_modules_query =
-            "SELECT enabled FROM org_modules WHERE org_id = ?1 AND module_id = ?2";
-        if let Ok(mut rows) = db
-            .query(
-                org_modules_query,
-                [
-                    LibsqlValue::Integer(self.org_id),
-                    LibsqlValue::Text(module_name.to_string()),
-                ],
-            )
-            .await
-            && let Ok(Some(row)) = rows.next().await
-            && let Ok(json) = row_to_json(&row)
-        {
-            return Ok(json
-                .get("enabled")
-                .and_then(|v| v.as_i64())
-                .map(|i| i == 1)
-                .unwrap_or(false));
-        }
-
-        // Check if org has ANY rows in org_modules
-        let count_query = "SELECT COUNT(*) AS cnt FROM org_modules WHERE org_id = ?1";
-        if let Ok(mut count_rows) = db.query(count_query, [LibsqlValue::Integer(self.org_id)]).await
-            && let Ok(Some(row)) = count_rows.next().await
-            && let Ok(json) = row_to_json(&row)
-            && let Some(cnt) = json.get("cnt").and_then(|v| v.as_i64())
-            && cnt > 0
-        {
-            // Rows exist in org_modules, but this module wasn't found -> not enabled
-            return Ok(false);
-        }
-
-        // 2. Fallback to orgs table (resilient SELECT * with dynamic row mapping)
-        let org_json = {
-            let mut org_rows = db
-                .query("SELECT * FROM orgs WHERE id = ?1", [LibsqlValue::Integer(self.org_id)])
-                .await?;
-            if let Some(row) = org_rows.next().await? {
-                Some(row_to_json(&row)?)
-            } else {
-                None
-            }
-        };
-
-        if let Some(org_json) = org_json {
-            // If enabled_modules column is present and not null
-            if let Some(val) = org_json.get("enabled_modules") {
-                if let Some(modules) = val.as_array() {
-                    return Ok(modules.iter().any(|m| m.as_str() == Some(module_name)));
-                } else if let Some(s) = val.as_str()
-                    && let Ok(modules) = serde_json::from_str::<Vec<String>>(s)
-                {
-                    return Ok(modules.iter().any(|m| m == module_name));
-                }
-            }
-
-            // Fallback to business_type preset
-            let btype = org_json
-                .get("business_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("custom");
-
-            return Ok(Self::preset_modules(btype).contains(&module_name));
-        }
-
-        Err(AppError::NotFound)
+        is_module_enabled_for_org(db, self.org_id, module_name).await
     }
 
     /// Enforces that a module is enabled. Returns 403 Forbidden with
@@ -741,6 +669,81 @@ impl OrgContext {
         let fallback_module = modules.first().copied().unwrap_or("unknown");
         Err(AppError::ModuleNotEnabled(fallback_module.to_string()))
     }
+}
+
+/// Checks if a module is enabled for the given organization without requiring an `OrgContext`.
+/// Inspects `org_modules` table first, then `orgs.enabled_modules`, then `business_type` presets.
+pub async fn is_module_enabled_for_org(
+    db: &Connection,
+    org_id: i64,
+    module_name: &str,
+) -> Result<bool, AppError> {
+    if OrgContext::BASE_MODULES.contains(&module_name) {
+        return Ok(true);
+    }
+
+    let org_modules_query =
+        "SELECT enabled FROM org_modules WHERE org_id = ?1 AND module_id = ?2";
+    if let Ok(mut rows) = db
+        .query(
+            org_modules_query,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(module_name.to_string()),
+            ],
+        )
+        .await
+        && let Ok(Some(row)) = rows.next().await
+        && let Ok(json) = row_to_json(&row)
+    {
+        return Ok(json
+            .get("enabled")
+            .and_then(|v| v.as_i64())
+            .map(|i| i == 1)
+            .unwrap_or(false));
+    }
+
+    let count_query = "SELECT COUNT(*) AS cnt FROM org_modules WHERE org_id = ?1";
+    if let Ok(mut count_rows) = db.query(count_query, [LibsqlValue::Integer(org_id)]).await
+        && let Ok(Some(row)) = count_rows.next().await
+        && let Ok(json) = row_to_json(&row)
+        && let Some(cnt) = json.get("cnt").and_then(|v| v.as_i64())
+        && cnt > 0
+    {
+        return Ok(false);
+    }
+
+    let org_json = {
+        let mut org_rows = db
+            .query("SELECT * FROM orgs WHERE id = ?1", [LibsqlValue::Integer(org_id)])
+            .await?;
+        if let Some(row) = org_rows.next().await? {
+            Some(row_to_json(&row)?)
+        } else {
+            None
+        }
+    };
+
+    if let Some(org_json) = org_json {
+        if let Some(val) = org_json.get("enabled_modules") {
+            if let Some(modules) = val.as_array() {
+                return Ok(modules.iter().any(|m| m.as_str() == Some(module_name)));
+            } else if let Some(s) = val.as_str()
+                && let Ok(modules) = serde_json::from_str::<Vec<String>>(s)
+            {
+                return Ok(modules.iter().any(|m| m == module_name));
+            }
+        }
+
+        let btype = org_json
+            .get("business_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("custom");
+
+        return Ok(OrgContext::preset_modules(btype).contains(&module_name));
+    }
+
+    Err(AppError::NotFound)
 }
 
 pub fn extract_org_id(params: &HashMap<String, String>, uri_path: &str) -> Option<i64> {

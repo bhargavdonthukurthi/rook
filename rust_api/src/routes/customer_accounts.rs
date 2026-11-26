@@ -1,10 +1,12 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{
     auth::OrgContext,
@@ -175,20 +177,106 @@ pub async fn record_sale(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, client_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
     Json(payload): Json<AccountSalePayload>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_counter()?;
+    ctx.require_any_module(&conn, &["customer_accounts", "sales"])
+        .await?;
+
+    let endpoint = format!(
+        "/api/v1/organizations/{}/customer-accounts/{}/sales",
+        ctx.org_id, client_id
+    );
+    let principal = format!("user:{}", ctx.user_id);
+
+    let idempotency = match headers.get("idempotency-key") {
+        Some(raw) => {
+            let key = raw
+                .to_str()
+                .map_err(|_| {
+                    AppError::UnprocessableEntity(
+                        "Idempotency-Key must be 1-200 characters".to_string(),
+                    )
+                })?
+                .trim()
+                .to_string();
+            if key.is_empty() || key.len() > 200 {
+                return Err(AppError::UnprocessableEntity(
+                    "Idempotency-Key must be 1-200 characters".to_string(),
+                ));
+            }
+            let body_json = serde_json::to_string(&payload).map_err(|e| {
+                AppError::Internal(format!("Failed to serialize sale payload: {}", e))
+            })?;
+            let mut hasher = Sha256::new();
+            hasher.update(format!("POST\n{}\n{}", endpoint, body_json).as_bytes());
+            let request_hash = format!("{:x}", hasher.finalize());
+
+            if let Some(replay) = customer_accounts::lookup_idempotency_key(
+                &conn,
+                ctx.org_id,
+                &principal,
+                &key,
+                &request_hash,
+            )
+            .await?
+            {
+                return Ok((
+                    StatusCode::OK,
+                    [("idempotent-replay", HeaderValue::from_static("true"))],
+                    Json(replay),
+                )
+                    .into_response());
+            }
+
+            Some(customer_accounts::SaleIdempotencyRecord {
+                principal,
+                idem_key: key,
+                path: endpoint,
+                request_hash,
+            })
+        }
+        None => None,
+    };
+
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
-    let res = customer_accounts::record_sale(
+    let res = match customer_accounts::record_sale_with_idempotency(
         &conn,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
         payload,
         Some(&ctx.role),
+        idempotency.as_ref(),
     )
-    .await?;
+    .await
+    {
+        Ok(res) => res,
+        Err(AppError::Database(err)) => {
+            if let Some(ref idem) = idempotency
+                && err.to_string().contains("UNIQUE constraint failed")
+                && let Some(replay) = customer_accounts::lookup_idempotency_key(
+                    &conn,
+                    ctx.org_id,
+                    &idem.principal,
+                    &idem.idem_key,
+                    &idem.request_hash,
+                )
+                .await?
+            {
+                return Ok((
+                    StatusCode::OK,
+                    [("idempotent-replay", HeaderValue::from_static("true"))],
+                    Json(replay),
+                )
+                    .into_response());
+            }
+            return Err(AppError::Database(err));
+        }
+        Err(e) => return Err(e),
+    };
     Ok(Json(res).into_response())
 }
 

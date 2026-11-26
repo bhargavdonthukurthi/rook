@@ -2,8 +2,8 @@ use libsql::{Connection, Value as LibsqlValue};
 use serde_json::{Value, json};
 
 use crate::db::customer_accounts::{
-    check_date, client_entries, compute_statement, days_between, org_settings, org_today,
-    row_to_entry,
+    POS_META_KEYS, check_date, client_entries, compute_statement, days_between, org_settings,
+    org_today, row_to_entry,
 };
 use crate::error::AppError;
 
@@ -242,6 +242,13 @@ pub async fn list_sales(
         {
             row["tax_minor"] = json!(tm);
             row["subtotal_minor"] = s["subtotal_minor"].clone();
+        }
+        if let Value::Object(ref mut map) = row {
+            for &pos_k in POS_META_KEYS {
+                if let Some(v) = s.get(pos_k) {
+                    map.insert(pos_k.to_string(), v.clone());
+                }
+            }
         }
 
         items.push(row);
@@ -497,6 +504,14 @@ pub async fn get_sale(db: &Connection, org_id: i64, entry_id: i64) -> Result<Val
                 "prices_include_tax": otr.get::<Option<i64>>(3)?.unwrap_or(0) == 1,
                 "default_rate": otr.get::<Option<f64>>(4)?,
             });
+        }
+    }
+
+    if let Value::Object(ref mut map) = out {
+        for &pos_k in POS_META_KEYS {
+            if let Some(v) = entry.get(pos_k) {
+                map.insert(pos_k.to_string(), v.clone());
+            }
         }
     }
 
@@ -786,17 +801,21 @@ pub async fn get_sales_summary(
                 .to_string();
             let qty = l.get("quantity").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let l_amt = l.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+            let l_taxable = l
+                .get("taxable_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(l_amt);
             let l_tax = l.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
             let l_rate =
                 (l.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1000.0).round() as i64;
 
             if l_tax > 0 || l_rate > 0 {
                 let slot = tax_groups.entry(l_rate).or_insert((0, 0));
-                slot.0 += if inclusive { l_amt - l_tax } else { l_amt };
+                slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
                 slot.1 += l_tax;
             }
 
-            let pre_tax = l_amt - if inclusive { l_tax } else { 0 };
+            let pre_tax = l_taxable - if inclusive { l_tax } else { 0 };
             sold_items.push(SoldItem {
                 item_id: l.get("item_id").and_then(|v| v.as_i64()),
                 description: desc,

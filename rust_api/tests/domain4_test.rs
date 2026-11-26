@@ -173,6 +173,17 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
 
+    conn.execute(
+        r#"CREATE TABLE idempotency_keys (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, principal TEXT NOT NULL, idem_key TEXT NOT NULL,
+            method TEXT NOT NULL, path TEXT NOT NULL, request_hash TEXT NOT NULL, status_code INTEGER, response_json TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, principal, idem_key)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
     // Seed test org, owner, cashier
     conn.execute(
         "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'retail-org', 'Retail Org', 'USD')",
@@ -748,4 +759,514 @@ async fn test_customer_accounts_sales_fifo_and_stock_deduction() {
         serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(summary["sales_count"], 1);
     assert_eq!(summary["sales_total_minor"], 20000);
+}
+
+#[tokio::test]
+async fn test_record_sale_honors_per_line_gst_and_fallback_order() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "UPDATE orgs SET account_sales_tax_enabled = 1, account_sales_tax_rate = 18.0 WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (10, 1, 'Tax Buyer', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, price_minor, tax_rate, track_stock) VALUES (1, 1, 'Item 12%', 10000, 12.0, 0)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, price_minor, tax_rate, track_stock) VALUES (2, 1, 'Item No Rate', 10000, NULL, 0)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "entry_date": "2026-11-26",
+                "lines": [
+                    { "description": "Exempt Override", "quantity": 1.0, "unit_price_minor": 10000, "item_id": 1, "tax_rate": 0.0 },
+                    { "description": "Explicit 5%", "quantity": 1.0, "unit_price_minor": 10000, "item_id": 1, "tax_rate": 5.0 },
+                    { "description": "Item Fallback 12%", "quantity": 1.0, "unit_price_minor": 10000, "item_id": 1 },
+                    { "description": "Org Fallback 18%", "quantity": 1.0, "unit_price_minor": 10000, "item_id": 2 }
+                ],
+                "paid_now_minor": 43500,
+                "method": "cash"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sale = &body["sale"];
+    assert_eq!(sale["subtotal_minor"], 40000);
+    assert_eq!(sale["tax_minor"], 3500); // 0 + 500 + 1200 + 1800
+    assert_eq!(sale["amount_minor"], 43500);
+    let lines = sale["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["tax_rate"], 0.0);
+    assert_eq!(lines[0]["tax_minor"], 0);
+    assert_eq!(lines[1]["tax_rate"], 5.0);
+    assert_eq!(lines[1]["tax_minor"], 500);
+    assert_eq!(lines[2]["tax_rate"], 12.0);
+    assert_eq!(lines[2]["tax_minor"], 1200);
+    assert_eq!(lines[3]["tax_rate"], 18.0);
+    assert_eq!(lines[3]["tax_minor"], 1800);
+}
+
+#[tokio::test]
+async fn test_record_sale_idempotency_key_replay_and_conflict() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (10, 1, 'Idem Client', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, price_minor, track_stock) VALUES (1, 1, 'Sugar 1kg', 5000, 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+    let payload = json!({
+        "entry_date": "2026-11-26",
+        "lines": [{ "description": "Sugar 1kg", "quantity": 2.0, "unit_price_minor": 5000, "item_id": 1 }],
+        "paid_now_minor": 10000,
+        "method": "upi"
+    });
+
+    let req1 = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .header("Idempotency-Key", "idem-pos-001")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let res1 = app.clone().oneshot(req1).await.unwrap();
+    assert_eq!(res1.status(), StatusCode::OK);
+    let body1: Value =
+        serde_json::from_slice(&res1.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    // Replay same key & same payload
+    let req2 = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .header("Idempotency-Key", "idem-pos-001")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let res2 = app.clone().oneshot(req2).await.unwrap();
+    assert_eq!(res2.status(), StatusCode::OK);
+    assert_eq!(
+        res2.headers().get("idempotent-replay").and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
+    let body2: Value =
+        serde_json::from_slice(&res2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body2["sale"]["id"], body1["sale"]["id"]);
+    assert_eq!(body2["payment"]["id"], body1["payment"]["id"]);
+
+    // Verify no duplicate sales or stock deductions
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM account_entries WHERE org_id = 1 AND entry_type = 'SALE'", ())
+        .await
+        .unwrap();
+    assert_eq!(rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
+    let mut mov_rows = conn
+        .query("SELECT COUNT(*), COALESCE(SUM(quantity_milli), 0) FROM stock_movements WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    let mr = mov_rows.next().await.unwrap().unwrap();
+    assert_eq!(mr.get::<i64>(0).unwrap(), 1);
+    assert_eq!(mr.get::<i64>(1).unwrap(), -2000);
+
+    // Same key with DIFFERENT payload -> 422
+    let different_payload = json!({
+        "entry_date": "2026-11-26",
+        "lines": [{ "description": "Sugar 1kg", "quantity": 3.0, "unit_price_minor": 5000, "item_id": 1 }],
+        "paid_now_minor": 15000,
+        "method": "upi"
+    });
+    let req3 = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .header("Idempotency-Key", "idem-pos-001")
+        .body(Body::from(different_payload.to_string()))
+        .unwrap();
+    let res3 = app.clone().oneshot(req3).await.unwrap();
+    assert_eq!(res3.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn test_record_sale_validation_and_walk_in_and_due_date_rules() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status, meta_json) VALUES (10, 1, 'Regular Customer', 'Active', '{}')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status, meta_json) VALUES (11, 1, 'Walk-in customer', 'Active', '{\"walk_in\": true}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    let invalid_payloads = vec![
+        // quantity <= 0
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": 0.0, "unit_price_minor": 1000 }] }),
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": -1.0, "unit_price_minor": 1000 }] }),
+        // quantity > 3 decimal places
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": 1.2345, "unit_price_minor": 1000 }] }),
+        // unit_price_minor < 0
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": 1.0, "unit_price_minor": -50 }] }),
+        // paid_now_minor < 0
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": 1.0, "unit_price_minor": 1000 }], "paid_now_minor": -1 }),
+        // invalid method
+        json!({ "entry_date": "2026-11-26", "lines": [{ "description": "Item", "quantity": 1.0, "unit_price_minor": 1000 }], "paid_now_minor": 1000, "method": "crypto" }),
+        // both lines and amount_minor supplied
+        json!({ "entry_date": "2026-11-26", "amount_minor": 1000, "lines": [{ "description": "Item", "quantity": 1.0, "unit_price_minor": 1000 }] }),
+    ];
+
+    for bad in invalid_payloads {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+            .header("Authorization", format!("Bearer {}", token))
+            .header("Content-Type", "application/json")
+            .body(Body::from(bad.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "Expected 422 for {}", bad);
+    }
+
+    // Walk-in unpaid / partial -> 422
+    for walk_in_bad in [
+        json!({ "entry_date": "2026-11-26", "amount_minor": 10000 }),
+        json!({ "entry_date": "2026-11-26", "amount_minor": 10000, "paid_now_minor": 5000, "method": "cash" }),
+    ] {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/organizations/1/customer-accounts/11/sales")
+            .header("Authorization", format!("Bearer {}", token))
+            .header("Content-Type", "application/json")
+            .body(Body::from(walk_in_bad.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // Walk-in full payment -> 200 and due_date is NULL
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/11/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "entry_date": "2026-11-26", "amount_minor": 10000, "paid_now_minor": 10000, "method": "cheque" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["sale"]["due_date"].is_null());
+    assert_eq!(body["payment"]["method"], "cheque");
+
+    // Regular customer fully paid -> due_date is NULL unless explicitly sent
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "entry_date": "2026-11-26", "amount_minor": 10000, "paid_now_minor": 10000, "method": "other" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["sale"]["due_date"].is_null());
+
+    // Regular customer partial payment -> due_date auto-defaults (+30 days)
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "entry_date": "2026-11-26", "amount_minor": 10000, "paid_now_minor": 4000, "method": "upi" }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["sale"]["due_date"], "2026-12-26");
+}
+
+#[tokio::test]
+async fn test_record_sale_module_gating() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (10, 1, 'Gated Buyer', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, price_minor, track_stock) VALUES (1, 1, 'Tracked Item', 5000, 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    // 1. Neither customer_accounts nor sales enabled -> 403
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = '[\"dashboard\", \"clients\"]' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({ "entry_date": "2026-11-26", "amount_minor": 5000 }).to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // 2. customer_accounts + sales enabled, inventory DISABLED -> 200 OK, NO stock deduction
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = '[\"dashboard\", \"clients\", \"customer_accounts\", \"sales\", \"price_book\"]' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "entry_date": "2026-11-26",
+                "lines": [{ "description": "Tracked Item", "quantity": 2.0, "unit_price_minor": 5000, "item_id": 1 }],
+                "paid_now_minor": 10000,
+                "method": "cash"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let mut mov_rows = conn
+        .query("SELECT COUNT(*) FROM stock_movements WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(mov_rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn test_record_sale_structured_pos_fields_and_discounts() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "UPDATE orgs SET account_sales_tax_enabled = 1, account_sales_tax_rate = 18.0 WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (10, 1, 'Structured Buyer', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "entry_date": "2026-11-26",
+                "lines": [{
+                    "description": "Basmati Rice",
+                    "quantity": 2.0,
+                    "unit_price_minor": 10000,
+                    "sku": "RICE-5KG",
+                    "unit": "bag",
+                    "hsn_code": "1006",
+                    "discount_value": 10.0,
+                    "tax_rate": 5.0
+                }],
+                "bill_discount_value": 1000.0,
+                "bill_discount_is_percent": false,
+                "outlet": "Main Counter",
+                "salesperson": "Asha",
+                "vehicle": "KA-01-AB-1234",
+                "payment_reference": "UPI-998877",
+                "is_interstate": true,
+                "paid_now_minor": 17850,
+                "method": "upi"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sale = &body["sale"];
+
+    // Line gross = 20000, line discount 10% = 2000 -> line net = 18000
+    // Bill discount flat = 1000 -> taxable subtotal = 17000
+    // Tax 5% of 17000 = 850 -> Total = 17850
+    assert_eq!(sale["subtotal_minor"], 17000);
+    assert_eq!(sale["tax_minor"], 850);
+    assert_eq!(sale["amount_minor"], 17850);
+    assert_eq!(sale["bill_discount_value"], 1000.0);
+    assert_eq!(sale["bill_discount_is_percent"], false);
+    assert_eq!(sale["outlet"], "Main Counter");
+    assert_eq!(sale["salesperson"], "Asha");
+    assert_eq!(sale["vehicle"], "KA-01-AB-1234");
+    assert_eq!(sale["payment_reference"], "UPI-998877");
+    assert_eq!(sale["is_interstate"], true);
+
+    let line0 = &sale["lines"][0];
+    assert_eq!(line0["sku"], "RICE-5KG");
+    assert_eq!(line0["unit"], "bag");
+    assert_eq!(line0["hsn_code"], "1006");
+    assert_eq!(line0["discount_value"], 10.0);
+    assert_eq!(line0["discount_is_percent"], true);
+    assert_eq!(line0["amount_minor"], 18000);
+    assert_eq!(line0["tax_rate"], 5.0);
+    assert_eq!(line0["tax_minor"], 850);
+
+    // Also surfaced via /sales/{id}
+    let sale_id = sale["id"].as_i64().unwrap();
+    let get_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/sales/{}", sale_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let get_res = app.clone().oneshot(get_req).await.unwrap();
+    assert_eq!(get_res.status(), StatusCode::OK);
+    let get_body: Value =
+        serde_json::from_slice(&get_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(get_body["outlet"], "Main Counter");
+    assert_eq!(get_body["lines"][0]["hsn_code"], "1006");
+}
+
+#[tokio::test]
+async fn test_record_sale_atomic_rollback_on_mid_transaction_failure() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (10, 1, 'Rollback Buyer', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, price_minor, track_stock) VALUES (1, 1, 'Widget', 5000, 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Simulate mid-transaction failure right when payment event is emitted (after SALE insert & stock deduction)
+    conn.execute(
+        r#"CREATE TRIGGER fail_payment_event BEFORE INSERT ON events
+           WHEN NEW.event_type = 'account.payment_recorded'
+           BEGIN
+               SELECT RAISE(ABORT, 'simulated failure mid-sale');
+           END"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/customer-accounts/10/sales")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .header("Idempotency-Key", "rollback-key-1")
+        .body(Body::from(
+            json!({
+                "entry_date": "2026-11-26",
+                "lines": [{ "description": "Widget", "quantity": 2.0, "unit_price_minor": 5000, "item_id": 1 }],
+                "paid_now_minor": 10000,
+                "method": "cash"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+    // Every write (SALE, stock_movements, events, idempotency_keys) must be rolled back
+    for table in ["account_entries", "stock_movements", "events", "idempotency_keys"] {
+        let mut r = conn
+            .query(&format!("SELECT COUNT(*) FROM {}", table), ())
+            .await
+            .unwrap();
+        let count = r.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+        assert_eq!(count, 0, "Expected 0 rows in {} after atomic rollback", table);
+    }
 }

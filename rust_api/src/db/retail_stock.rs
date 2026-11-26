@@ -280,6 +280,12 @@ pub async fn stock_summary(
     Ok(res)
 }
 
+/// Returns whether the `inventory` module is enabled for the organization.
+pub async fn inventory_enabled(db: &Connection, org_id: i64) -> Result<bool, AppError> {
+    crate::auth::is_module_enabled_for_org(db, org_id, "inventory").await
+}
+
+#[allow(dead_code)]
 pub async fn stage_sale_deduction(
     db: &Connection,
     org_id: i64,
@@ -290,6 +296,29 @@ pub async fn stage_sale_deduction(
 ) -> Result<(), AppError> {
     stage_stock_delta(
         db,
+        org_id,
+        entry_id,
+        lines,
+        movement_date,
+        user_id,
+        -1,
+        "sale",
+        "stock.deducted",
+    )
+    .await
+}
+
+/// Stages a sale stock deduction directly on an active transaction connection (`&tx`).
+pub async fn stage_sale_deduction_tx(
+    tx_conn: &Connection,
+    org_id: i64,
+    entry_id: i64,
+    lines: &[Value],
+    movement_date: &str,
+    user_id: Option<i64>,
+) -> Result<(), AppError> {
+    stage_stock_delta_inner(
+        tx_conn,
         org_id,
         entry_id,
         lines,
@@ -336,6 +365,43 @@ async fn stage_stock_delta(
     reason: &str,
     event_type: &str,
 ) -> Result<(), AppError> {
+    let tx = db.transaction().await?;
+    let res = stage_stock_delta_inner(
+        &tx,
+        org_id,
+        entry_id,
+        lines,
+        movement_date,
+        user_id,
+        sign,
+        reason,
+        event_type,
+    )
+    .await;
+    match res {
+        Ok(()) => {
+            tx.commit().await?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stage_stock_delta_inner(
+    conn: &Connection,
+    org_id: i64,
+    entry_id: i64,
+    lines: &[Value],
+    movement_date: &str,
+    user_id: Option<i64>,
+    sign: i64,
+    reason: &str,
+    event_type: &str,
+) -> Result<(), AppError> {
     let mut moved: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
 
     for line in lines {
@@ -344,7 +410,7 @@ async fn stage_stock_delta(
             .or_else(|| line.get("itemId"))
             .and_then(|v| v.as_i64());
         if let Some(id) = item_id {
-            let stmt = db
+            let stmt = conn
                 .prepare("SELECT track_stock FROM items WHERE org_id = ? AND id = ?")
                 .await?;
             let mut rows = stmt
@@ -360,6 +426,7 @@ async fn stage_stock_delta(
                     }
                 }
             }
+            while rows.next().await?.is_some() {}
         }
     }
 
@@ -374,11 +441,10 @@ async fn stage_stock_delta(
         ) VALUES (?, ?, ?, ?, 'account_entry', ?, NULL, '', ?, ?)
     "#;
 
-    let tx = db.transaction().await?;
     let mut event_items = Vec::new();
     for (item_id, qty_milli) in &moved {
         let actual_delta = sign * qty_milli;
-        tx.execute(
+        conn.execute(
             ins_sql,
             [
                 LibsqlValue::Integer(org_id),
@@ -399,10 +465,9 @@ async fn stage_stock_delta(
             "quantity_milli": actual_delta,
         }));
     }
-    tx.commit().await?;
 
     emit_event(
-        db,
+        conn,
         org_id,
         event_type,
         "stock_movements",
