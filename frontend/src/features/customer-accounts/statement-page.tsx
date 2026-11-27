@@ -66,8 +66,8 @@ import {
   buildWhatsAppUrl,
 } from "../../domain/whatsapp";
 import { deliveryChallanPdfSpec, type ReceiptSize } from "./receipt-pdf";
+import { saleNewPath } from "./public";
 import { ReturnDialog } from "./return-dialog";
-import { SaleDialog } from "./sale-dialog";
 import { pdfTaxOf } from "./sales-tax";
 import { balanceMessage } from "./share";
 import { accountStatementPdfSpec } from "./statement-pdf";
@@ -80,7 +80,7 @@ const TO_PARAM = "to";
 
 type Dialog =
   | {
-      kind: "sale" | "payment" | "return" | "opening" | "adjustment" | "refund";
+      kind: "payment" | "return" | "opening" | "adjustment" | "refund";
     }
   | { kind: "credit" }
   | { kind: "void"; entry: AccountEntry };
@@ -463,10 +463,13 @@ function Statement({ id }: { id: number }) {
           actions={
             <>
               {canEdit && (
-                <Button onClick={() => setDialog({ kind: "sale" })}>
+                <Link
+                  to={saleNewPath(context.orgId!, { clientId: id })}
+                  className={buttonVariants()}
+                >
                   <Plus aria-hidden="true" />
                   Record sale
-                </Button>
+                </Link>
               )}
               {canEdit && (
                 <Button
@@ -623,22 +626,16 @@ function Statement({ id }: { id: number }) {
         onResetFilters={clearRange}
         emptyAction={
           canEdit ? (
-            <Button onClick={() => setDialog({ kind: "sale" })}>
+            <Link
+              to={saleNewPath(context.orgId!, { clientId: id })}
+              className={buttonVariants()}
+            >
               <Plus aria-hidden="true" />
               Record sale
-            </Button>
+            </Link>
           ) : undefined
         }
       />
-      {dialog?.kind === "sale" && (
-        <SaleDialog
-          clientId={id}
-          clientName={name}
-          close={() => setDialog(null)}
-          quiet
-          onRecorded={(result) => receipts.announceSale(result, name, phone)}
-        />
-      )}
       {dialog?.kind === "payment" && (
         <PaymentDialog
           clientId={id}

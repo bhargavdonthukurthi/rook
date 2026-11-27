@@ -51,14 +51,14 @@ test("a cashier's sales page shows the other tiles, no margin tile and no margin
   expect(screen.getByRole("region", { name: "Paid vs on credit" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Margin (estimate)" })).toBeNull();
   expect(screen.queryByText(/current cost price/)).toBeNull();
-  expect(screen.getAllByRole("button", { name: /New sale|Record sale/ }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("link", { name: /New sale|Record sale/ }).length).toBeGreaterThan(0);
 });
 
 test("a viewer's sales page hides the margin tile too and cannot record a sale", async () => {
   await open("viewer", null);
   await screen.findByRole("region", { name: "Sales this month" });
   expect(screen.queryByRole("region", { name: "Margin (estimate)" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /New sale|Record sale/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /New sale|Record sale/ })).toBeNull();
 });
 
 test("a member still sees the margin tile", async () => {

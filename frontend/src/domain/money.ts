@@ -35,6 +35,20 @@ export const currencySymbols: Readonly<Record<string, string>> = {
   "د.إ": "AED",
   "ر.س": "SAR",
 };
+const currencyDisplayPrefixes: Readonly<Record<string, string>> = {
+  INR: "₹",
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+  JPY: "¥",
+};
+/** Short display symbol for known currencies ("INR" -> "₹"), else the normalized ISO code. */
+export function currencyPrefix(currency: string): string {
+  const code = normalizeCurrency(currency);
+  if (code && Object.hasOwn(currencyDisplayPrefixes, code))
+    return currencyDisplayPrefixes[code]!;
+  return code ?? currency;
+}
 export function normalizeCurrency(
   value: string | null | undefined,
 ): string | null {

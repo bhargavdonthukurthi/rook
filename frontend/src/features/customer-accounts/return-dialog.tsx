@@ -32,13 +32,13 @@ import { entryTotals, methodOptions, type TaxContext } from "./model";
 import { useSalesTax } from "./sales-tax";
 import { taxSummaryRows } from "./tax-parts";
 import {
+  fieldLabel,
   mapAccountErrors,
   returnDefaults,
   returnFormSchema,
   returnPayload,
   type ReturnForm,
 } from "./schemas";
-import { fieldLabel } from "./sale-dialog";
 import "./sale.css";
 
 const labels: Record<string, string> = {

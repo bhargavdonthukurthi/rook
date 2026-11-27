@@ -17,11 +17,13 @@ import {
   rateOfMilli,
 } from "../../domain/sales-tax";
 import {
+  BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS,
   emptyLine,
   entryTotals,
   lineAmountMinor,
   linePayloads,
   linesTotal,
+  serializeLinePayloads,
   type DraftLine,
   type TaxContext,
 } from "./model";
@@ -69,6 +71,7 @@ export const lineSchema = z.object({
   unit_price_minor: z.number().int().nullable(),
   item_id: z.number().int().nullable(),
   picked_name: z.string(),
+  sku: z.string().optional(),
   unit: z.string().optional(),
   on_hand_milli: z.number().int().nullable().optional(),
   tax_rate_milli: taxRateField,
@@ -223,10 +226,12 @@ export function saleFormSchema(needsClient: boolean, tax?: TaxContext | null) {
       method: z.string(),
       bill_discount_value: discountValueField,
       bill_discount_is_percent: z.boolean().optional(),
+      payment_mode: z.enum(["cash", "upi", "card", "bank", "credit"]).optional(),
       payment_reference: z.string().optional(),
       outlet: z.string().optional(),
       salesperson: z.string().optional(),
       vehicle: z.string().optional(),
+      is_interstate: z.boolean().optional(),
     })
     .superRefine((value, ctx) => {
       if (needsClient && !value.client_id)
@@ -305,13 +310,100 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
     amount_minor: null,
     paid_now_minor: null,
     method: "cash",
+    payment_mode: "cash",
     bill_discount_value: null,
     bill_discount_is_percent: true,
     payment_reference: "",
     outlet: "",
     salesperson: "",
     vehicle: "",
+    is_interstate: false,
   };
+}
+
+/**
+ * Pure sale-payload serializer parameterized by `supportsStructuredDiscounts`.
+ * Always emits trimmed non-monetary structured fields (`sku`, `unit`, `hsn_code`, `outlet`, `salesperson`,
+ * `vehicle`, `payment_reference`, `is_interstate`) and line/total `tax_rate` while retaining legacy note/HSN markers.
+ */
+export function serializeSalePayload(
+  value: SaleForm,
+  options: {
+    tax?: TaxContext | null;
+    supportsStructuredDiscounts?: boolean;
+  } = {},
+): SalePayload {
+  const tax = options.tax ?? null;
+  const supportsDiscounts =
+    options.supportsStructuredDiscounts ?? BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS;
+  const payload: SalePayload = { entry_date: value.entry_date };
+  if (value.due_date) payload.due_date = value.due_date;
+
+  const outlet = value.outlet?.trim() ?? "";
+  const salesperson = value.salesperson?.trim() ?? "";
+  const vehicle = value.vehicle?.trim() ?? "";
+  const paymentRef = value.payment_reference?.trim() ?? "";
+
+  const tags: string[] = [];
+  if (outlet) {
+    tags.push(`Outlet: ${outlet}`);
+    payload.outlet = outlet;
+  }
+  if (salesperson) {
+    tags.push(`Salesperson: ${salesperson}`);
+    payload.salesperson = salesperson;
+  }
+  if (vehicle) {
+    tags.push(`Vehicle: ${vehicle}`);
+    payload.vehicle = vehicle;
+  }
+  if (paymentRef) {
+    tags.push(`Ref: ${paymentRef}`);
+    payload.payment_reference = paymentRef;
+  }
+  if (tax || value.is_interstate) {
+    payload.is_interstate = Boolean(value.is_interstate);
+  }
+
+  const note = [value.note.trim(), ...tags].filter(Boolean).join(" · ");
+  if (note) payload.note = note;
+  if (value.reference_no.trim())
+    payload.reference_no = value.reference_no.trim();
+
+  const totals = entryTotals(value, tax);
+  const billDisc = totals?.bill_discount_minor ?? 0;
+  if (value.mode === "lines") {
+    payload.lines = serializeLinePayloads(
+      value.lines,
+      tax,
+      billDisc,
+      supportsDiscounts,
+    );
+  } else {
+    payload.amount_minor = supportsDiscounts
+      ? (value.amount_minor ?? 0)
+      : Math.max(0, (value.amount_minor ?? 0) - (totals?.discount_minor ?? 0));
+    if (tax)
+      payload.tax_rate = rateOfMilli(
+        effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),
+      );
+  }
+
+  if (
+    supportsDiscounts &&
+    value.bill_discount_value !== null &&
+    value.bill_discount_value !== undefined &&
+    value.bill_discount_value > 0
+  ) {
+    payload.bill_discount_value = value.bill_discount_value;
+    payload.bill_discount_is_percent = value.bill_discount_is_percent ?? true;
+  }
+
+  if ((value.paid_now_minor ?? 0) > 0) {
+    payload.paid_now_minor = value.paid_now_minor ?? 0;
+    payload.method = value.method as SalePayload["method"];
+  }
+  return payload;
 }
 
 /** `options.tax`: the organization charges sales tax, so the rate of each line (or of the total) is sent; otherwise none is. */
@@ -319,36 +411,10 @@ export function salePayload(
   value: SaleForm,
   options: { tax?: TaxContext | null } = {},
 ): SalePayload {
-  const tax = options.tax ?? null;
-  const payload: SalePayload = { entry_date: value.entry_date };
-  if (value.due_date) payload.due_date = value.due_date;
-  const tags: string[] = [];
-  if (value.outlet?.trim()) tags.push(`Outlet: ${value.outlet.trim()}`);
-  if (value.salesperson?.trim())
-    tags.push(`Salesperson: ${value.salesperson.trim()}`);
-  if (value.vehicle?.trim())
-    tags.push(`Vehicle: ${value.vehicle.trim()}`);
-  if (value.payment_reference?.trim())
-    tags.push(`Ref: ${value.payment_reference.trim()}`);
-  const note = [value.note.trim(), ...tags].filter(Boolean).join(" · ");
-  if (note) payload.note = note;
-  if (value.reference_no.trim())
-    payload.reference_no = value.reference_no.trim();
-  const totals = entryTotals(value, tax);
-  const billDisc = totals?.bill_discount_minor ?? 0;
-  if (value.mode === "lines") payload.lines = linePayloads(value.lines, tax, billDisc);
-  else {
-    payload.amount_minor = Math.max(0, (value.amount_minor ?? 0) - (totals?.discount_minor ?? 0));
-    if (tax)
-      payload.tax_rate = rateOfMilli(
-        effectiveRateMilli(value.tax_rate_milli, null, tax.defaultRateMilli),
-      );
-  }
-  if ((value.paid_now_minor ?? 0) > 0) {
-    payload.paid_now_minor = value.paid_now_minor ?? 0;
-    payload.method = value.method as SalePayload["method"];
-  }
-  return payload;
+  return serializeSalePayload(value, {
+    ...options,
+    supportsStructuredDiscounts: BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS,
+  });
 }
 
 export const paymentFormSchema = z.object({
@@ -498,6 +564,36 @@ export function refundPayload(value: RefundForm): RefundPayload {
   };
   if (value.note.trim()) payload.note = value.note.trim();
   return payload;
+}
+
+const labels: Record<string, string> = {
+  client_id: "Customer",
+  entry_date: "Sale date",
+  due_date: "Due date",
+  reference_no: "Bill number",
+  note: "Note",
+  mode: "Enter sale as",
+  lines: "Lines",
+  amount_minor: "Sale total",
+  paid_now_minor: "Paid now",
+  method: "Payment method",
+  tax_rate_milli: "Tax %",
+};
+
+export function fieldLabel(path: string): string {
+  const line = /^lines\.(\d+)\.(\w+)$/.exec(path);
+  if (line) {
+    const what =
+      line[2] === "description"
+        ? "description"
+        : line[2] === "quantity_milli"
+          ? "quantity"
+          : line[2] === "tax_rate_milli"
+            ? "tax rate"
+            : "unit price";
+    return `Item ${Number(line[1]) + 1} ${what}`;
+  }
+  return labels[path] ?? (path === "lines.root" ? labels.lines! : path);
 }
 
 /**

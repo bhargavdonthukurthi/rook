@@ -40,8 +40,8 @@ test("adds a price book item: category dropdown, Generate SKU and the unit dropd
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.press("Backspace");
   await unit.pressSequentially("litre");
-  await page.getByRole("option", { name: /^Litre \(l\)/ }).click();
-  await expect(unit).toHaveValue("Litre (l)");
+  await page.getByRole("option", { name: /^Litre \(ltr\)/ }).click();
+  await expect(unit).toHaveValue("Litre (ltr)");
   await dialog.getByLabel(/^Price/).fill("28");
 
   const posted = page.waitForRequest(
@@ -51,7 +51,7 @@ test("adds a price book item: category dropdown, Generate SKU and the unit dropd
   expect((await posted).postDataJSON()).toMatchObject({
     name: "Fresh milk 500 ml",
     sku: "DAI-0001",
-    unit: "l",
+    unit: "ltr",
     category: "Dairy",
     price_minor: 2800,
     track_stock: false,

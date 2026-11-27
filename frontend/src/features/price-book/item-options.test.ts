@@ -60,21 +60,24 @@ describe("normalizeUnit", () => {
     ["kilogram", "kg"],
     ["pcs", "pcs"],
     ["Piece", "pcs"],
-    ["nos", "pcs"],
-    ["Nos.", "pcs"],
-    ["Litre", "l"],
-    ["ltr", "l"],
-    ["Metres", "m"],
-    ["Packet", "pack"],
-    ["Dz", "dozen"],
+    ["nos", "nos"],
+    ["Nos.", "nos"],
+    ["gm", "gms"],
+    ["gms", "gms"],
+    ["Litre", "ltr"],
+    ["ltr", "ltr"],
+    ["Metres", "mtr"],
+    ["Packet", "pkt"],
+    ["Dz", "doz"],
     ["  box ", "box"],
   ])("%s becomes %s", (text, stored) => {
     expect(normalizeUnit(text)).toBe(stored);
   });
 
-  test("unknown text is kept as given, trimmed", () => {
+  test("unknown text and legacy short forms are kept as given, trimmed", () => {
     expect(normalizeUnit("  Bunch ")).toBe("Bunch");
     expect(normalizeUnit("roll")).toBe("roll");
+    expect(normalizeUnit("g")).toBe("g");
   });
 });
 

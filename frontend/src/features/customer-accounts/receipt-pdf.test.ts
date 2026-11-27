@@ -263,6 +263,86 @@ describe("receipt-pdf", () => {
     expect(texts.some((t) => t.includes("Authorized Signatory"))).toBe(true);
   });
 
+  test("prefers structured fields over note fallbacks, respects explicit is_interstate=false, and avoids duplicate HSN markers", () => {
+    const structuredSale: AccountEntry = {
+      ...baseSale,
+      outlet: "Main Counter",
+      salesperson: "Asha",
+      payment_reference: "UTR-9988",
+      is_interstate: false,
+      note: "Outlet: Old Counter · Salesperson: Old Staff",
+      lines: [
+        {
+          description: "Steel Bolt [HSN 7318]",
+          quantity: 1.25,
+          unit_price_minor: 1000,
+          amount_minor: 1250,
+          item_id: 22,
+          sku: "BLT-10",
+          unit: "kg",
+          hsn_code: "7318",
+          tax_rate: 18,
+          covered_minor: 1250,
+          coverage: "covered",
+        },
+      ],
+    };
+    const spec = cashSaleReceiptPdfSpec(
+      mockOrg,
+      {
+        name: "Interstate Buyer",
+        gstin: "29BBBBB1111B1Z2", // Different state prefix (29 vs 27), but explicit is_interstate: false must win
+      },
+      structuredSale,
+      mockPayment,
+      "INR",
+      "a5",
+    );
+    const texts = spec.blocks
+      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text);
+    expect(texts).toContain("Outlet: Main Counter");
+    expect(texts).toContain("Served by: Asha");
+    expect(texts).toContain("Payment ref: UTR-9988");
+
+    const moneyLabels = spec.blocks
+      .filter((b): b is Extract<PdfBlock, { type: "money" }> => b.type === "money")
+      .map((b) => b.label);
+    expect(moneyLabels.some((l) => l.includes("CGST 9%"))).toBe(true);
+    expect(moneyLabels.some((l) => l.includes("SGST 9%"))).toBe(true);
+    expect(moneyLabels.some((l) => l.includes("IGST"))).toBe(false);
+
+    const tableBlock = spec.blocks.find(
+      (b): b is Extract<PdfBlock, { type: "table" }> => b.type === "table",
+    );
+    const row = tableBlock?.table.rows[0];
+    expect(row?.[0]).toBe("Steel Bolt [HSN 7318] (BLT-10)");
+    expect(row?.[0]?.match(/\[HSN 7318\]/g)).toHaveLength(1);
+    expect(row?.[1]).toBe("1.25 kg");
+  });
+
+  test("falls back to note tags when structured fields are absent", () => {
+    const legacySale: AccountEntry = {
+      ...baseSale,
+      note: "Outlet: Legacy Counter · Salesperson: Ravi · Ref: CHQ-12",
+      is_interstate: null,
+    };
+    const spec = cashSaleReceiptPdfSpec(
+      mockOrg,
+      { name: "Legacy Client" },
+      legacySale,
+      mockPayment,
+      "INR",
+      "a5",
+    );
+    const texts = spec.blocks
+      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text);
+    expect(texts).toContain("Outlet: Legacy Counter");
+    expect(texts).toContain("Served by: Ravi");
+    expect(texts).toContain("Payment ref: CHQ-12");
+  });
+
   test("renders Delivery Challan PDF successfully via document engine", async () => {
     const { renderPdf } = await import("../../document-engine");
     const spec = deliveryChallanPdfSpec(

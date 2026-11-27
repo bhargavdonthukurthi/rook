@@ -61,7 +61,7 @@ async function open(path: string) {
   return route;
 }
 
-test("a cash sale shows a toast with Print receipt, which opens the receipt", async () => {
+test("a cash sale via Save & Receipt opens the receipt preview directly, and Save & New shows a short toast", async () => {
   server.use(
     http.post(`${accounts}/4/sales`, () =>
       HttpResponse.json(
@@ -70,47 +70,48 @@ test("a cash sale shows a toast with Print receipt, which opens the receipt", as
       ),
     ),
   );
-  const { user } = await open("/org/21/customer_accounts/4");
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(
-    within(dialog).getByRole("button", { name: "Single total" }),
+  const { user, router } = await open("/org/21/customer_accounts/4");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
   );
-  await user.type(within(dialog).getByLabelText(/^Sale total/), "5");
-  await user.click(
-    within(dialog).getByRole("button", { name: "Paid in full" }),
-  );
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  // One toast, not two: the dialog stays quiet and the page announces with the receipt action.
-  const announcement = await screen.findByText("Cash sale recorded.", {
-    selector: "strong",
-  });
-  expect(
-    screen.getAllByText(/sale recorded\./i, { selector: "strong" }),
-  ).toHaveLength(1);
-  expect(announcement.closest(".toast")).toHaveTextContent(
-    cashSale.reference_no,
-  );
-  await user.click(screen.getByRole("button", { name: "Print receipt" }));
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.click(screen.getByRole("button", { name: "Single total" }));
+  await user.type(screen.getByLabelText(/^Sale total/), "5");
+  await user.click(screen.getByRole("button", { name: "Paid in full" }));
+  await user.click(screen.getByRole("button", { name: /Save & Receipt/ }));
   await screen.findByRole("dialog", { name: "Cash sale receipt" });
   expect(lastSpec().title).toBe("CASH SALE RECEIPT");
   expect(lastSpec().reference).toBe(cashSale.reference_no);
+
+  // Close receipt and save another via Save & New
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  await user.click(screen.getByRole("button", { name: "Single total" }));
+  await user.type(screen.getByLabelText(/^Sale total/), "5");
+  await user.click(screen.getByRole("button", { name: "Paid in full" }));
+  await user.click(screen.getByRole("button", { name: "Save & New" }));
+  const announcement = await screen.findByText("Cash sale recorded.", {
+    selector: "strong",
+  });
+  expect(announcement.closest(".toast")).toHaveTextContent(
+    cashSale.reference_no,
+  );
 });
 
-test("a credit sale is announced without a receipt action", async () => {
+test("a credit sale via Save & New announces without a Print receipt action", async () => {
   server.use(
     http.post(`${accounts}/4/sales`, () =>
       HttpResponse.json({ sale: openSale, payment: null }, { status: 201 }),
     ),
   );
   const { user } = await open("/org/21/customer_accounts/4");
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(
-    within(dialog).getByRole("button", { name: "Single total" }),
-  );
-  await user.type(within(dialog).getByLabelText(/^Sale total/), "5");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.click(screen.getByRole("button", { name: "Single total" }));
+  await user.type(screen.getByLabelText(/^Sale total/), "5");
+  await user.click(screen.getByRole("button", { name: "Save & New" }));
   expect(
     await screen.findByText("Sale recorded.", { selector: "strong" }),
   ).toBeVisible();

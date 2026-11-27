@@ -68,7 +68,7 @@ test("sales page: totals tiles, the On credit filter and a sale's detail", async
 test.describe("on a 375 px screen", () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
-  test("the sale dialog and the sales page do not scroll sideways", async ({
+  test("the full-screen POS page and the sales page do not scroll sideways", async ({
     page,
     request,
   }) => {
@@ -82,39 +82,48 @@ test.describe("on a 375 px screen", () => {
     await expect(page.getByRole("link", { name: /^S-0000/ }).first()).toBeVisible();
     await expectNoHorizontalScroll(page);
 
-    // The sale dialog with the longest customer name and two filled item lines.
-    await page.getByRole("button", { name: "New sale", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Record sale" });
-    await expect(dialog).toBeVisible();
-    const customer = dialog.getByRole("combobox", { name: "Customer" });
+    // The full-screen POS page with the longest customer name, UOMs (1250 gms / 0.250 kg), and stacked mobile layout.
+    await page.getByRole("link", { name: "New sale", exact: true }).click();
+    await expect(page).toHaveURL(/\/org\/21\/sales\/new$/);
+    const pos = page.locator(".pos-page");
+    await expect(pos).toBeVisible();
+    const customer = pos.getByRole("combobox", { name: "Customer" });
     await customer.click();
     await customer.pressSequentially("Lakshmi");
     await page
       .getByRole("option", { name: /^Lakshmi Narayanan Textiles and General/ })
       .click();
     await expect(customer).toHaveValue(/^Lakshmi Narayanan Textiles/);
-    const item1 = dialog.getByRole("combobox", { name: "Item 1 description" });
+    const item1 = pos.getByRole("combobox", { name: "Item 1 description" });
     await item1.click();
     await item1.pressSequentially("Basmati");
     await page.getByRole("option", { name: /Basmati rice 5 kg/ }).click();
-    await dialog.getByRole("button", { name: "Add item", exact: true }).click();
-    await dialog
-      .getByRole("combobox", { name: "Item 2 description" })
-      .pressSequentially("Toor dal");
-    await page.getByRole("option", { name: /Toor dal 1 kg/ }).click();
-    await dialog.getByLabel(/^Paid now/).fill("1000");
-    await expect(dialog.getByLabel("Sale summary")).toBeVisible();
+    await pos.getByRole("button", { name: "Add item", exact: true }).click();
+    await pos.getByLabel("Item 2 description").fill("Loose spice");
+    await pos.getByLabel("Item 2 quantity").fill("1250");
+    await pos.getByRole("combobox", { name: "Item 2 unit" }).click();
+    await page.getByRole("option", { name: "gms", exact: true }).click();
+    await pos.getByLabel("Item 2 unit price").fill("45");
+    await pos.getByRole("button", { name: "Add item", exact: true }).click();
+    await pos.getByLabel("Item 3 description").fill("Sugar loose");
+    await pos.getByLabel("Item 3 quantity").fill("0.250");
+    await pos.getByRole("combobox", { name: "Item 3 unit" }).click();
+    await page.getByRole("option", { name: "kg", exact: true }).click();
+    await pos.getByLabel("Item 3 unit price").fill("44");
+    await pos.getByLabel(/^Paid now/).fill("1000");
+    await expect(pos.getByLabel("Sale summary")).toBeVisible();
     await expectNoHorizontalScroll(page);
-    // The dialog itself fits its own width too (its content must not push it wider than the screen).
-    const box = await dialog.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThanOrEqual(0);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(375);
-    const inner = await dialog.evaluate((el) => ({
+
+    const inner = await pos.evaluate((el) => ({
       scroll: el.scrollWidth,
       client: el.clientWidth,
     }));
     expect(inner.scroll).toBeLessThanOrEqual(inner.client);
+
+    // Desktop viewport keeps checkout pinned in view without page horizontal scroll.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(pos.getByRole("heading", { name: "Checkout" })).toBeInViewport();
+    await expectNoHorizontalScroll(page);
     expect(errors).toEqual([]);
   });
 });

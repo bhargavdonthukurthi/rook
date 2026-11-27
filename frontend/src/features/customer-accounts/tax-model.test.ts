@@ -31,6 +31,7 @@ import {
   saleDefaults,
   saleFormSchema,
   salePayload,
+  serializeSalePayload,
   type SaleForm,
 } from "./schemas";
 import { taxOrg, taxOrgInclusive, noTaxOrg } from "../../test/tax-fixtures";
@@ -174,6 +175,46 @@ describe("request payloads", () => {
       { tax: exclusive },
     );
     expect(amountOnly).toEqual({ entry_date: "2026-10-30", amount_minor: 500 });
+  });
+  it("emits explicit zero tax, interstate selection, and respects discount gate under tax", () => {
+    const form: SaleForm = {
+      ...saleDefaults("2026-10-30", ""),
+      is_interstate: false,
+      lines: [
+        line({
+          unit_price_minor: 10000,
+          tax_rate_milli: 0,
+          discount_value: 5,
+          discount_is_percent: true,
+          sku: "ZERO-1",
+          unit: "gms",
+        }),
+      ],
+    };
+    const disabled = serializeSalePayload(form, {
+      tax: exclusive,
+      supportsStructuredDiscounts: false,
+    });
+    expect(disabled.is_interstate).toBe(false);
+    expect(disabled.lines?.[0]).toMatchObject({
+      sku: "ZERO-1",
+      unit: "gms",
+      tax_rate: 0,
+      unit_price_minor: 9500,
+    });
+    expect(disabled.lines?.[0]).not.toHaveProperty("discount_value");
+
+    const enabled = serializeSalePayload(
+      { ...form, is_interstate: true },
+      { tax: exclusive, supportsStructuredDiscounts: true },
+    );
+    expect(enabled.is_interstate).toBe(true);
+    expect(enabled.lines?.[0]).toMatchObject({
+      tax_rate: 0,
+      unit_price_minor: 10000,
+      discount_value: 5,
+      discount_is_percent: true,
+    });
   });
 });
 

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Banknote,
@@ -38,8 +38,8 @@ import { ChooseCustomerDialog } from "./choose-customer-dialog";
 import { accountSortIds, sortAccounts } from "./model";
 import { openFromMenu } from "./menu-focus";
 import { PaymentDialog } from "./payment-dialog";
+import { saleNewPath } from "./public";
 import { useReceiptOffer } from "./receipt-flow";
-import { SaleDialog } from "./sale-dialog";
 import { useDebounced } from "./use-debounced";
 import { ExportButton } from "../exports/public";
 
@@ -76,7 +76,6 @@ function Unset() {
 }
 
 type Dialog =
-  | { kind: "sale"; row?: AccountRow }
   | { kind: "choose-payment" }
   | { kind: "payment"; row: AccountRow }
   | { kind: "import" };
@@ -93,22 +92,20 @@ export default function AccountsPage() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const receipts = useReceiptOffer();
 
-  // `?new=sale` and `?new=payment` open the dialog on arrival (the dashboard links here), then the parameter is cleared.
+  // `?new=sale` redirects to `/sales/new` (editors only); `?new=payment` opens the payment chooser, then cleans the URL.
   const wanted = params.get(NEW_PARAM);
   const [arrived, setArrived] = useState<string | null>(null);
   if (wanted !== arrived) {
     setArrived(wanted);
-    if (canEdit && (wanted === "sale" || wanted === "payment"))
-      setDialog(
-        wanted === "sale" ? { kind: "sale" } : { kind: "choose-payment" },
-      );
+    if (canEdit && wanted === "payment") setDialog({ kind: "choose-payment" });
   }
   useEffect(() => {
     if (wanted !== "sale" && wanted !== "payment") return;
+    if (wanted === "sale" && canEdit) return;
     const updated = new URLSearchParams(params);
     updated.delete(NEW_PARAM);
     setParams(updated, { replace: true });
-  }, [wanted, params, setParams]);
+  }, [wanted, canEdit, params, setParams]);
 
   const table = readTableState(params);
   const raw = params.get(SHOW_PARAM);
@@ -269,9 +266,9 @@ export default function AccountsPage() {
               {
                 label: "Record sale",
                 icon: <Plus />,
-                // Opens once the menu has closed, and gives focus back to the menu's button when the dialog closes.
-                onSelect: () =>
-                  openFromMenu(() => setDialog({ kind: "sale", row: account })),
+                href: saleNewPath(context.orgId!, {
+                  clientId: account.client_id,
+                }),
               },
               {
                 label: "Record payment",
@@ -296,7 +293,7 @@ export default function AccountsPage() {
         },
       },
     ],
-    [base, currency, canEdit],
+    [base, context.orgId, currency, canEdit],
   );
 
   const importCustomers = canImport ? (
@@ -307,10 +304,10 @@ export default function AccountsPage() {
   ) : undefined;
   const recordSale = canEdit ? (
     <>
-      <Button onClick={() => setDialog({ kind: "sale" })}>
+      <Link to={saleNewPath(context.orgId!)} className={buttonVariants()}>
         <Plus aria-hidden="true" />
         Record sale
-      </Button>
+      </Link>
       <Button
         variant="secondary"
         onClick={() => setDialog({ kind: "choose-payment" })}
@@ -328,6 +325,10 @@ export default function AccountsPage() {
       Add a customer
     </Link>
   ) : undefined;
+
+  if (wanted === "sale" && canEdit) {
+    return <Navigate replace to={saleNewPath(context.orgId!)} />;
+  }
 
   return (
     <ListPage
@@ -456,17 +457,6 @@ export default function AccountsPage() {
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
       />
-      {dialog?.kind === "sale" && (
-        <SaleDialog
-          clientId={dialog.row?.client_id}
-          clientName={dialog.row?.name}
-          close={() => setDialog(null)}
-          quiet
-          onRecorded={(result, name) =>
-            receipts.announceSale(result, name, dialog.row?.phone ?? "")
-          }
-        />
-      )}
       {dialog?.kind === "choose-payment" && (
         <ChooseCustomerDialog
           close={() => setDialog(null)}

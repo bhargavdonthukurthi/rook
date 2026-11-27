@@ -22,7 +22,7 @@ import {
   serveSales,
   type SalesServe,
 } from "../../test/sales-fixtures";
-import { cashSale, cashSalePayment } from "../../test/account-fixtures";
+import { cashSale, cashSalePayment, listResponse } from "../../test/account-fixtures";
 import type { Role } from "../../api/contracts";
 import { chooseOption } from "../../test/select";
 import { duplicateLandmarks } from "../../test/landmarks";
@@ -432,16 +432,19 @@ test("a failed register shows a retry; the rest of the page stays", async () => 
 
 test("with no sales the register offers to record the first one (editors) and only explains it to viewers", async () => {
   const serve = { summary: () => emptySummary, list: () => salesPage([]) };
-  const { user } = await setup({ serve });
+  const { user, router } = await setup({ serve });
   expect(await screen.findByText("No sales yet")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Record your first sale" }));
-  expect(await screen.findByRole("dialog", { name: "Record sale" })).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "Record your first sale" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
   cleanup();
 
   await setup({ role: "viewer", serve });
   expect(await screen.findByText("No sales yet")).toBeVisible();
   expect(screen.getByText("Sales will appear here when they are recorded.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Record your first sale" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Record your first sale" })).toBeNull();
 });
 
 test("roles: editors can start a sale, only owners and admins can void, viewers see everything read-only", async () => {
@@ -453,7 +456,7 @@ test("roles: editors can start a sale, only owners and admins can void, viewers 
   ] as const) {
     const { user } = await setup({ role });
     await registerRows();
-    expect(!!screen.queryByRole("button", { name: "New sale" }), role).toBe(canStart);
+    expect(!!screen.queryByRole("link", { name: "New sale" }), role).toBe(canStart);
     await user.click(await screen.findByRole("button", { name: "Actions for S-000010" }));
     const items = within(await screen.findByRole("menu"));
     expect(!!items.queryByRole("menuitem", { name: "Void" }), role).toBe(canVoid);
@@ -496,14 +499,18 @@ test("voiding a sale asks for a reason, posts it, and refreshes the register and
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
-test("New sale opens the Record sale dialog", async () => {
-  const { user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "New sale" }));
-  expect(await screen.findByRole("dialog", { name: "Record sale" })).toBeVisible();
+test("New sale navigates to the full-screen POS route", async () => {
+  const { user, router } = await setup();
+  await user.click(await screen.findByRole("link", { name: "New sale" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
 });
 
-test("recording a cash sale from New sale offers a Print receipt toast", async () => {
+test("recording a cash sale via Save & New shows a confirmation toast and resets cleanly", async () => {
   const accounts = `${base}/organizations/21/customer-accounts`;
+  const { user, router } = await setup();
   server.use(
     http.post(`${accounts}/4/sales`, () =>
       HttpResponse.json(
@@ -516,39 +523,36 @@ test("recording a cash sale from New sale offers a Print receipt toast", async (
         { id: 4, name: "Short Client", phone: "+919876543210" },
       ]),
     ),
-    http.get(`${accounts}/customers`, () =>
-      HttpResponse.json({
-        data: [{ client_id: 4, name: "Short Client", phone: "+919876543210" }],
-      }),
-    ),
+    http.get(accounts, () => HttpResponse.json(listResponse)),
   );
-  const { user } = await setup();
-  await user.click(await screen.findByRole("button", { name: "New sale" }));
-  const dialog = await screen.findByRole("dialog", { name: "Record sale" });
-  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("link", { name: "New sale" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.click(screen.getByRole("combobox", { name: "Customer" }));
   await user.click(await screen.findByRole("option", { name: /Short Client/ }));
-  await user.click(within(dialog).getByRole("button", { name: "Single total" }));
-  await user.type(within(dialog).getByLabelText(/^Sale total/), "5");
-  await user.click(within(dialog).getByRole("button", { name: "Paid in full" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(screen.getByRole("button", { name: "Single total" }));
+  await user.type(screen.getByLabelText(/^Sale total/), "5");
+  await user.click(screen.getByRole("button", { name: "Paid in full" }));
+  await user.click(screen.getByRole("button", { name: "Save & New" }));
   const toast = await screen.findByText("Cash sale recorded.", { selector: "strong" });
   expect(toast).toBeVisible();
-  expect(screen.getByRole("button", { name: "Print receipt" })).toBeVisible();
 });
 
-test("?new=sale opens the dialog on arrival and then clears the parameter", async () => {
+test("?new=sale redirects to /sales/new with replace", async () => {
   const { router } = await setup({ path: "/org/21/sales?new=sale&range=7d" });
-  expect(await screen.findByRole("dialog", { name: "Record sale" })).toBeVisible();
-  await waitFor(() => expect(router.state.location.search).not.toContain("new="));
-  // Other parameters are kept.
-  expect(router.state.location.search).toContain("range=7d");
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  expect(router.state.location.search).toBe("");
 });
 
 test("?new=sale does nothing for a viewer, but is still removed from the URL", async () => {
   const { router } = await setup({ path: "/org/21/sales?new=sale", role: "viewer" });
   await screen.findByRole("heading", { level: 1, name: "Sales" });
   await waitFor(() => expect(router.state.location.search).not.toContain("new="));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(router.state.location.pathname).toBe("/org/21/sales");
 });
 
 test("a row click opens the sale, but clicking a link or button inside the row does not", async () => {

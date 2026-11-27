@@ -97,7 +97,7 @@ for (const screen of screens)
     expect(errors).toEqual([]);
   });
 
-test("the Record sale dialog has no accessibility violations", async ({
+test("the POS billing page has no accessibility violations", async ({
   page,
   request,
 }) => {
@@ -105,16 +105,17 @@ test("the Record sale dialog has no accessibility violations", async ({
   const errors = watchPageErrors(page);
   await signIn(page, request);
   await navLink(page, "Customer accounts").click();
-  await page.getByRole("button", { name: "Record sale", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Record sale" });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("combobox", { name: "Customer" })).toBeVisible();
+  await page.getByRole("link", { name: "Record sale", exact: true }).click();
+  await expect(page).toHaveURL(/\/org\/21\/sales\/new/);
+  const pos = page.locator(".pos-page");
+  await expect(pos).toBeVisible();
+  await expect(pos.getByRole("combobox", { name: "Customer" })).toBeVisible();
   await page.waitForLoadState("networkidle");
-  await expectAccessible(page, "record sale dialog");
+  await expectAccessible(page, "new sale POS page");
   expect(errors).toEqual([]);
 });
 
-test("the Record sale dropdowns have no accessibility violations open, empty or with item matches", async ({
+test("the POS dropdowns have no accessibility violations open, empty or with item matches", async ({
   page,
   request,
 }) => {
@@ -122,9 +123,11 @@ test("the Record sale dropdowns have no accessibility violations open, empty or 
   const errors = watchPageErrors(page);
   await signIn(page, request);
   await navLink(page, "Customer accounts").click();
-  await page.getByRole("button", { name: "Record sale", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Record sale" });
-  const customer = dialog.getByRole("combobox", { name: "Customer" });
+  await page.getByRole("link", { name: "Record sale", exact: true }).click();
+  await expect(page).toHaveURL(/\/org\/21\/sales\/new/);
+  const pos = page.locator(".pos-page");
+  await expect(pos).toBeVisible();
+  const customer = pos.getByRole("combobox", { name: "Customer" });
   // A long list scrolls: the listbox is focusable, and the input points at it.
   await customer.click();
   await expect(page.getByRole("listbox").first()).toBeVisible();
@@ -139,7 +142,7 @@ test("the Record sale dropdowns have no accessibility violations open, empty or 
   await expect(customer).not.toHaveAttribute("aria-controls", /.+/);
   await expectAccessible(page, "empty customer list");
   // The item picker lists price book items under the description field.
-  const item = dialog.getByRole("combobox", { name: "Item 1 description" });
+  const item = pos.getByRole("combobox", { name: "Item 1 description" });
   await item.fill("Basmati");
   await expect(page.getByRole("option", { name: /Basmati rice 5 kg/ }).first()).toBeVisible();
   await expectAccessible(page, "item picker list");

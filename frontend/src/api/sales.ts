@@ -71,6 +71,11 @@ export const saleRowSchema = z.object({
   // Only a sale recorded with tax carries these (docs/retail-api-contract.md, "Sales tax"); the detail adds the rest.
   tax_minor: entryTaxShape.tax_minor,
   subtotal_minor: entryTaxShape.subtotal_minor,
+  outlet: z.string().nullish(),
+  salesperson: z.string().nullish(),
+  vehicle: z.string().nullish(),
+  payment_reference: z.string().nullish(),
+  is_interstate: z.boolean().nullish(),
 });
 export type SaleRow = z.infer<typeof saleRowSchema>;
 
@@ -127,6 +132,8 @@ export const saleDetailSchema = saleRowSchema.extend({
   tax_breakdown: entryTaxShape.tax_breakdown,
   /** The receipt header: label and registration number of the organization, and its current settings. */
   tax: taxReceiptSchema.nullish(),
+  bill_discount_value: z.number().finite().nullish(),
+  bill_discount_is_percent: z.boolean().nullish(),
 });
 export type SaleDetail = z.infer<typeof saleDetailSchema>;
 

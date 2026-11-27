@@ -1,10 +1,9 @@
 /**
  * The public entry point of Customer accounts: the ONLY file other features import from this folder (AGENTS.md rule
- * 13, no cross-feature screen-internal imports). Features such as Sales reuse these dialogs and helpers instead of
- * copying them; everything else here (the statement page, entry table, forms, schemas) stays private.
+ * 13, no cross-feature screen-internal imports). Features such as Sales reuse these routes, dialogs and helpers instead
+ * of copying them; everything else here (the statement page, entry table, forms, schemas) stays private.
  *
- * - `SaleDialog`: records a sale. Without `clientId` it asks for the customer (with the walk-in shortcut); with it the
- *   customer is fixed. `onRecorded` receives the new sale and its linked payment (cash sale), `close` ends the dialog.
+ * - `saleNewPath`: constructs `/org/:orgId/sales/new` URLs with optional `clientId` or `mode=walkin`.
  * - `PaymentDialog`: records money received from one customer (`clientId`, `clientName`); the server settles the
  *   oldest bills first.
  * - `VoidDialog`: voids one entry; managers only (the caller decides who sees the action). Takes the whole entry
@@ -17,7 +16,17 @@
  *
  * Every dialog refreshes the shared `accountResources` or `ledgerResources` (both include "sales") after it saves.
  */
-export { SaleDialog } from "./sale-dialog";
+export function saleNewPath(
+  orgId: number,
+  options?: { clientId?: number; mode?: "walkin" },
+): string {
+  const params = new URLSearchParams();
+  if (options?.clientId !== undefined)
+    params.set("clientId", String(options.clientId));
+  if (options?.mode === "walkin") params.set("mode", "walkin");
+  const qs = params.toString();
+  return `/org/${orgId}/sales/new${qs ? `?${qs}` : ""}`;
+}
 export { PaymentDialog } from "./payment-dialog";
 export { VoidDialog } from "./void-dialog";
 export { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";

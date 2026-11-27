@@ -101,14 +101,32 @@ function lineColumns(
       id: "item",
       header: "Item",
       enableSorting: false,
-      cell: ({ row }) => row.original.description,
+      cell: ({ row }) => {
+        const line = row.original;
+        const meta: string[] = [];
+        if (line.sku && !line.description.includes(line.sku))
+          meta.push(`SKU ${line.sku}`);
+        if (line.hsn_code && !line.description.includes(`[HSN ${line.hsn_code}]`))
+          meta.push(`HSN ${line.hsn_code}`);
+        return meta.length > 0 ? (
+          <span>
+            {line.description}{" "}
+            <span className="text-secondary">({meta.join(" · ")})</span>
+          </span>
+        ) : (
+          line.description
+        );
+      },
     },
     {
       id: "quantity",
       header: "Quantity",
       enableSorting: false,
       meta: { align: "right" },
-      cell: ({ row }) => quantityLabel(row.original.quantity),
+      cell: ({ row }) => {
+        const qty = quantityLabel(row.original.quantity);
+        return row.original.unit ? `${qty} ${row.original.unit}` : qty;
+      },
     },
     {
       id: "price",
@@ -303,8 +321,12 @@ function SaleRecord({ id }: { id: number }) {
   // Only a sale recorded with tax shows it; every other sale is shown exactly as before.
   const taxView: EntryTaxView | null = entryTaxView(sale);
   const taxLabel = sale.tax?.label || pdfTaxOf(organization).label;
-  const outlet = extractNoteTag(sale.note, "Outlet");
-  const salesperson = extractNoteTag(sale.note, "Salesperson");
+  const outlet = sale.outlet?.trim() || extractNoteTag(sale.note, "Outlet");
+  const salesperson =
+    sale.salesperson?.trim() || extractNoteTag(sale.note, "Salesperson");
+  const vehicle = sale.vehicle?.trim() || extractNoteTag(sale.note, "Vehicle");
+  const paymentReference =
+    sale.payment_reference?.trim() || extractNoteTag(sale.note, "Ref");
 
   const fields: HighlightField[] = [
     {
@@ -321,6 +343,12 @@ function SaleRecord({ id }: { id: number }) {
       : []),
     ...(salesperson
       ? [{ label: "Salesperson", value: salesperson }]
+      : []),
+    ...(vehicle
+      ? [{ label: "Vehicle", value: vehicle }]
+      : []),
+    ...(paymentReference
+      ? [{ label: "Payment reference", value: paymentReference }]
       : []),
     { label: "Bill amount", value: money(sale.amount_minor) },
     { label: "Paid", value: voided ? undefined : money(sale.settled_minor) },

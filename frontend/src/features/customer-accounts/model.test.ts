@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { statusLabel } from "../../design-system";
 import {
+  BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS,
   addDays,
   coverageText,
   creditDaysFor,
@@ -12,6 +13,7 @@ import {
   linesTotal,
   quantityLabel,
   rangeForPreset,
+  serializeLinePayloads,
   settlesText,
   sortAccounts,
   whatsappLink,
@@ -22,6 +24,7 @@ import {
   MAX_QUANTITY_MILLI,
   paymentFormSchema,
   refundFormSchemaFor,
+  serializeSalePayload,
 } from "./schemas";
 import {
   entryTotal,
@@ -236,6 +239,115 @@ describe("sale form schema", () => {
     expect(salePayload({ ...value, paid_now_minor: null })).not.toHaveProperty(
       "method",
     );
+  });
+  it("capability gate omits monetary discount fields when false and sends raw prices + structured discounts when true", () => {
+    expect(BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS).toBe(false);
+    const discountedForm = filled({
+      mode: "lines",
+      outlet: "  Counter 1 ",
+      salesperson: " Asha ",
+      vehicle: " KA-01 ",
+      payment_reference: " UTR-1 ",
+      is_interstate: true,
+      bill_discount_value: 10,
+      bill_discount_is_percent: true,
+      paid_now_minor: 8550,
+      method: "upi",
+      lines: [
+        {
+          ...emptyLine(),
+          description: " Basmati Rice ",
+          sku: " RICE-5 ",
+          unit: " kg ",
+          hsn_code: " 1006 ",
+          quantity_milli: 1000,
+          unit_price_minor: 10000,
+          discount_value: 5,
+          discount_is_percent: true,
+        },
+      ],
+    });
+
+    // Flag = false: omits all four monetary discount fields, retains effective discounted unit price, sends non-monetary structured fields
+    const currentPayload = salePayload(discountedForm);
+    expect(currentPayload).not.toHaveProperty("bill_discount_value");
+    expect(currentPayload).not.toHaveProperty("bill_discount_is_percent");
+    expect(currentPayload.lines?.[0]).not.toHaveProperty("discount_value");
+    expect(currentPayload.lines?.[0]).not.toHaveProperty("discount_is_percent");
+    expect(currentPayload).toMatchObject({
+      outlet: "Counter 1",
+      salesperson: "Asha",
+      vehicle: "KA-01",
+      payment_reference: "UTR-1",
+      is_interstate: true,
+      lines: [
+        {
+          description: "Basmati Rice [HSN 1006]",
+          sku: "RICE-5",
+          unit: "kg",
+          hsn_code: "1006",
+          quantity: 1,
+          // 10000 - 5% = 9500, then -10% bill = 8550
+          unit_price_minor: 8550,
+        },
+      ],
+    });
+
+    // Flag = true: sends raw unit prices and all four structured discount fields without baked-in reductions
+    const futurePayload = serializeSalePayload(discountedForm, {
+      supportsStructuredDiscounts: true,
+    });
+    expect(futurePayload).toMatchObject({
+      bill_discount_value: 10,
+      bill_discount_is_percent: true,
+      lines: [
+        {
+          unit_price_minor: 10000,
+          discount_value: 5,
+          discount_is_percent: true,
+        },
+      ],
+    });
+
+    // Single-total mode respects both flag states as well
+    const totalForm = filled({
+      mode: "total",
+      amount_minor: 10000,
+      bill_discount_value: 5,
+      bill_discount_is_percent: true,
+    });
+    const currentTotal = serializeSalePayload(totalForm, {
+      supportsStructuredDiscounts: false,
+    });
+    expect(currentTotal.amount_minor).toBe(9500);
+    expect(currentTotal).not.toHaveProperty("bill_discount_value");
+    const futureTotal = serializeSalePayload(totalForm, {
+      supportsStructuredDiscounts: true,
+    });
+    expect(futureTotal.amount_minor).toBe(10000);
+    expect(futureTotal).toMatchObject({
+      bill_discount_value: 5,
+      bill_discount_is_percent: true,
+    });
+
+    // Direct line serializer check for 5% line discount
+    expect(
+      serializeLinePayloads(
+        [
+          {
+            ...emptyLine(),
+            description: "Tea",
+            quantity_milli: 1000,
+            unit_price_minor: 10000,
+            discount_value: 5,
+            discount_is_percent: true,
+          },
+        ],
+        null,
+        0,
+        false,
+      )[0]?.unit_price_minor,
+    ).toBe(9500);
   });
   it("needs a customer only when the dialog picks one", () => {
     const value = filled({ mode: "total", amount_minor: 5 });

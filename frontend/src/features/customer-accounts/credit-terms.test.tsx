@@ -335,13 +335,16 @@ async function openSale(policy: string, role: Role, check: Check | null, stateme
     }),
   );
   const route = await openStatement(statement, role, retailOrg(policy));
-  await route.user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await route.user.click(screen.getByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   await route.user.click(within(dialog).getByRole("button", { name: "Single total" }));
   await route.user.type(within(dialog).getByLabelText(/^Sale total/), "9");
   return { ...route, dialog, checks, bodies };
 }
-const saveButton = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: "Save sale" });
+const saveButton = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: /Save & New/ });
 
 test("policy off never asks the server about the limit", async () => {
   const { dialog, checks, user } = await openSale("off", "owner", { over_by_minor: 6000 });

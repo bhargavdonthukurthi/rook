@@ -5,6 +5,7 @@ import { Ban, Eye, MessageCircle, Plus, Printer, Truck, UserRound } from "lucide
 import {
   Button,
   ButtonGroup,
+  buttonVariants,
   Combobox,
   DataTable,
   DateText,
@@ -122,7 +123,7 @@ function CustomerFilter({
  * URL) and sorting by date or amount. A row opens the sale; the bill number is its link, so keyboard and screen reader
  * users never depend on clicking the row.
  */
-export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
+export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
   const { context, organization, role } = useWorkspace();
   const navigate = useNavigate();
   const manager = canManage(role);
@@ -191,7 +192,8 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
       header: "Bill no",
       enableSorting: false,
       cell: ({ row }) => {
-        const outlet = extractNoteTag(row.original.note, "Outlet");
+        const outlet =
+          row.original.outlet?.trim() || extractNoteTag(row.original.note, "Outlet");
         return (
           <div className="flex flex-col">
             <Link to={`${base}/sales/${row.original.id}`} data-sale-link>
@@ -494,16 +496,16 @@ export function SalesRegister({ onNewSale }: { onNewSale?: () => void }) {
         resultCount
         emptyTitle="No sales yet"
         emptyDescription={
-          onNewSale
+          newSaleHref
             ? "Record a sale and it will show up here with its status and balance."
             : "Sales will appear here when they are recorded."
         }
         emptyAction={
-          onNewSale ? (
-            <Button onClick={onNewSale}>
+          newSaleHref ? (
+            <Link to={newSaleHref} className={buttonVariants()}>
               <Plus aria-hidden="true" />
               Record your first sale
-            </Button>
+            </Link>
           ) : undefined
         }
         loading={query.isPending}

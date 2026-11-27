@@ -58,9 +58,11 @@ export const CustomerCombobox = forwardRef<
     clientsHref: string;
     /** An extra first option, such as the walk-in customer. */
     extra?: ComboboxOption | null;
+    /** Optional preselected option when the chosen customer came from URL params and is not in the first search page yet. */
+    preselected?: ComboboxOption | null;
   }
 >(function CustomerCombobox(
-  { value, onChoose, currency, clientsHref, extra, ...combo },
+  { value, onChoose, currency, clientsHref, extra, preselected, ...combo },
   ref,
 ) {
   const { role } = useWorkspace();
@@ -80,9 +82,14 @@ export const CustomerCombobox = forwardRef<
     }));
     if (chosen && !list.some((option) => option.value === chosen.value))
       list.unshift(chosen);
+    else if (
+      preselected &&
+      !list.some((option) => option.value === preselected.value)
+    )
+      list.unshift(preselected);
     if (extra) list.unshift(extra);
     return list;
-  }, [rows, chosen, extra, currency]);
+  }, [rows, chosen, preselected, extra, currency]);
   const typing = typed.trim() !== search.trim();
   const firstRun =
     query.isSuccess && total === 0 && search.trim() === "" && !typing;

@@ -22,12 +22,13 @@ test("records a part-paid sale with the keyboard and the payment lists under Pay
   await expect(
     page.getByRole("heading", { name: "Customer accounts", level: 1 }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Record sale", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Record sale" });
-  await expect(dialog).toBeVisible();
+  await page.getByRole("link", { name: "Record sale", exact: true }).click();
+  await expect(page).toHaveURL(/\/org\/21\/sales\/new/);
+  await expect(page.getByRole("heading", { name: "New sale" })).toBeAttached();
 
+  const pos = page.locator(".pos-page");
   // Customer: type to search, wait for the server's answer, Enter picks the only match.
-  const customer = dialog.getByRole("combobox", { name: "Customer" });
+  const customer = pos.getByRole("combobox", { name: "Customer" });
   await customer.click();
   await customer.pressSequentially("Ravi");
   await expect(page.getByRole("option")).toHaveCount(1);
@@ -36,7 +37,7 @@ test("records a part-paid sale with the keyboard and the payment lists under Pay
   await expect(customer).toHaveValue("Ravi Kumar");
 
   // Line 1: type, Enter picks the item and moves to its quantity; typing replaces the selected 1.
-  const item1 = dialog.getByRole("combobox", { name: "Item 1 description" });
+  const item1 = pos.getByRole("combobox", { name: "Item 1 description" });
   await item1.click();
   await item1.pressSequentially("Basmati");
   await expect(
@@ -44,33 +45,33 @@ test("records a part-paid sale with the keyboard and the payment lists under Pay
   ).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(item1).toHaveValue("Basmati rice 5 kg");
-  await expect(dialog.getByLabel("Item 1 unit price")).toHaveValue(
+  await expect(pos.getByLabel("Item 1 unit price")).toHaveValue(
     amount("1,300.00"),
   );
-  await expect(dialog.getByLabel("Item 1 quantity")).toBeFocused();
+  await expect(pos.getByLabel("Item 1 quantity")).toBeFocused();
   await page.keyboard.type("2");
-  // Enter on a complete line adds the second line and focuses its Item field.
+  // Enter on a complete line adds the second line and focuses its Code field; exact SKU picks Toor dal.
   await page.keyboard.press("Enter");
-  const item2 = dialog.getByRole("combobox", { name: "Item 2 description" });
-  await expect(item2).toBeFocused();
-  await item2.pressSequentially("Toor dal");
-  await expect(page.getByRole("option", { name: /Toor dal 1 kg/ })).toBeVisible();
+  const code2 = pos.getByLabel("Item 2 code");
+  await expect(code2).toBeFocused();
+  await page.keyboard.type("DAL-T1");
   await page.keyboard.press("Enter");
+  const item2 = pos.getByRole("combobox", { name: "Item 2 description" });
   await expect(item2).toHaveValue("Toor dal 1 kg");
-  await expect(dialog.getByLabel("Item 2 quantity")).toBeFocused();
+  await expect(pos.getByLabel("Item 2 quantity")).toBeFocused();
   await page.keyboard.type("3");
-  await expect(dialog.getByLabel("Item 1 amount")).toHaveText(amount("2,600.00"));
-  await expect(dialog.getByLabel("Item 2 amount")).toHaveText(amount("495.00"));
+  await expect(pos.getByLabel("Item 1 amount")).toHaveText(amount("2,600.00"));
+  await expect(pos.getByLabel("Item 2 amount")).toHaveText(amount("495.00"));
 
   // A part payment: 1,000.00 of 3,095.00 now, the rest stays owing.
-  await dialog.getByLabel(/^Paid now/).fill("1000");
-  const method = dialog.getByRole("combobox", { name: "Payment method" });
+  await pos.getByLabel(/^Paid now/).fill("1000");
+  const method = pos.getByRole("combobox", { name: "Payment method" });
   await expect(method).toHaveValue("Cash");
   await chooseOption(method, "Card");
   await expect(method).toHaveValue("Card");
-  const summary = dialog.getByLabel("Sale summary");
-  await expect(summaryRow(summary, "Sale total")).toContainText(amount("3,095.00"));
-  await expect(summaryRow(summary, "Paid now")).toContainText(amount("1,000.00"));
+  const summary = pos.getByLabel("Sale summary");
+  await expect(summaryRow(summary, "Total Payable")).toContainText(amount("3,095.00"));
+  await expect(pos.getByLabel(/^Paid now/)).toHaveValue(amount("1,000.00"));
   const balance = summaryRow(summary, "Balance due");
   await expect(balance).toContainText(amount("2,095.00"));
   await expect(balance).toHaveAttribute("data-owing", "");
@@ -78,17 +79,18 @@ test("records a part-paid sale with the keyboard and the payment lists under Pay
   const posted = page.waitForRequest(
     (r) => r.method() === "POST" && /\/customer-accounts\/1\/sales$/.test(r.url()),
   );
-  await dialog.getByRole("button", { name: "Save sale", exact: true }).click();
+  await pos.getByRole("button", { name: "Save & New", exact: true }).click();
   expect((await posted).postDataJSON()).toMatchObject({
     lines: [
-      { description: "Basmati rice 5 kg", quantity: 2, unit_price_minor: 130000, item_id: 1 },
-      { description: "Toor dal 1 kg", quantity: 3, unit_price_minor: 16500, item_id: 3 },
+      { description: "Basmati rice 5 kg", quantity: 2, unit_price_minor: 130000, item_id: 1, sku: "RICE-5", unit: "bag" },
+      { description: "Toor dal 1 kg", quantity: 3, unit_price_minor: 16500, item_id: 3, sku: "DAL-T1", unit: "kg" },
     ],
     paid_now_minor: 100000,
     method: "card",
   });
-  await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Cash sale recorded.")).toBeVisible();
+  await expect(customer).toHaveValue("");
+  await expect(item1).toHaveValue("");
 
   // The cash part of the sale is money received: it is listed under Payments received as a customer account payment.
   await navLink(page, "Payments Received").click();

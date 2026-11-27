@@ -11,6 +11,7 @@ import {
   canUseCounter,
 } from "../../auth/permissions";
 import { normalizeCurrency } from "../../domain/money";
+import { saleNewPath } from "../customer-accounts/public";
 import { AccountsOverviewSections } from "./retail-overview";
 import { GoodsCard, InvoicesCard, StockCard } from "./retail-sections";
 import "./dashboard.css";
@@ -18,8 +19,8 @@ import "./retail.css";
 
 /*
  * Retail dashboard (docs/retail-api-contract.md, "Retail dashboard overview"). Sections are gated by module and by
- * role; every section owns its loading, empty and error state. Record sale / Record payment open the sale and payment
- * dialogs through `?new=sale` / `?new=payment` (the Sales page takes `?new=sale` when the sales module is on).
+ * role; every section owns its loading, empty and error state. Record sale opens `/org/:orgId/sales/new`;
+ * Record payment opens the payment dialog through `?new=payment`.
  */
 
 /** The retail sections on their own: used by the retail layout and, above the command center, by mixed orgs. */
@@ -82,20 +83,22 @@ function DashboardFrame({ children }: { children: ReactNode }) {
   const actions: { label: string; to: string; icon: LucideIcon }[] =
     counter || canEdit
       ? [
-          ...(counter && modules.includes("customer_accounts")
+          ...(counter && (modules.includes("customer_accounts") || modules.includes("sales"))
             ? [
                 {
                   label: "Record sale",
-                  to: modules.includes("sales")
-                    ? `${base}/sales?new=sale`
-                    : `${base}/customer_accounts?new=sale`,
+                  to: saleNewPath(context.orgId!),
                   icon: ShoppingCart,
                 },
-                {
-                  label: "Record payment",
-                  to: `${base}/customer_accounts?new=payment`,
-                  icon: Banknote,
-                },
+                ...(modules.includes("customer_accounts")
+                  ? [
+                      {
+                        label: "Record payment",
+                        to: `${base}/customer_accounts?new=payment`,
+                        icon: Banknote,
+                      },
+                    ]
+                  : []),
               ]
             : []),
           ...(canEdit && modules.includes("price_book")

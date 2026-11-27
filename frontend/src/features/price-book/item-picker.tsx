@@ -65,6 +65,8 @@ export type ItemPickerProps = {
   rowKey?: string | number;
   /** Optional passthrough for the text field. Key handling here runs after the picker's own Enter/Arrow handling. */
   inputProps?: PickerInputProps;
+  /** Exact SKU / barcode lookup on Enter without fuzzy search dropdowns. */
+  exactCode?: boolean;
 };
 
 const SEARCH_DELAY_MS = 250;
@@ -101,16 +103,144 @@ function toPicked(item: Item): PickedItem {
  */
 export function ItemPicker(props: ItemPickerProps) {
   const { modules } = useWorkspace();
-  return modules.includes("price_book") ? (
-    <PriceBookPicker {...props} />
+  if (!modules.includes("price_book")) {
+    return (
+      <Input
+        {...props.inputProps}
+        aria-label={props.label}
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(event) => props.onTextChange(event.target.value)}
+      />
+    );
+  }
+  return props.exactCode ? (
+    <ExactCodePicker {...props} />
   ) : (
-    <Input
-      {...props.inputProps}
-      aria-label={props.label}
-      value={props.value}
-      disabled={props.disabled}
-      onChange={(event) => props.onTextChange(event.target.value)}
-    />
+    <PriceBookPicker {...props} />
+  );
+}
+
+function ExactCodePicker({
+  label,
+  value,
+  onTextChange,
+  onPick,
+  disabled,
+  priceListId = null,
+  clientId = null,
+  rowKey,
+  inputProps,
+}: ItemPickerProps) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const [notice, setNotice] = useState("");
+  const [checking, setChecking] = useState(false);
+  const text = value.trim();
+  const { onKeyDown, ...passthrough } = inputProps ?? {};
+
+  const latest = useRef({ onPick, rowKey, text });
+  useEffect(() => {
+    latest.current = { onPick, rowKey, text };
+  });
+  const lookup = useRef<AbortController | null>(null);
+  useEffect(() => () => lookup.current?.abort(), []);
+
+  async function lookUpCode(code: string) {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
+    const key = latest.current.rowKey;
+    const stillHere = () =>
+      !controller.signal.aborted &&
+      store.isCurrent(context) &&
+      latest.current.rowKey === key &&
+      latest.current.text === code;
+    setChecking(true);
+    try {
+      // Rust combines `sku` and `barcode` with AND, so run separate exact lookups.
+      const [barcodeRes, skuRes] = await Promise.allSettled([
+        itemsApi.exact(
+          store.api,
+          context,
+          { barcode: code, priceListId, clientId },
+          controller.signal,
+        ),
+        itemsApi.exact(
+          store.api,
+          context,
+          { sku: code, priceListId, clientId },
+          controller.signal,
+        ),
+      ]);
+      if (!stillHere()) return;
+      const barcodeMatch =
+        barcodeRes.status === "fulfilled"
+          ? barcodeRes.value.data.find((item) => item.barcode === code)
+          : undefined;
+      const lowered = code.toLowerCase();
+      const skuMatch =
+        skuRes.status === "fulfilled"
+          ? skuRes.value.data.find(
+              (item) => item.sku?.toLowerCase() === lowered,
+            )
+          : undefined;
+      const match = barcodeMatch ?? skuMatch;
+      if (match) {
+        setNotice("");
+        latest.current.onPick(toPicked(match));
+      } else if (
+        barcodeRes.status === "rejected" &&
+        skuRes.status === "rejected"
+      ) {
+        setNotice("Code could not be checked.");
+      } else {
+        setNotice(`No item matches code ${code}.`);
+      }
+    } finally {
+      if (!controller.signal.aborted && store.isCurrent(context)) {
+        setChecking(false);
+      }
+    }
+  }
+
+  return (
+    <div className="exact-code-picker" data-disabled={disabled || undefined}>
+      <Input
+        {...passthrough}
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={label}
+        aria-busy={checking || undefined}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => {
+          lookup.current?.abort();
+          setChecking(false);
+          setNotice("");
+          onTextChange(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (
+            !disabled &&
+            !event.nativeEvent.isComposing &&
+            event.key === "Enter" &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            text !== ""
+          ) {
+            event.preventDefault();
+            void lookUpCode(text);
+            return;
+          }
+          onKeyDown?.(event);
+        }}
+      />
+      <div className="sr-only" role="status" aria-live="polite">
+        {checking ? "Checking code..." : notice}
+      </div>
+      {notice && <p className="field-hint">{notice}</p>}
+    </div>
   );
 }
 

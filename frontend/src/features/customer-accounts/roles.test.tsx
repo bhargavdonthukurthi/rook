@@ -82,10 +82,14 @@ test("the customer list offers Record sale, Record payment and the row menu to t
   ] as const) {
     await setup("/org/21/customer_accounts", role);
     await screen.findByRole("link", { name: "Short Client" });
-    for (const name of ["Record sale", "Record payment"])
-      expect(!!screen.queryByRole("button", { name }), `${role} ${name}`).toBe(
-        till,
-      );
+    expect(
+      !!screen.queryByRole("link", { name: "Record sale" }),
+      `${role} Record sale`,
+    ).toBe(till);
+    expect(
+      !!screen.queryByRole("button", { name: "Record payment" }),
+      `${role} Record payment`,
+    ).toBe(till);
     expect(
       !!screen.queryByRole("button", { name: "Actions for Short Client" }),
       role,
@@ -101,10 +105,14 @@ test("the statement shows the till buttons to every role but a viewer", async ()
     ["owner", true],
   ] as const) {
     await openStatement(role);
-    for (const name of ["Record sale", "Record payment"])
-      expect(!!screen.queryByRole("button", { name }), `${role} ${name}`).toBe(
-        till,
-      );
+    expect(
+      !!screen.queryByRole("link", { name: "Record sale" }),
+      `${role} Record sale`,
+    ).toBe(till);
+    expect(
+      !!screen.queryByRole("button", { name: "Record payment" }),
+      `${role} Record payment`,
+    ).toBe(till);
     expect(
       screen.getByRole("button", { name: "Download or share statement" }),
     ).toBeVisible();
@@ -209,18 +217,27 @@ test("a cashier's sale, payment and return dates are fixed to today with the rea
       if (open === "Record return") {
         await user.click(screen.getByRole("button", { name: "More actions" }));
         await user.click(screen.getByRole("menuitem", { name: open }));
-      } else await user.click(screen.getByRole("button", { name: open }));
-      const dialog = await screen.findByRole("dialog");
+      } else if (open === "Record sale") {
+        await user.click(screen.getByRole("link", { name: open }));
+      } else {
+        await user.click(screen.getByRole("button", { name: open }));
+      }
+      const container =
+        open === "Record sale"
+          ? ((await screen.findByRole("heading", { name: "New sale" })).closest(
+              ".pos-page",
+            ) as HTMLElement)
+          : await screen.findByRole("dialog");
       if (open === "Record sale") {
         await user.click(
-          within(dialog).getByRole("button", { name: "Edit sale date" }),
+          within(container).getByRole("button", { name: "Edit sale date" }),
         );
       }
-      const date = within(dialog).getByLabelText(label);
+      const date = within(container).getByLabelText(label);
       const who = `${role} ${open}`;
       expect(date, who).toHaveValue(today);
       expect((date as HTMLInputElement).disabled, who).toBe(locked);
-      expect(!!within(dialog).queryByText(hint), who).toBe(locked);
+      expect(!!within(container).queryByText(hint), who).toBe(locked);
     }
   }
 });
@@ -237,24 +254,27 @@ test("a cashier's sale is sent dated today", async () => {
       );
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("Item 1 description"), "Rice");
-  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "1");
-  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "2");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.type(screen.getByLabelText("Item 1 description"), "Rice");
+  await user.type(screen.getByLabelText("Item 1 quantity"), "1");
+  await user.type(screen.getByLabelText("Item 1 unit price"), "2");
+  await user.click(screen.getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]!.entry_date).toBe(localCalendarDate(new Date()));
 });
 
-test("?new=sale opens the sale dialog for a cashier", async () => {
-  const { user } = await setup("/org/21/customer_accounts?new=sale", "cashier");
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog).toBeVisible();
-  await user.click(
-    within(dialog).getByRole("button", { name: "Edit sale date" }),
+test("?new=sale redirects to /sales/new with locked date for a cashier", async () => {
+  const { user, router } = await setup(
+    "/org/21/customer_accounts?new=sale",
+    "cashier",
   );
-  expect(within(dialog).getByLabelText(/^Sale date/)).toBeDisabled();
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.click(screen.getByRole("button", { name: "Edit sale date" }));
+  expect(screen.getByLabelText(/^Sale date/)).toBeDisabled();
 });
 
 test("a viewer gets no dialog from ?new=payment", async () => {
@@ -291,26 +311,27 @@ async function cashierCreditSale(chip?: string) {
     }),
   );
   await screen.findByRole("link", { name: "Short Client" });
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  await screen.findByRole("heading", { name: "New sale" });
+  await user.click(screen.getByRole("button", { name: "Credit (Unpaid)" }));
+  await user.click(screen.getByRole("combobox", { name: "Customer" }));
   await user.click(await screen.findByRole("option", { name: /Short Client/ }));
   const today = localCalendarDate(new Date());
   await waitFor(() =>
-    expect(within(dialog).getByLabelText("Due date")).toHaveValue(
+    expect(screen.getByLabelText("Due date")).toHaveValue(
       addDays(today, 45),
     ),
   );
   if (chip)
     await user.click(
       within(
-        within(dialog).getByRole("group", { name: "Quick due dates" }),
+        screen.getByRole("group", { name: "Quick due dates" }),
       ).getByRole("button", { name: chip }),
     );
-  await user.type(within(dialog).getByLabelText("Item 1 description"), "Rice");
-  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "1");
-  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "2");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.type(screen.getByLabelText("Item 1 description"), "Rice");
+  await user.type(screen.getByLabelText("Item 1 quantity"), "1");
+  await user.type(screen.getByLabelText("Item 1 unit price"), "2");
+  await user.click(screen.getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   return { body: bodies[0]!, today };
 }
