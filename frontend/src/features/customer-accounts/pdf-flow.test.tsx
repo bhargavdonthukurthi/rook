@@ -66,7 +66,7 @@ const lastSpec = () => pdf.render.mock.calls.at(-1)![0] as PdfDocumentSpec;
 test("the statement PDF previews, and Share downloads then offers a WhatsApp link when files cannot be shared", async () => {
   const { user } = await open("viewer");
   await user.click(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Statement of account",
@@ -106,7 +106,7 @@ test("Share uses the Web Share API with the PDF file when the browser supports i
   });
   const { user } = await open();
   await user.click(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Statement of account",
@@ -124,7 +124,7 @@ test("Share uses the Web Share API with the PDF file when the browser supports i
 test("closing the preview revokes its object URL", async () => {
   const { user, revoke } = await open();
   await user.click(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Statement of account",
@@ -153,7 +153,7 @@ test("a failed render shows the error on the page and no preview", async () => {
   pdf.render.mockRejectedValue(new Error("engine"));
   const { user } = await open();
   await user.click(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
     /Unable to complete/,

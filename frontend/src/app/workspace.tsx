@@ -33,6 +33,7 @@ import {
   settingsAllowedFor,
 } from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
+import { matchesCapability, type CapabilitySpec } from "./capabilities";
 import { useWorkspaceSearch } from "./workspace-search";
 const noModules: readonly string[] = [];
 /**
@@ -141,7 +142,12 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     location.pathname,
     role,
   );
-  const search = useWorkspaceSearch(context, modules.data ?? noModules, role);
+  const search = useWorkspaceSearch(
+    context,
+    modules.data ?? noModules,
+    role,
+    profile.data,
+  );
   const isSettings =
     (location.pathname === `/org/${context.orgId}/settings` ||
       location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
@@ -244,6 +250,27 @@ export function ModuleBoundary({ module }: { module: string }) {
   );
 }
 /**
+ * Route guard checking compound capability rules (allOf / anyOf / features / role).
+ */
+export function CapabilityBoundary({ capability }: { capability: CapabilitySpec }) {
+  const { modules, organization, role } = useWorkspace();
+  const required = [
+    ...(capability.allOf ?? []),
+    ...(capability.anyOf ?? []),
+  ];
+  if (
+    (capability.allowed && !capability.allowed(role)) ||
+    (required.length > 0 && !required.some((id) => moduleAllowedFor(id, role)))
+  ) {
+    return <PendingFeature reason="forbidden" />;
+  }
+  return matchesCapability(capability, modules, organization, role) ? (
+    <Outlet />
+  ) : (
+    <PendingFeature reason="disabled" />
+  );
+}
+/**
  * Sale entry (`/sales/new`) is available whenever either `sales` or `customer_accounts` is enabled, for counter roles.
  * Disabled workspaces receive the unavailable boundary; forbidden roles (e.g. viewer) receive the forbidden boundary.
  */
@@ -275,7 +302,7 @@ export function WorkspaceLanding() {
   const first = moduleRegistry.find((module) =>
     moduleVisible(module.id, modules, role),
   );
-  return <Navigate replace to={first?.id ?? "team"} />;
+  return <Navigate replace to={first?.route ?? first?.id ?? "team"} />;
 }
 /**
  * One explicit reason per state, so a switched-off module, a denied role and an unknown address

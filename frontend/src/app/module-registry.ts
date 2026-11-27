@@ -21,8 +21,16 @@ import {
 } from "lucide-react";
 import type { Role } from "../api/contracts";
 import { can, canReadBackOffice } from "../auth/permissions";
+import { normalizeModuleId } from "../features/organizations/module-rules";
 import type { NavigationItem } from "../layouts/app-shell";
-export const moduleRegistry = [
+export interface ModuleRegistryItem {
+  id: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  /** Route segment when URL differs from canonical module ID (e.g. `payment-applications`). */
+  route?: string;
+}
+export const moduleRegistry: readonly ModuleRegistryItem[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "projects", label: "Projects", icon: FolderKanban },
   { id: "clients", label: "Clients", icon: Building2 },
@@ -38,10 +46,15 @@ export const moduleRegistry = [
   { id: "timesheets", label: "Timesheets", icon: Clock },
   { id: "payroll", label: "Payroll", icon: Banknote },
   { id: "letters", label: "Letters", icon: FileText },
-  { id: "payment-applications", label: "Payment Applications", icon: FileSpreadsheet },
+  {
+    id: "payment_applications",
+    label: "Payment Applications",
+    icon: FileSpreadsheet,
+    route: "payment-applications",
+  },
   { id: "doc_stamper", label: "Doc Stamper", icon: Stamp },
   { id: "team", label: "Team & Accounts", icon: Users },
-] as const;
+];
 /**
  * What a cashier may open (docs/retail-api-contract.md, "Roles and the cashier"): the retail modules. The server answers
  * 403 to a cashier on everything else, so the screens are not offered. Payments received (`GET /payments`) is not
@@ -58,8 +71,11 @@ const cashierModules: readonly string[] = [
 ];
 /** Whether the role may open this module at all, whatever the organization has switched on. */
 export function moduleAllowedFor(id: string, role: Role | undefined): boolean {
+  const canonical = normalizeModuleId(id);
   return (
-    role === undefined || canReadBackOffice(role) || cashierModules.includes(id)
+    role === undefined ||
+    canReadBackOffice(role) ||
+    cashierModules.includes(canonical)
   );
 }
 /** Settings and Team & Accounts (the organization's own pages) are closed to a cashier. */
@@ -72,25 +88,21 @@ export function moduleVisible(
   enabled: readonly string[],
   role?: Role,
 ): boolean {
-  if (!moduleAllowedFor(id, role)) return false;
-  if (id === "team") return true;
-  if (id === "timesheets")
+  const canonical = normalizeModuleId(id);
+  if (!moduleAllowedFor(canonical, role)) return false;
+  if (canonical === "team") return true;
+  const normalized = enabled.map(normalizeModuleId);
+  if (canonical === "timesheets")
+    return normalized.includes("timesheets") && normalized.includes("employees");
+  if (canonical === "payroll")
+    return normalized.includes("payroll") && normalized.includes("employees");
+  if (canonical === "payment_applications")
     return (
-      enabled.includes("timesheets") ||
-      enabled.includes("employees") ||
-      enabled.includes("projects")
+      normalized.includes("payment_applications") &&
+      normalized.includes("projects") &&
+      normalized.includes("invoices")
     );
-  if (id === "payroll")
-    return enabled.includes("payroll") || enabled.includes("employees");
-  if (id === "payment-applications" || id === "payment_applications")
-    return (
-      enabled.includes("payment-applications") ||
-      enabled.includes("payment_applications") ||
-      enabled.includes("invoices") ||
-      enabled.includes("projects") ||
-      enabled.includes("retention")
-    );
-  return enabled.includes(id);
+  return normalized.includes(canonical);
 }
 export function navigation(
   orgId: number,
@@ -106,7 +118,7 @@ export function navigation(
     ...moduleRegistry
       .filter((module) => moduleVisible(module.id, enabled, role))
       .flatMap((module): NavigationItem[] => {
-        const href = `/org/${orgId}/${module.id}`;
+        const href = `/org/${orgId}/${module.route ?? module.id}`;
         const item: NavigationItem = {
           label: module.label,
           icon: module.icon,

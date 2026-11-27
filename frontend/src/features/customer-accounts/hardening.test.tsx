@@ -420,7 +420,7 @@ test("the due date is retargeted when the customer's credit days arrive, and whe
   ) as HTMLElement;
   // Switch to Credit mode so due-date controls are active.
   await user.click(
-    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+    within(dialog).getByRole("button", { name: "Credit" }),
   );
   // Before a customer: the organization default (15 days).
   expect(within(dialog).getByLabelText("Due date")).toHaveValue(
@@ -445,7 +445,7 @@ test("the due date is retargeted when the customer's credit days arrive, and whe
 test("quick due-date chips set the date from the sale date and stop the automatic retargeting", async () => {
   const { user, dialog } = await openSaleOnStatement();
   await user.click(
-    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+    within(dialog).getByRole("button", { name: "Credit" }),
   );
   const chips = within(
     within(dialog).getByRole("group", { name: "Quick due dates" }),
@@ -482,7 +482,7 @@ test("quick due-date chips set the date from the sale date and stop the automati
 test("the due date follows the sale date while it has not been touched", async () => {
   const { user, dialog } = await openSaleOnStatement();
   await user.click(
-    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+    within(dialog).getByRole("button", { name: "Credit" }),
   );
   await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
   fireEvent.change(within(dialog).getByLabelText(/^Sale date/), {

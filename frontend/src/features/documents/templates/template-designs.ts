@@ -1,4 +1,5 @@
 /* eslint-disable local/feature-policy -- document design colours are user-facing brand data, not application theme colours (design-standard §7) */
+import type { CapabilitySpec } from "../../../app/capabilities";
 import type {
   BankDetailsBlock,
   BrandConfig,
@@ -40,6 +41,8 @@ export interface DesignDef {
   schemaKind: DocumentKind;
   /** A blank starting point rather than a purpose-built design. */
   blank?: boolean;
+  /** Required workspace capabilities to offer this design to new documents or template starters. */
+  requiredCapabilities?: CapabilitySpec;
   build: () => TemplateLayoutSchema;
 }
 
@@ -919,6 +922,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "HardHat",
     kind: "quote",
     schemaKind: "quote",
+    requiredCapabilities: { allOf: ["projects"], features: ["milestone_billing"] },
     build: boqQuote,
   },
   {
@@ -928,6 +932,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "ShoppingCart",
     kind: "quote",
     schemaKind: "purchase_order",
+    requiredCapabilities: { anyOf: ["projects", "inventory", "price_book"] },
     build: purchaseOrder,
   },
   {
@@ -957,6 +962,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "FileSpreadsheet",
     kind: "invoice",
     schemaKind: "tax_invoice",
+    requiredCapabilities: { allOf: ["projects"], features: ["milestone_billing"] },
     build: commercialInvoice,
   },
   {
@@ -966,6 +972,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "ClipboardList",
     kind: "invoice",
     schemaKind: "ipc_payment_app",
+    requiredCapabilities: { allOf: ["payment_applications", "projects", "invoices"] },
     build: ipcPaymentApplication,
   },
   {
@@ -975,6 +982,9 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "Truck",
     kind: "invoice",
     schemaKind: "delivery_note",
+    requiredCapabilities: {
+      anyOf: ["projects", "sales", "inventory", "goods_ledger"],
+    },
     build: deliveryNote,
   },
   {
@@ -994,6 +1004,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "FileCheck",
     kind: "letter",
     schemaKind: "subcontract_agreement",
+    requiredCapabilities: { allOf: ["projects"] },
     build: subcontractAgreement,
   },
   {
@@ -1003,6 +1014,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "Award",
     kind: "letter",
     schemaKind: "completion_certificate",
+    requiredCapabilities: { allOf: ["projects"] },
     build: completionCertificate,
   },
   {
@@ -1012,6 +1024,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     icon: "Mail",
     kind: "letter",
     schemaKind: "offer_letter",
+    requiredCapabilities: { allOf: ["employees"] },
     build: offerLetter,
   },
   {
@@ -1037,6 +1050,7 @@ export const LETTER_STARTER_DEFS: readonly DesignDef[] = LETTER_STARTERS.map((st
   icon: starter.icon,
   kind: "letter" as const,
   schemaKind: starter.schemaKind,
+  requiredCapabilities: starter.requiredCapabilities,
   build: starter.build,
 }));
 

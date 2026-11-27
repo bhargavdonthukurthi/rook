@@ -30,7 +30,7 @@ export default function DocumentFormPage() {
   const { documentId } = useParams();
   const location = useLocation();
   const [search] = useSearchParams();
-  const { context, organization } = useWorkspace();
+  const { context, organization, modules, role } = useWorkspace();
   const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
   const id = documentId && documentId !== "new" ? Number(documentId) : null;
   const valid = id === null || (Number.isSafeInteger(id) && id > 0);
@@ -95,14 +95,22 @@ export default function DocumentFormPage() {
     // A new document starts from a canvas design, copied (not linked): the organization's default template when it set
     // one, otherwise the built-in default design of the kind in its brand colour.
     // Precedence: the customer's default template, then the organization's, then the built-in design.
+    const capabilityContext = { modules, organization, role };
     const clientItem = clientDefaultItem(
       templates.library,
       kind,
       clientDefaults.data?.[kind],
+      capabilityContext,
     );
     const start = clientItem
       ? startFromTemplate(organization, clientItem)
-      : resolveInitialTemplate(organization, kind, templates.library);
+      : resolveInitialTemplate(
+          organization,
+          kind,
+          templates.library,
+          null,
+          capabilityContext,
+        );
     startedFromClient = !!clientItem;
     const snapshot = layoutSnapshot(start.layoutSchemaV2);
     initial.metaJson = {

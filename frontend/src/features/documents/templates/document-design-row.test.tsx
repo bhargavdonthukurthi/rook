@@ -4,12 +4,13 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../../test/identity-fixtures";
 import {
+  FULL_DOCUMENT_MODULES,
   libraryWith,
+  progressiveTemplateWorld,
   setViewport,
   setupTemplates,
   stubObjectUrls,
   templateItem,
-  templateWorld,
 } from "../../../test/template-fixtures";
 import { chooseOption, optionLabels } from "../../../test/select";
 import { LAYOUT_SNAPSHOT_KEY, layoutSnapshot } from "./document-design";
@@ -116,7 +117,16 @@ function newDocument(kind: "quote" | "invoice") {
 
 const designSelect = () => screen.findByRole("combobox", { name: "Document design" });
 const worldWith = (items: TemplateItem[], defaults = {}, extra = {}) =>
-  templateWorld(libraryWith(items, defaults), extra);
+  progressiveTemplateWorld(libraryWith(items, defaults), extra);
+const openDesignTemplates = (
+  path: string,
+  options: Parameters<typeof setupTemplates>[1] = {},
+) =>
+  setupTemplates(path, {
+    modules: FULL_DOCUMENT_MODULES,
+    world: worldWith([]),
+    ...options,
+  });
 const metaOf = (saves: Record<string, unknown>[]) =>
   saves.at(-1)?.meta_json as Record<string, unknown>;
 const snapshotOf = (saves: Record<string, unknown>[]) =>
@@ -137,7 +147,7 @@ function taken(source: TemplateItem | string, kind: "quote" | "invoice") {
 
 test("lists the organization's templates for this kind, then the designs; a quote also offers letters; nothing of another kind", async () => {
   savedDocument(row("quote"));
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", {
+  const { user } = await openDesignTemplates("/org/21/quotes/8/edit", {
     world: worldWith([siteQuote, plainQuote, siteInvoice]),
   });
   const select = await designSelect();
@@ -159,7 +169,7 @@ test("lists the organization's templates for this kind, then the designs; a quot
 
 test("an invoice lists invoice templates and designs only", async () => {
   savedDocument(row("invoice"));
-  const { user } = await setupTemplates("/org/21/invoices/8/edit", {
+  const { user } = await openDesignTemplates("/org/21/invoices/8/edit", {
     world: worldWith([siteQuote, siteInvoice]),
   });
   expect(await optionLabels(user, await designSelect())).toEqual([
@@ -193,7 +203,7 @@ test("a document with no saved design says Default design and stores nothing unt
 
 test("choosing a template copies its canvas, flags and reference into the document", async () => {
   const saves = savedDocument(row("invoice", { keep: true }));
-  const { user } = await setupTemplates("/org/21/invoices/8/edit", {
+  const { user } = await openDesignTemplates("/org/21/invoices/8/edit", {
     world: worldWith([siteInvoice]),
   });
   const select = await designSelect();
@@ -218,7 +228,7 @@ test("choosing a design copies its canvas and stamps no template reference", asy
   const saves = savedDocument(
     row("quote", { template_ref: "gone" }, { pdf_layout: "compact_clean" }),
   );
-  const { user } = await setupTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
+  const { user } = await openDesignTemplates("/org/21/quotes/8/edit", { world: worldWith([]) });
   const select = await designSelect();
   await chooseOption(user, select, "Proposal");
   expect(select).toHaveValue("Proposal");
@@ -402,9 +412,20 @@ test("no notice when the default template fits, or when the document keeps its o
   expect(screen.queryByText(TOO_LARGE_NOTICE)).toBeNull();
 });
 
+test("a saved document using a previously valid template retains its selection even when capabilities change", async () => {
+  savedDocument(row("quote", taken(siteQuote, "quote")));
+  const world = progressiveTemplateWorld(libraryWith([siteQuote]));
+  world.meta = { unknown: { keep: 1 } };
+  await setupTemplates("/org/21/quotes/8/edit", {
+    world,
+    modules: ["clients", "quotes"],
+  });
+  expect(await designSelect()).toHaveValue("Site quote");
+});
+
 test("an organization with no library at all starts an invoice from the Tax invoice design", async () => {
   const saves = newDocument("invoice");
-  const { user } = await setupTemplates("/org/21/invoices/new?clientId=4", {});
+  const { user } = await openDesignTemplates("/org/21/invoices/new?clientId=4", {});
   expect(await designSelect()).toHaveValue("Tax invoice");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));

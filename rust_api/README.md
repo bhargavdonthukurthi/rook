@@ -45,23 +45,16 @@ location /api/ {
 
 ## Migrated Endpoints
 
-Currently, the following read-only endpoints are served by this Rust API:
+All API routes are defined in [`src/routes/mod.rs`](./src/routes/mod.rs) under `/api/v1` (plus `/health`, `/healthz`, `/ready`):
 
-* `GET /api/v1/organizations/{org_id}`
-* `GET /api/v1/organizations/{org_id}/clients`
-* `GET /api/v1/organizations/{org_id}/projects`
-* `GET /api/v1/organizations/{org_id}/projects/{project_id}/expenses`
-* `GET /api/v1/organizations/{org_id}/projects/{project_id}/milestones`
-
-* `POST /api/v1/organizations/{org_id}/clients` (Write endpoint with Domain Event emission)
-
-* `PUT /api/v1/organizations/{org_id}/clients/{client_id}` (Update client)
-* `DELETE /api/v1/organizations/{org_id}/clients/{client_id}` (Delete client)
-* `POST /api/v1/organizations/{org_id}/projects` (Create project)
-* `GET /api/v1/organizations/{org_id}/projects/{project_id}` (Get project)
-* `PUT /api/v1/organizations/{org_id}/projects/{project_id}` (Update project)
-* `DELETE /api/v1/organizations/{org_id}/projects/{project_id}` (Delete project)
-* `GET /api/v1/organizations/{org_id}/projects/profitability-summary` (Project profitability summary)
+* **Auth & Identity:** `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/firebase/exchange`, `GET /auth/me`
+* **Organizations, Members & Modules:** CRUD on `/organizations/{org_id}`, `/members`, `/modules`, `/apply-preset`, `/branding/{asset_type}`
+* **Clients & Customer Accounts:** `/clients`, `/clients/{client_id}/overview`, `/customer-accounts`, `/customer-accounts/{client_id}/statement|payments|sales|returns|adjustments|refunds|opening-balance|credit-terms`
+* **Projects, Contracts, Milestones & Expenses:** `/projects`, `/projects/profitability-summary`, `/projects/{project_id}/profitability`, `/milestones`, `/expenses`, `/contracts`, `/change-orders`
+* **Payment Applications:** `/payment-applications`, `/contracts/{contract_id}/payment-applications/next-baseline`, `/payment-applications/{app_id}/status`, `/payment-applications/{app_id}/convert-to-invoice`
+* **Documents, Templates & Payments:** `/documents` (`/quotes`, `/invoices`), `/documents/{id}/transitions|convert-to-invoice|pdf`, `/document-templates`, `/document-templates/{id}/versions`, `/clients/{client_id}/template-defaults`, `/invoices/{id}/payments`, `/invoices/{id}/retention-release`, `/payments`
+* **Workforce, Timesheets, Payroll & Letters:** `/employees`, `/employee-financials` (advances, loans, reimbursements), `/timesheets`, `/payroll/runs|payslips|pay-groups|pay-rate-rules`, `/letters`, `/attachments`
+* **Retail Catalog, Stock, Sales, Reports & Exports:** `/items`, `/price-lists`, `/stock`, `/goods-held`, `/sales`, `/reports/...`, `/sales/export|daybook|tally`, `/customer-accounts/export`, `/tax-rates`, `/dashboard`, `/events`, `/workflows/...`
 
 ## Database Connection & Statement Lifecycle Rules
 

@@ -48,6 +48,7 @@ pub async fn list_sales(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_sales_register(&conn).await?;
     let res = db_sales::list_sales(
         &conn,
         ctx.org_id,
@@ -74,6 +75,7 @@ pub async fn get_sales_summary(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_sales_register(&conn).await?;
     let res = db_sales::get_sales_summary(
         &conn,
         ctx.org_id,
@@ -92,6 +94,7 @@ pub async fn get_sale(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_sales_register(&conn).await?;
     let res = db_sales::get_sale(&conn, ctx.org_id, entry_id).await?;
     Ok(Json(res).into_response())
 }

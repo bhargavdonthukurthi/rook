@@ -10,6 +10,8 @@ import {
   cashSaleReceiptPdfSpec,
   deliveryChallanPdfSpec,
   methodLabel,
+  paymentReceiptPdfSpec,
+  pdfOrgFromOrganization,
   pdfTaxOf,
   PdfPreviewDialog,
   usePdfPreview,
@@ -47,20 +49,16 @@ export function useSaleReceipt() {
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
     const currency = sale.currency || organization.currency;
-    const org: PdfOrg = {
-      id: organization.id,
-      name: organization.name,
+    const org: PdfOrg = pdfOrgFromOrganization(
+      organization,
       currency,
-      email: organization.email,
-      phone: organization.phone,
-      // The sale's own receipt header (name of the tax, registration number) when it has one.
-      tax: sale.tax
+      sale.tax
         ? {
             label: sale.tax.label || pdfTaxOf(organization).label,
             registrationNumber: sale.tax.registration_number,
           }
-        : pdfTaxOf(organization),
-    };
+        : undefined,
+    );
     const clientMeta =
       client?.meta_json && typeof client.meta_json === "object"
         ? (client.meta_json as Record<string, unknown>)
@@ -72,6 +70,12 @@ export function useSaleReceipt() {
           ? clientMeta.gstin
           : "";
     const isTax = Boolean(sale.tax);
+    const sizes: readonly ReceiptSize[] = [
+      "thermal_80mm",
+      "thermal_58mm",
+      "a5",
+      "a4",
+    ];
     await pdf.show(
       cashSaleReceiptPdfSpec(
         org,
@@ -93,6 +97,94 @@ export function useSaleReceipt() {
           ? `Receipt ${sale.reference_no} from ${organization.name}: ${formatMoney(payment.amount_minor, currency)} received on ${payment.entry_date}${payment.method ? ` (${methodLabel(payment.method)})` : ""}. Thank you, ${name}.`
           : `Invoice ${sale.reference_no} from ${organization.name}: ${formatMoney(sale.amount_minor, currency)} for ${name}. Thank you.`,
         phone,
+        size,
+        sizes,
+        onSizeChange: (nextSize) => {
+          void showSale(sale, nextSize);
+        },
+      },
+    );
+  }
+
+  async function showPayment(
+    sale: SaleDetail,
+    settled: SaleDetail["settled_by"][number],
+    size: ReceiptSize = "a5",
+  ) {
+    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
+    const phone = client?.phone ?? "";
+    const currency = sale.currency || organization.currency;
+    const org = pdfOrgFromOrganization(organization, currency);
+    const clientMeta =
+      client?.meta_json && typeof client.meta_json === "object"
+        ? (client.meta_json as Record<string, unknown>)
+        : null;
+    const clientTaxId =
+      typeof clientMeta?.tax_id === "string"
+        ? clientMeta.tax_id
+        : typeof clientMeta?.gstin === "string"
+          ? clientMeta.gstin
+          : "";
+    const payment = {
+      id: settled.id,
+      client_id: sale.client_id,
+      entry_type: "PAYMENT",
+      direction: "CREDIT" as const,
+      amount_minor: settled.payment_amount_minor,
+      currency,
+      entry_date: settled.entry_date,
+      due_date: null,
+      reference_no: settled.reference_no,
+      method: settled.method,
+      note: "",
+      lines: [],
+      related_entry_id: sale.id,
+      status: "active",
+      void_reason: "",
+      voided_at: null,
+      created_at: null,
+      created_by_user_id: null,
+      running_balance_minor: null,
+      settled_minor: settled.amount_minor,
+      remaining_minor: 0,
+      settlement: null,
+      overdue: false,
+      settles: [
+        {
+          entry_id: sale.id,
+          reference_no: sale.reference_no,
+          entry_date: sale.entry_date,
+          amount_minor: settled.amount_minor,
+        },
+      ],
+    };
+    const sizes: readonly ReceiptSize[] = [
+      "a5",
+      "thermal_80mm",
+      "thermal_58mm",
+      "a4",
+    ];
+    await pdf.show(
+      paymentReceiptPdfSpec(
+        org,
+        { name, phone, tax_id: clientTaxId },
+        payment,
+        [saleEntry(sale)],
+        currency,
+        size,
+      ),
+      {
+        title: "Payment receipt",
+        description: `${settled.reference_no || `Payment #${settled.id}`} for ${name}.`,
+        filename: `receipt-${settled.reference_no || settled.id}.pdf`,
+        shareText: `Payment receipt ${settled.reference_no || `#${settled.id}`} from ${organization.name}: ${formatMoney(settled.payment_amount_minor, currency)} received on ${settled.entry_date}. Thank you, ${name}.`,
+        phone,
+        size,
+        sizes,
+        onSizeChange: (nextSize) => {
+          void showPayment(sale, settled, nextSize);
+        },
       },
     );
   }
@@ -247,6 +339,14 @@ export function useSaleReceipt() {
     showSale: async (sale: SaleDetail, size: ReceiptSize) => {
       setError("");
       await showSale(sale, size);
+    },
+    showPayment: async (
+      sale: SaleDetail,
+      settled: SaleDetail["settled_by"][number],
+      size: ReceiptSize = "a5",
+    ) => {
+      setError("");
+      await showPayment(sale, settled, size);
     },
     showChallan,
     showChallanById,

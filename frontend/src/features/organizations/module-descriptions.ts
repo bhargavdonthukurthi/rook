@@ -20,6 +20,8 @@ export const moduleDescriptions: Readonly<Record<string, string>> = {
   timesheets: "Daily hours worked, split by project, and their approval.",
   payroll: "Monthly salaries, deductions and pay slips.",
   letters: "Formal letters, letters of intent and memos.",
+  payment_applications:
+    "Progressive contractor valuations, work-done claims, and retention schedules.",
   doc_stamper: "Add your stamp and signature to PDF files.",
   team: "Who can sign in, what each person can do, and invitations.",
 };

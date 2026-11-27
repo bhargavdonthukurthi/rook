@@ -7,7 +7,6 @@ import {
   Select,
 } from "../../../../design-system";
 import {
-  BLOCK_CATALOG,
   MAX_COLUMNS,
   addColumn,
   moveBlock,
@@ -24,7 +23,7 @@ import type {
   TemplateBlock,
   TemplateLayoutSchema,
 } from "../types/template-schema";
-import { blockLabel, rowLabel } from "./block-catalog";
+import { availableCatalogEntries, blockLabel, rowLabel } from "./block-catalog";
 import { ColumnSplitter } from "./column-splitter";
 import { setColumnWidth } from "./column-widths";
 import { NumberField } from "./number-field";
@@ -266,7 +265,7 @@ export function RowInspector({
                   setNewType(event.target.value as TemplateBlock["type"])
                 }
               >
-                {BLOCK_CATALOG.map((entry) => (
+                {availableCatalogEntries(schema.kind).map((entry) => (
                   <option key={entry.type} value={entry.type}>
                     {entry.label}
                   </option>

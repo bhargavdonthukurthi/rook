@@ -1,4 +1,6 @@
+import { matchesCapability, type CapabilitySpec } from "../../../app/capabilities";
 import type { DocumentDraft } from "../../../domain/document";
+import type { TemplateCapabilityContext } from "./template-model";
 import { documentBreakdown } from "../../../domain/document";
 import { decimalMoney, exponentForCurrency } from "../../../domain/money";
 import { extraFields, savedMinor, type DocumentRow } from "../model";
@@ -35,6 +37,8 @@ export interface TemplateVariable {
   hidden?: boolean;
   /** A pattern the user completes (`custom.<label>`), not one concrete value: it has no sample or real value of its own. */
   generic?: boolean;
+  /** Capability required to offer this variable in picker lists; known variables stay valid in saved templates. */
+  requiredCapabilities?: CapabilitySpec;
 }
 
 export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
@@ -59,10 +63,10 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "client.address", label: "Client address", group: "Client" },
   { key: "client.email", label: "Client email", group: "Client" },
   { key: "client.tax_id", label: "Client tax number", group: "Client" },
-  { key: "project.name", label: "Project name", group: "Project" },
-  { key: "project.subject", label: "Subject", group: "Project" },
-  { key: "project.plot_number", label: "Plot number", group: "Project", hidden: true },
-  { key: "project.consultant", label: "Consultant", group: "Project", hidden: true },
+  { key: "project.name", label: "Project name", group: "Project", requiredCapabilities: { allOf: ["projects"] } },
+  { key: "project.subject", label: "Subject", group: "Project", requiredCapabilities: { allOf: ["projects"] } },
+  { key: "project.plot_number", label: "Plot number", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
+  { key: "project.consultant", label: "Consultant", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
   { key: "company.name", label: "Company name", group: "Company" },
   { key: "company.address", label: "Company address", group: "Company" },
   { key: "company.email", label: "Company email", group: "Company" },
@@ -71,7 +75,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "totals.subtotal", label: "Subtotal", group: "Totals" },
   { key: "totals.tax", label: "Tax", group: "Totals" },
   { key: "totals.total", label: "Total", group: "Totals" },
-  { key: "totals.retention", label: "Retention", group: "Totals" },
+  { key: "totals.retention", label: "Retention", group: "Totals", requiredCapabilities: { allOf: ["projects"], features: ["milestone_billing"] } },
   { key: "totals.balance", label: "Balance due", group: "Totals" },
   { key: "totals.currency", label: "Currency", group: "Totals" },
 ];
@@ -81,6 +85,21 @@ export const PICKER_VARIABLES: readonly TemplateVariable[] = TEMPLATE_VARIABLES.
   (v) => !v.hidden,
 );
 
+export function filterVariablesByCapabilities(
+  variables: readonly TemplateVariable[],
+  capabilityContext?: TemplateCapabilityContext,
+): readonly TemplateVariable[] {
+  if (!capabilityContext?.modules) return variables;
+  return variables.filter((v) =>
+    matchesCapability(
+      v.requiredCapabilities,
+      capabilityContext.modules!,
+      capabilityContext.organization,
+      capabilityContext.role,
+    ),
+  );
+}
+
 /**
  * The catalogue a design of this canvas kind offers in "Insert variable": the common list for quotes and invoices, and
  * for the letter kinds only the letter variables (`letter-variables.ts`): a letter has no totals, tax, payment terms or
@@ -88,8 +107,10 @@ export const PICKER_VARIABLES: readonly TemplateVariable[] = TEMPLATE_VARIABLES.
  */
 export function variablesForSchemaKind(
   kind: string | null | undefined,
+  capabilityContext?: TemplateCapabilityContext,
 ): readonly TemplateVariable[] {
-  return isLetterSchemaKind(kind) ? LETTER_VARIABLES : TEMPLATE_VARIABLES;
+  if (isLetterSchemaKind(kind)) return LETTER_VARIABLES;
+  return filterVariablesByCapabilities(TEMPLATE_VARIABLES, capabilityContext);
 }
 
 /**

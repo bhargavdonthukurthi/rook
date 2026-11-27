@@ -1,56 +1,59 @@
 import type { AccountEntry } from "../../api/accounts";
-import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
+import type {
+  PdfBlock,
+  PdfCellBlock,
+  PdfDocumentSpec,
+} from "../../document-engine/types";
 import { customTable } from "../../domain/custom-table";
-import { isInterstateGst, splitGstTax } from "../../domain/discount-math";
+import { calculateLineDiscount, isInterstateGst, splitGstTax } from "../../domain/discount-math";
 import { formatTaxRate } from "../../domain/sales-tax";
+import { gstUqcForUnit } from "../../domain/units";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   entryTaxView,
   methodLabel,
   quantityLabel,
-  settlesText,
 } from "./model";
-import { pdfAmount, taxRegistrationLine, type PdfOrg } from "./statement-pdf";
+import {
+  amountToIndianWords,
+  buildA4A5PartyMetaColumns,
+  buildBankAndUpiFooterBlocks,
+  buildOrgBranding,
+  effectivePdfTax,
+  extractNoteTag,
+  formatGstState,
+  groupGstBreakdown,
+  isIndianCurrency,
+  pdfAmount,
+  receiptPages,
+  resolveSaleDocumentTitle,
+  taxRegistrationLine,
+  type PdfCustomer,
+  type PdfOrg,
+  type ReceiptSize,
+} from "./pdf-common";
 
-/**
- * Receipt page sizes in PDF points. Thermal 80mm roll width is 226.77 pt (80mm).
- */
-export const receiptPages = {
-  thermal_80mm: { width: 226.77, height: 600, margin: 12 },
-  a5: { width: 419.53, height: 595.28, margin: 30 },
-  a4: { width: 595.28, height: 841.89, margin: 40 },
-} as const;
-export type ReceiptSize = keyof typeof receiptPages;
+export { receiptPages, type ReceiptSize } from "./pdf-common";
+export { paymentReceiptPdfSpec, requiresRevenueStamp } from "./payment-receipt-pdf";
 
-type Customer = {
-  name: string;
-  phone?: string;
-  tax_id?: string;
-  gstin?: string;
-};
-
-function extractTag(note: string | null | undefined, tag: string): string | null {
-  if (!note) return null;
-  const match = note.match(new RegExp(`${tag}:\\s*([^·\\n]+)`));
-  return match?.[1]?.trim() ?? null;
-}
-
-function header(
+function legacyHeader(
   org: PdfOrg,
   title: string,
   entry: AccountEntry,
-  customer: Customer,
+  customer: PdfCustomer,
   partyLabel: string,
 ): { spec: Omit<PdfDocumentSpec, "blocks" | "page">; blocks: PdfBlock[] } {
-  // The shop's tax registration number heads a receipt for an entry recorded with tax, and no other.
+  const isUae = orgTaxJurisdiction(org) === "uae";
   const registration = entryTaxView(entry)
-    ? taxRegistrationLine(org.tax)
+    ? taxRegistrationLine(effectivePdfTax(org))
     : null;
   const buyerGstin = customer.gstin || customer.tax_id;
-  const outlet = entry.outlet?.trim() || extractTag(entry.note, "Outlet");
+  const buyerTaxLabel = isUae ? "Buyer TRN" : "Buyer GSTIN";
+  const outlet = entry.outlet?.trim() || extractNoteTag(entry.note, "Outlet");
   const salesperson =
-    entry.salesperson?.trim() || extractTag(entry.note, "Salesperson");
+    entry.salesperson?.trim() || extractNoteTag(entry.note, "Salesperson");
   const paymentRef =
-    entry.payment_reference?.trim() || extractTag(entry.note, "Ref");
+    entry.payment_reference?.trim() || extractNoteTag(entry.note, "Ref");
   return {
     spec: {
       orgId: org.id,
@@ -70,15 +73,19 @@ function header(
     blocks: [
       { type: "text", text: `Date: ${entry.entry_date}` },
       ...(outlet ? [{ type: "text" as const, text: `Outlet: ${outlet}`, size: 9 }] : []),
-      ...(salesperson ? [{ type: "text" as const, text: `Served by: ${salesperson}`, size: 9 }] : []),
-      ...(paymentRef ? [{ type: "text" as const, text: `Payment ref: ${paymentRef}`, size: 9 }] : []),
+      ...(salesperson
+        ? [{ type: "text" as const, text: `Served by: ${salesperson}`, size: 9 }]
+        : []),
+      ...(paymentRef
+        ? [{ type: "text" as const, text: `Payment ref: ${paymentRef}`, size: 9 }]
+        : []),
       { type: "text", text: partyLabel, bold: true },
       { type: "text", text: customer.name, bold: true, size: 13 },
       ...(customer.phone
         ? [{ type: "text" as const, text: customer.phone, size: 9 }]
         : []),
       ...(buyerGstin
-        ? [{ type: "text" as const, text: `Buyer GSTIN: ${buyerGstin}`, size: 9 }]
+        ? [{ type: "text" as const, text: `${buyerTaxLabel}: ${buyerGstin}`, size: 9 }]
         : []),
     ],
   };
@@ -99,78 +106,13 @@ function balanceLine(entry: AccountEntry, currency: string): PdfBlock[] {
   ];
 }
 
-/**
- * Receipt for one payment: amount, method, and which bills it settled (from the server's `settles`). `entries` are the
- * statement entries, used only to say "part of" for a bill this payment did not clear alone.
- */
-export function paymentReceiptPdfSpec(
+function legacyCashSaleReceiptPdfSpec(
   org: PdfOrg,
-  customer: Customer,
-  payment: AccountEntry,
-  entries: readonly AccountEntry[],
-  currency: string,
-  size: ReceiptSize = "a5",
-): PdfDocumentSpec {
-  const { spec, blocks } = header(
-    org,
-    "PAYMENT RECEIPT",
-    payment,
-    customer,
-    "RECEIVED FROM:",
-  );
-  blocks.push({
-    type: "money",
-    label: "AMOUNT RECEIVED",
-    minor: payment.amount_minor,
-    currency,
-    boxed: true,
-  });
-  if (payment.method)
-    blocks.push({
-      type: "text",
-      text: `Paid by: ${methodLabel(payment.method)}`,
-      size: 9,
-    });
-  if (payment.settles.length > 0) {
-    blocks.push({
-      type: "table",
-      currency,
-      table: customTable({
-        label: "APPLIED TO",
-        headers: ["BILL", "DATE", "AMOUNT"],
-        rows: payment.settles.map((s) => [
-          s.reference_no || `#${s.entry_id}`,
-          s.entry_date,
-          pdfAmount(s.amount_minor, currency),
-        ]),
-        showSubtotal: false,
-        showTotal: false,
-        fontSize: 8,
-        cellPadding: 4,
-      }),
-    });
-    const text = settlesText(payment, entries);
-    if (text) blocks.push({ type: "text", text, size: 9 });
-  } else {
-    blocks.push({
-      type: "text",
-      text: "Kept as credit on the account for later bills.",
-      size: 9,
-    });
-  }
-  blocks.push(...balanceLine(payment, currency));
-  if (payment.note) blocks.push({ type: "text", text: payment.note, size: 9 });
-  return { ...spec, blocks, page: receiptPages[size] };
-}
-
-/** Receipt for a cash or credit sale: what was sold, the tax, the total and what was paid (or left on account). */
-export function cashSaleReceiptPdfSpec(
-  org: PdfOrg,
-  customer: Customer,
+  customer: PdfCustomer,
   sale: AccountEntry,
   payment: AccountEntry | null | undefined,
   currency: string,
-  size: ReceiptSize = "a5",
+  size: ReceiptSize,
 ): PdfDocumentSpec {
   const taxView = entryTaxView(sale);
   const isPaid = Boolean(payment && payment.amount_minor > 0);
@@ -181,19 +123,21 @@ export function cashSaleReceiptPdfSpec(
     : isPaid
       ? "CASH SALE RECEIPT"
       : "SALE INVOICE";
-  const { spec, blocks } = header(
+  const { spec, blocks } = legacyHeader(
     org,
     docTitle,
     sale,
     customer,
     "SOLD TO:",
   );
-  const taxName = org.tax?.label || "Tax";
+  const isUae = orgTaxJurisdiction(org) === "uae";
+  const rawTaxName = org.tax?.label || (isUae ? "VAT" : "Tax");
+  const taxName = isUae && rawTaxName.trim().toUpperCase() === "GST" ? "VAT" : rawTaxName;
   const isGst =
-    org.tax?.label?.trim().toUpperCase() === "GST" ||
-    taxName.trim().toUpperCase() === "GST";
+    !isUae &&
+    (org.tax?.label?.trim().toUpperCase() === "GST" ||
+      taxName.trim().toUpperCase() === "GST");
   const buyerGstin = customer.gstin || customer.tax_id;
-  // Respect an explicit false from structured sale data; infer from GSTIN prefixes only when absent/null.
   const isInterstate = isGst
     ? typeof sale.is_interstate === "boolean"
       ? sale.is_interstate
@@ -201,7 +145,7 @@ export function cashSaleReceiptPdfSpec(
     : false;
   const isIndianGst =
     isGst &&
-    (currency === "INR" ||
+    (isIndianCurrency(currency) ||
       isInterstate ||
       Boolean(buyerGstin && buyerGstin.trim()));
 
@@ -211,7 +155,7 @@ export function cashSaleReceiptPdfSpec(
       currency,
       table: customTable({
         headers:
-          size === "thermal_80mm" || !taxView
+          size === "thermal_80mm" || size === "thermal_58mm" || !taxView
             ? ["ITEM", "QTY", "RATE", "AMOUNT"]
             : [
                 "ITEM",
@@ -220,7 +164,12 @@ export function cashSaleReceiptPdfSpec(
                 "TAX %",
                 "AMOUNT",
               ],
-        columnWidths: size === "thermal_80mm" ? [85, 25, 45, 47] : undefined,
+        columnWidths:
+          size === "thermal_80mm"
+            ? [85, 25, 45, 47]
+            : size === "thermal_58mm"
+              ? [60, 20, 32, 36]
+              : undefined,
         rows: sale.lines.map((line) => {
           const metaRecord =
             line.meta_json && typeof line.meta_json === "object"
@@ -247,7 +196,7 @@ export function cashSaleReceiptPdfSpec(
           const qtyText = unit
             ? `${quantityLabel(line.quantity)} ${unit}`
             : quantityLabel(line.quantity);
-          return taxView && size !== "thermal_80mm"
+          return taxView && size !== "thermal_80mm" && size !== "thermal_58mm"
             ? [
                 desc,
                 qtyText,
@@ -266,12 +215,13 @@ export function cashSaleReceiptPdfSpec(
         }),
         showSubtotal: false,
         showTotal: false,
-        fontSize: size === "thermal_80mm" ? 6.5 : 8,
-        cellPadding: size === "thermal_80mm" ? 1.5 : 4,
+        fontSize: size === "thermal_80mm" || size === "thermal_58mm" ? 6.5 : 8,
+        cellPadding:
+          size === "thermal_80mm" || size === "thermal_58mm" ? 1.5 : 4,
       }),
     });
   else if (sale.note) blocks.push({ type: "text", text: sale.note, size: 9 });
-  // With tax: Subtotal, the tax of each rate, then the total (which is what was owed, tax included).
+
   if (taxView) {
     blocks.push({
       type: "money",
@@ -361,6 +311,521 @@ export function cashSaleReceiptPdfSpec(
   return { ...spec, blocks, page: receiptPages[size] };
 }
 
+function lineFields(line: AccountEntry["lines"][number], inclusive: boolean) {
+  const metaRecord =
+    line.meta_json && typeof line.meta_json === "object"
+      ? line.meta_json
+      : null;
+  const hsn =
+    line.hsn_code?.trim() ||
+    (typeof metaRecord?.hsn_code === "string"
+      ? metaRecord.hsn_code.trim()
+      : "");
+  const sku =
+    line.sku?.trim() ||
+    (typeof metaRecord?.sku === "string" ? metaRecord.sku.trim() : "");
+  const unit =
+    line.unit?.trim() ||
+    (typeof metaRecord?.unit === "string" ? metaRecord.unit.trim() : "");
+  const taxRate = typeof line.tax_rate === "number" ? line.tax_rate : null;
+  const taxMinor = line.tax_minor ?? 0;
+  const gross = Math.round(line.quantity * line.unit_price_minor);
+  const discMinor = line.discount_value
+    ? calculateLineDiscount(
+        gross,
+        line.discount_value,
+        line.discount_is_percent ?? true,
+      )
+    : 0;
+  const taxableMinor = inclusive
+    ? Math.max(0, line.amount_minor - taxMinor)
+    : line.amount_minor;
+  const lineTotalMinor =
+    line.total_minor ??
+    (inclusive ? line.amount_minor : line.amount_minor + taxMinor);
+  return {
+    hsn,
+    sku,
+    unit,
+    taxRate,
+    taxMinor,
+    discMinor,
+    taxableMinor,
+    lineTotalMinor,
+  };
+}
+
+/**
+ * Indian GST Retail Sale Receipt / Tax Invoice / Bill of Supply / Cash Memo:
+ * - Thermal (80mm default counter & 58mm option): crisp 2-line item layout, GST breakdown, Round Off, Paid + UTR, UPI QR.
+ * - A5 & A4: CGST Rule 46 layout (`Original for Recipient`, 2-col Customer/Bill-Meta, 9-col table with HSN & UQC,
+ *   rate-wise GST breakup, Indian words, Bank + UPI QR footer).
+ */
+export function cashSaleReceiptPdfSpec(
+  org: PdfOrg,
+  customer: PdfCustomer,
+  sale: AccountEntry,
+  payment: AccountEntry | null | undefined,
+  currency: string,
+  size: ReceiptSize = "a5",
+): PdfDocumentSpec {
+  const isUae = orgTaxJurisdiction(org) === "uae";
+  if (isUae || !isIndianCurrency(currency)) {
+    return legacyCashSaleReceiptPdfSpec(
+      org,
+      customer,
+      sale,
+      payment,
+      currency,
+      size,
+    );
+  }
+
+  const taxView = entryTaxView(sale);
+  const isPaid = Boolean(payment && payment.amount_minor > 0);
+  const paidMinor = isPaid && payment ? payment.amount_minor : 0;
+  const balanceDueMinor = Math.max(0, sale.amount_minor - paidMinor);
+  const hasGstin = Boolean(org.tax?.registrationNumber?.trim());
+  const isComposition = Boolean(org.isComposition);
+  const docTitle = resolveSaleDocumentTitle({
+    hasGstin,
+    isComposition,
+    totalTaxMinor: taxView?.taxMinor ?? 0,
+    isPaid,
+  });
+
+  const buyerGstin = customer.gstin || customer.tax_id;
+  const isInterstate =
+    typeof sale.is_interstate === "boolean"
+      ? sale.is_interstate
+      : isInterstateGst(org.tax?.registrationNumber, buyerGstin);
+  const sellerState = formatGstState(
+    org.stateCode || org.tax?.registrationNumber,
+  );
+  const buyerState = formatGstState(customer.stateCode || buyerGstin);
+  const placeOfSupply =
+    buyerState || sellerState || (isInterstate ? "Inter-State" : "Local");
+
+  const outlet = sale.outlet?.trim() || extractNoteTag(sale.note, "Outlet");
+  const salesperson =
+    sale.salesperson?.trim() || extractNoteTag(sale.note, "Salesperson");
+  const vehicle = sale.vehicle?.trim() || extractNoteTag(sale.note, "Vehicle");
+  const paymentRef =
+    payment?.payment_reference?.trim() ||
+    sale.payment_reference?.trim() ||
+    extractNoteTag(sale.note, "Ref");
+  const billNo = sale.reference_no || `#${sale.id}`;
+  const isThermal = size === "thermal_80mm" || size === "thermal_58mm";
+  const gstRates = taxView
+    ? groupGstBreakdown(
+        taxView.breakdown,
+        sale.lines,
+        isInterstate,
+        taxView.inclusive,
+      )
+    : [];
+  const roundOffMinor = taxView
+    ? sale.amount_minor - (taxView.subtotalMinor + taxView.taxMinor)
+    : 0;
+  const inclusive = taxView?.inclusive ?? false;
+
+  const blocks: PdfBlock[] = [];
+
+  if (isComposition) {
+    blocks.push({
+      type: "text",
+      text: "Composition taxable person, not eligible to collect tax on supplies.",
+      size: isThermal ? 7 : 8,
+      align: isThermal ? "center" : "left",
+      color: "muted",
+    });
+  }
+
+  if (isThermal) {
+    blocks.push(
+      { type: "text", text: `Bill #: ${billNo}`, bold: true, size: 8.5 },
+      { type: "text", text: `Date: ${sale.entry_date}`, size: 8 },
+      ...(outlet ? [{ type: "text" as const, text: `Counter: ${outlet}`, size: 7.5 }] : []),
+      ...(salesperson
+        ? [{ type: "text" as const, text: `Cashier: ${salesperson}`, size: 7.5 }]
+        : []),
+      { type: "text", text: `Customer: ${customer.name}`, bold: true, size: 8 },
+      ...(customer.phone
+        ? [{ type: "text" as const, text: `Phone: ${customer.phone}`, size: 7.5 }]
+        : []),
+      ...(buyerGstin
+        ? [
+            {
+              type: "text" as const,
+              text: `${isUae ? "Buyer TRN" : "Buyer GSTIN"}: ${buyerGstin}`,
+              size: 7.5,
+            },
+          ]
+        : []),
+      ...(taxView
+        ? [
+            {
+              type: "text" as const,
+              text: `Place of Supply: ${placeOfSupply}`,
+              size: 7.5,
+            },
+          ]
+        : []),
+      { type: "rule", spacing: 3 },
+    );
+
+    if (sale.lines.length > 0) {
+      blocks.push({
+        type: "table",
+        currency,
+        columnAlign: ["left", "right"],
+        table: customTable({
+          headers: ["ITEM", "AMOUNT"],
+          columnWidths: size === "thermal_58mm" ? [98, 50] : [142, 60],
+          rows: sale.lines.map((line) => {
+            const info = lineFields(line, inclusive);
+            let line1 = line.description;
+            if (info.sku && !line1.includes(info.sku)) {
+              line1 = `${line1} (${info.sku})`;
+            }
+            if (info.hsn && !line1.includes(`[HSN ${info.hsn}]`)) {
+              line1 = `${line1} [HSN ${info.hsn}]`;
+            }
+            const qtyUnit = info.unit
+              ? `${quantityLabel(line.quantity)} ${info.unit}`
+              : quantityLabel(line.quantity);
+            const rateTxt = pdfAmount(line.unit_price_minor, currency);
+            const notes: string[] = [];
+            if (info.discMinor > 0) {
+              notes.push(`Disc -${pdfAmount(info.discMinor, currency)}`);
+            }
+            if (info.taxRate !== null) {
+              notes.push(`${isUae ? "VAT" : "GST"} ${formatTaxRate(info.taxRate)}`);
+            }
+            const line2 = `${qtyUnit} x ${rateTxt}${notes.length > 0 ? ` (${notes.join(" · ")})` : ""}`;
+            return [
+              `${line1}\\n${line2}`,
+              pdfAmount(info.lineTotalMinor, currency),
+            ];
+          }),
+          showSubtotal: false,
+          showTotal: false,
+          fontSize: 6.5,
+          cellPadding: 1.5,
+        }),
+      });
+    } else if (sale.note) {
+      blocks.push({ type: "text", text: sale.note, size: 8 });
+    }
+  } else {
+    blocks.push({
+      type: "text",
+      text: "Original for Recipient",
+      size: 8,
+      bold: true,
+      align: "right",
+      color: "muted",
+    });
+
+    const left: PdfCellBlock[] = [
+      { type: "text", text: "SOLD TO / BILL TO", bold: true, size: 8, color: "muted" },
+      { type: "text", text: customer.name, bold: true, size: 11 },
+      ...(customer.phone
+        ? [{ type: "text" as const, text: `Phone: ${customer.phone}`, size: 8.5 }]
+        : []),
+      ...(buyerGstin
+        ? [
+            {
+              type: "text" as const,
+              text: `${isUae ? "Buyer TRN" : "Buyer GSTIN"}: ${buyerGstin}${buyerState && !isUae ? ` (${buyerState})` : ""}`,
+              size: 8.5,
+            },
+          ]
+        : []),
+    ];
+    const right: PdfCellBlock[] = [
+      { type: "text", text: `Invoice #: ${billNo}`, bold: true, size: 9, align: "right" },
+      { type: "text", text: `Date: ${sale.entry_date}`, size: 8.5, align: "right" },
+      { type: "text", text: `Place of Supply: ${placeOfSupply}`, size: 8.5, align: "right" },
+      { type: "text", text: "Reverse Charge: No", size: 8.5, align: "right" },
+      ...(sale.due_date && balanceDueMinor > 0
+        ? [{ type: "text" as const, text: `Due Date: ${sale.due_date}`, size: 8.5, align: "right" as const }]
+        : []),
+      ...(outlet
+        ? [{ type: "text" as const, text: `Outlet: ${outlet}`, size: 8.5, align: "right" as const }]
+        : []),
+      ...(salesperson
+        ? [{ type: "text" as const, text: `Salesperson: ${salesperson}`, size: 8.5, align: "right" as const }]
+        : []),
+      ...(vehicle
+        ? [{ type: "text" as const, text: `Vehicle: ${vehicle}`, size: 8.5, align: "right" as const }]
+        : []),
+    ];
+    blocks.push(
+      buildA4A5PartyMetaColumns(left, right),
+      { type: "rule", spacing: 4 },
+    );
+
+    if (sale.lines.length > 0) {
+      blocks.push({
+        type: "table",
+        currency,
+        columnAlign: [
+          "center",
+          "left",
+          "center",
+          "right",
+          "right",
+          "right",
+          "right",
+          "center",
+          "right",
+        ],
+        table: customTable({
+          headers: [
+            "#",
+            "Item & SKU",
+            "HSN",
+            "Qty + UQC",
+            "Rate",
+            "Disc",
+            "Taxable",
+            isUae ? "VAT %" : "GST %",
+            "Amount",
+          ],
+          columnWidths:
+            size === "a5"
+              ? [18, 86, 36, 42, 38, 28, 42, 30, 43]
+              : [22, 133, 48, 56, 54, 42, 60, 44, 64],
+          rows: sale.lines.map((line, idx) => {
+            const info = lineFields(line, inclusive);
+            const itemName =
+              info.sku && !line.description.includes(info.sku)
+                ? `${line.description} (${info.sku})`
+                : line.description;
+            const uqc = info.unit ? gstUqcForUnit(info.unit) || info.unit : "NOS";
+            const qtyUqc = `${quantityLabel(line.quantity)} ${uqc}`;
+            const discStr = line.discount_value
+              ? line.discount_is_percent === false
+                ? pdfAmount(info.discMinor, currency)
+                : `${line.discount_value}%`
+              : "—";
+            return [
+              String(idx + 1),
+              itemName,
+              info.hsn || "—",
+              qtyUqc,
+              pdfAmount(line.unit_price_minor, currency),
+              discStr,
+              pdfAmount(info.taxableMinor, currency),
+              info.taxRate !== null ? formatTaxRate(info.taxRate) : "—",
+              pdfAmount(info.lineTotalMinor, currency),
+            ];
+          }),
+          showSubtotal: false,
+          showTotal: false,
+          fontSize: size === "a5" ? 6.5 : 7.5,
+          cellPadding: size === "a5" ? 2 : 3,
+        }),
+      });
+    } else if (sale.note) {
+      blocks.push({ type: "text", text: sale.note, size: 9 });
+    }
+  }
+
+  // Totals & GST split
+  if (taxView) {
+    blocks.push({
+      type: "money",
+      label: "SUBTOTAL",
+      minor: taxView.subtotalMinor,
+      currency,
+    });
+    if (gstRates.length > 0) {
+      for (const row of gstRates) {
+        if (isInterstate) {
+          blocks.push({
+            type: "money",
+            label: `IGST ${formatTaxRate(row.rate)}${inclusive ? " (INCL.)" : ""}`,
+            minor: row.igstMinor,
+            currency,
+          });
+        } else {
+          const half = row.rate / 2;
+          blocks.push(
+            {
+              type: "money",
+              label: `CGST ${formatTaxRate(half)}${inclusive ? " (INCL.)" : ""}`,
+              minor: row.cgstMinor,
+              currency,
+            },
+            {
+              type: "money",
+              label: `SGST ${formatTaxRate(half)}${inclusive ? " (INCL.)" : ""}`,
+              minor: row.sgstMinor,
+              currency,
+            },
+          );
+        }
+      }
+    } else if (taxView.taxMinor > 0) {
+      blocks.push({
+        type: "money",
+        label: "GST",
+        minor: taxView.taxMinor,
+        currency,
+      });
+    }
+  }
+
+  if (roundOffMinor !== 0) {
+    blocks.push({
+      type: "money",
+      label: "ROUND OFF",
+      minor: roundOffMinor,
+      currency,
+    });
+  }
+
+  blocks.push({
+    type: "money",
+    label: "GRAND TOTAL",
+    minor: sale.amount_minor,
+    currency,
+  });
+
+  if (isPaid && payment) {
+    const modeName = payment.method ? methodLabel(payment.method).toUpperCase() : "PAID";
+    blocks.push({
+      type: "money",
+      label: isThermal ? `PAID (${modeName})` : `PAID (${modeName})`,
+      minor: paidMinor,
+      currency,
+      boxed: !isThermal,
+    });
+    if (paymentRef) {
+      blocks.push({
+        type: "text",
+        text: `Payment Ref / UTR: ${paymentRef}`,
+        size: isThermal ? 7.5 : 8.5,
+      });
+    }
+  }
+
+  if (balanceDueMinor > 0) {
+    blocks.push({
+      type: "money",
+      label: "BALANCE DUE",
+      minor: balanceDueMinor,
+      currency,
+      boxed: true,
+    });
+  }
+
+  if (!isThermal) {
+    blocks.push({
+      type: "text",
+      text: `Amount in words: ${amountToIndianWords(sale.amount_minor, currency)}`,
+      size: 8.5,
+      bold: true,
+    });
+  }
+
+  // Rate-wise GST summary table
+  if (gstRates.length > 0 && !isComposition) {
+    if (isThermal) {
+      blocks.push({
+        type: "table",
+        currency,
+        columnAlign: ["center", "right", "right"],
+        table: customTable({
+          label: "GST SUMMARY",
+          headers: ["RATE", "TAXABLE", isInterstate ? "IGST" : "CGST+SGST"],
+          columnWidths: size === "thermal_58mm" ? [38, 55, 55] : [48, 76, 78],
+          rows: gstRates.map((row) => [
+            formatTaxRate(row.rate),
+            pdfAmount(row.taxableMinor, currency),
+            isInterstate
+              ? pdfAmount(row.igstMinor, currency)
+              : `${pdfAmount(row.cgstMinor, currency)}+${pdfAmount(row.sgstMinor, currency)}`,
+          ]),
+          showSubtotal: false,
+          showTotal: false,
+          fontSize: 6.5,
+          cellPadding: 1.5,
+        }),
+      });
+    } else {
+      blocks.push({
+        type: "table",
+        currency,
+        columnAlign: isInterstate
+          ? ["center", "right", "right", "right"]
+          : ["center", "right", "right", "right", "right"],
+        table: customTable({
+          label: "GST BREAKUP",
+          headers: isInterstate
+            ? ["GST %", "TAXABLE VALUE", "IGST", "TOTAL TAX"]
+            : ["GST %", "TAXABLE VALUE", "CGST", "SGST", "TOTAL TAX"],
+          rows: gstRates.map((row) =>
+            isInterstate
+              ? [
+                  formatTaxRate(row.rate),
+                  pdfAmount(row.taxableMinor, currency),
+                  pdfAmount(row.igstMinor, currency),
+                  pdfAmount(row.totalTaxMinor, currency),
+                ]
+              : [
+                  formatTaxRate(row.rate),
+                  pdfAmount(row.taxableMinor, currency),
+                  pdfAmount(row.cgstMinor, currency),
+                  pdfAmount(row.sgstMinor, currency),
+                  pdfAmount(row.totalTaxMinor, currency),
+                ],
+          ),
+          showSubtotal: false,
+          showTotal: false,
+          fontSize: size === "a5" ? 7 : 8,
+          cellPadding: size === "a5" ? 2.5 : 3.5,
+        }),
+      });
+    }
+  }
+
+  const showUpiQr =
+    Boolean(org.upiVpa) &&
+    (balanceDueMinor > 0 || (isPaid && payment?.method === "upi"));
+  const qrAmount = balanceDueMinor > 0 ? balanceDueMinor : sale.amount_minor;
+  const footer = buildBankAndUpiFooterBlocks(org, {
+    qrAmountMinor: qrAmount,
+    currency,
+    referenceNo: billNo,
+    showUpiQr,
+    compact: isThermal,
+  });
+  blocks.push(...footer.blocks);
+
+  if (isThermal) {
+    blocks.push({
+      type: "text",
+      text: "Thank you for your business!",
+      size: 7.5,
+      align: "center",
+      color: "muted",
+    });
+  }
+
+  return {
+    orgId: org.id,
+    title: docTitle,
+    reference: billNo,
+    branding: buildOrgBranding(org, "RECEIPT", hasGstin, footer.qrImage),
+    blocks,
+    page: receiptPages[size],
+    ...(isThermal ? { baseFontSize: 9 as const } : {}),
+  };
+}
+
 export type DeliveryChallanOptions = {
   vehicle?: string;
   dispatchNote?: string;
@@ -369,25 +834,23 @@ export type DeliveryChallanOptions = {
 
 /**
  * Delivery Challan & Packing Slip PDF spec under Rule 55 of the CGST Rules, 2017.
- * Dispatches goods via vehicle/transport with HSN codes, exact quantities, consignor/consignee GSTINs,
- * statutory transport declaration, and dual signature acknowledgement blocks (Receiver & Authorized Signatory).
  */
 export function deliveryChallanPdfSpec(
   org: PdfOrg,
-  customer: Customer,
+  customer: PdfCustomer,
   sale: AccountEntry,
   currency: string,
   options?: DeliveryChallanOptions,
   size: ReceiptSize = "a4",
 ): PdfDocumentSpec {
   const buyerGstin = customer.gstin || customer.tax_id;
-  const outlet = sale.outlet?.trim() || extractTag(sale.note, "Outlet");
+  const outlet = sale.outlet?.trim() || extractNoteTag(sale.note, "Outlet");
   const salesperson =
-    sale.salesperson?.trim() || extractTag(sale.note, "Salesperson");
+    sale.salesperson?.trim() || extractNoteTag(sale.note, "Salesperson");
   const vehicle =
     options?.vehicle?.trim() ||
     sale.vehicle?.trim() ||
-    extractTag(sale.note, "Vehicle") ||
+    extractNoteTag(sale.note, "Vehicle") ||
     "Customer Transport / Local Delivery";
   const challanNo = sale.reference_no
     ? `DC-${sale.reference_no}`
@@ -464,7 +927,7 @@ export function deliveryChallanPdfSpec(
       currency,
       table: customTable({
         headers:
-          size === "thermal_80mm"
+          size === "thermal_80mm" || size === "thermal_58mm"
             ? ["#", "ITEM", "HSN", "QTY"]
             : [
                 "#",
@@ -474,7 +937,12 @@ export function deliveryChallanPdfSpec(
                 "UNIT PRICE",
                 "TOTAL AMOUNT",
               ],
-        columnWidths: size === "thermal_80mm" ? [20, 100, 45, 40] : undefined,
+        columnWidths:
+          size === "thermal_80mm"
+            ? [20, 100, 45, 40]
+            : size === "thermal_58mm"
+              ? [16, 68, 32, 32]
+              : undefined,
         rows: sale.lines.map((line, idx) => {
           const metaRecord =
             line.meta_json && typeof line.meta_json === "object"
@@ -492,13 +960,8 @@ export function deliveryChallanPdfSpec(
           const qtyText = unit
             ? `${quantityLabel(line.quantity)} ${unit}`
             : quantityLabel(line.quantity);
-          return size === "thermal_80mm"
-            ? [
-                String(idx + 1),
-                line.description,
-                hsn,
-                qtyText,
-              ]
+          return size === "thermal_80mm" || size === "thermal_58mm"
+            ? [String(idx + 1), line.description, hsn, qtyText]
             : [
                 String(idx + 1),
                 line.description,
@@ -510,8 +973,9 @@ export function deliveryChallanPdfSpec(
         }),
         showSubtotal: false,
         showTotal: false,
-        fontSize: size === "thermal_80mm" ? 6.5 : 8,
-        cellPadding: size === "thermal_80mm" ? 1.5 : 4,
+        fontSize: size === "thermal_80mm" || size === "thermal_58mm" ? 6.5 : 8,
+        cellPadding:
+          size === "thermal_80mm" || size === "thermal_58mm" ? 1.5 : 4,
       }),
     });
   } else if (sale.note) {
@@ -527,7 +991,7 @@ export function deliveryChallanPdfSpec(
 
   const dispatchNote =
     options?.dispatchNote ||
-    (sale.note ? extractTag(sale.note, "Note") || sale.note : "");
+    (sale.note ? extractNoteTag(sale.note, "Note") || sale.note : "");
   if (dispatchNote) {
     blocks.push({
       type: "text",

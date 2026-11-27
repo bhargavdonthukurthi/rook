@@ -36,7 +36,7 @@ afterAll(() => server.close());
 
 test("manager opens monthly roster with one row per employee including no entries", async () => {
   setup();
-  await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   expect(await screen.findByRole("tab", { name: "Monthly review" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("Month")).toBeVisible();
   const table = await screen.findByRole("table", { name: "monthly employees" });
@@ -49,7 +49,7 @@ test("manager opens monthly roster with one row per employee including no entrie
 
 test("monthly entry review opens that employee's existing weekly editor", async () => {
   setup();
-  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await user.click(screen.getByRole("button", { name: "Review Ada Worker" }));
   await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /Open week of/ })[0]!);
@@ -61,7 +61,7 @@ test("monthly entry review opens that employee's existing weekly editor", async 
 
 test("approval sends only visible submitted entry IDs and reports authoritative updated count", async () => {
   setup();
-  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
@@ -73,7 +73,7 @@ test("approval sends only visible submitted entry IDs and reports authoritative 
 
 test("viewer gets monthly details without approval or payroll controls", async () => {
   setup();
-  const { user } = await coreSetup("/org/21/timesheets", "viewer", ["employees", "projects"]);
+  const { user } = await coreSetup("/org/21/timesheets", "viewer", ["employees", "projects", "timesheets"]);
   await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
   await screen.findByRole("table", { name: "monthly employees" });
   expect(screen.queryByRole("button", { name: "Approve submitted hours" })).not.toBeInTheDocument();
@@ -87,7 +87,7 @@ test("uncertain monthly approval blocks another POST until persisted month reloa
     posts++;
     return HttpResponse.json({ detail: "Timeout" }, { status: 503 });
   }));
-  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
@@ -108,7 +108,7 @@ test("late full-month reload cannot clear review uncertainty after filter scope 
   setup();
   server.use(http.post(`${base}/organizations/:org/timesheets/status`, () =>
     HttpResponse.json({ detail: "Timeout" }, { status: 503 })));
-  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects"]);
+  const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));

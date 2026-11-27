@@ -83,6 +83,7 @@ pub async fn list_customer_accounts(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::list_customer_accounts(
         &conn,
         ctx.org_id,
@@ -105,6 +106,7 @@ pub async fn get_customer_accounts_overview(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::get_customer_accounts_overview(&conn, ctx.org_id, query.days)
         .await?;
     Ok(Json(res).into_response())
@@ -117,6 +119,7 @@ pub async fn list_account_payments(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::list_account_payments(
         &conn,
         ctx.org_id,
@@ -137,6 +140,7 @@ pub async fn get_walk_in_client(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_counter()?;
+    ctx.require_sale_entry(&conn).await?;
     let res = customer_accounts::get_walk_in_client(&conn, ctx.org_id).await?;
     Ok(Json(res).into_response())
 }
@@ -148,6 +152,7 @@ pub async fn import_customers(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_edit()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res =
         customer_accounts::import_customers(&conn, ctx.org_id, Some(ctx.user_id), payload)
             .await?;
@@ -162,6 +167,7 @@ pub async fn get_customer_statement(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::get_customer_statement(
         &conn,
         ctx.org_id,
@@ -182,8 +188,7 @@ pub async fn record_sale(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_counter()?;
-    ctx.require_any_module(&conn, &["customer_accounts", "sales"])
-        .await?;
+    ctx.require_sale_entry(&conn).await?;
 
     let endpoint = format!(
         "/api/v1/organizations/{}/customer-accounts/{}/sales",
@@ -288,6 +293,7 @@ pub async fn record_customer_payment(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_counter()?;
+    ctx.require_customer_accounts(&conn).await?;
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_payment(
         &conn,
@@ -309,6 +315,7 @@ pub async fn preview_settlement(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::preview_payment_settlement(
         &conn,
         ctx.org_id,
@@ -328,6 +335,7 @@ pub async fn get_credit_check(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_read()?;
+    ctx.require_sale_entry(&conn).await?;
     let res =
         customer_accounts::get_credit_check(&conn, ctx.org_id, client_id, query.amount_minor)
             .await?;
@@ -342,6 +350,7 @@ pub async fn set_credit_terms(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_admin()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res =
         customer_accounts::set_credit_terms(&conn, ctx.org_id, client_id, payload).await?;
     Ok(Json(res).into_response())
@@ -355,6 +364,7 @@ pub async fn record_return(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_counter()?;
+    ctx.require_customer_accounts(&conn).await?;
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_return(
         &conn,
@@ -376,6 +386,7 @@ pub async fn set_opening_balance(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_edit()?;
+    ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::set_opening_balance(
         &conn,
         ctx.org_id,
@@ -395,6 +406,7 @@ pub async fn record_account_adjustment(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_admin()?;
+    ctx.require_customer_accounts(&conn).await?;
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_account_adjustment(
         &conn,
@@ -415,6 +427,7 @@ pub async fn record_refund(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_admin()?;
+    ctx.require_customer_accounts(&conn).await?;
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
     let res = customer_accounts::record_refund(
         &conn,
@@ -435,6 +448,7 @@ pub async fn void_account_entry(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_admin()?;
+    ctx.require_customer_accounts(&conn).await?;
     let mut rows = conn
         .query(
             "SELECT entry_date FROM account_entries WHERE org_id = ? AND id = ?",

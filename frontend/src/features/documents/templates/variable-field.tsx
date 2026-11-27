@@ -1,8 +1,7 @@
-import { useRef, type ChangeEvent } from "react";
+import { useContext, useRef, type ChangeEvent } from "react";
 import { FormField, Input, Select, Textarea } from "../../../design-system";
-import { PICKER_VARIABLES } from "./variables";
-
-const GROUPS = Array.from(new Set(PICKER_VARIABLES.map((v) => v.group)));
+import { WorkspaceContext } from "../../../app/workspace-context";
+import { PICKER_VARIABLES, filterVariablesByCapabilities } from "./variables";
 
 /** Puts `{{key}}` into `text` over the selection (or at the end when nothing was selected). Pure, so it is testable. */
 export function insertVariable(
@@ -26,6 +25,18 @@ export function VariablePicker({
   onPick: (key: string) => void;
   disabled?: boolean;
 }) {
+  const workspace = useContext(WorkspaceContext);
+  const variables = filterVariablesByCapabilities(
+    PICKER_VARIABLES,
+    workspace
+      ? {
+          modules: workspace.modules,
+          organization: workspace.organization,
+          role: workspace.role,
+        }
+      : undefined,
+  );
+  const groups = Array.from(new Set(variables.map((v) => v.group)));
   return (
     <Select
       aria-label={`Insert variable into ${label}`}
@@ -36,13 +47,15 @@ export function VariablePicker({
       }}
     >
       <option value="">Insert variable...</option>
-      {GROUPS.map((group) => (
+      {groups.map((group) => (
         <optgroup key={group} label={group}>
-          {PICKER_VARIABLES.filter((v) => v.group === group).map((v) => (
-            <option key={v.key} value={v.key}>
-              {v.label}
-            </option>
-          ))}
+          {variables
+            .filter((v) => v.group === group)
+            .map((v) => (
+              <option key={v.key} value={v.key}>
+                {v.label}
+              </option>
+            ))}
         </optgroup>
       ))}
     </Select>

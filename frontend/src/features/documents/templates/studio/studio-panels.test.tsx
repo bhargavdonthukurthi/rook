@@ -221,6 +221,13 @@ describe("Add tab", () => {
     expect(screen.getByRole("button", { name: /^2-column row/ })).toBeVisible();
   });
 
+  it("hides item table and totals blocks in AddPanel when schemaKind is a letter", () => {
+    renderPanel({ schemaKind: "offer_letter" });
+    expect(screen.getByRole("button", { name: /^Rich text section/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Item table/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Totals/ })).toBeNull();
+  });
+
   it("its group headings are level 2 (no level is skipped under the page's h1), named for their group", () => {
     renderPanel();
     const headings = screen.getAllByRole("heading");

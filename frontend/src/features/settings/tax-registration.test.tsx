@@ -126,3 +126,71 @@ test("an existing UAE tax can be changed to zero while its organization is missi
     expect(bodies).toEqual([{ name: "VAT", percent: 0, is_default: false }]),
   );
 });
+
+test("UAE organization shows zero GST text across Taxes, Tax dialog, and Sales tax sections", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/tax-rates`, () =>
+      HttpResponse.json([
+        { id: 1, name: "VAT 5% (Standard)", percent: 5, is_default: true },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup(
+    "/org/21/settings/taxes",
+    "owner",
+    ["clients", "customer_accounts"],
+    {
+      ...coreOrg,
+      currency: "AED",
+      tax_id: "100123456789012",
+      account_sales_tax_label: "GST",
+      meta_json: { country: "AE" },
+    },
+  );
+  expect(
+    await screen.findByRole("button", { name: "Add standard UAE VAT rates" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("UAE FTA VAT Compliance Active:"),
+  ).toBeInTheDocument();
+  const mainText = document.body.textContent ?? "";
+  expect(mainText).not.toMatch(/\b(GST|CGST|SGST|IGST|GSTIN|GSTR-1)\b/i);
+
+  await user.click(screen.getByRole("button", { name: "Add tax rate" }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("Quick UAE VAT Rates")).toBeInTheDocument();
+  expect(dialog.textContent ?? "").not.toMatch(/\b(GST|CGST|SGST|IGST|GSTIN)\b/i);
+});
+
+test("India organization shows GST slabs, breakdown, and Indian GST compliance", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/tax-rates`, () =>
+      HttpResponse.json([
+        { id: 1, name: "GST 18%", percent: 18, is_default: true },
+      ]),
+    ),
+  );
+  await coreSetup(
+    "/org/21/settings/taxes",
+    "owner",
+    ["clients", "customer_accounts"],
+    {
+      ...coreOrg,
+      currency: "INR",
+      tax_id: "29ABCDE1234F1Z5",
+      meta_json: { country: "IN" },
+    },
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Taxes & GST", level: 1 }),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByText("GST Profile Breakdown"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Add standard GST slabs" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Indian GST Compliance Active:"),
+  ).toBeInTheDocument();
+});

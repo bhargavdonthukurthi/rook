@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Organization, Role } from "../../../api/contracts";
+import { matchesCapability, type CapabilitySpec } from "../../../app/capabilities";
 import { normalizeHex } from "../../../domain/color";
 import {
   DEFAULT_TEMPLATE_CONFIG,
@@ -7,7 +9,8 @@ import {
 } from "../template-customization";
 import { withoutSampleRows } from "./design-compact";
 import { deriveLegacyConfig } from "./derive-legacy-config";
-import { LETTER_STARTERS } from "./letter-starters";
+import { LETTER_STARTERS, LETTER_TYPE_CAPABILITIES } from "./letter-starters";
+import type { LetterTypeId } from "./letter-types";
 import { isPdfLayoutId } from "./pdf-layouts";
 import {
   DEFAULT_DESIGN_FOR_KIND,
@@ -132,6 +135,12 @@ export const TOO_LARGE_MESSAGE =
 
 /* ----------------------------------------------------------------- designs */
 
+export interface TemplateCapabilityContext {
+  modules?: readonly string[];
+  organization?: Pick<Organization, "meta_json"> | null;
+  role?: Role;
+}
+
 /** A built-in design: read-only, a template is made from it. The canvas comes from `designSchema`. */
 export interface Design {
   id: string;
@@ -146,6 +155,8 @@ export interface Design {
   pdfLayout: string | null;
   /** Letter starters only: the letter type a template made from it is filed under (its category). */
   category?: string;
+  /** Required workspace capabilities to offer this design to new documents or template starters. */
+  requiredCapabilities?: CapabilitySpec;
 }
 
 export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
@@ -157,6 +168,7 @@ export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
   readOnly: true as const,
   blank: def.blank === true,
   pdfLayout: null,
+  requiredCapabilities: def.requiredCapabilities,
 }));
 
 /**
@@ -174,6 +186,7 @@ export const LETTER_STARTER_DESIGNS: readonly Design[] = LETTER_STARTERS.map(
     blank: false,
     pdfLayout: null,
     category: starter.category,
+    requiredCapabilities: starter.requiredCapabilities,
   }),
 );
 
@@ -184,8 +197,100 @@ export function designById(id: string): Design | undefined {
   );
 }
 
-export function designsForKind(kind: TemplateKind): Design[] {
-  return DESIGNS.filter((d) => d.kind === kind);
+const PROGRESSIVE_WATERFALL_KINDS = new Set<string>([
+  "retention",
+  "advance_recovery",
+  "previously_certified",
+]);
+
+function schemaHasProgressiveItems(schema: TemplateLayoutSchema): boolean {
+  return schema.rows.some((row) =>
+    row.columns.some(
+      (col) =>
+        col.block.type === "waterfall_totals" &&
+        col.block.items.some(
+          (item) =>
+            item.visible !== false &&
+            PROGRESSIVE_WATERFALL_KINDS.has(item.kind),
+        ),
+    ),
+  );
+}
+
+export function isDesignAllowed(
+  design: Pick<Design, "requiredCapabilities">,
+  capabilityContext?: TemplateCapabilityContext,
+): boolean {
+  if (!capabilityContext?.modules) return true;
+  return matchesCapability(
+    design.requiredCapabilities,
+    capabilityContext.modules,
+    capabilityContext.organization,
+    capabilityContext.role,
+  );
+}
+
+export function isTemplateAllowed(
+  item: Pick<TemplateItem, "kind" | "category" | "layoutSchemaV2">,
+  capabilityContext?: TemplateCapabilityContext,
+): boolean {
+  if (!capabilityContext?.modules) return true;
+  const check = (spec: CapabilitySpec | undefined) =>
+    matchesCapability(
+      spec,
+      capabilityContext.modules!,
+      capabilityContext.organization,
+      capabilityContext.role,
+    );
+  const schemaKind = item.layoutSchemaV2.kind;
+  if (schemaKind === "ipc_payment_app") {
+    if (!check({ allOf: ["payment_applications", "projects", "invoices"] })) {
+      return false;
+    }
+  } else if (schemaKind === "purchase_order") {
+    if (!check({ anyOf: ["projects", "inventory", "price_book"] })) return false;
+  } else if (schemaKind === "delivery_note") {
+    if (
+      !check({ anyOf: ["projects", "sales", "inventory", "goods_ledger"] })
+    ) {
+      return false;
+    }
+  } else if (
+    schemaKind === "subcontract_agreement" ||
+    schemaKind === "completion_certificate"
+  ) {
+    if (!check({ allOf: ["projects"] })) return false;
+  } else if (schemaKind === "offer_letter") {
+    if (!check({ allOf: ["employees"] })) return false;
+  }
+  if (
+    schemaHasProgressiveItems(item.layoutSchemaV2) &&
+    !check({ allOf: ["projects"], features: ["milestone_billing"] })
+  ) {
+    return false;
+  }
+  if (item.kind === "letter" && item.category) {
+    const letterCap = LETTER_TYPE_CAPABILITIES[item.category as LetterTypeId];
+    if (letterCap && !check(letterCap)) return false;
+  }
+  return true;
+}
+
+export function designsForKind(
+  kind: TemplateKind,
+  capabilityContext?: TemplateCapabilityContext,
+): Design[] {
+  return DESIGNS.filter(
+    (d) => d.kind === kind && isDesignAllowed(d, capabilityContext),
+  );
+}
+
+export function letterStartersForWorkspace(
+  capabilityContext?: TemplateCapabilityContext,
+): readonly Design[] {
+  return LETTER_STARTER_DESIGNS.filter((d) =>
+    isDesignAllowed(d, capabilityContext),
+  );
 }
 
 /** The design a new document of this kind starts from when the organization has no default template. */
@@ -840,6 +945,7 @@ export function resolveInitialTemplate(
   kind: TemplateKind,
   library: TemplateLibrary = emptyLibrary(),
   category: string | null = null,
+  capabilityContext?: TemplateCapabilityContext,
 ): InitialTemplate {
   const id = defaultIdFor(library, kind, category);
   const item = id
@@ -847,7 +953,8 @@ export function resolveInitialTemplate(
         (i) => i.id === id && i.kind === kind && categoryOf(i) === category,
       )
     : undefined;
-  if (item) return startFromTemplate(org, item);
+  if (item && isTemplateAllowed(item, capabilityContext))
+    return startFromTemplate(org, item);
   const design = defaultDesignForKind(kind);
   const applied = applyTemplateToDocument(design, kind);
   const brand =

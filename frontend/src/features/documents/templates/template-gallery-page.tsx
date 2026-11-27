@@ -58,7 +58,6 @@ import {
 import { LETTER_TYPES, letterTypeLabel } from "./letter-types";
 import { freeName, useOpenWhenListed } from "./template-names";
 import {
-  LETTER_STARTER_DESIGNS,
   MAX_TEMPLATES,
   TEMPLATE_KINDS,
   addTemplate,
@@ -72,6 +71,7 @@ import {
   duplicateTemplate,
   isDefaultTemplate,
   isTemplateKind,
+  letterStartersForWorkspace,
   renameTemplate,
   setDefault,
   templateCount,
@@ -147,7 +147,8 @@ type DialogState =
  * (`?kind=`, quotes by default). Everyone who can open documents sees it; only owners and admins can change anything.
  */
 export default function TemplateGalleryPage() {
-  const { context, modules, role } = useWorkspace();
+  const { context, organization, modules, role } = useWorkspace();
+  const capabilityContext = { modules, organization, role };
   const { library, loading, loadError, canEdit, versions } =
     useDocumentTemplates();
   // How many documents each template made; null when unknown (older server, failed request): nothing is said then.
@@ -174,6 +175,7 @@ export default function TemplateGalleryPage() {
   const kinds = TEMPLATE_KINDS.filter((kind) => {
     if (kind === "letter") {
       return (
+        moduleVisible("letters", modules, role) ||
         moduleVisible("quotes", modules, role) ||
         moduleVisible("invoices", modules, role)
       );
@@ -232,7 +234,7 @@ export default function TemplateGalleryPage() {
   const allOwn = library.items.filter((item) => item.kind === kind);
   // The built-in starters of each letter type (the Letters tab only), filed under the type they are for.
   const typedStarterDesigns: readonly Design[] =
-    kind === "letter" ? LETTER_STARTER_DESIGNS : [];
+    kind === "letter" ? letterStartersForWorkspace(capabilityContext) : [];
   // The letter types to filter by: those in use and those a built-in starter exists for; a chosen type that is no longer
   // listed reads as "all".
   const presentTypes = [
@@ -259,7 +261,7 @@ export default function TemplateGalleryPage() {
   );
   const broken = allBroken.filter((row) => matches(row.name || "Untitled template"));
   // The canvas designs (letters: "Other designs", they have no letter type) hide while a letter type is chosen.
-  const allStarters = designsForKind(kind);
+  const allStarters = designsForKind(kind, capabilityContext);
   const starters = allStarters.filter(
     (design) => matches(design.name) && activeType === "",
   );
@@ -741,6 +743,7 @@ export default function TemplateGalleryPage() {
         <NewTemplateDialog
           kind={kind}
           library={library}
+          capabilityContext={capabilityContext}
           initialStart={dialog.start}
           onCreate={create}
           close={() => setDialog(null)}

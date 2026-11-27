@@ -98,9 +98,13 @@ async function openPos({
 
 test("the POS screen renders top bar controls, editable customer combobox, and metadata popovers", async () => {
   const { user, pos } = await openPos();
-  for (const heading of ["Items", "Checkout"]) {
-    expect(within(pos).getByRole("heading", { name: heading })).toBeVisible();
-  }
+  expect(within(pos).getByRole("heading", { name: "Items" })).toBeVisible();
+  expect(within(pos).queryByRole("heading", { name: "Checkout" })).toBeNull();
+  const side = within(pos).getByRole("region", { name: "Payment and totals" });
+  expect(side).toBeVisible();
+  expect(side.querySelector(":scope > .pos-total-card")).not.toBeNull();
+  expect(side.querySelector(":scope > .pos-side-scroll")).not.toBeNull();
+  expect(side.querySelector(":scope > .pos-checkout-actions")).not.toBeNull();
   const customer = within(pos).getByRole("combobox", { name: "Customer" });
   expect(customer).toBeEnabled();
   expect(customer).toHaveValue("Short Client");
@@ -145,6 +149,10 @@ test("the item lines render POS headers (#, Code, Item, Qty & UOM, Rate, Disc %,
     expect(label).toHaveAttribute("for", within(pos).getByLabelText(control).id);
   }
   expect(within(pos).getByLabelText("Item 1 code")).toHaveFocus();
+  expect(within(pos).getByLabelText("Item 1 code")).toHaveAttribute(
+    "placeholder",
+    "Code",
+  );
   expect(within(pos).getByLabelText("Item 1 description")).toHaveAttribute(
     "placeholder",
     "Search or type an item",
@@ -213,8 +221,8 @@ test("Paid in full fills the sale total and checkout summary shows Total Payable
   expect(within(pos).getByLabelText(/^Paid now/)).toHaveValue("3.000");
   expect(summary.querySelector("[data-owing]")).toBeNull();
 
-  // Credit (Unpaid) clears Paid now and reveals Balance due highlighted.
-  await user.click(within(pos).getByRole("button", { name: "Credit (Unpaid)" }));
+  // Credit clears Paid now and reveals Balance due highlighted.
+  await user.click(within(pos).getByRole("button", { name: "Credit" }));
   const balance = summary.querySelector("[data-owing]");
   expect(balance).not.toBeNull();
   expect(plain(balance!.textContent)).toContain(total);
@@ -414,7 +422,7 @@ test("Walk-in disables Credit, enforces full payment, and flat bill discount omi
     within(pos).getByRole("button", { name: "Walk-in customer (no account)" }),
   );
   await waitFor(() =>
-    expect(within(pos).getByRole("button", { name: "Credit (Unpaid)" })).toBeDisabled(),
+    expect(within(pos).getByRole("button", { name: "Credit" })).toBeDisabled(),
   );
   await user.click(within(pos).getByRole("button", { name: "Single total" }));
   await user.type(within(pos).getByLabelText(/^Sale total/), "50");
@@ -567,15 +575,21 @@ test("Save & Receipt opens receipt preview with size switcher, resets cleanly, a
   await waitFor(() => expect(posts).toHaveLength(1));
 
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("button", { name: "80mm Thermal" })).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "A5" })).toHaveAttribute(
+  expect(within(dialog).getByRole("button", { name: "80mm Thermal" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  expect(within(dialog).getByRole("button", { name: "58mm Thermal" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "A5" })).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "A4" })).toBeVisible();
 
-  await user.click(within(dialog).getByRole("button", { name: "80mm Thermal" }));
-  expect(within(dialog).getByRole("button", { name: "80mm Thermal" })).toHaveAttribute(
+  await user.click(within(dialog).getByRole("button", { name: "58mm Thermal" }));
+  expect(within(dialog).getByRole("button", { name: "58mm Thermal" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await user.click(within(dialog).getByRole("button", { name: "A5" }));
+  expect(within(dialog).getByRole("button", { name: "A5" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -700,4 +714,80 @@ test("SaleEntryBoundary allows Customer Accounts-only and Sales-only workspaces,
   cleanup();
   await coreSetup("/org/21/sales/new", "viewer", withSalesAndBook);
   expect(screen.queryByRole("heading", { name: "New sale" })).toBeNull();
+});
+
+test("payment mode grid uses 3 columns by default and 2x2 when Card is enabled", async () => {
+  const { pos } = await openPos();
+  const modeGroup = within(pos).getByRole("group", { name: "Payment mode" });
+  expect(modeGroup).toHaveAttribute("data-cols", "3");
+  expect(
+    within(modeGroup)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Cash", "UPI / QR", "Credit"]);
+
+  cleanup();
+  const orgWithCard = {
+    ...coreOrg,
+    meta_json: {
+      payment_modes: {
+        cash: true,
+        upi: true,
+        card: true,
+        bank: false,
+        credit: true,
+      },
+    },
+  };
+  const next = await openPos({ org: orgWithCard });
+  const cardGroup = within(next.pos).getByRole("group", { name: "Payment mode" });
+  expect(cardGroup).toHaveAttribute("data-cols", "2");
+  expect(
+    within(cardGroup)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Cash", "UPI / QR", "Card", "Credit"]);
+});
+
+test("stock warnings render compact formatted zero and negative stock without hardcoding 0", async () => {
+  const zeroItem = {
+    ...rice,
+    id: 501,
+    name: "Zero Sugar",
+    sku: "ZERO-1",
+    barcode: null,
+    stock_on_hand_milli: 0,
+  };
+  const negativeItem = {
+    ...bag,
+    id: 502,
+    name: "Backordered Oil",
+    sku: "NEG-2",
+    barcode: null,
+    track_stock: true,
+    unit: "ltr",
+    stock_on_hand_milli: -2000,
+  };
+  const { user, pos } = await openPos({
+    path: "/org/21/customer_accounts",
+    modules: [...withSalesAndBook, "inventory"],
+    items: [zeroItem, negativeItem],
+  });
+
+  await user.type(within(pos).getByLabelText("Item 1 description"), "Zero");
+  await screen.findByRole("option", { name: /Zero Sugar/ });
+  await user.keyboard("{Enter}");
+  const zeroHint = within(pos).getByText(/0 in stock/);
+  expect(zeroHint).toBeVisible();
+  expect(zeroHint).toHaveAttribute("data-warning", "true");
+  expect(within(pos).queryByText(/None on hand/)).toBeNull();
+
+  await user.click(within(pos).getByRole("button", { name: "Add item" }));
+  await user.type(within(pos).getByLabelText("Item 2 description"), "Backordered");
+  await screen.findByRole("option", { name: /Backordered Oil/ });
+  await user.keyboard("{Enter}");
+  const negHint = within(pos).getByText(/-2 in stock/);
+  expect(negHint).toBeVisible();
+  expect(negHint).toHaveAttribute("data-warning", "true");
+  expect(within(pos).queryByText(/None on hand/)).toBeNull();
 });

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { queryKey } from "../auth/session";
 import type { RequestContext } from "../api/client";
-import { collectSearchEntries } from "./workspace-search";
+import { collectSearchEntries, collectStaticSearchEntries } from "./workspace-search";
 
 const alpha: RequestContext = {
   sessionKey: "session-a",
@@ -139,4 +139,38 @@ test("deduplicates records seen under several query keys and ignores malformed r
   expect(
     collectSearchEntries(cache, { ...alpha, orgId: null }, modules),
   ).toEqual([]);
+});
+
+test("static search entries follow settings capabilities and point counter quick action at /sales/new", () => {
+  const retailEntries = collectStaticSearchEntries(
+    21,
+    ["clients", "customer_accounts", "sales", "price_book"],
+    "owner",
+  );
+  const counter = retailEntries.find((entry) => entry.id === "action:counter");
+  expect(counter?.href).toBe("/org/21/sales/new");
+  expect(
+    retailEntries.find((entry) => entry.id === "settings:payments")?.label,
+  ).toBe("Counter Payment Modes");
+  expect(
+    retailEntries.find((entry) => entry.id === "action:new-invoice"),
+  ).toBeUndefined();
+
+  const serviceEntries = collectStaticSearchEntries(
+    21,
+    ["clients", "invoices", "quotes", "payments"],
+    "owner",
+  );
+  expect(
+    serviceEntries.find((entry) => entry.id === "settings:payments"),
+  ).toBeUndefined();
+  expect(
+    serviceEntries.find((entry) => entry.id === "settings:outlets"),
+  ).toBeUndefined();
+  expect(
+    serviceEntries.find((entry) => entry.id === "action:counter"),
+  ).toBeUndefined();
+  expect(
+    serviceEntries.find((entry) => entry.id === "action:new-invoice")?.href,
+  ).toBe("/org/21/invoices/new");
 });

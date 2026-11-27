@@ -33,10 +33,22 @@ export { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
 export {
   cashSaleReceiptPdfSpec,
   deliveryChallanPdfSpec,
+  paymentReceiptPdfSpec,
+  requiresRevenueStamp,
   type DeliveryChallanOptions,
   type ReceiptSize,
 } from "./receipt-pdf";
-export type { PdfOrg, PdfTax } from "./statement-pdf";
+export {
+  amountToIndianWords,
+  buildUpiQrDataUrl,
+  formatGstState,
+  pdfOrgFromOrganization,
+  resolveSaleDocumentTitle,
+  type PdfCustomer,
+  type PdfOrg,
+  type PdfTax,
+} from "./pdf-common";
+export { computeStatementAgingBuckets } from "./statement-pdf";
 export { pdfTaxOf, useSalesTax } from "./sales-tax";
 export { useReceiptOffer } from "./receipt-flow";
 export {

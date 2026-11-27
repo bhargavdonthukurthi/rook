@@ -84,7 +84,11 @@ test("a half-typed colour is an error on screen and never reaches the form", asy
 test("the default PDF template offers the honest layout names and explains the chosen one", async () => {
   const { user, sent } = await branding({ ...coreOrg, default_pdf_template: "classic_corporate" });
   const select = await screen.findByLabelText("Default PDF template");
-  expect(await optionLabels(user, select)).toEqual(pdfLayoutLabels.map((layout) => layout.label));
+  expect(await optionLabels(user, select)).toEqual(
+    pdfLayoutLabels
+      .filter((layout) => layout.id !== "construction_subcontractor")
+      .map((layout) => layout.label),
+  );
   expect(shownOption(select)).toBe("Classic corporate");
   expect(screen.getByText("Wide page margins and boxed totals.")).toBeVisible();
 
@@ -94,6 +98,19 @@ test("the default PDF template offers the honest layout names and explains the c
   await screen.findByText("Changes saved.");
   // The stored id is the layout id, whatever the label says.
   expect(sent.at(-1)?.default_pdf_template).toBe("compact_clean");
+});
+
+test("progressive billing unlocks the Subcontractor & Contracting PDF layout", async () => {
+  const { user } = await coreSetup(
+    "/org/21/settings/branding",
+    "owner",
+    ["clients", "projects", "invoices", "quotes"],
+    { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
+  );
+  const select = await screen.findByLabelText("Default PDF template");
+  expect(await optionLabels(user, select)).toEqual(
+    pdfLayoutLabels.map((layout) => layout.label),
+  );
 });
 
 test("Branding section renders Brand Appearance and Official Document Assets cards", async () => {

@@ -219,7 +219,7 @@ test("viewers see the statement without any recording or void action", async () 
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Void" })).toBeNull();
   expect(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   ).toBeVisible();
 });
 

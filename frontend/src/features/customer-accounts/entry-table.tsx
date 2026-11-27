@@ -30,6 +30,7 @@ import {
   settlesText,
 } from "./model";
 import { openFromMenu } from "./menu-focus";
+import type { ReceiptSize } from "./pdf-common";
 import { entryDetails } from "./statement-pdf";
 import "./entry-table.css";
 
@@ -265,7 +266,7 @@ export function EntryTable({
   canManage: boolean;
   onVoid: (entry: AccountEntry) => void;
   /** Whether and how to print a receipt for a row is decided by the page. */
-  onReceipt: (entry: AccountEntry, size: "a5" | "a4") => void;
+  onReceipt: (entry: AccountEntry, size: ReceiptSize) => void;
   onChallan?: (entry: AccountEntry) => void;
   onWhatsApp?: (entry: AccountEntry) => void;
   filters?: ReactNode;
@@ -402,11 +403,23 @@ export function EntryTable({
           const isSale = entry.entry_type === "SALE" && !isVoid(entry);
           const items: RowActionItem[] = [];
           if (receipt)
-            items.push({
-              label: "Receipt (A4)",
-              icon: <Printer />,
-              onSelect: () => latest.current.onReceipt(entry, "a4"),
-            });
+            items.push(
+              {
+                label: "Receipt (Thermal 80mm)",
+                icon: <Printer />,
+                onSelect: () => latest.current.onReceipt(entry, "thermal_80mm"),
+              },
+              {
+                label: "Receipt (Thermal 58mm)",
+                icon: <Printer />,
+                onSelect: () => latest.current.onReceipt(entry, "thermal_58mm"),
+              },
+              {
+                label: "Receipt (A4)",
+                icon: <Printer />,
+                onSelect: () => latest.current.onReceipt(entry, "a4"),
+              },
+            );
           if (canManage && !isVoid(entry)) {
             if (isSale && latest.current.onChallan)
               items.push({

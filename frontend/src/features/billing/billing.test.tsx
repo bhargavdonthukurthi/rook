@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
 import { screen, within, waitFor, act } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
-import { coreSetup, coreMilestone } from "../../test/core-fixtures";
+import { coreOrg, coreSetup, coreMilestone } from "../../test/core-fixtures";
 const contract = {
   id: 1,
   org_id: 21,
@@ -478,7 +478,12 @@ test("retention normal editor commits claim first then retries only original-doc
       HttpResponse.json(saved),
     ),
   );
-  const { user } = await coreSetup("/org/21/invoices/linked/retention/8");
+  const { user } = await coreSetup(
+    "/org/21/invoices/linked/retention/8",
+    "owner",
+    undefined,
+    { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
+  );
   await user.click(await screen.findByRole("button", { name: "Save draft" }));
   await screen.findByText("Document saved.");
   await user.click(
@@ -744,7 +749,12 @@ test.each([
       }),
     ),
   );
-  await coreSetup("/org/21/invoices/linked/retention/8");
+  await coreSetup(
+    "/org/21/invoices/linked/retention/8",
+    "owner",
+    undefined,
+    { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
+  );
   await screen.findByText(/Retention is not eligible for release/);
   expect(
     screen.queryByRole("button", { name: "Save draft" }),
@@ -752,6 +762,13 @@ test.each([
   expect(
     screen.getByRole("link", { name: "Open source invoice" }),
   ).toHaveAttribute("href", "/org/21/invoices/8");
+});
+test("retention release route is unavailable when progressive billing capability is disabled", async () => {
+  handlers();
+  await coreSetup("/org/21/invoices/linked/retention/8");
+  expect(
+    await screen.findByText("This page is unavailable in your workspace."),
+  ).toBeVisible();
 });
 test("fresh milestone entry waits for refetch instead of using previously Approved cache", async () => {
   handlers();

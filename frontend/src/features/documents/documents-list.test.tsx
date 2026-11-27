@@ -85,7 +85,7 @@ test("status tabs show counts from the loaded list, use registry labels and pers
   // approved invoices read "Issued" and statuses are never shown as raw keys.
   expect(tab(/^Issued/)).toHaveAccessibleName("Issued 2");
   expect(tab(/^Pending approval/)).toHaveAccessibleName("Pending approval 0");
-  expect(tab(/^Retention held/)).toHaveAccessibleName("Retention held 0");
+  expect(screen.queryByRole("tab", { name: /^Retention held/ })).toBeNull();
   expect(screen.queryByText("pending_approval")).toBeNull();
   expect(screen.queryByText(/pending approval$/)).toBeNull();
   expect(tab(/^All/)).toHaveAttribute("aria-selected", "true");

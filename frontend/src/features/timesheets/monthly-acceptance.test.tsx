@@ -39,7 +39,7 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 async function monthly() {
-  const app = await coreSetup("/org/21/timesheets?month=2026-10", "owner", ["employees", "projects"]);
+  const app = await coreSetup("/org/21/timesheets?month=2026-10", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("checkbox", { name: "Select Ada Worker" });
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeEnabled());
   return app;

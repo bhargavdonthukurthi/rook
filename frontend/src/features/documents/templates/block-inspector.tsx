@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   Button,
@@ -8,6 +8,8 @@ import {
   RichTextEditor,
   Select,
 } from "../../../design-system";
+import { useOptionalWorkspaceCapabilities } from "../../../app/capabilities";
+import { WorkspaceContext } from "../../../app/workspace-context";
 import type { Organization } from "../../../api/contracts";
 import { sanitizeHtml } from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
@@ -343,6 +345,14 @@ function RichTextInspector({
   /** The canvas kind: letters also offer the letter variables. */
   kind: string;
 }) {
+  const workspace = useContext(WorkspaceContext);
+  const capabilityContext = workspace
+    ? {
+        modules: workspace.modules,
+        organization: workspace.organization,
+        role: workspace.role,
+      }
+    : undefined;
   return (
     <>
       <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
@@ -354,7 +364,7 @@ function RichTextInspector({
           ariaLabel="Content"
           value={block.contentHtml}
           onChange={(contentHtml) => set({ contentHtml })}
-          variables={variablesForSchemaKind(kind)}
+          variables={variablesForSchemaKind(kind, capabilityContext)}
           knownVariables={knownVariablesForSchemaKind(kind)}
           minHeight="10rem"
         />
@@ -449,6 +459,7 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
 }
 
 function SignatureInspector({ block, set }: { block: SignatureMatrixBlock; set: Patch<SignatureMatrixBlock> }) {
+  const capabilities = useOptionalWorkspaceCapabilities();
   const cols = block.columns;
   const update = (i: number, patch: Partial<SignatureColumn>) =>
     set({ columns: cols.map((c, idx) => (idx === i ? { ...c, ...patch } : c)) });
@@ -459,7 +470,9 @@ function SignatureInspector({ block, set }: { block: SignatureMatrixBlock; set: 
           <TextField label={`Column ${i + 1} label`} value={col.label} onChange={(label) => update(i, { label })} />
           <TextField label={`Column ${i + 1} name`} value={col.name ?? ""} onChange={(name) => update(i, { name })} />
           <Toggle label={`Date line for column ${i + 1}`} checked={col.date !== false} onChange={(date) => update(i, { date })} />
-          <Toggle label={`Stamp box for column ${i + 1}`} checked={col.stamp === true} onChange={(stamp) => update(i, { stamp })} />
+          {(!capabilities || capabilities.sealStamping || col.stamp === true) && (
+            <Toggle label={`Stamp box for column ${i + 1}`} checked={col.stamp === true} onChange={(stamp) => update(i, { stamp })} />
+          )}
           <RowTools
             noun={`column ${i + 1}`}
             index={i}
@@ -611,6 +624,14 @@ function FreeTextInspector({ block, set }: { block: TextBlock; set: Patch<TextBl
 }
 
 function ImageInspector({ block, set }: { block: ImageBlock; set: Patch<ImageBlock> }) {
+  const capabilities = useOptionalWorkspaceCapabilities();
+  const sources = IMAGE_BLOCK_SOURCES.filter(
+    (source) =>
+      source !== "stamp" ||
+      !capabilities ||
+      capabilities.sealStamping ||
+      block.source === "stamp",
+  );
   return (
     <>
       <FormField label="Picture" hint="Pictures you set in Settings, Branding.">
@@ -618,7 +639,7 @@ function ImageInspector({ block, set }: { block: ImageBlock; set: Patch<ImageBlo
           value={block.source}
           onChange={(event) => set({ source: event.target.value as ImageBlock["source"] })}
         >
-          {IMAGE_BLOCK_SOURCES.map((source) => (
+          {sources.map((source) => (
             <option key={source} value={source}>
               {IMAGE_SOURCE_LABELS[source]}
             </option>

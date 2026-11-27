@@ -203,6 +203,7 @@ function lineColumns(
 function paidByColumns(
   statement: string,
   currency: string,
+  onPaymentReceipt?: (settled: SettledBy) => void,
 ): ColumnDef<SettledBy>[] {
   return [
     {
@@ -253,6 +254,27 @@ function paidByColumns(
         </span>
       ),
     },
+    ...(onPaymentReceipt
+      ? [
+          {
+            id: "receipt",
+            header: () => <span className="sr-only">Receipt</span>,
+            enableSorting: false,
+            meta: { align: "right" as const },
+            cell: ({ row }) => (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label={`Receipt ${row.original.reference_no || row.original.id}`}
+                onClick={() => onPaymentReceipt(row.original)}
+              >
+                <Printer aria-hidden="true" />
+                Receipt
+              </Button>
+            ),
+          } satisfies ColumnDef<SettledBy>,
+        ]
+      : []),
   ];
 }
 
@@ -478,7 +500,11 @@ function SaleRecord({ id }: { id: number }) {
           variant="embedded"
           label="Payments on this sale"
           data={sale.settled_by}
-          columns={paidByColumns(statement, currency)}
+          columns={paidByColumns(
+            statement,
+            currency,
+            voided ? undefined : (settled) => void receipt.showPayment(sale, settled),
+          )}
           getRowId={(payment) => String(payment.id)}
         />
       </RelatedList>

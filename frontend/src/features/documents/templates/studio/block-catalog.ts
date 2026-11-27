@@ -16,7 +16,8 @@ import {
   UserCheck,
   type LucideIcon,
 } from "lucide-react";
-import { BLOCK_CATALOG } from "../layout-ops";
+import { BLOCK_CATALOG, type BlockCatalogEntry } from "../layout-ops";
+import { isLetterSchemaKind } from "../letter-variables";
 import type { LayoutGridRow } from "../types/template-schema";
 
 export interface PaletteEntry {
@@ -43,10 +44,24 @@ const ICONS: Record<string, LucideIcon> = {
   spacer: MoveVertical,
 };
 
-/** The Add tab's palette: every block type of the layout engine, grouped as the engine's own catalog groups them. */
-export function paletteGroups(): { group: string; entries: PaletteEntry[] }[] {
+const NON_LETTER_BLOCK_TYPES = new Set(["dynamic_table", "waterfall_totals"]);
+
+/** Catalog block types available for a given canvas kind (existing blocks stay editable on the sheet). */
+export function availableCatalogEntries(
+  schemaKind?: string,
+): readonly BlockCatalogEntry[] {
+  if (!isLetterSchemaKind(schemaKind)) return BLOCK_CATALOG;
+  return BLOCK_CATALOG.filter(
+    (item) => !NON_LETTER_BLOCK_TYPES.has(item.type),
+  );
+}
+
+/** The Add tab's palette: every applicable block type of the layout engine, grouped as the engine's own catalog groups them. */
+export function paletteGroups(
+  schemaKind?: string,
+): { group: string; entries: PaletteEntry[] }[] {
   const groups: { group: string; entries: PaletteEntry[] }[] = [];
-  for (const item of BLOCK_CATALOG) {
+  for (const item of availableCatalogEntries(schemaKind)) {
     let section = groups.find((candidate) => candidate.group === item.group);
     if (!section) {
       section = { group: item.group, entries: [] };

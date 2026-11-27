@@ -43,7 +43,7 @@ async fn setup_doc_test_db() -> AppState {
             next_quote_number INTEGER NOT NULL DEFAULT 1, next_invoice_number INTEGER NOT NULL DEFAULT 1,
             created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-            meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'custom',
+            meta_json TEXT NOT NULL DEFAULT '{"features":{"milestone_billing":true}}', business_type TEXT NOT NULL DEFAULT 'custom',
             enabled_modules TEXT NOT NULL DEFAULT '["dashboard", "projects", "clients", "quotes", "invoices", "payments", "employees", "team", "letters", "doc_stamper"]',
             plan_id TEXT NOT NULL DEFAULT 'trial'
         )"#,

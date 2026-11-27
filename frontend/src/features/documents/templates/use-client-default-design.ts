@@ -8,9 +8,11 @@ import {
 import type { DocumentForm } from "../schemas";
 import { writeDesign } from "./document-design";
 import {
+  isTemplateAllowed,
   resolveInitialTemplate,
   startFromTemplate,
   type InitialTemplate,
+  type TemplateCapabilityContext,
   type TemplateItem,
   type TemplateKind,
   type TemplateLibrary,
@@ -25,12 +27,14 @@ export function clientDefaultItem(
   library: TemplateLibrary,
   kind: TemplateKind,
   templateId: string | null | undefined,
+  capabilityContext?: TemplateCapabilityContext,
 ): TemplateItem | null {
   if (!templateId) return null;
-  return (
+  const item =
     library.items.find((item) => item.id === templateId && item.kind === kind) ??
-    null
-  );
+    null;
+  if (!item || !isTemplateAllowed(item, capabilityContext)) return null;
+  return item;
 }
 
 const clientNumber = (value: string): number | null => {
@@ -58,7 +62,12 @@ export function useClientDefaultDesign({
   enabled: boolean;
   startedFromClient?: boolean;
 }): { fromClient: boolean; choseDesign: () => void } {
-  const { organization } = useWorkspace();
+  const { organization, modules, role } = useWorkspace();
+  const capabilityContext: TemplateCapabilityContext = {
+    modules,
+    organization,
+    role,
+  };
   const { library } = useDocumentTemplates();
   const clientId = clientNumber(form.watch("clientId"));
   const templateRef = form.watch("templateRef");
@@ -74,6 +83,7 @@ export function useClientDefaultDesign({
     library,
     kind,
     clientId ? defaults.data?.[kind] : null,
+    capabilityContext,
   );
   // Nothing to decide until the customer's defaults are known.
   const settled = clientId === null || defaults.isSuccess || defaults.isError;
@@ -101,7 +111,15 @@ export function useClientDefaultDesign({
       // The customer has no default now (another customer, or none): back to the organization's start, if the design
       // is still the one that was applied for the previous customer.
       if (current === applied.current) {
-        writeStart(resolveInitialTemplate(organization, kind, library));
+        writeStart(
+          resolveInitialTemplate(
+            organization,
+            kind,
+            library,
+            null,
+            capabilityContext,
+          ),
+        );
       }
       applied.current = null;
     }

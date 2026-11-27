@@ -88,7 +88,7 @@ afterAll(() => server.close());
 
 const WEEK_URL = "/org/21/timesheets?view=weekly&week=2026-10-14";
 async function openGrid() {
-  const app = await coreSetup(WEEK_URL, "owner", ["employees", "projects"]);
+  const app = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "Weekly timesheets" });
   await app.user.click(
     screen.getByRole("button", { name: /log week timesheet/i }),
@@ -103,6 +103,7 @@ test("view, week and month live in the URL, are validated, and only the active v
   const { user, router } = await coreSetup(WEEK_URL, "owner", [
     "employees",
     "projects",
+    "timesheets",
   ]);
   expect(
     await screen.findByRole("tab", { name: "Weekly entry" }),
@@ -136,6 +137,7 @@ test("invalid view and month params fall back to safe defaults without crashing"
   await coreSetup("/org/21/timesheets?view=nope&month=2026-99", "owner", [
     "employees",
     "projects",
+    "timesheets",
   ]);
   expect(
     await screen.findByRole("tab", { name: "Monthly review" }),
@@ -147,7 +149,7 @@ test("invalid view and month params fall back to safe defaults without crashing"
 
 test("hours read as 7.25 h (never 7.3), headings carry the month and status filter uses registry labels", async () => {
   setup();
-  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects"]);
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
   const table = await screen.findByRole("table", { name: "Weekly timesheets" });
   expect(
     within(table).getByRole("columnheader", { name: /Mon 12 Oct/ }),
@@ -178,7 +180,7 @@ test("Approve All asks for confirmation that states the count and total hours be
       },
     ),
   );
-  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects"]);
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
   await user.click(await screen.findByRole("button", { name: /Approve All \(2\)/ }));
   const confirm = screen.getByRole("alertdialog");
   expect(confirm).toHaveTextContent("2 entries (14.5 h)");

@@ -31,6 +31,7 @@ import { canManage } from "../../auth/permissions";
 import { ExportButton } from "../exports/public";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatMoney } from "../../domain/money";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   customerName,
   methodLabel,
@@ -325,6 +326,11 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
               onSelect: () => void receipt.show(sale.id, "thermal_80mm"),
             },
             {
+              label: "Receipt (Thermal 58mm)",
+              icon: <Printer />,
+              onSelect: () => void receipt.show(sale.id, "thermal_58mm"),
+            },
+            {
               label: "Receipt (A5)",
               icon: <Printer />,
               onSelect: () => void receipt.show(sale.id, "a5"),
@@ -466,8 +472,14 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
                     },
                     {
                       id: "daybook",
-                      label: "Daybook & GST report (CSV)",
-                      description: "Includes GST splits, outlet & salesperson",
+                      label:
+                        orgTaxJurisdiction(organization) === "uae"
+                          ? "Daybook & VAT report (CSV)"
+                          : "Daybook & GST report (CSV)",
+                      description:
+                        orgTaxJurisdiction(organization) === "uae"
+                          ? "Includes VAT breakdown, outlet & salesperson"
+                          : "Includes GST splits, outlet & salesperson",
                       spec: {
                         route: "sales/export/daybook",
                         name: "daybook",
@@ -476,8 +488,11 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
                     },
                     {
                       id: "tally",
-                      label: "Tally Prime XML (Import file)",
-                      description: "Direct sales voucher XML for Tally import",
+                      label:
+                        orgTaxJurisdiction(organization) === "uae"
+                          ? "Accounting Voucher XML (Import file)"
+                          : "Tally Prime XML (Import file)",
+                      description: "Direct sales voucher XML for accounting import",
                       spec: {
                         route: "sales/export/tally",
                         name: "tally-sales",
