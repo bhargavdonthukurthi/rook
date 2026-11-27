@@ -120,10 +120,10 @@ test("retail dashboard shows the four figures, who owes, recent activity and the
   expect(within(rows[2]!).getByText(/9\.990/).closest(".line-through")).not.toBeNull();
   expect(within(rows[0]!).getByText("S-000012")).not.toHaveClass("line-through");
 
-  // Header actions: at most three; each opens its own dialog on the customer accounts page.
+  // Header actions: at most three; Record sale opens `/sales/new`, Record payment opens customer accounts.
   expect(screen.getByRole("link", { name: "Record sale" })).toHaveAttribute(
     "href",
-    "/org/21/customer_accounts?new=sale",
+    "/org/21/sales/new",
   );
   expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(
     "href",
@@ -473,11 +473,11 @@ test("the retail layout has no fixed widths and collapses to one column with 48p
   );
 });
 
-test("with the sales module on, Record sale opens the Sales page and Recent activity links to all sales", async () => {
+test("with the sales module on, Record sale opens the POS route and Recent activity links to all sales", async () => {
   await setup({ modules: [...retailModules, "sales"] });
   expect(await screen.findByRole("link", { name: "Record sale" })).toHaveAttribute(
     "href",
-    "/org/21/sales?new=sale",
+    "/org/21/sales/new",
   );
   // Payments are still recorded against a customer account.
   expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(

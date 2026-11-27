@@ -22,7 +22,7 @@ const accounts = `${base}/organizations/21/customer-accounts`;
 const plain = (text: string | null) => (text ?? "").replace(/\s/g, " ");
 const kwd = (minor: number) => plain(formatMoney(minor, "KWD"));
 
-/** Opens the Record sale dialog on customer 4's statement (or the return dialog) for an organization record. */
+/** Opens the POS sale page (or the return dialog) from customer 4's statement for an organization record. */
 async function openDialog(
   org: Record<string, unknown>,
   modules = accountModules,
@@ -37,14 +37,17 @@ async function openDialog(
   registerItemList([rice, bag]);
   const route = await coreSetup("/org/21/customer_accounts/4", "owner", modules, org);
   await screen.findByRole("heading", { name: "Short Client" });
-  if (kind === "sale")
-    await route.user.click(screen.getByRole("button", { name: "Record sale" }));
-  else {
-    await route.user.click(screen.getByRole("button", { name: "More actions" }));
-    await route.user.click(
-      screen.getByRole("menuitem", { name: "Record return" }),
-    );
+  if (kind === "sale") {
+    await route.user.click(screen.getByRole("link", { name: "Record sale" }));
+    const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+      ".pos-page",
+    ) as HTMLElement;
+    return { ...route, dialog };
   }
+  await route.user.click(screen.getByRole("button", { name: "More actions" }));
+  await route.user.click(
+    screen.getByRole("menuitem", { name: "Record return" }),
+  );
   const dialog = await screen.findByRole("dialog");
   return { ...route, dialog };
 }
@@ -92,21 +95,18 @@ test("tax off: no Tax % field, the Price column keeps its name, the summary and 
   const { user, dialog } = await openDialog(noTaxOrg);
   expect(within(dialog).queryByLabelText("Item 1 tax rate")).toBeNull();
   expect(within(dialog).queryByText("Tax %")).toBeNull();
-  expect(within(dialog).getAllByText("Price")).toHaveLength(2);
+  expect(within(dialog).getAllByText("Rate (KWD)")).toHaveLength(2);
   await typeLine(user, dialog, 1, { name: "Tea", qty: "2", price: "1.5" });
   const summary = within(dialog).getByLabelText("Sale summary");
   expect(within(summary).queryByText("Subtotal")).toBeNull();
-  expect(
-    within(summary)
-      .getAllByRole("term")
-      .map((term) => term.textContent),
-  ).toEqual(["Sale total", "Paid now", "Balance due"]);
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  expect(within(summary).getByText("Total Payable")).toBeVisible();
+  expect(within(summary).getByText("Balance due")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(JSON.stringify(bodies[0])).not.toContain("tax");
 });
 
-test("tax on, added on top: each line has a Tax % (default shown), and the summary shows subtotal, tax per rate and total as the contract computes them", async () => {
+test("tax on, added on top: each line has a Tax % (default shown), and the summary shows subtotal, tax and total as the contract computes them", async () => {
   const { user, dialog } = await openDialog(taxOrg);
   expect(within(dialog).getAllByText("Tax %")).toHaveLength(2);
   // The organization default is the placeholder of an untouched field.
@@ -116,29 +116,16 @@ test("tax on, added on top: each line has a Tax % (default shown), and the summa
   );
   await typeMixedLines(user, dialog);
   const summary = within(dialog).getByLabelText("Sale summary");
-  expect(
-    within(summary)
-      .getAllByRole("term")
-      .map((term) => term.textContent),
-  ).toEqual([
-    "Subtotal",
-    "GST 0%",
-    "GST 5%",
-    "GST 18%",
-    "Sale total",
-    "Paid now",
-    "Balance due",
-  ]);
-  expect(summaryRow(dialog, "Subtotal")).toContain(kwd(1336));
-  expect(summaryRow(dialog, "GST 0%")).toContain(kwd(0));
-  expect(summaryRow(dialog, "GST 5%")).toContain(kwd(17));
-  expect(summaryRow(dialog, "GST 18%")).toContain(kwd(180));
-  expect(summaryRow(dialog, "Sale total")).toContain(kwd(1533));
+  expect(plain(summary.textContent)).toContain(`Subtotal ${kwd(1336)}`);
+  expect(plain(summary.textContent)).toContain(`GST ${kwd(197)}`);
+  expect(plain(within(summary).getByTestId("pos-total-payable").textContent)).toContain(
+    kwd(1533),
+  );
   expect(summaryRow(dialog, "Balance due")).toContain(kwd(1533));
   // Paid in full pays the total with the tax in it.
   await user.click(within(dialog).getByRole("button", { name: "Paid in full" }));
   expect(within(dialog).getByLabelText(/^Paid now/)).toHaveValue("1.533");
-  expect(summaryRow(dialog, "Balance due")).toContain(kwd(0));
+  expect(plain(summary.textContent)).toContain(`Paid${kwd(1533)}`);
 });
 
 test("tax on, added on top: the request carries the rate of every line, the default included, and Paid now may be the tax-inclusive total", async () => {
@@ -152,7 +139,7 @@ test("tax on, added on top: the request carries the rate of every line, the defa
   const { user, dialog } = await openDialog(taxOrg);
   await typeMixedLines(user, dialog);
   await user.click(within(dialog).getByRole("button", { name: "Paid in full" }));
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({
     paid_now_minor: 1533,
@@ -176,7 +163,7 @@ test("paying more than the tax-inclusive total is refused before the request", a
   await typeLine(user, dialog, 1, { name: "Tea", qty: "1", price: "1" });
   // 1.000 + 18 % = 1.180: 1.181 is too much.
   await user.type(within(dialog).getByLabelText(/^Paid now/), "1.181");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   expect(
     await within(dialog).findAllByText("Paid now cannot be more than the sale total."),
   ).not.toHaveLength(0);
@@ -193,21 +180,24 @@ test("a rate over 100 is refused with the server's wording, and nothing is sent"
   );
   const { user, dialog } = await openDialog(taxOrg);
   await typeLine(user, dialog, 1, { name: "Tea", qty: "1", price: "1", tax: "101" });
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   expect(
     await within(dialog).findAllByText("The tax rate must be between 0 and 100"),
   ).not.toHaveLength(0);
   expect(posts).toBe(0);
 });
 
-test("tax on, prices include tax: the Price column says so, the total does not grow and the tax is the part inside it", async () => {
+test("tax on, prices include tax: the Rate column says so, the total does not grow and the tax is the part inside it", async () => {
   const { user, dialog } = await openDialog(taxOrgInclusive);
-  expect(within(dialog).getAllByText("Price (incl. tax)")).toHaveLength(2);
+  expect(within(dialog).getAllByText("Rate (KWD) (incl.)")).toHaveLength(2);
   await typeLine(user, dialog, 1, { name: "Tea", qty: "1", price: "1" });
+  const summary = within(dialog).getByLabelText("Sale summary");
   // 1.000 containing 18 %: 0.153 of tax, 0.847 before tax.
-  expect(summaryRow(dialog, "Subtotal")).toContain(kwd(847));
-  expect(summaryRow(dialog, "GST 18% included")).toContain(kwd(153));
-  expect(summaryRow(dialog, "Sale total")).toContain(kwd(1000));
+  expect(plain(summary.textContent)).toContain(`Subtotal ${kwd(847)}`);
+  expect(plain(summary.textContent)).toContain(`GST ${kwd(153)}`);
+  expect(plain(within(summary).getByTestId("pos-total-payable").textContent)).toContain(
+    kwd(1000),
+  );
 });
 
 test("a sale entered as a single total has one Tax % (default 18) and sends it", async () => {
@@ -223,11 +213,12 @@ test("a sale entered as a single total has one Tax % (default 18) and sends it",
   const rate = within(dialog).getByLabelText("Tax %");
   expect(rate).toHaveAttribute("placeholder", "18");
   await user.type(within(dialog).getByLabelText(/^Sale total/), "1");
-  expect(summaryRow(dialog, "Sale total")).toContain(kwd(1180));
+  const summary = within(dialog).getByLabelText("Sale summary");
+  expect(plain(within(summary).getByTestId("pos-total-payable").textContent)).toContain(kwd(1180));
   await user.type(rate, "5");
-  expect(summaryRow(dialog, "Sale total")).toContain(kwd(1050));
-  expect(summaryRow(dialog, "GST 5%")).toContain(kwd(50));
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  expect(plain(within(summary).getByTestId("pos-total-payable").textContent)).toContain(kwd(1050));
+  expect(plain(summary.textContent)).toContain(`GST ${kwd(50)}`);
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({ amount_minor: 1000, tax_rate: 5 });
   expect(bodies[0]).not.toHaveProperty("lines");
@@ -241,7 +232,8 @@ test("a picked item brings its own tax rate into the line (editable); an item wi
   await waitFor(() => expect(first).toHaveValue("Basmati rice 5 kg"));
   // The rice item is taxed at 5 %; the organization default (18) does not apply.
   expect(within(dialog).getByLabelText("Item 1 tax rate")).toHaveValue("5");
-  expect(summaryRow(dialog, "GST 5%")).toContain(kwd(625));
+  const summary = within(dialog).getByLabelText("Sale summary");
+  expect(plain(summary.textContent)).toContain(`GST ${kwd(625)}`);
   await user.click(within(dialog).getByRole("button", { name: "Add item" }));
   const second = within(dialog).getByLabelText("Item 2 description");
   await user.type(second, "carrier");
@@ -252,7 +244,7 @@ test("a picked item brings its own tax rate into the line (editable); an item wi
   expect(rate).toHaveAttribute("placeholder", "18");
   // 0 is a rate of its own (zero-rated), not "blank".
   await user.type(rate, "0");
-  expect(summaryRow(dialog, "GST 0%")).toContain(kwd(0));
+  expect(plain(summary.textContent)).toContain(`GST ${kwd(625)}`);
 });
 
 test("the return dialog has the same Tax % per line, and says amount-only returns carry no tax breakdown", async () => {

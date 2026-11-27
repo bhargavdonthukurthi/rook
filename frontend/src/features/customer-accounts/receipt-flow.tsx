@@ -1,5 +1,10 @@
-import { useMemo } from "react";
-import { InlineAlert, useOptionalToast } from "../../design-system";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  ButtonGroup,
+  InlineAlert,
+  useOptionalToast,
+} from "../../design-system";
 import type { AccountEntry, SaleResult } from "../../api/accounts";
 import { useWorkspace } from "../../app/workspace-context";
 import type { PdfDocumentSpec } from "../../document-engine/types";
@@ -18,7 +23,18 @@ import {
 import { pdfTaxOf } from "./sales-tax";
 import type { PdfOrg } from "./statement-pdf";
 
-type Customer = { name: string; phone: string };
+type Customer = {
+  name: string;
+  phone?: string;
+  gstin?: string;
+  tax_id?: string;
+};
+
+const RECEIPT_SIZE_LABELS: readonly { id: ReceiptSize; label: string }[] = [
+  { id: "thermal_80mm", label: "80mm Thermal" },
+  { id: "a5", label: "A5" },
+  { id: "a4", label: "A4" },
+];
 
 /**
  * The receipt for a payment, or for a cash sale (a sale with its linked payment), with the texts the preview dialog
@@ -63,14 +79,14 @@ export function receiptFor(input: {
       shareText: paid
         ? `Receipt ${entry.reference_no} from ${organizationName}: ${formatMoney(paid.amount_minor, currency)} received on ${paid.entry_date}${paid.method ? ` (${methodLabel(paid.method)})` : ""}. Thank you, ${customer.name}.`
         : `Sale ${entry.reference_no} from ${organizationName}: ${formatMoney(entry.amount_minor, currency)} for ${customer.name}.`,
-      phone: customer.phone,
+      phone: customer.phone ?? "",
     },
   };
 }
 
 /**
  * After a sale or payment is saved: a success toast whose "Print receipt" action opens the receipt (preview, download,
- * share). A credit sale has no receipt, so its toast has no action. Render `view` once on the page.
+ * share), or a direct `previewSale` call for the POS workflow. Render `view` once on the page.
  */
 export function useReceiptOffer() {
   const { organization } = useWorkspace();
@@ -88,27 +104,77 @@ export function useReceiptOffer() {
     }),
     [organization, currency],
   );
+  const [salePreviewState, setSalePreviewState] = useState<{
+    result: SaleResult;
+    customer: Customer;
+    size: ReceiptSize;
+  } | null>(null);
+  const onCloseRef = useRef<(() => void) | undefined>(undefined);
 
-  function open(
-    entry: AccountEntry,
-    linkedPayment: AccountEntry | undefined,
-    customer: Customer,
-    entries: readonly AccountEntry[],
-  ) {
-    const { spec, meta } = receiptFor({
-      org,
-      organizationName: organization.name,
-      currency,
-      customer,
-      entry,
-      linkedPayment,
-      entries,
-      size: "a5",
-    });
-    return pdf.show(spec, meta);
-  }
+  const open = useCallback(
+    (
+      entry: AccountEntry,
+      linkedPayment: AccountEntry | undefined,
+      customer: Customer,
+      entries: readonly AccountEntry[],
+      size: ReceiptSize = "a5",
+    ) => {
+      const { spec, meta } = receiptFor({
+        org,
+        organizationName: organization.name,
+        currency,
+        customer,
+        entry,
+        linkedPayment,
+        entries,
+        size,
+      });
+      return pdf.show(spec, meta);
+    },
+    [org, organization.name, currency, pdf],
+  );
+
+  const previewSale = useCallback(
+    (
+      result: SaleResult,
+      customer: Customer,
+      options?: { size?: ReceiptSize; onClose?: () => void },
+    ) => {
+      const size = options?.size ?? "a5";
+      onCloseRef.current = options?.onClose;
+      setSalePreviewState({ result, customer, size });
+      return open(result.sale, result.payment ?? undefined, customer, [], size);
+    },
+    [open],
+  );
+
+  const changeSaleReceiptSize = useCallback(
+    (nextSize: ReceiptSize) => {
+      if (!salePreviewState) return;
+      const next = { ...salePreviewState, size: nextSize };
+      setSalePreviewState(next);
+      void open(
+        next.result.sale,
+        next.result.payment ?? undefined,
+        next.customer,
+        [],
+        nextSize,
+      );
+    },
+    [salePreviewState, open],
+  );
+
+  const handleClose = useCallback(() => {
+    pdf.close();
+    setSalePreviewState(null);
+    const cb = onCloseRef.current;
+    onCloseRef.current = undefined;
+    cb?.();
+  }, [pdf]);
 
   return {
+    isOpen: pdf.preview !== null,
+    previewSale,
     announceSale(result: SaleResult, name: string, phone = "") {
       const { sale, payment } = result;
       toast?.notify({
@@ -118,7 +184,11 @@ export function useReceiptOffer() {
         duration: 10_000,
         action: {
           label: payment ? "Print receipt" : "Print invoice",
-          onSelect: () => void open(sale, payment ?? undefined, { name, phone }, []),
+          onSelect: () => {
+            setSalePreviewState(null);
+            onCloseRef.current = undefined;
+            void open(sale, payment ?? undefined, { name, phone }, []);
+          },
         },
       });
     },
@@ -135,7 +205,11 @@ export function useReceiptOffer() {
         duration: 10_000,
         action: {
           label: "Print receipt",
-          onSelect: () => void open(entry, undefined, { name, phone }, entries),
+          onSelect: () => {
+            setSalePreviewState(null);
+            onCloseRef.current = undefined;
+            void open(entry, undefined, { name, phone }, entries);
+          },
         },
       });
     },
@@ -143,7 +217,30 @@ export function useReceiptOffer() {
       <>
         {pdf.error && <InlineAlert tone="error">{pdf.error}</InlineAlert>}
         {pdf.preview && (
-          <PdfPreviewDialog preview={pdf.preview} onClose={pdf.close} />
+          <PdfPreviewDialog
+            preview={pdf.preview}
+            onClose={handleClose}
+            toolbar={
+              salePreviewState ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <span className="text-secondary text-sm">Receipt size</span>
+                  <ButtonGroup label="Receipt size">
+                    {RECEIPT_SIZE_LABELS.map((item) => (
+                      <Button
+                        key={item.id}
+                        size="xs"
+                        variant="secondary"
+                        aria-pressed={salePreviewState.size === item.id}
+                        onClick={() => changeSaleReceiptSize(item.id)}
+                      >
+                        {item.label}
+                      </Button>
+                    ))}
+                  </ButtonGroup>
+                </div>
+              ) : undefined
+            }
+          />
         )}
       </>
     ),

@@ -98,7 +98,9 @@ export type DraftLine = {
   item_id: number | null;
   /** Name last filled by the item picker; the item link is dropped when the description is edited away from it. */
   picked_name: string;
-  /** Unit of the picked item ("kg", "pcs"); shown next to the quantity. Not sent to the server. */
+  /** SKU or barcode shown in the POS Code cell and sent as structured `sku`. */
+  sku?: string;
+  /** Unit of the picked item ("kg", "pcs") or ad-hoc unit; shown next to the quantity and sent as structured `unit`. */
   unit?: string;
   /** Stock on hand of the picked item when it is tracked and inventory is on. Not sent to the server. */
   on_hand_milli?: number | null;
@@ -117,6 +119,8 @@ export const emptyLine = (): DraftLine => ({
   unit_price_minor: null,
   item_id: null,
   picked_name: "",
+  sku: "",
+  unit: "",
   discount_value: null,
   discount_is_percent: true,
   hsn_code: "",
@@ -139,13 +143,23 @@ export function linesTotal(lines: readonly DraftLine[]): number | null {
     : null;
 }
 /**
+ * Capability gate for structured monetary discount fields (`discount_value`, `discount_is_percent`,
+ * `bill_discount_value`, `bill_discount_is_percent`). Keep `false` until the Rust API accepts, computes,
+ * stores, and returns them; while `false`, monetary discount fields are omitted and effective discounted
+ * unit prices / totals are sent instead to prevent future double-discounting.
+ */
+export const BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS = false;
+
+/**
+ * Pure line-payload serializer parameterized by `supportsStructuredDiscounts`.
  * `tax`: the organization charges sales tax, so each line carries the rate it was previewed at (typed, else the item's,
  * else the organization default), and what the person saw is what is charged. Without it no rate is sent.
  */
-export function linePayloads(
+export function serializeLinePayloads(
   lines: readonly DraftLine[],
   tax: TaxContext | null = null,
   billDiscountMinor = 0,
+  supportsStructuredDiscounts = BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS,
 ): LinePayload[] {
   const grossList = lines.map(
     (l) => lineAmountMinor(l.quantity_milli, l.unit_price_minor) ?? 0,
@@ -169,25 +183,57 @@ export function linePayloads(
       0,
       nets[index]! - (allocatedBill[index] ?? 0),
     );
+    const rawUnitPrice = line.unit_price_minor ?? 0;
     const effectiveUnitPrice =
       gross > 0 && netAfterAllDiscounts < gross && qty > 0
         ? Math.round(netAfterAllDiscounts / qty)
-        : line.unit_price_minor ?? 0;
+        : rawUnitPrice;
+
+    const hsn = line.hsn_code?.trim() ?? "";
+    const sku = line.sku?.trim() ?? "";
+    const unit = line.unit?.trim() ?? "";
 
     let description = line.description.trim();
-    if (line.hsn_code && !description.includes(`[HSN ${line.hsn_code}]`)) {
-      description = `${description} [HSN ${line.hsn_code}]`;
+    if (hsn && !description.includes(`[HSN ${hsn}]`)) {
+      description = `${description} [HSN ${hsn}]`;
     }
 
     const payload: LinePayload = {
       description,
       quantity: qty,
-      unit_price_minor: effectiveUnitPrice,
+      unit_price_minor: supportsStructuredDiscounts
+        ? rawUnitPrice
+        : effectiveUnitPrice,
     };
     if (line.item_id !== null) payload.item_id = line.item_id;
+    if (sku) payload.sku = sku;
+    if (unit) payload.unit = unit;
+    if (hsn) payload.hsn_code = hsn;
     if (tax) payload.tax_rate = rateOfMilli(lineRateMilli(line, tax));
+    if (
+      supportsStructuredDiscounts &&
+      line.discount_value !== null &&
+      line.discount_value !== undefined &&
+      line.discount_value > 0
+    ) {
+      payload.discount_value = line.discount_value;
+      payload.discount_is_percent = line.discount_is_percent ?? true;
+    }
     return payload;
   });
+}
+
+export function linePayloads(
+  lines: readonly DraftLine[],
+  tax: TaxContext | null = null,
+  billDiscountMinor = 0,
+): LinePayload[] {
+  return serializeLinePayloads(
+    lines,
+    tax,
+    billDiscountMinor,
+    BACKEND_SUPPORTS_STRUCTURED_DISCOUNTS,
+  );
 }
 
 /**

@@ -1,0 +1,529 @@
+/*
+ * Full-screen Retail POS billing workspace (/org/:orgId/sales/new).
+ * Uses shared design tokens and scoped POS grid-track variables.
+ */
+
+.pos-page {
+  --entry-control: var(--control-md);
+  --pos-side-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  height: calc(100dvh - var(--header-height));
+  min-width: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+
+@media (pointer: coarse), (max-width: 599px) {
+  .pos-page {
+    --entry-control: var(--touch-target);
+  }
+}
+
+.pos-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pos-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pos-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-12);
+  flex-shrink: 0;
+  padding-block-end: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+
+.pos-top-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.pos-back-btn {
+  flex-shrink: 0;
+}
+
+.pos-customer-row {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.pos-customer-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (min-width: 600px) {
+  .pos-customer-inline {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-8);
+    align-items: center;
+  }
+}
+
+.pos-customer-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--entry-control);
+  font-size: var(--font-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pos-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-8);
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
+
+.pos-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-height: var(--control-sm);
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: var(--font-small);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+.pos-meta-pill:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border-strong, var(--border));
+}
+
+.pos-meta-dot,
+.pos-meta-sep {
+  color: var(--text-tertiary, var(--text-secondary));
+  user-select: none;
+}
+
+.pos-popover-fields {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.pos-popover-footer {
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+
+.pos-popover-link {
+  font-size: var(--font-small);
+  font-weight: 500;
+  color: var(--link);
+  text-decoration: none;
+}
+
+.pos-popover-link:hover {
+  text-decoration: underline;
+}
+
+/* Workspace split: flexible line workspace + 340px checkout rail */
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--pos-side-width);
+  gap: var(--space-16);
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  align-items: stretch;
+}
+
+.pos-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.pos-lines-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding-inline-end: var(--space-4);
+}
+
+/* POS 9-column table tracks (8 without tax) */
+.pos-line-editor {
+  --pos-col-index: var(--space-24);
+  --pos-col-code: calc(var(--space-64) + var(--space-32));
+  --pos-col-qty: calc(var(--space-64) * 2 + var(--space-12));
+  --pos-col-rate: calc(var(--space-64) + var(--space-24));
+  --pos-col-disc: calc(var(--space-64) + var(--space-4));
+  --pos-col-tax: calc(var(--space-64) + var(--space-4));
+  --pos-col-amount: calc(var(--space-64) + var(--space-24));
+  --pos-col-remove: var(--entry-control);
+  --line-columns: var(--pos-col-index) var(--pos-col-code) minmax(150px, 1fr)
+    var(--pos-col-qty) var(--pos-col-rate) var(--pos-col-disc)
+    var(--pos-col-amount) var(--pos-col-remove);
+  min-width: 700px;
+}
+
+.pos-line-editor[data-tax] {
+  --line-columns: var(--pos-col-index) var(--pos-col-code) minmax(140px, 1fr)
+    var(--pos-col-qty) var(--pos-col-rate) var(--pos-col-disc)
+    var(--pos-col-tax) var(--pos-col-amount) var(--pos-col-remove);
+  min-width: 770px;
+}
+
+.pos-line-editor .line-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  grid-template-areas: "index code item qty price disc amount remove";
+}
+
+.pos-line-editor[data-tax] .line-head {
+  grid-template-areas: "index code item qty price disc tax amount remove";
+}
+
+.pos-line-editor .line-row {
+  grid-template-areas: "index code item qty price disc amount remove";
+}
+
+.pos-line-editor[data-tax] .line-row {
+  grid-template-areas: "index code item qty price disc tax amount remove";
+}
+
+.line-head-index,
+.line-index {
+  grid-area: index;
+}
+
+.line-head-code,
+.line-code {
+  grid-area: code;
+}
+
+.line-row-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--entry-control);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.line-item-meta {
+  text-align: start;
+}
+
+.line-qty-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.line-uom-badge {
+  white-space: nowrap;
+}
+
+.line-uom-select {
+  width: auto;
+  min-width: var(--space-48);
+  padding-inline: var(--space-6);
+  min-height: var(--entry-control);
+  font-size: var(--font-small);
+}
+
+/* Remove visible per-rate-cell currency suffix in POS mode; header shows Rate (₹). */
+.pos-line-editor .line-price .money-input[data-currency-position="suffix"] .money-input-field {
+  padding-inline-end: var(--space-10);
+}
+
+.pos-line-editor .line-price .money-input-currency {
+  display: none;
+}
+
+.pos-line-editor .line-qty .money-input-field,
+.pos-line-editor .line-price .money-input-field,
+.pos-line-editor .line-disc .money-input-field,
+.pos-line-editor .line-tax .money-input-field {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-page .input:not(.textarea),
+.pos-page .entry-customer-action,
+.pos-page .line-remove {
+  min-height: var(--entry-control);
+}
+
+.pos-page .line-remove {
+  width: var(--entry-control);
+}
+
+.pos-note-bar {
+  flex-shrink: 0;
+  padding-top: var(--space-4);
+}
+
+.pos-note-bar .textarea {
+  min-height: var(--control-md);
+  resize: none;
+}
+
+/* Checkout panel */
+.pos-side-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  padding: var(--space-12);
+  gap: var(--space-10);
+}
+
+.pos-side-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-10);
+  align-content: start;
+}
+
+.pos-total-card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+
+.pos-total-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+
+.pos-total-label {
+  font-size: var(--font-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.pos-total-amount {
+  font-size: var(--font-metric);
+  line-height: var(--line-metric);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.pos-total-sub {
+  margin: 0;
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-balance-banner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-payment-panel {
+  display: grid;
+  gap: var(--space-10);
+  align-content: start;
+}
+
+.pos-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+
+.pos-paid-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-10);
+}
+
+.pos-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.pos-discount-box {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.pos-due-box {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.pos-checkout-actions {
+  flex-shrink: 0;
+  display: grid;
+  gap: var(--space-8);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.pos-action-primary {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.pos-action-hint {
+  font-size: var(--font-small);
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+/* Below 1024px: normal document flow, stack checkout below lines */
+@media (max-width: 1023px) {
+  .pos-page {
+    height: auto;
+    overflow: visible;
+    padding: var(--space-12);
+  }
+  .pos-form,
+  .pos-shell,
+  .pos-main-col,
+  .pos-lines-scroll,
+  .pos-side-col,
+  .pos-side-scroll {
+    overflow: visible;
+    height: auto;
+    flex: 0 0 auto;
+  }
+  .pos-grid {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: visible;
+  }
+  .pos-lines-scroll {
+    padding-inline-end: 0;
+  }
+  .pos-line-editor,
+  .pos-line-editor[data-tax] {
+    min-width: 0;
+  }
+  .pos-line-editor .line-head {
+    display: none;
+  }
+  .pos-line-editor .line-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "index remove"
+      "code code"
+      "item item"
+      "qty price"
+      "disc amount";
+    align-items: end;
+    gap: var(--space-10) var(--space-8);
+    padding: var(--space-12);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+  .pos-line-editor[data-tax] .line-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "index remove"
+      "code code"
+      "item item"
+      "qty price"
+      "disc tax"
+      "amount amount";
+  }
+  .pos-line-editor .line-label {
+    display: block;
+  }
+  .pos-line-editor .line-row-number {
+    justify-content: flex-start;
+  }
+  .pos-line-editor .line-amount-value {
+    justify-content: flex-start;
+  }
+  .pos-line-editor .line-remove {
+    justify-self: end;
+  }
+  .pos-action-hint {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .pos-page .button,
+  .pos-page .pos-meta-pill,
+  .pos-page .line-uom-select {
+    min-height: var(--touch-target);
+  }
+}

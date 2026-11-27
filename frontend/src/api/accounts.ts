@@ -143,6 +143,12 @@ export const accountLineSchema = z.object({
     .int()
     .nullish()
     .transform((value) => value ?? null),
+  sku: z.string().nullish(),
+  unit: z.string().nullish(),
+  hsn_code: z.string().nullish(),
+  discount_value: z.number().finite().nullish(),
+  discount_is_percent: z.boolean().nullish(),
+  meta_json: z.record(z.string(), z.unknown()).nullish(),
   covered_minor: optionalMinor,
   coverage: z
     .enum(["covered", "partial", "open"])
@@ -210,6 +216,13 @@ export const accountEntrySchema = z.object({
     .array(settleSchema)
     .nullish()
     .transform((value) => value ?? []),
+  bill_discount_value: z.number().finite().nullish(),
+  bill_discount_is_percent: z.boolean().nullish(),
+  outlet: z.string().nullish(),
+  salesperson: z.string().nullish(),
+  vehicle: z.string().nullish(),
+  payment_reference: z.string().nullish(),
+  is_interstate: z.boolean().nullish(),
   ...entryTaxShape,
 });
 export type AccountEntry = z.infer<typeof accountEntrySchema>;
@@ -398,6 +411,11 @@ export type LinePayload = {
   quantity: number;
   unit_price_minor: number;
   item_id?: number;
+  sku?: string;
+  unit?: string;
+  hsn_code?: string;
+  discount_value?: number;
+  discount_is_percent?: boolean;
   /** Percent (0 = zero-rated). Sent only while the organization charges tax; the server ignores it otherwise. */
   tax_rate?: number;
 };
@@ -414,6 +432,13 @@ export type SalePayload = {
   method?: PaymentMethod;
   /** Owner / admin only: allow a sale that takes the customer over their limit under the "block" policy. */
   override_credit_limit?: boolean;
+  bill_discount_value?: number;
+  bill_discount_is_percent?: boolean;
+  outlet?: string;
+  salesperson?: string;
+  vehicle?: string;
+  payment_reference?: string;
+  is_interstate?: boolean;
 };
 export type PaymentPayload = {
   entry_date: string;

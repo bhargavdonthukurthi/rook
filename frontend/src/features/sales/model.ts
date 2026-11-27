@@ -293,6 +293,24 @@ export function saleEntry(sale: SaleRow | SaleDetail): AccountEntry {
     settled_minor: sale.settled_minor,
     remaining_minor: sale.remaining_minor,
     overdue: sale.overdue,
+    ...("outlet" in sale && sale.outlet !== undefined ? { outlet: sale.outlet } : {}),
+    ...("salesperson" in sale && sale.salesperson !== undefined
+      ? { salesperson: sale.salesperson }
+      : {}),
+    ...("vehicle" in sale && sale.vehicle !== undefined ? { vehicle: sale.vehicle } : {}),
+    ...("payment_reference" in sale && sale.payment_reference !== undefined
+      ? { payment_reference: sale.payment_reference }
+      : {}),
+    ...("is_interstate" in sale && sale.is_interstate !== undefined
+      ? { is_interstate: sale.is_interstate }
+      : {}),
+    ...("bill_discount_value" in sale && sale.bill_discount_value !== undefined
+      ? { bill_discount_value: sale.bill_discount_value }
+      : {}),
+    ...("bill_discount_is_percent" in sale &&
+    sale.bill_discount_is_percent !== undefined
+      ? { bill_discount_is_percent: sale.bill_discount_is_percent }
+      : {}),
   };
 }
 

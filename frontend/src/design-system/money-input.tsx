@@ -34,6 +34,8 @@ export type MoneyInputProps = Omit<
   /** Permit a leading minus sign (credits, adjustments). */
   allowNegative?: boolean;
   currencyPosition?: "prefix" | "suffix";
+  /** Override the rendered currency label (e.g. "₹" instead of "INR"). */
+  currencyLabel?: string;
 };
 
 /** Group the integer digits with commas; the amount input always uses "." for decimals. */
@@ -87,6 +89,7 @@ export function MoneyInput({
   invalid,
   allowNegative = false,
   currencyPosition = "suffix",
+  currencyLabel,
   disabled,
   className,
   onFocus,
@@ -98,7 +101,7 @@ export function MoneyInput({
   const currencyId = useId();
   const hintId = useId();
   const exponent = exponentForCurrency(currency);
-  const code = normalizeCurrency(currency) ?? currency;
+  const code = currencyLabel ?? normalizeCurrency(currency) ?? currency;
   // null means "not editing": show the grouped, fully padded amount.
   const [draft, setDraft] = useState<string | null>(null);
   // Why the last keystroke was refused: announced politely and shown under the field until the next valid one.
@@ -179,6 +182,8 @@ export type RHFMoneyInputProps<T extends FieldValues> = {
   name: FieldPath<T>;
   label: string;
   currency: string;
+  currencyPosition?: "prefix" | "suffix";
+  currencyLabel?: string;
   hint?: string;
   required?: boolean;
   disabled?: boolean;
@@ -195,6 +200,8 @@ export function RHFMoneyInput<T extends FieldValues>({
   name,
   label,
   currency,
+  currencyPosition,
+  currencyLabel,
   hint,
   required,
   disabled,
@@ -221,6 +228,8 @@ export function RHFMoneyInput<T extends FieldValues>({
             ref={field.ref}
             onBlur={field.onBlur}
             currency={currency}
+            currencyPosition={currencyPosition}
+            currencyLabel={currencyLabel}
             allowNegative={allowNegative}
             disabled={disabled ?? field.disabled}
             value={typeof field.value === "number" ? field.value : null}

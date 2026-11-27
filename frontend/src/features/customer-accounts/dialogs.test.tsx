@@ -65,23 +65,28 @@ test("a cash sale sends its lines, the paid-now amount and the method, and no du
       payment: cashSalePayment,
     }),
   );
-  const { user } = await openStatement();
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  const { user, router } = await openStatement();
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
+  );
+  const pos = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   await user.type(
-    within(dialog).getByLabelText("Item 1 description"),
+    within(pos).getByLabelText("Item 1 description"),
     "Rice 5kg",
   );
-  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "2");
-  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "3.5");
-  expect(within(dialog).getByLabelText("Item 1 amount")).toHaveTextContent(
+  await user.type(within(pos).getByLabelText("Item 1 quantity"), "2");
+  await user.type(within(pos).getByLabelText("Item 1 unit price"), "3.5");
+  expect(within(pos).getByLabelText("Item 1 amount")).toHaveTextContent(
     /7\.000/,
   );
   await user.click(
-    within(dialog).getByRole("button", { name: "Paid in full" }),
+    within(pos).getByRole("button", { name: "Paid in full" }),
   );
-  expect(within(dialog).getByLabelText(/^Paid now/)).toHaveValue("7.000");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  expect(within(pos).getByLabelText(/^Paid now/)).toHaveValue("7.000");
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   const today = localCalendarDate(new Date());
   expect(bodies[0]).toEqual({
@@ -90,7 +95,7 @@ test("a cash sale sends its lines, the paid-now amount and the method, and no du
     paid_now_minor: 7000,
     method: "cash",
   });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(router.state.location.search).toBe(""));
 });
 
 test("a credit sale with a single total sends no payment fields", async () => {
@@ -99,15 +104,17 @@ test("a credit sale with a single total sends no payment fields", async () => {
     created({ sale: openSale, payment: null }),
   );
   const { user } = await openStatement();
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const pos = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   await user.click(
-    within(dialog).getByRole("button", { name: "Single total" }),
+    within(pos).getByRole("button", { name: "Single total" }),
   );
-  await user.type(within(dialog).getByLabelText(/^Sale total/), "12.5");
-  await user.type(within(dialog).getByLabelText("Note"), "Pay at month end");
-  expect(within(dialog).queryByLabelText("Payment method")).toBeNull();
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.type(within(pos).getByLabelText(/^Sale total/), "12.5");
+  await user.type(within(pos).getByLabelText("Note"), "Pay at month end");
+  expect(within(pos).queryByLabelText("Payment method")).toBeNull();
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({
     amount_minor: 12500,
@@ -123,28 +130,30 @@ test("sale validation stops an empty line, an over-large paid-now amount and a d
     created({ sale: openSale, payment: null }),
   );
   const { user } = await openStatement();
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  expect(await within(dialog).findByText("Enter a description.")).toBeVisible();
-  expect(within(dialog).getByText("Enter a price.")).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const pos = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
+  expect(await within(pos).findByText("Enter a description.")).toBeVisible();
+  expect(within(pos).getByText("Enter a price.")).toBeVisible();
   // A blank quantity means one, so it is not a problem.
-  expect(within(dialog).queryByText("Enter a quantity.")).toBeNull();
-  expect(within(dialog).getByText("There are 2 problems to fix")).toBeVisible();
-  await user.type(within(dialog).getByLabelText("Item 1 description"), "Tea");
-  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "1");
-  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "2");
-  await user.type(within(dialog).getByLabelText(/^Paid now/), "5");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  expect(within(pos).queryByText("Enter a quantity.")).toBeNull();
+  expect(within(pos).getByText("There are 2 problems to fix")).toBeVisible();
+  await user.type(within(pos).getByLabelText("Item 1 description"), "Tea");
+  await user.type(within(pos).getByLabelText("Item 1 quantity"), "1");
+  await user.type(within(pos).getByLabelText("Item 1 unit price"), "2");
+  await user.type(within(pos).getByLabelText(/^Paid now/), "5");
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
   expect(
-    await within(dialog).findByText(
+    await within(pos).findByText(
       "Paid now cannot be more than the sale total.",
     ),
   ).toBeVisible();
   expect(bodies).toHaveLength(0);
 });
 
-test("server field errors land on the quantity and total fields and keep the dialog open", async () => {
+test("server field errors land on the quantity and total fields and stay on the POS page", async () => {
   server.use(
     http.post(`${accounts}/4/sales`, () =>
       HttpResponse.json(
@@ -162,14 +171,16 @@ test("server field errors land on the quantity and total fields and keep the dia
     ),
   );
   const { user } = await openStatement();
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("Item 1 description"), "Tea");
-  await user.type(within(dialog).getByLabelText("Item 1 quantity"), "1");
-  await user.type(within(dialog).getByLabelText("Item 1 unit price"), "2");
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  expect(await within(dialog).findByText("Check this value.")).toBeVisible();
-  expect(screen.getByRole("dialog")).toBeVisible();
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const pos = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
+  await user.type(within(pos).getByLabelText("Item 1 description"), "Tea");
+  await user.type(within(pos).getByLabelText("Item 1 quantity"), "1");
+  await user.type(within(pos).getByLabelText("Item 1 unit price"), "2");
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
+  expect(await within(pos).findByText("Check this value.")).toBeVisible();
+  expect(within(pos).getByLabelText("Item 1 description")).toHaveValue("Tea");
 });
 
 test("the walk-in shortcut fetches the walk-in customer and records a sale against it", async () => {
@@ -186,30 +197,32 @@ test("the walk-in shortcut fetches the walk-in customer and records a sale again
   );
   const { user } = await setup("/org/21/customer_accounts");
   await screen.findByRole("link", { name: "Short Client" });
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const pos = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   // Without a customer the sale is refused first.
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  expect(await within(dialog).findByText("Choose a customer.")).toBeVisible();
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
+  expect(await within(pos).findByText("Choose a customer.")).toBeVisible();
   await user.click(
-    within(dialog).getByRole("button", {
+    within(pos).getByRole("button", {
       name: "Walk-in customer (no account)",
     }),
   );
   await waitFor(() =>
     expect(
-      within(dialog).getByRole("combobox", { name: "Customer" }),
+      within(pos).getByRole("combobox", { name: "Customer" }),
     ).toHaveValue("Walk-in customer"),
   );
   expect(walkIns).toHaveLength(1);
   await user.click(
-    within(dialog).getByRole("button", { name: "Single total" }),
+    within(pos).getByRole("button", { name: "Single total" }),
   );
-  await user.type(within(dialog).getByLabelText(/^Sale total/), "5");
+  await user.type(within(pos).getByLabelText(/^Sale total/), "5");
   await user.click(
-    within(dialog).getByRole("button", { name: "Paid in full" }),
+    within(pos).getByRole("button", { name: "Paid in full" }),
   );
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(pos).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toMatchObject({
     amount_minor: 5000,

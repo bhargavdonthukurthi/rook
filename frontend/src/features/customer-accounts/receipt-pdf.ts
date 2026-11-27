@@ -46,8 +46,11 @@ function header(
     ? taxRegistrationLine(org.tax)
     : null;
   const buyerGstin = customer.gstin || customer.tax_id;
-  const outlet = extractTag(entry.note, "Outlet");
-  const salesperson = extractTag(entry.note, "Salesperson");
+  const outlet = entry.outlet?.trim() || extractTag(entry.note, "Outlet");
+  const salesperson =
+    entry.salesperson?.trim() || extractTag(entry.note, "Salesperson");
+  const paymentRef =
+    entry.payment_reference?.trim() || extractTag(entry.note, "Ref");
   return {
     spec: {
       orgId: org.id,
@@ -68,6 +71,7 @@ function header(
       { type: "text", text: `Date: ${entry.entry_date}` },
       ...(outlet ? [{ type: "text" as const, text: `Outlet: ${outlet}`, size: 9 }] : []),
       ...(salesperson ? [{ type: "text" as const, text: `Served by: ${salesperson}`, size: 9 }] : []),
+      ...(paymentRef ? [{ type: "text" as const, text: `Payment ref: ${paymentRef}`, size: 9 }] : []),
       { type: "text", text: partyLabel, bold: true },
       { type: "text", text: customer.name, bold: true, size: 13 },
       ...(customer.phone
@@ -189,9 +193,12 @@ export function cashSaleReceiptPdfSpec(
     org.tax?.label?.trim().toUpperCase() === "GST" ||
     taxName.trim().toUpperCase() === "GST";
   const buyerGstin = customer.gstin || customer.tax_id;
-  const isInterstate =
-    isGst &&
-    isInterstateGst(org.tax?.registrationNumber, buyerGstin);
+  // Respect an explicit false from structured sale data; infer from GSTIN prefixes only when absent/null.
+  const isInterstate = isGst
+    ? typeof sale.is_interstate === "boolean"
+      ? sale.is_interstate
+      : isInterstateGst(org.tax?.registrationNumber, buyerGstin)
+    : false;
   const isIndianGst =
     isGst &&
     (currency === "INR" ||
@@ -215,20 +222,35 @@ export function cashSaleReceiptPdfSpec(
               ],
         columnWidths: size === "thermal_80mm" ? [85, 25, 45, 47] : undefined,
         rows: sale.lines.map((line) => {
-          const lineRecord = line as unknown as Record<string, unknown>;
           const metaRecord =
-            lineRecord.meta_json && typeof lineRecord.meta_json === "object"
-              ? (lineRecord.meta_json as Record<string, unknown>)
+            line.meta_json && typeof line.meta_json === "object"
+              ? line.meta_json
               : null;
           const hsn =
-            (typeof lineRecord.hsn_code === "string" && lineRecord.hsn_code) ||
-            (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
-            "";
-          const desc = hsn ? `${line.description} [HSN ${hsn}]` : line.description;
+            line.hsn_code?.trim() ||
+            (typeof metaRecord?.hsn_code === "string"
+              ? metaRecord.hsn_code.trim()
+              : "");
+          const sku =
+            line.sku?.trim() ||
+            (typeof metaRecord?.sku === "string" ? metaRecord.sku.trim() : "");
+          const unit =
+            line.unit?.trim() ||
+            (typeof metaRecord?.unit === "string" ? metaRecord.unit.trim() : "");
+          let desc = line.description;
+          if (sku && !desc.includes(sku)) {
+            desc = `${desc} (${sku})`;
+          }
+          if (hsn && !desc.includes(`[HSN ${hsn}]`)) {
+            desc = `${desc} [HSN ${hsn}]`;
+          }
+          const qtyText = unit
+            ? `${quantityLabel(line.quantity)} ${unit}`
+            : quantityLabel(line.quantity);
           return taxView && size !== "thermal_80mm"
             ? [
                 desc,
-                quantityLabel(line.quantity),
+                qtyText,
                 pdfAmount(line.unit_price_minor, currency),
                 typeof line.tax_rate === "number"
                   ? formatTaxRate(line.tax_rate)
@@ -237,7 +259,7 @@ export function cashSaleReceiptPdfSpec(
               ]
             : [
                 desc,
-                quantityLabel(line.quantity),
+                qtyText,
                 pdfAmount(line.unit_price_minor, currency),
                 pdfAmount(line.amount_minor, currency),
               ];
@@ -359,10 +381,12 @@ export function deliveryChallanPdfSpec(
   size: ReceiptSize = "a4",
 ): PdfDocumentSpec {
   const buyerGstin = customer.gstin || customer.tax_id;
-  const outlet = extractTag(sale.note, "Outlet");
-  const salesperson = extractTag(sale.note, "Salesperson");
+  const outlet = sale.outlet?.trim() || extractTag(sale.note, "Outlet");
+  const salesperson =
+    sale.salesperson?.trim() || extractTag(sale.note, "Salesperson");
   const vehicle =
-    options?.vehicle ||
+    options?.vehicle?.trim() ||
+    sale.vehicle?.trim() ||
     extractTag(sale.note, "Vehicle") ||
     "Customer Transport / Local Delivery";
   const challanNo = sale.reference_no
@@ -452,27 +476,34 @@ export function deliveryChallanPdfSpec(
               ],
         columnWidths: size === "thermal_80mm" ? [20, 100, 45, 40] : undefined,
         rows: sale.lines.map((line, idx) => {
-          const lineRecord = line as unknown as Record<string, unknown>;
           const metaRecord =
-            lineRecord.meta_json && typeof lineRecord.meta_json === "object"
-              ? (lineRecord.meta_json as Record<string, unknown>)
+            line.meta_json && typeof line.meta_json === "object"
+              ? line.meta_json
               : null;
           const hsn =
-            (typeof lineRecord.hsn_code === "string" && lineRecord.hsn_code) ||
-            (typeof metaRecord?.hsn_code === "string" && metaRecord.hsn_code) ||
+            line.hsn_code?.trim() ||
+            (typeof metaRecord?.hsn_code === "string"
+              ? metaRecord.hsn_code.trim()
+              : "") ||
             "-";
+          const unit =
+            line.unit?.trim() ||
+            (typeof metaRecord?.unit === "string" ? metaRecord.unit.trim() : "");
+          const qtyText = unit
+            ? `${quantityLabel(line.quantity)} ${unit}`
+            : quantityLabel(line.quantity);
           return size === "thermal_80mm"
             ? [
                 String(idx + 1),
                 line.description,
                 hsn,
-                quantityLabel(line.quantity),
+                qtyText,
               ]
             : [
                 String(idx + 1),
                 line.description,
                 hsn,
-                quantityLabel(line.quantity),
+                qtyText,
                 pdfAmount(line.unit_price_minor, currency),
                 pdfAmount(line.amount_minor, currency),
               ];

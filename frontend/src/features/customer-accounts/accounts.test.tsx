@@ -121,7 +121,7 @@ test("row actions open the statement and record a payment; viewers only read", a
 test("viewers cannot record anything from the list", async () => {
   await setup("/org/21/customer_accounts", "viewer");
   await screen.findByRole("link", { name: "Short Client" });
-  expect(screen.queryByRole("button", { name: "Record sale" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Record sale" })).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Actions for Short Client" }),
   ).toBeNull();
@@ -209,8 +209,8 @@ test("the date range is sent to the statement route", async () => {
 test("viewers see the statement without any recording or void action", async () => {
   await setup("/org/21/customer_accounts/4", "viewer");
   await screen.findByRole("heading", { name: "Short Client" });
+  expect(screen.queryByRole("link", { name: "Record sale" })).toBeNull();
   for (const name of [
-    "Record sale",
     "Record payment",
     "Record return",
     "Previous balance",
@@ -223,10 +223,10 @@ test("viewers see the statement without any recording or void action", async () 
   ).toBeVisible();
 });
 
-test("Record sale and Record payment are the buttons; members get Return and Previous balance under More actions, never Edit credit terms, Adjustment or Refund", async () => {
+test("Record sale and Record payment are the triggers; members get Return and Previous balance under More actions, never Edit credit terms, Adjustment or Refund", async () => {
   const { user } = await setup("/org/21/customer_accounts/4", "member");
   await screen.findByRole("heading", { name: "Short Client" });
-  expect(screen.getByRole("button", { name: "Record sale" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Record sale" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Record payment" })).toBeVisible();
   // Return and Previous balance are no longer buttons of their own.
   expect(screen.queryByRole("button", { name: "Record return" })).toBeNull();

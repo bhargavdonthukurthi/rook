@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, MessageCircle, Share2 } from "lucide-react";
 import {
   Button,
@@ -94,9 +94,12 @@ export function usePdfPreview() {
 export function PdfPreviewDialog({
   preview,
   onClose,
+  toolbar,
 }: {
   preview: PdfPreview;
   onClose: () => void;
+  /** Optional controls above the PDF frame (e.g. receipt size selector). */
+  toolbar?: ReactNode;
 }) {
   const [outcome, setOutcome] = useState<ShareOutcome | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -157,6 +160,7 @@ export function PdfPreviewDialog({
       }
     >
       {shareError && <InlineAlert tone="error">{shareError}</InlineAlert>}
+      {toolbar}
       {outcome === "downloaded" && (
         <InlineAlert
           tone="info"

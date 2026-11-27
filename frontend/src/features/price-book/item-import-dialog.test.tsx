@@ -363,9 +363,9 @@ test("the SKU option is off by default: no suggestion is requested and blank SKU
   ]);
   // Common unit words are stored as the standard short text; unknown text is kept.
   expect((bodies[0]?.rows as ImportRowBody[]).map((r) => r.unit)).toEqual([
-    "l",
+    "ltr",
     "kg",
-    "pcs",
+    "nos",
     "carton",
     "Bunch",
   ]);

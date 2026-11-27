@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Navigate,
   Outlet,
+  matchPath,
   useLocation,
   useNavigate,
   useParams,
@@ -23,7 +24,7 @@ import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
 import type { RequestContext } from "../api/client";
-import { canEditNonRetail, effectiveRole } from "../auth/permissions";
+import { canEditNonRetail, canUseCounter, effectiveRole } from "../auth/permissions";
 import {
   moduleAllowedFor,
   moduleRegistry,
@@ -145,6 +146,9 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (location.pathname === `/org/${context.orgId}/settings` ||
       location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
     settingsAllowedFor(role);
+  const isPos = Boolean(
+    matchPath("/org/:orgId/sales/new", location.pathname),
+  );
   return (
     <ThemeProvider
       brandSeed={
@@ -154,6 +158,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       }
     >
       <AppShell
+        compactSidebar={isPos}
         settingsMode={isSettings}
         returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
@@ -233,6 +238,23 @@ export function ModuleBoundary({ module }: { module: string }) {
   if (!moduleAllowedFor(module, role))
     return <PendingFeature reason="forbidden" />;
   return moduleVisible(module, modules, role) ? (
+    <Outlet />
+  ) : (
+    <PendingFeature reason="disabled" />
+  );
+}
+/**
+ * Sale entry (`/sales/new`) is available whenever either `sales` or `customer_accounts` is enabled, for counter roles.
+ * Disabled workspaces receive the unavailable boundary; forbidden roles (e.g. viewer) receive the forbidden boundary.
+ */
+export function SaleEntryBoundary() {
+  const { modules, role } = useWorkspace();
+  const activeModule = moduleVisible("sales", modules, role)
+    ? "sales"
+    : "customer_accounts";
+  if (!moduleAllowedFor(activeModule, role) || !canUseCounter(role))
+    return <PendingFeature reason="forbidden" />;
+  return moduleVisible(activeModule, modules, role) ? (
     <Outlet />
   ) : (
     <PendingFeature reason="disabled" />

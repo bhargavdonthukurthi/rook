@@ -4,6 +4,8 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
+  type ComponentProps,
   type KeyboardEvent,
 } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -18,17 +20,25 @@ import {
   type UseFormSetValue,
 } from "react-hook-form";
 import {
+  Badge,
   Button,
   IconButton,
+  Input,
   MoneyInput,
   MoneyText,
   QuantityInput,
+  Select,
 } from "../../design-system";
-import { decimalMoney, exponentForCurrency } from "../../domain/money";
+import {
+  currencyPrefix,
+  decimalMoney,
+  exponentForCurrency,
+} from "../../domain/money";
 import { formatQuantity, quantityText } from "../../domain/quantity";
 import { rateMilliOf } from "../../domain/sales-tax";
 import { calculateLineDiscount } from "../../domain/discount-math";
-import { ItemPicker } from "../price-book/item-picker";
+import { unitOptions } from "../../domain/units";
+import { ItemPicker, type PickedItem } from "../price-book/item-picker";
 import {
   DEFAULT_QUANTITY_MILLI,
   emptyLine,
@@ -53,8 +63,10 @@ type LineError = {
 
 /** The control ids of one row, derived from the row's stable key so focus can find them. */
 const idsOf = (baseId: string, key: string) => ({
+  code: `${baseId}-code-${key}`,
   item: `${baseId}-item-${key}`,
   qty: `${baseId}-qty-${key}`,
+  unit: `${baseId}-unit-${key}`,
   price: `${baseId}-price-${key}`,
   disc: `${baseId}-disc-${key}`,
   tax: `${baseId}-tax-${key}`,
@@ -68,6 +80,88 @@ function selectOnFocus(event: { target: EventTarget | null }) {
   queueMicrotask(() => input?.select?.());
 }
 
+function parsePercentDraft(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "-" || trimmed === "." || trimmed === "-.")
+    return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return undefined;
+  return Math.max(0, Math.min(100, parsed));
+}
+
+function PercentDiscountInput({
+  value,
+  onChange,
+  onBlur,
+  onFocus,
+  disabled,
+  invalid,
+  ...rest
+}: Omit<ComponentProps<typeof Input>, "value" | "onChange"> & {
+  value: number | null;
+  onChange: (value: number | null) => void;
+  invalid?: boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const draftParsed = draft === null ? null : parsePercentDraft(draft);
+  const shown =
+    draft !== null &&
+    (draftParsed === value || (draftParsed === undefined && draft !== ""))
+      ? draft
+      : value !== null && value !== undefined
+        ? String(value)
+        : "";
+  return (
+    <div
+      className="money-input"
+      data-currency-position="suffix"
+      data-invalid={invalid || undefined}
+      data-disabled={disabled || undefined}
+    >
+      <Input
+        {...rest}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        spellCheck={false}
+        disabled={disabled}
+        aria-invalid={invalid ? true : undefined}
+        className="money-input-field"
+        value={shown}
+        onFocus={(event) => {
+          setDraft(value !== null && value !== undefined ? String(value) : "");
+          onFocus?.(event);
+        }}
+        onChange={(event) => {
+          const nextRaw = event.target.value;
+          const trimmed = nextRaw.trim();
+          if (trimmed === "") {
+            setDraft("");
+            onChange(null);
+            return;
+          }
+          if (!/^-?\d*\.?\d*$/.test(trimmed)) return;
+          const parsed = parsePercentDraft(trimmed);
+          if (parsed === undefined) {
+            setDraft(nextRaw);
+            return;
+          }
+          const rawNum = Number(trimmed);
+          setDraft(rawNum !== parsed ? String(parsed) : nextRaw);
+          onChange(parsed);
+        }}
+        onBlur={(event) => {
+          setDraft(null);
+          onBlur?.(event);
+        }}
+      />
+      <span className="money-input-currency" aria-hidden="true">
+        %
+      </span>
+    </div>
+  );
+}
+
 type RowProps = {
   control: Control<LinesForm>;
   setValue: UseFormSetValue<LinesForm>;
@@ -76,6 +170,7 @@ type RowProps = {
   rowKey: string;
   index: number;
   count: number;
+  variant: "default" | "pos";
   /** The row's messages as text: a row is skipped when they are unchanged, and the form edits its error objects in place. */
   descriptionError: string;
   quantityError: string;
@@ -92,7 +187,7 @@ type RowProps = {
   priceListId?: number | null;
   clientId?: number | null;
   stockWarning: boolean;
-  /** Enter on a complete line: go to the next row's Item field, adding an empty row after the last one. */
+  /** Enter on a complete line: go to the next row's Code/Item field, adding an empty row after the last one. */
   onNext: (index: number) => void;
   onRemove: (index: number) => void;
 };
@@ -106,6 +201,7 @@ const LineRow = memo(function LineRow({
   rowKey,
   index,
   count,
+  variant,
   descriptionError,
   quantityError,
   priceError,
@@ -121,6 +217,7 @@ const LineRow = memo(function LineRow({
   onNext,
   onRemove,
 }: RowProps) {
+  const isPos = variant === "pos";
   const line =
     (useWatch({ control, name: `lines.${index}` }) as DraftLine | undefined) ??
     emptyLine();
@@ -136,8 +233,20 @@ const LineRow = memo(function LineRow({
   const onHand = line.on_hand_milli ?? null;
   const wanted = line.quantity_milli ?? DEFAULT_QUANTITY_MILLI;
   const stockText =
-    onHand !== null ? `${formatQuantity(onHand, unit)} on hand` : unit;
+    onHand !== null ? `${formatQuantity(onHand, unit)} on hand` : isPos ? "" : unit;
   const short = stockWarning && onHand !== null && wanted > onHand;
+  const hsnText = line.hsn_code?.trim() ? `HSN ${line.hsn_code.trim()}` : "";
+  const itemMetaText = [
+    hsnText,
+    short
+      ? onHand !== null && onHand > 0
+        ? `Only ${formatQuantity(onHand, unit)} on hand; the sale is still allowed.`
+        : "None on hand; the sale is still allowed."
+      : stockText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   const rawAmount = lineAmountMinor(line.quantity_milli, line.unit_price_minor);
   const lineDisc =
     rawAmount !== null && line.discount_value
@@ -149,7 +258,28 @@ const LineRow = memo(function LineRow({
       : 0;
   const amount = rawAmount !== null ? Math.max(0, rawAmount - lineDisc) : null;
 
-  /** Enter in Quantity or Price: finish the line and start the next, or go to what is still missing. */
+  function applyPickedItem(item: PickedItem) {
+    set("description", item.name);
+    set("item_id", item.id);
+    set("picked_name", item.name);
+    set("sku", item.sku ?? item.barcode ?? "");
+    set("unit_price_minor", item.price_minor);
+    set("unit", item.unit);
+    set("on_hand_milli", item.stock_on_hand_milli);
+    set("hsn_code", item.hsn_code ? String(item.hsn_code) : "");
+    if (taxOn) {
+      // The item's own rate fills the Tax % field (editable); an item without one leaves it to the default.
+      const rate = rateMilliOf(item.tax_rate);
+      set("item_tax_rate_milli", rate, false);
+      set("tax_rate_milli", rate);
+    }
+    if (getValues(at("quantity_milli")) === null)
+      set("quantity_milli", DEFAULT_QUANTITY_MILLI);
+    // The next thing a counter person does is type the quantity.
+    focusById(ids.qty);
+  }
+
+  /** Enter in Quantity, Price, Disc %, or Tax %: finish the line and start the next, or go to what is still missing. */
   function onEnter(event: KeyboardEvent<HTMLInputElement>) {
     if (
       event.key !== "Enter" ||
@@ -166,8 +296,52 @@ const LineRow = memo(function LineRow({
     onNext(index);
   }
 
+  const adHocUnitOptions = unitOptions([], line.unit);
+
   return (
-    <li className="line-row">
+    <li className="line-row" data-pos-row={index + 1}>
+      {isPos && (
+        <div className="line-cell line-index">
+          <span className="line-row-number" aria-hidden="true">
+            {number}
+          </span>
+        </div>
+      )}
+      {isPos && (
+        <div className="line-cell line-code">
+          <label className="line-label" htmlFor={ids.code}>
+            Code
+          </label>
+          <ItemPicker
+            exactCode
+            label={`Item ${number} code`}
+            value={line.sku ?? ""}
+            disabled={disabled}
+            priceListId={priceListId}
+            clientId={clientId}
+            rowKey={rowKey}
+            inputProps={{
+              id: ids.code,
+              placeholder: "SKU / Code",
+              onKeyDown: (event) => {
+                if (
+                  event.key !== "Enter" ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.nativeEvent.isComposing
+                )
+                  return;
+                if (event.currentTarget.value.trim() === "") {
+                  event.preventDefault();
+                  focusById(ids.item);
+                }
+              },
+            }}
+            onTextChange={(textValue) => set("sku", textValue)}
+            onPick={applyPickedItem}
+          />
+        </div>
+      )}
       <div className="line-cell line-item">
         <label className="line-label" htmlFor={ids.item}>
           Item
@@ -202,62 +376,86 @@ const LineRow = memo(function LineRow({
             const picked = getValues(at("picked_name")) as unknown;
             if (textValue !== picked) {
               set("item_id", null, false);
-              set("unit", undefined, false);
               set("on_hand_milli", null, false);
               set("item_tax_rate_milli", null, false);
+              if (!isPos) set("unit", undefined, false);
             }
           }}
-          onPick={(item) => {
-            set("description", item.name);
-            set("item_id", item.id);
-            set("picked_name", item.name);
-            set("unit_price_minor", item.price_minor);
-            set("unit", item.unit);
-            set("on_hand_milli", item.stock_on_hand_milli);
-            const itemHsn = item.hsn_code;
-            if (itemHsn) {
-              set("hsn_code", String(itemHsn));
-            }
-            if (taxOn) {
-              // The item's own rate fills the Tax % field (editable); an item without one leaves it to the default.
-              const rate = rateMilliOf(item.tax_rate);
-              set("item_tax_rate_milli", rate, false);
-              set("tax_rate_milli", rate);
-            }
-            if (getValues(at("quantity_milli")) === null)
-              set("quantity_milli", DEFAULT_QUANTITY_MILLI);
-            // The next thing a counter person does is type the quantity.
-            focusById(ids.qty);
-          }}
+          onPick={applyPickedItem}
         />
+        {isPos && itemMetaText && (
+          <p
+            id={hintId}
+            className="line-hint line-item-meta"
+            data-warning={short || undefined}
+          >
+            {itemMetaText}
+          </p>
+        )}
         {descriptionError && <p className="field-error">{descriptionError}</p>}
       </div>
       <div className="line-cell line-qty">
         <label className="line-label" htmlFor={ids.qty}>
-          Qty
+          {isPos ? "Qty & UOM" : "Qty"}
         </label>
-        <Controller
-          control={control}
-          name={`lines.${index}.quantity_milli`}
-          render={({ field: f }) => (
-            <QuantityInput
-              id={ids.qty}
-              aria-label={`Item ${number} quantity`}
-              aria-describedby={stockText ? hintId : undefined}
-              placeholder="1"
-              name={f.name}
-              ref={f.ref}
-              onBlur={f.onBlur}
-              onFocus={selectOnFocus}
-              onKeyDown={onEnter}
-              disabled={disabled}
-              invalid={!!quantityError}
-              value={typeof f.value === "number" ? f.value : null}
-              onChange={f.onChange}
-            />
-          )}
-        />
-        {stockText && (
+        <div className={isPos ? "line-qty-group" : undefined}>
+          <Controller
+            control={control}
+            name={`lines.${index}.quantity_milli`}
+            render={({ field: f }) => (
+              <QuantityInput
+                id={ids.qty}
+                aria-label={`Item ${number} quantity`}
+                aria-describedby={
+                  isPos
+                    ? itemMetaText
+                      ? hintId
+                      : undefined
+                    : stockText
+                      ? hintId
+                      : undefined
+                }
+                placeholder="1"
+                name={f.name}
+                ref={f.ref}
+                onBlur={f.onBlur}
+                onFocus={selectOnFocus}
+                onKeyDown={onEnter}
+                disabled={disabled}
+                invalid={!!quantityError}
+                value={typeof f.value === "number" ? f.value : null}
+                onChange={f.onChange}
+              />
+            )}
+          />
+          {isPos &&
+            (line.item_id !== null ? (
+              <Badge
+                tone="neutral"
+                className="line-uom-badge"
+                aria-label={`Item ${number} unit`}
+              >
+                {unit || "each"}
+              </Badge>
+            ) : (
+              <Select
+                id={ids.unit}
+                aria-label={`Item ${number} unit`}
+                className="line-uom-select"
+                disabled={disabled}
+                value={unit}
+                onChange={(event) => set("unit", event.target.value)}
+              >
+                <option value="">Unit</option>
+                {adHocUnitOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value}
+                  </option>
+                ))}
+              </Select>
+            ))}
+        </div>
+        {!isPos && stockText && (
           <p
             id={hintId}
             className="line-hint"
@@ -274,7 +472,9 @@ const LineRow = memo(function LineRow({
       </div>
       <div className="line-cell line-price">
         <label className="line-label" htmlFor={ids.price}>
-          Price{taxInclusive ? " (incl. tax)" : ""}
+          {isPos
+            ? `Rate (${currencyPrefix(currency)})${taxInclusive ? " (incl.)" : ""}`
+            : `Price${taxInclusive ? " (incl. tax)" : ""}`}
         </label>
         <Controller
           control={control}
@@ -307,11 +507,10 @@ const LineRow = memo(function LineRow({
           control={control}
           name={`lines.${index}.discount_value`}
           render={({ field: f }) => (
-            <QuantityInput
+            <PercentDiscountInput
               id={ids.disc}
               aria-label={`Item ${number} discount %`}
               placeholder="0"
-              unit="%"
               name={f.name}
               ref={f.ref}
               onBlur={f.onBlur}
@@ -320,11 +519,7 @@ const LineRow = memo(function LineRow({
               disabled={disabled}
               value={typeof f.value === "number" ? f.value : null}
               onChange={(val) => {
-                const num =
-                  val === null || val === undefined
-                    ? null
-                    : Math.max(0, Math.min(100, val));
-                f.onChange(num);
+                f.onChange(val);
               }}
             />
           )}
@@ -391,12 +586,8 @@ const LineRow = memo(function LineRow({
 
 /**
  * Itemised lines for a sale or return: item picker (free text always allowed), quantity in thousandths, unit price
- * and the computed amount. A header row names the columns on wide screens; on narrow screens each row is a card with a
- * visible label per field. Row controls carry the line number in their accessible name, so each has a distinct name.
- *
- * Keyboard (counter flow): picking an item moves to its quantity, which is 1 unless typed; Enter in the quantity or the
- * price finishes a complete line and starts the next one at its Item field; "Add item" focuses the new row's Item field;
- * removing a row focuses its neighbour. A blank quantity counts as 1.
+ * and the computed amount. `variant="pos"` renders the dedicated full-screen POS columns (`#`, `Code`, `Item`,
+ * `Qty & UOM`, `Rate`, `Disc %`, `Tax %`, `Amount`, `Delete`) while `variant="default"` preserves the Return dialog.
  */
 export function LineFields<T extends LinesForm>({
   control,
@@ -409,6 +600,7 @@ export function LineFields<T extends LinesForm>({
   clientId,
   stockWarning = false,
   tax = null,
+  variant = "default",
 }: {
   control: Control<T>;
   setValue: UseFormSetValue<T>;
@@ -423,9 +615,11 @@ export function LineFields<T extends LinesForm>({
   stockWarning?: boolean;
   /** The organization charges sales tax: each line gets a Tax % field. Without it the editor is exactly as before. */
   tax?: TaxContext | null;
+  /** `pos` enables `#`, exact `Code` lookup, UOM badge/select, and POS header labels. */
+  variant?: "default" | "pos";
 }) {
   const baseId = useId();
-  // Rows are typed against the lines form; the caller's generic form is a superset of it.
+  const isPos = variant === "pos";
   const lineControl = control as unknown as Control<LinesForm>;
   const lineSet = setValue as unknown as UseFormSetValue<LinesForm>;
   const lineGet = getValues as unknown as UseFormGetValues<LinesForm>;
@@ -433,8 +627,6 @@ export function LineFields<T extends LinesForm>({
     control: lineControl,
     name: "lines",
   });
-  // Messages for the rows sit under their index. When the list itself also has a message (none added, total too large)
-  // the form keeps both on one object, so the rows are read by index whether or not that object is an array.
   const lineErrors = (errors as FieldErrors<LinesForm>).lines as
     | (Record<number, LineError | undefined> & {
         message?: string;
@@ -444,15 +636,24 @@ export function LineFields<T extends LinesForm>({
   const rowError = (index: number) => lineErrors?.[index];
   const listError = lineErrors?.root?.message ?? lineErrors?.message ?? "";
 
+  const focusRowTarget = useCallback(
+    (key: string) => {
+      const ids = idsOf(baseId, key);
+      const codeEl = document.getElementById(ids.code);
+      if (isPos && codeEl) codeEl.focus();
+      else focusById(ids.item);
+    },
+    [baseId, isPos],
+  );
+
   // A row added by "Add item" or by Enter gets focus once it exists.
   const focusNewRow = useRef(false);
   useEffect(() => {
     if (!focusNewRow.current) return;
     focusNewRow.current = false;
     const last = fields[fields.length - 1];
-    if (last) focusById(idsOf(baseId, last.id).item);
-  }, [fields, baseId]);
-  // The row callbacks stay the same function between renders, so a row re-renders only for its own changes.
+    if (last) focusRowTarget(last.id);
+  }, [fields, focusRowTarget]);
   const latest = useRef({ fields, append, remove });
   useEffect(() => {
     latest.current = { fields, append, remove };
@@ -464,29 +665,40 @@ export function LineFields<T extends LinesForm>({
   const next = useCallback(
     (index: number) => {
       const following = latest.current.fields[index + 1];
-      if (following) focusById(idsOf(baseId, following.id).item);
+      if (following) focusRowTarget(following.id);
       else addRow();
     },
-    [baseId, addRow],
+    [focusRowTarget, addRow],
   );
   const removeRow = useCallback(
     (index: number) => {
       const rows = latest.current.fields;
       const neighbour = rows[index + 1] ?? rows[index - 1];
-      if (neighbour) focusById(idsOf(baseId, neighbour.id).item);
+      if (neighbour) focusRowTarget(neighbour.id);
       latest.current.remove(index);
     },
-    [baseId],
+    [focusRowTarget],
   );
 
+  const prefix = currencyPrefix(currency);
+
   return (
-    <div className="line-editor" data-tax={tax ? "" : undefined}>
+    <div
+      className={isPos ? "line-editor pos-line-editor" : "line-editor"}
+      data-tax={tax ? "" : undefined}
+    >
       {/* Column headings for the wide layout; every control still carries its own full name. */}
       <div className="line-head" aria-hidden="true">
+        {isPos && <span className="line-head-index">#</span>}
+        {isPos && <span className="line-head-code">Code</span>}
         <span className="line-head-item">Item</span>
-        <span className="line-head-qty line-num">Qty</span>
+        <span className="line-head-qty line-num">
+          {isPos ? "Qty & UOM" : "Qty"}
+        </span>
         <span className="line-head-price line-num">
-          Price{tax?.inclusive ? " (incl. tax)" : ""}
+          {isPos
+            ? `Rate (${prefix})${tax?.inclusive ? " (incl.)" : ""}`
+            : `Price${tax?.inclusive ? " (incl. tax)" : ""}`}
         </span>
         <span className="line-head-disc line-num">Disc %</span>
         {tax && <span className="line-head-tax line-num">Tax %</span>}
@@ -504,6 +716,7 @@ export function LineFields<T extends LinesForm>({
             rowKey={field.id}
             index={index}
             count={fields.length}
+            variant={variant}
             descriptionError={rowError(index)?.description?.message ?? ""}
             quantityError={rowError(index)?.quantity_milli?.message ?? ""}
             priceError={rowError(index)?.unit_price_minor?.message ?? ""}

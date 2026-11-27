@@ -69,8 +69,11 @@ async function openStatement(opts: Opts = {}) {
 }
 async function openSaleOnStatement(opts: Opts = {}) {
   const route = await openStatement(opts);
-  await route.user.click(screen.getByRole("button", { name: "Record sale" }));
-  return { ...route, dialog: await screen.findByRole("dialog") };
+  await route.user.click(screen.getByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
+  return { ...route, dialog };
 }
 /** A sale of one single total, ready to save. */
 async function fillTotal(
@@ -89,7 +92,7 @@ const sold = { sale: cashSale, payment: cashSalePayment };
 // A1: one request per attempt, the same key on retry, a new key after a success
 // ---------------------------------------------------------------------------------------------------------------
 
-test("a double click on Save sale sends one request, with an Idempotency-Key", async () => {
+test("a double click on Save & New sends one request, with an Idempotency-Key", async () => {
   const seen: (string | null)[] = [];
   server.use(
     http.post(`${accounts}/4/sales`, async ({ request }) => {
@@ -100,14 +103,13 @@ test("a double click on Save sale sends one request, with an Idempotency-Key", a
   );
   const { user, dialog } = await openSaleOnStatement();
   await fillTotal(user, dialog);
-  const save = within(dialog).getByRole("button", { name: "Save sale" });
+  const save = within(dialog).getByRole("button", { name: "Save & New" });
   // Two clicks in the same tick: React has not re-rendered (and so not disabled the button) between them.
   await act(async () => {
     save.click();
     save.click();
   });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(seen).toHaveLength(1);
+  await waitFor(() => expect(seen).toHaveLength(1));
   expect(seen[0]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
@@ -120,14 +122,18 @@ test("Save is disabled while the sale is being saved", async () => {
   );
   const { user, dialog } = await openSaleOnStatement();
   await fillTotal(user, dialog);
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   expect(
-    within(dialog).getByRole("button", { name: /Save sale/ }),
+    within(dialog).getByRole("button", { name: "Save & New" }),
   ).toBeDisabled();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Save & New" }),
+    ).toBeEnabled(),
+  );
 });
 
-test("a retry after a failure reuses the key; the next dialog gets a new one", async () => {
+test("a retry after a failure reuses the key; the next sale gets a new one", async () => {
   const keys: (string | null)[] = [];
   let failures = 1;
   server.use(
@@ -140,24 +146,23 @@ test("a retry after a failure reuses the key; the next dialog gets a new one", a
   );
   const { user, dialog } = await openSaleOnStatement();
   await fillTotal(user, dialog);
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(keys).toHaveLength(1));
-  // The dialog stays open with its message; saving again is a retry of the same sale.
+  // The POS stays with the form values and error; saving again is a retry of the same sale.
   await waitFor(() =>
     expect(
-      within(dialog).getByRole("button", { name: "Save sale" }),
+      within(dialog).getByRole("button", { name: "Save & New" }),
     ).toBeEnabled(),
   );
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(keys).toHaveLength(2);
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
+  await waitFor(() => expect(keys).toHaveLength(2));
   expect(keys[1]).toBe(keys[0]);
 
-  // A new dialog is a new sale: a new key.
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const next = await screen.findByRole("dialog");
-  await fillTotal(user, next);
-  await user.click(within(next).getByRole("button", { name: "Save sale" }));
+  // After clean reset, picking a customer and saving is a new sale: a new key.
+  await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
+  await user.click(await screen.findByRole("option", { name: /Short Client/ }));
+  await fillTotal(user, dialog);
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(keys).toHaveLength(3));
   expect(keys[2]).not.toBe(keys[0]);
 });
@@ -201,26 +206,26 @@ test("a payment and a previous balance carry a key too", async () => {
   expect(keys.opening).not.toBe(keys.payment);
 });
 
-test("the dialog closes as soon as the sale is saved, without waiting for the lists to refresh", async () => {
+test("the POS resets as soon as the sale is saved, without waiting for the lists to refresh", async () => {
   const { user, dialog } = await openSaleOnStatement();
-  let statements = 0;
+  let listRefreshes = 0;
   server.use(
-    http.get(`${accounts}/4/statement`, async () => {
-      statements += 1;
-      // The refresh after saving is slow; the dialog must not wait for it.
+    http.get(accounts, async () => {
+      listRefreshes += 1;
+      // The refresh after saving is slow; the POS reset must not wait for it.
       await delay(4000);
-      return HttpResponse.json(statementResponse);
+      return HttpResponse.json(listResponse);
     }),
     http.post(`${accounts}/4/sales`, () =>
       HttpResponse.json(sold, { status: 201 }),
     ),
   );
   await fillTotal(user, dialog);
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), {
-    timeout: 2000,
-  });
-  await waitFor(() => expect(statements).toBeGreaterThan(0));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
+  await waitFor(() =>
+    expect(within(dialog).getByRole("combobox", { name: "Customer" })).toHaveValue(""),
+  { timeout: 2000 });
+  await waitFor(() => expect(listRefreshes).toBeGreaterThan(0));
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -237,8 +242,10 @@ test("the customer picker asks the server (50 at a time, after a pause) and does
   );
   const { user, listRequests } = await open("/org/21/customer_accounts");
   await screen.findByRole("link", { name: "Short Client" });
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   const customer = within(dialog).getByRole("combobox", { name: "Customer" });
   await user.click(customer);
   await screen.findByRole("option", { name: /Short Client/ });
@@ -261,8 +268,10 @@ test("the picker says when more customers match than it shows", async () => {
   };
   const { user } = await open("/org/21/customer_accounts", { list: many });
   await screen.findByRole("link", { name: "Short Client" });
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
   expect(
     await screen.findByText(
@@ -274,13 +283,15 @@ test("the picker says when more customers match than it shows", async () => {
 test("with no customers the picker says so and offers a link to add one", async () => {
   const none = { ...listResponse, data: [], total: 0 };
   const { user } = await open("/org/21/customer_accounts", { list: none });
-  await user.click(await screen.findByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(await screen.findByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   await user.click(within(dialog).getByRole("combobox", { name: "Customer" }));
   expect(
     (await screen.findAllByText("No customers yet")).length,
   ).toBeGreaterThan(0);
-  const add = within(screen.getByRole("dialog")).getByRole("link", {
+  const add = within(dialog).getByRole("link", {
     name: "Add a customer",
   });
   expect(add).toHaveAttribute("href", "/org/21/clients");
@@ -288,8 +299,10 @@ test("with no customers the picker says so and offers a link to add one", async 
 
 test("a search that matches nobody says so, without the add link", async () => {
   const { user, listRequests } = await open("/org/21/customer_accounts");
-  await user.click(await screen.findByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(await screen.findByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
   server.use(
     http.get(accounts, ({ request }) => {
       listRequests.push(new URL(request.url).searchParams);
@@ -369,8 +382,8 @@ test("an absurd price times quantity shows 'Check the amounts' instead of crashi
   expect(within(dialog).getByLabelText("Item 1 amount")).toHaveTextContent(
     "Check the amounts",
   );
-  // The dialog is still there, and Save explains instead of sending anything.
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  // The POS stays on screen, and Save explains instead of sending anything.
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   expect(
     await within(dialog).findAllByText(
       "This line comes to too much. Check the quantity and price.",
@@ -378,7 +391,7 @@ test("an absurd price times quantity shows 'Check the amounts' instead of crashi
   ).toHaveLength(1); // under the price field
   // and once more in the summary of problems at the top
   expect(within(dialog).getAllByText(/comes to too much/)).toHaveLength(2);
-  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "New sale" })).toBeInTheDocument();
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -401,8 +414,14 @@ test("the due date is retargeted when the customer's credit days arrive, and whe
       });
     }),
   );
-  await user.click(screen.getByRole("button", { name: "Record sale" }));
-  const dialog = await screen.findByRole("dialog");
+  await user.click(screen.getByRole("link", { name: "Record sale" }));
+  const dialog = (await screen.findByRole("heading", { name: "New sale" })).closest(
+    ".pos-page",
+  ) as HTMLElement;
+  // Switch to Credit mode so due-date controls are active.
+  await user.click(
+    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+  );
   // Before a customer: the organization default (15 days).
   expect(within(dialog).getByLabelText("Due date")).toHaveValue(
     addDays(today(), 15),
@@ -425,6 +444,9 @@ test("the due date is retargeted when the customer's credit days arrive, and whe
 
 test("quick due-date chips set the date from the sale date and stop the automatic retargeting", async () => {
   const { user, dialog } = await openSaleOnStatement();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+  );
   const chips = within(
     within(dialog).getByRole("group", { name: "Quick due dates" }),
   );
@@ -459,6 +481,9 @@ test("quick due-date chips set the date from the sale date and stop the automati
 
 test("the due date follows the sale date while it has not been touched", async () => {
   const { user, dialog } = await openSaleOnStatement();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Credit (Unpaid)" }),
+  );
   await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
   fireEvent.change(within(dialog).getByLabelText(/^Sale date/), {
     target: { value: "2026-03-01" },
@@ -566,7 +591,7 @@ test("with no match Enter keeps the typed text as a free-text line, says so, and
   await user.keyboard("{Enter}");
   expect(item).toHaveValue("Delivery");
   expect(within(dialog).getByLabelText("Item 1 quantity")).toHaveFocus();
-  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "New sale" })).toBeInTheDocument();
   expect(posts).toHaveLength(0);
 });
 
@@ -623,7 +648,7 @@ test("the barcode answer lands on its own row even after another row was added b
   expect(within(dialog).getByLabelText("Item 1 description")).toHaveValue("");
 });
 
-test("Enter in the quantity of a complete line starts the next line at its item field; Add item and Remove move focus", async () => {
+test("Enter in the quantity of a complete line starts the next line at its code field; Add item and Remove move focus", async () => {
   const { user, dialog } = await openSaleOnStatement({ modules: book });
   const item = within(dialog).getByLabelText("Item 1 description");
   await user.type(item, "basmati");
@@ -631,30 +656,30 @@ test("Enter in the quantity of a complete line starts the next line at its item 
   await user.keyboard("{Enter}");
   await user.keyboard("3{Enter}");
   const second = await within(dialog).findByLabelText("Item 2 description");
-  expect(second).toHaveFocus();
+  expect(within(dialog).getByLabelText("Item 2 code")).toHaveFocus();
   expect(within(dialog).getByLabelText("Item 1 quantity")).toHaveValue("3");
 
   // Enter in the price of an incomplete line goes to what is missing, and never submits.
   await user.click(within(dialog).getByLabelText("Item 2 unit price"));
   await user.keyboard("{Enter}");
   expect(second).toHaveFocus();
-  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "New sale" })).toBeInTheDocument();
 
-  // "Add item" focuses the new row's item field.
+  // "Add item" focuses the new row's code field.
   await user.click(within(dialog).getByRole("button", { name: "Add item" }));
   expect(
-    await within(dialog).findByLabelText("Item 3 description"),
+    await within(dialog).findByLabelText("Item 3 code"),
   ).toHaveFocus();
 
   // Removing a row hands focus to its neighbour.
   await user.click(
     within(dialog).getByRole("button", { name: "Remove item 3" }),
   );
-  expect(within(dialog).getByLabelText("Item 2 description")).toHaveFocus();
+  expect(within(dialog).getByLabelText("Item 2 code")).toHaveFocus();
   await user.click(
     within(dialog).getByRole("button", { name: "Remove item 1" }),
   );
-  expect(within(dialog).getByLabelText("Item 1 description")).toHaveFocus();
+  expect(within(dialog).getByLabelText("Item 1 code")).toHaveFocus();
 });
 
 test("a blank quantity counts as one in the amount and in what is sent", async () => {
@@ -671,7 +696,7 @@ test("a blank quantity counts as one in the amount and in what is sent", async (
   expect(within(dialog).getByLabelText("Item 1 amount")).toHaveTextContent(
     /2\.500/,
   );
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]!.lines).toEqual([
     { description: "Tea", quantity: 1, unit_price_minor: 2500 },
@@ -707,7 +732,7 @@ test("a tracked item shows its stock under the quantity and warns, without block
       "Only 12.5 bag on hand; the sale is still allowed.",
     ),
   ).toBeVisible();
-  await user.click(within(dialog).getByRole("button", { name: "Save sale" }));
+  await user.click(within(dialog).getByRole("button", { name: "Save & New" }));
   await waitFor(() => expect(posts).toHaveLength(1));
 });
 
@@ -869,15 +894,12 @@ test("date presets set the statement range", async () => {
 // B9: the customers list
 // ---------------------------------------------------------------------------------------------------------------
 
-test("?new=sale opens the sale dialog and clears the parameter", async () => {
+test("?new=sale redirects to /sales/new", async () => {
   const { router } = await open("/org/21/customer_accounts?new=sale");
-  const dialog = await screen.findByRole("dialog");
-  expect(
-    within(dialog).getByRole("heading", { name: "Record sale" }),
-  ).toBeVisible();
   await waitFor(() =>
-    expect(router.state.location.search).not.toContain("new="),
+    expect(router.state.location.pathname).toBe("/org/21/sales/new"),
   );
+  expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
 });
 
 test("?new=payment asks who is paying, then opens the payment dialog for that customer", async () => {
@@ -942,7 +964,7 @@ test("focus returns to the row's menu button after a dialog opened from it close
     name: "Actions for Short Client",
   });
   await user.click(kebab);
-  await user.click(screen.getByRole("menuitem", { name: "Record sale" }));
+  await user.click(screen.getByRole("menuitem", { name: "Record payment" }));
   const dialog = await screen.findByRole("dialog");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

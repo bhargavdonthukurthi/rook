@@ -21,6 +21,7 @@ import {
   OrganizationBoundary,
   PendingFeature,
   ModuleBoundary,
+  SaleEntryBoundary,
   StandaloneShell,
   WorkspaceLanding,
   WorkspaceRouteError,
@@ -278,6 +279,21 @@ export function createAppRoutes(): RouteObject[] {
                           lazy: async () => ({
                             Component: (
                               await import("../features/customer-accounts/statement-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
+                      // Static POS route before `/sales/:entryId`; open while either `sales` or `customer_accounts` is on.
+                      path: "sales/new",
+                      element: <SaleEntryBoundary />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/customer-accounts/sale-pos-page")
                             ).default,
                           }),
                         },
