@@ -80,7 +80,7 @@ async function setup(status: number | "valid" | "malformed") {
       },
     ),
   );
-  const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  const app = await coreSetup("/org/21/payroll", "owner", ["employees", "payroll"]);
   await screen.findAllByRole("button", { name: "New pay run" });
   const router = createMemoryRouter(
     [
@@ -92,7 +92,7 @@ async function setup(status: number | "valid" | "malformed") {
               context: app.store.capture(21),
               organization: coreOrg,
               role: "owner",
-              modules: ["employees"],
+              modules: ["employees", "payroll"],
             }}
           >
             <PreparePayrollDialog
@@ -272,7 +272,7 @@ test("editing a selected run preserves its scope and unknown metadata", async ()
       return HttpResponse.json({ ...run, ...updated });
     }),
   );
-  const app = await coreSetup("/org/21/payroll/1", "owner", ["employees"]);
+  const app = await coreSetup("/org/21/payroll/1", "owner", ["employees", "payroll"]);
   await app.user.click(await screen.findByRole("button", { name: "Edit payroll" }));
   expect(await screen.findByLabelText("Employee scope")).toHaveDisplayValue(
     "Selected employees (2)",
@@ -294,7 +294,7 @@ test("capability confirmation does not carry into a different tenant", async () 
         : new HttpResponse(null, { status: 503 });
     }),
   );
-  const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  const app = await coreSetup("/org/21/payroll", "owner", ["employees", "payroll"]);
   await screen.findAllByRole("button", { name: "New pay run" });
   function CapabilityState() {
     const capability = usePayrollCapabilities();
@@ -303,7 +303,7 @@ test("capability confirmation does not carry into a different tenant", async () 
   const view = (orgId: number) => (
     <QueryClientProvider client={app.queryClient}>
       <AuthProvider store={app.store} bootstrap={false}>
-        <WorkspaceContext.Provider value={{ context: app.store.capture(orgId), organization: { ...coreOrg, id: orgId }, role: "owner", modules: ["employees"] }}>
+        <WorkspaceContext.Provider value={{ context: app.store.capture(orgId), organization: { ...coreOrg, id: orgId }, role: "owner", modules: ["employees", "payroll"] }}>
           <CapabilityState />
         </WorkspaceContext.Provider>
       </AuthProvider>
@@ -331,7 +331,7 @@ test("a mounted preparation dialog blocks selected save after tenant switch", as
       return HttpResponse.json(run);
     }),
   );
-  const app = await coreSetup("/org/21/payroll", "owner", ["employees"]);
+  const app = await coreSetup("/org/21/payroll", "owner", ["employees", "payroll"]);
   await screen.findAllByRole("button", { name: "New pay run" });
   cleanup();
   let updateOrg!: (orgId: number) => void;
@@ -339,7 +339,7 @@ test("a mounted preparation dialog blocks selected save after tenant switch", as
     const [orgId, setOrgId] = useState(21);
     updateOrg = setOrgId;
     return (
-      <WorkspaceContext.Provider value={{ context: app.store.capture(orgId), organization: { ...coreOrg, id: orgId }, role: "owner", modules: ["employees"] }}>
+      <WorkspaceContext.Provider value={{ context: app.store.capture(orgId), organization: { ...coreOrg, id: orgId }, role: "owner", modules: ["employees", "payroll"] }}>
         <PreparePayrollDialog periodStart="2026-10-01" periodEnd="2026-10-31" employeeIds={[7, 8]} employeeNames={["Ada", "Ben"]} filteredSource={false} close={() => undefined} />
       </WorkspaceContext.Provider>
     );

@@ -555,69 +555,11 @@ impl OrgContext {
     }
 
     /// Base modules that are always enabled for any organization.
-    pub const BASE_MODULES: &'static [&'static str] = &["team"];
+    pub const BASE_MODULES: &'static [&'static str] = &crate::modules::BASE_MODULE_IDS;
 
-    /// Resolves default modules for a given business type preset.
+    /// Resolves default modules for a given business type preset from the canonical registry.
     pub fn preset_modules(business_type: &str) -> &'static [&'static str] {
-        match business_type {
-            "subcontractor" => &[
-                "dashboard",
-                "projects",
-                "clients",
-                "quotes",
-                "invoices",
-                "payments",
-                "doc_stamper",
-                "team",
-            ],
-            "agency" => &[
-                "dashboard",
-                "projects",
-                "clients",
-                "quotes",
-                "invoices",
-                "payments",
-                "team",
-                "employees",
-            ],
-            "professional" => &[
-                "dashboard",
-                "clients",
-                "quotes",
-                "invoices",
-                "payments",
-                "letters",
-                "doc_stamper",
-                "team",
-            ],
-            "retail" => &[
-                "dashboard",
-                "clients",
-                "invoices",
-                "payments",
-                "team",
-                "price_book",
-                "customer_accounts",
-                "sales",
-            ],
-            _ => &[
-                "dashboard",
-                "projects",
-                "clients",
-                "quotes",
-                "invoices",
-                "payments",
-                "employees",
-                "team",
-                "letters",
-                "doc_stamper",
-                "price_book",
-                "customer_accounts",
-                "inventory",
-                "goods_ledger",
-                "sales",
-            ],
-        }
+        crate::modules::preset_modules(business_type)
     }
 
     /// Checks if a module is enabled for this organization.
@@ -678,7 +620,8 @@ pub async fn is_module_enabled_for_org(
     org_id: i64,
     module_name: &str,
 ) -> Result<bool, AppError> {
-    if OrgContext::BASE_MODULES.contains(&module_name) {
+    let canonical = crate::modules::normalize_module_id(module_name);
+    if OrgContext::BASE_MODULES.contains(&canonical) {
         return Ok(true);
     }
 
@@ -689,10 +632,30 @@ pub async fn is_module_enabled_for_org(
             org_modules_query,
             [
                 LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(module_name.to_string()),
+                LibsqlValue::Text(canonical.to_string()),
             ],
         )
         .await
+        && let Ok(Some(row)) = rows.next().await
+        && let Ok(json) = row_to_json(&row)
+    {
+        return Ok(json
+            .get("enabled")
+            .and_then(|v| v.as_i64())
+            .map(|i| i == 1)
+            .unwrap_or(false));
+    }
+
+    if canonical == "payment_applications"
+        && let Ok(mut rows) = db
+            .query(
+                org_modules_query,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text("payment-applications".to_string()),
+                ],
+            )
+            .await
         && let Ok(Some(row)) = rows.next().await
         && let Ok(json) = row_to_json(&row)
     {
@@ -727,11 +690,17 @@ pub async fn is_module_enabled_for_org(
     if let Some(org_json) = org_json {
         if let Some(val) = org_json.get("enabled_modules") {
             if let Some(modules) = val.as_array() {
-                return Ok(modules.iter().any(|m| m.as_str() == Some(module_name)));
+                return Ok(modules.iter().any(|m| {
+                    m.as_str()
+                        .map(|s| crate::modules::normalize_module_id(s) == canonical)
+                        .unwrap_or(false)
+                }));
             } else if let Some(s) = val.as_str()
                 && let Ok(modules) = serde_json::from_str::<Vec<String>>(s)
             {
-                return Ok(modules.iter().any(|m| m == module_name));
+                return Ok(modules
+                    .iter()
+                    .any(|m| crate::modules::normalize_module_id(m) == canonical));
             }
         }
 
@@ -740,7 +709,7 @@ pub async fn is_module_enabled_for_org(
             .and_then(|v| v.as_str())
             .unwrap_or("custom");
 
-        return Ok(OrgContext::preset_modules(btype).contains(&module_name));
+        return Ok(OrgContext::preset_modules(btype).contains(&canonical));
     }
 
     Err(AppError::NotFound)

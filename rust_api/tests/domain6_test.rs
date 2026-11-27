@@ -65,7 +65,7 @@ async fn setup_domain6_test_db() -> AppState {
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             timezone TEXT NOT NULL DEFAULT 'UTC',
             meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'general',
-            enabled_modules TEXT NOT NULL DEFAULT '["customer_accounts", "clients", "sales", "price_book", "inventory", "goods_ledger", "dashboard", "invoices"]',
+            enabled_modules TEXT NOT NULL DEFAULT '["customer_accounts", "clients", "sales", "price_book", "inventory", "goods_ledger", "dashboard", "invoices", "quotes"]',
             plan_id TEXT NOT NULL DEFAULT 'trial',
             deletion_requested_at TEXT,
             deletion_requested_by INTEGER

@@ -55,6 +55,7 @@ import type { TaxRate } from "../../api/resource-schemas";
 import {
   taxFormSchema,
   normalizeProfileCountry,
+  orgTaxJurisdiction,
   type TaxForm,
 } from "./schemas";
 import { moduleLabels, presets } from "../organizations/presets";
@@ -83,6 +84,17 @@ function TaxDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const showIndianGst =
+    jurisdiction === "india" ||
+    (jurisdiction === "other" &&
+      (organization.currency === "INR" || organization.currency === "₹"));
+  const quickSlabs = isUae
+    ? [0, 5]
+    : showIndianGst
+      ? [0, 5, 12, 18, 28]
+      : [0, 5, 10, 15, 20];
   const [registrationRequired, setRegistrationRequired] = useState(false);
   const form = useForm<TaxForm>({
     resolver: zodResolver(taxFormSchema),
@@ -144,16 +156,33 @@ function TaxDialog({
       })}
     >
       <div className="pt-1">
-        <span className="field-label text-xs font-semibold text-muted">Quick GST Slabs</span>
+        <span className="field-label text-xs font-semibold text-muted">
+          {isUae
+            ? "Quick UAE VAT Rates"
+            : showIndianGst
+              ? "Quick GST Slabs"
+              : "Quick Tax Rates"}
+        </span>
         <div className="flex flex-wrap gap-1 pt-1">
-          {[0, 5, 12, 18, 28].map((slab) => (
+          {quickSlabs.map((slab) => (
             <Button
               key={slab}
               type="button"
               variant="secondary"
               size="xs"
               onClick={() => {
-                form.setValue("name", slab === 0 ? "GST 0% (Exempt)" : `GST ${slab}%`, {
+                const name = isUae
+                  ? slab === 0
+                    ? "VAT 0% (Zero-rated)"
+                    : `VAT ${slab}% (Standard)`
+                  : showIndianGst
+                    ? slab === 0
+                      ? "GST 0% (Exempt)"
+                      : `GST ${slab}%`
+                    : slab === 0
+                      ? "Tax 0% (Exempt)"
+                      : `VAT / Tax ${slab}%`;
+                form.setValue("name", name, {
                   shouldDirty: true,
                   shouldValidate: true,
                 });
@@ -173,7 +202,13 @@ function TaxDialog({
         name="name"
         label="Name"
         required
-        inputProps={{ placeholder: "e.g. Standard VAT (5%) or GST (18%)" }}
+        inputProps={{
+          placeholder: isUae
+            ? "e.g. Standard VAT (5%)"
+            : showIndianGst
+              ? "e.g. GST (18%)"
+              : "e.g. Standard VAT (5%)",
+        }}
       />
       <RHFField
         control={form.control}
@@ -182,14 +217,26 @@ function TaxDialog({
         required
         inputProps={{
           inputMode: "decimal",
-          placeholder: "5.00",
+          placeholder: showIndianGst ? "18.00" : "5.00",
         }}
       />
-      {Number(form.watch("percent")) > 0 && (
+      {Number(form.watch("percent")) > 0 && showIndianGst && (
         <div className="p-2 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
           <span className="font-semibold text-foreground">GST Profile Breakdown:</span>
           <span>• Intra-State (same state): CGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}% + SGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}%</span>
           <span>• Inter-State (other state): IGST {formatNumber(Number(form.watch("percent")), { maximumFractionDigits: 2 })}%</span>
+        </div>
+      )}
+      {isUae && Number(form.watch("percent")) > 0 && (
+        <div className="p-2 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+          <span className="font-semibold text-foreground">UAE VAT Summary:</span>
+          <span>
+            • Standard-rated supply at{" "}
+            {formatNumber(Number(form.watch("percent")), {
+              maximumFractionDigits: 2,
+            })}
+            %, printed alongside your 15-digit FTA TRN.
+          </span>
         </div>
       )}
       <RHFCheckbox
@@ -216,7 +263,13 @@ function TaxDialog({
    ========================================================================= */
 export function TaxesSection() {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const showIndianGst =
+    jurisdiction === "india" ||
+    (jurisdiction === "other" &&
+      (organization.currency === "INR" || organization.currency === "₹"));
   const query = useTaxes();
   const action = useResourceAction();
   const [editing, setEditing] = useState<TaxRate | "new" | null>(null);
@@ -237,21 +290,50 @@ export function TaxesSection() {
         meta: { align: "right" },
         cell: ({ row }) => formatPercentagePoints(Number(row.original.percent)),
       },
-      {
-        id: "gst_profile",
-        header: "GST Profile Breakdown",
-        cell: ({ row }) => {
-          const p = Number(row.original.percent);
-          if (p <= 0) return <span className="text-muted text-xs">Exempt / Zero-rated</span>;
-          const half = formatNumber(p / 2, { maximumFractionDigits: 2 });
-          return (
-            <div className="text-xs text-muted flex flex-col">
-              <span className="font-medium text-foreground">Intra-State: CGST {half}% + SGST {half}%</span>
-              <span>Inter-State: IGST {formatNumber(p, { maximumFractionDigits: 2 })}%</span>
-            </div>
-          );
-        },
-      },
+      ...(showIndianGst
+        ? [
+            {
+              id: "gst_profile",
+              header: "GST Profile Breakdown",
+              cell: ({ row }: { row: { original: TaxRate } }) => {
+                const p = Number(row.original.percent);
+                if (p <= 0)
+                  return (
+                    <span className="text-muted text-xs">
+                      Exempt / Zero-rated
+                    </span>
+                  );
+                const half = formatNumber(p / 2, { maximumFractionDigits: 2 });
+                return (
+                  <div className="text-xs text-muted flex flex-col">
+                    <span className="font-medium text-foreground">
+                      Intra-State: CGST {half}% + SGST {half}%
+                    </span>
+                    <span>
+                      Inter-State: IGST{" "}
+                      {formatNumber(p, { maximumFractionDigits: 2 })}%
+                    </span>
+                  </div>
+                );
+              },
+            },
+          ]
+        : isUae
+          ? [
+              {
+                id: "vat_treatment",
+                header: "UAE VAT Treatment",
+                cell: ({ row }: { row: { original: TaxRate } }) => {
+                  const p = Number(row.original.percent);
+                  return (
+                    <span className="text-xs text-muted">
+                      {p <= 0 ? "Zero-rated / Exempt (0%)" : `Standard VAT (${formatNumber(p, { maximumFractionDigits: 2 })}%)`}
+                    </span>
+                  );
+                },
+              },
+            ]
+          : []),
       {
         accessorKey: "is_default",
         header: "Default Status",
@@ -298,18 +380,23 @@ export function TaxesSection() {
         },
       },
     ],
-    [role],
+    [role, showIndianGst, isUae],
   );
 
-  async function populateGstSlabs() {
+  async function populateRegionalRates() {
     const existing = query.data ?? [];
-    const slabs = [
-      { name: "GST 0% (Exempt)", percent: 0, is_default: false },
-      { name: "GST 5%", percent: 5, is_default: false },
-      { name: "GST 12%", percent: 12, is_default: false },
-      { name: "GST 18%", percent: 18, is_default: existing.length === 0 },
-      { name: "GST 28%", percent: 28, is_default: false },
-    ];
+    const slabs = isUae
+      ? [
+          { name: "VAT 0% (Zero-rated)", percent: 0, is_default: false },
+          { name: "VAT 5% (Standard)", percent: 5, is_default: existing.length === 0 },
+        ]
+      : [
+          { name: "GST 0% (Exempt)", percent: 0, is_default: false },
+          { name: "GST 5%", percent: 5, is_default: false },
+          { name: "GST 12%", percent: 12, is_default: false },
+          { name: "GST 18%", percent: 18, is_default: existing.length === 0 },
+          { name: "GST 28%", percent: 28, is_default: false },
+        ];
     await action.run(
       async () => {
         for (const slab of slabs) {
@@ -319,7 +406,7 @@ export function TaxesSection() {
         }
       },
       ["taxes"],
-      "Standard Indian GST slabs added.",
+      isUae ? "Standard UAE VAT rates added." : "Standard Indian GST slabs added.",
     );
   }
 
@@ -327,17 +414,25 @@ export function TaxesSection() {
     <div className="settings-section-stack">
       <SettingsSection
         title="Taxes & VAT rates"
-        description="Define regional sales tax, VAT, or GST applied to commercial documents."
+        description={
+          isUae
+            ? "Define UAE Federal Tax Authority (FTA) VAT rates applied to commercial documents and retail sales."
+            : showIndianGst
+              ? "Define Indian GST slabs applied to commercial documents and retail sales."
+              : "Define regional sales tax or VAT rates applied to commercial documents."
+        }
         actions={
           role !== "viewer" && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => void populateGstSlabs()}
-                pending={action.pending}
-              >
-                Add standard GST slabs
-              </Button>
+              {(isUae || showIndianGst) && (
+                <Button
+                  variant="secondary"
+                  onClick={() => void populateRegionalRates()}
+                  pending={action.pending}
+                >
+                  {isUae ? "Add standard UAE VAT rates" : "Add standard GST slabs"}
+                </Button>
+              )}
               <Button onClick={() => setEditing("new")}>
                 <Plus aria-hidden="true" />
                 Add tax rate
@@ -435,6 +530,9 @@ const MODULE_CONFIG: Record<
   letters: {
     icon: Mail,
   },
+  payment_applications: {
+    icon: FileSpreadsheet,
+  },
   doc_stamper: {
     icon: Stamp,
   },
@@ -469,7 +567,7 @@ const PRESET_ICONS: Record<string, typeof HardHat> = {
 
 const PRESET_DESCRIPTIONS: Record<string, string> = {
   subcontractor:
-    "Projects, estimates, invoices, payments, and document stamping.",
+    "Projects, estimates, invoices, payment applications, payments, and document stamping.",
   agency: "Project delivery, client billing, payments, and employee records.",
   professional: "Client billing, proposals, letters, and document stamping.",
   retail:

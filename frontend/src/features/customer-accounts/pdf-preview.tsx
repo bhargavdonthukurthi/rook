@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, MessageCircle, Share2 } from "lucide-react";
 import {
   Button,
+  ButtonGroup,
   buttonVariants,
   Dialog,
   InlineAlert,
@@ -15,7 +16,15 @@ import { useDocumentStyle } from "../documents/document-style";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { buildWhatsAppUrl } from "../../domain/whatsapp";
 import { whatsappLink } from "./model";
+import type { ReceiptSize } from "./pdf-common";
 import { downloadBlob, sharePdf, type ShareOutcome } from "./share";
+
+export const RECEIPT_SIZE_OPTIONS: readonly { id: ReceiptSize; label: string }[] = [
+  { id: "thermal_80mm", label: "80mm Thermal" },
+  { id: "thermal_58mm", label: "58mm Thermal" },
+  { id: "a5", label: "A5" },
+  { id: "a4", label: "A4" },
+];
 
 export type PdfPreview = {
   url: string;
@@ -27,6 +36,9 @@ export type PdfPreview = {
   shareText: string;
   /** Customer phone; used only to address the WhatsApp link when it carries an international prefix. */
   phone: string;
+  size?: ReceiptSize;
+  sizes?: readonly ReceiptSize[];
+  onSizeChange?: (size: ReceiptSize) => void;
 };
 export type PdfPreviewMeta = Omit<PdfPreview, "url" | "blob">;
 
@@ -160,7 +172,27 @@ export function PdfPreviewDialog({
       }
     >
       {shareError && <InlineAlert tone="error">{shareError}</InlineAlert>}
-      {toolbar}
+      {toolbar ??
+        (preview.sizes && preview.onSizeChange ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <span className="text-secondary text-sm">Receipt size</span>
+            <ButtonGroup label="Receipt size">
+              {RECEIPT_SIZE_OPTIONS.filter((opt) =>
+                preview.sizes!.includes(opt.id),
+              ).map((item) => (
+                <Button
+                  key={item.id}
+                  size="xs"
+                  variant="secondary"
+                  aria-pressed={preview.size === item.id}
+                  onClick={() => preview.onSizeChange!(item.id)}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </ButtonGroup>
+          </div>
+        ) : null)}
       {outcome === "downloaded" && (
         <InlineAlert
           tone="info"

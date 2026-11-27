@@ -3,7 +3,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { server } from "../../../test/identity-fixtures";
 import {
+  FULL_DOCUMENT_MODULES,
   libraryWith,
+  progressiveTemplateWorld,
   setupTemplates,
   stubObjectUrls,
   templateItem,
@@ -47,7 +49,7 @@ const site = { ...templateItem("q2", "Site quote", "quote", "boq_quote"), update
 const alpha = { ...templateItem("q3", "alpha quote", "quote", "quotation"), updatedAt: "2026-10-09T00:00:00.000Z" };
 const invoice = templateItem("i1", "Standard invoice", "invoice", "tax_invoice");
 const world = (items: TemplateItem[] = [standard, site, alpha, invoice]) =>
-  templateWorld(libraryWith(items, { quote: "q1" }));
+  progressiveTemplateWorld(libraryWith(items, { quote: "q1" }));
 const titles = () => screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 const ownTitles = () => titles().filter((title) => !designsForKind("quote").some((d) => d.name === title));
 
@@ -184,7 +186,10 @@ test("search filters templates and starters by name, ignoring case, and can be c
 });
 
 test("sorting: default first (as created), name A to Z, recently changed", async () => {
-  const { user } = await setupTemplates(GALLERY, { world: world() });
+  const { user } = await setupTemplates(GALLERY, {
+    world: world(),
+    modules: FULL_DOCUMENT_MODULES,
+  });
   await screen.findByText("Standard quote");
   // The default first, then the others as they were created.
   expect(ownTitles()).toEqual(["Standard quote", "Site quote", "alpha quote"]);

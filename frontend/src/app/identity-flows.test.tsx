@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
 import {
   act,
+  cleanup,
   configure,
   render,
   screen,
@@ -54,7 +55,11 @@ const owner = {
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
-async function setup(path: string, login = true) {
+async function setup(
+  path: string,
+  login = true,
+  modules: string[] = ["dashboard", "team", "projects", "employees"],
+) {
   const user = userEvent.setup();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -74,7 +79,7 @@ async function setup(path: string, login = true) {
       }),
     ),
     http.get(`${base}/organizations/:id/modules`, () =>
-      HttpResponse.json(["dashboard", "team", "projects", "employees"]),
+      HttpResponse.json(modules),
     ),
     http.get(`${base}/organizations/:id/dashboard`, () =>
       HttpResponse.json({
@@ -353,17 +358,29 @@ test("team denial remains in dialog and never echoes PII; org switching destroys
   await act(() => router.navigate("/org/22/team"));
   expect(screen.queryByDisplayValue("Private Draft")).toBeNull();
 });
-test("module nav retains Flutter timesheets/projects and payroll/employees aliases with migrated payroll", async () => {
-  const { user } = await setup("/org/21/team");
+test("module nav requires canonical timesheets and payroll modules instead of legacy aliases", async () => {
+  await setup("/org/21/team");
   await screen.findByRole("heading", { name: "Team & Accounts" });
-  expect(screen.getByRole("link", { name: "Timesheets" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Payroll" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Timesheets" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Payroll" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Invoices" })).toBeNull();
+
+  cleanup();
   server.use(
     http.get(`${base}/organizations/21/payroll-runs`, () =>
       HttpResponse.json([]),
     ),
   );
+  const { user } = await setup("/org/21/team", true, [
+    "dashboard",
+    "team",
+    "projects",
+    "employees",
+    "timesheets",
+    "payroll",
+  ]);
+  expect(await screen.findByRole("link", { name: "Timesheets" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Payroll" })).toBeVisible();
   await user.click(screen.getByRole("link", { name: "Payroll" }));
   expect(
     await screen.findByRole("heading", { name: "Payroll & Payslips" }),

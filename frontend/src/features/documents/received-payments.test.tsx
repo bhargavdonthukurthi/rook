@@ -272,3 +272,18 @@ test("an empty combined list points to Customer accounts", async () => {
     "/org/21/customer_accounts",
   );
 });
+
+test("with invoices off the page shows customer-account payments only and never requests /payments", async () => {
+  const served = serve([invoicePayment], [{ data: [accountPayment] }]);
+  await coreSetup("/org/21/payments", "owner", [
+    "clients",
+    "payments",
+    "customer_accounts",
+  ]);
+  expect(
+    await screen.findByRole("link", { name: "Customer account: Ravi Traders" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Invoice INV-6" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Payment source" })).toBeNull();
+  expect(served.invoice).toBe(0);
+});

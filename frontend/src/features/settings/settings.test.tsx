@@ -169,10 +169,15 @@ test("preferences bank values are masked until revealed; server field errors att
 });
 
 test("saved empty currency opens editable preferences with only source currency fallback", async () => {
-  await coreSetup("/org/21/settings/general", "owner", undefined, {
-    ...coreOrg,
-    currency: "",
-  });
+  await coreSetup(
+    "/org/21/settings/general",
+    "owner",
+    ["clients", "projects", "invoices", "quotes", "employees"],
+    {
+      ...coreOrg,
+      currency: "",
+    },
+  );
   expect(await screen.findByLabelText("Currency symbol or code")).toHaveValue(
     "₹",
   );
@@ -183,7 +188,7 @@ test("malformed persisted hours remain editable and validate inline before savin
   const { user } = await coreSetup(
     "/org/21/settings/general",
     "owner",
-    undefined,
+    ["clients", "projects", "invoices", "quotes", "employees"],
     {
       ...coreOrg,
       meta_json: { ...coreOrg.meta_json, standard_hours_per_day: "broken" },
@@ -216,4 +221,18 @@ test("malformed persisted hours remain editable and validate inline before savin
       },
     }),
   );
+});
+
+test("general preferences hides workforce and quote/receipt sequences when those capabilities are disabled", async () => {
+  await coreSetup(
+    "/org/21/settings/general",
+    "owner",
+    ["clients", "invoices", "payments"],
+    coreOrg,
+  );
+  expect(await screen.findByLabelText("Currency symbol or code")).toBeVisible();
+  expect(screen.getByLabelText("Invoice prefix")).toBeVisible();
+  expect(screen.queryByLabelText("Quote prefix")).toBeNull();
+  expect(screen.queryByLabelText("Default retail receipt format")).toBeNull();
+  expect(screen.queryByLabelText("Standard hours per day")).toBeNull();
 });

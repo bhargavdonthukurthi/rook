@@ -18,7 +18,9 @@ import {
 } from "../../documents/templates/letter-variables";
 import {
   defaultIdFor,
+  isDesignAllowed,
   orgDefaultLayout,
+  type TemplateCapabilityContext,
   type TemplateItem,
   type TemplateLibrary,
 } from "../../documents/templates/template-model";
@@ -159,7 +161,10 @@ export interface TemplateChoice {
 }
 
 /** The Template select: the organization's own letter templates grouped by letter type, then every built-in starter. */
-export function templateChoices(library: TemplateLibrary): TemplateChoice[] {
+export function templateChoices(
+  library: TemplateLibrary,
+  capabilityContext?: TemplateCapabilityContext,
+): TemplateChoice[] {
   const own = ownLetterTemplates(library);
   const groups: TemplateChoice[] = [];
   const typed = [
@@ -193,7 +198,9 @@ export function templateChoices(library: TemplateLibrary): TemplateChoice[] {
   }
   groups.push({
     label: "Built-in starters",
-    options: LETTER_STARTERS.map((s) => ({ value: starterKey(s.id), label: s.name })),
+    options: LETTER_STARTERS.filter((s) =>
+      isDesignAllowed(s, capabilityContext),
+    ).map((s) => ({ value: starterKey(s.id), label: s.name })),
   });
   return groups;
 }

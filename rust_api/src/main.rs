@@ -5,11 +5,13 @@
 
 mod auth;
 mod backup;
+mod capabilities;
 mod config;
 mod db;
 mod error;
 mod export;
 mod migrations;
+mod modules;
 mod routes;
 mod state;
 mod storage;

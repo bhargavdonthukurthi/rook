@@ -17,23 +17,7 @@ pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppE
     Ok(())
 }
 
-pub const CURRENT_MODULE_IDS: [&str; 15] = [
-    "dashboard",
-    "projects",
-    "clients",
-    "quotes",
-    "invoices",
-    "payments",
-    "employees",
-    "team",
-    "letters",
-    "doc_stamper",
-    "price_book",
-    "customer_accounts",
-    "inventory",
-    "goods_ledger",
-    "sales",
-];
+pub const CURRENT_MODULE_IDS: [&str; 18] = crate::modules::CANONICAL_MODULE_IDS;
 
 pub const RETAIL_MODULE_IDS: [&str; 5] = [
     "price_book",
@@ -1792,6 +1776,159 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (43)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&44) {
+        // Additive, idempotent backfill of `timesheets`, `payroll`, and `payment_applications`.
+        // Preserves existing rows and never overwrites explicit `enabled = 0` choices.
+        let mut org_cols_rows = conn.query("PRAGMA table_info(orgs)", ()).await?;
+        let mut has_business_type = false;
+        let mut has_enabled_modules = false;
+        while let Some(col_row) = org_cols_rows.next().await? {
+            if let Some(col_name) = col_row.get_value(1)?.as_text() {
+                if col_name == "business_type" {
+                    has_business_type = true;
+                } else if col_name == "enabled_modules" {
+                    has_enabled_modules = true;
+                }
+            }
+        }
+        let btype_expr = if has_business_type {
+            "COALESCE(business_type, 'custom')"
+        } else {
+            "'custom'"
+        };
+        let emod_expr = if has_enabled_modules {
+            "enabled_modules"
+        } else {
+            "NULL"
+        };
+        let sql = format!("SELECT id, {btype_expr}, {emod_expr} FROM orgs");
+        let mut org_rows = conn.query(&sql, ()).await?;
+        let mut org_list: Vec<(i64, String, Option<String>)> = Vec::new();
+        while let Some(r) = org_rows.next().await? {
+            let oid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+            if oid <= 0 {
+                continue;
+            }
+            let btype = r
+                .get_value(1)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "custom".to_string());
+            let emods = r.get_value(2)?.as_text().map(|s| s.to_string());
+            org_list.push((oid, btype, emods));
+        }
+
+        for (oid, btype, emods_str) in org_list {
+            let mut existing: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
+            {
+                let mut mrows = conn
+                    .query(
+                        "SELECT module_id, enabled FROM org_modules WHERE org_id = ?",
+                        [LibsqlValue::Integer(oid)],
+                    )
+                    .await?;
+                while let Some(mr) = mrows.next().await? {
+                    if let Some(mid) = mr.get_value(0)?.as_text() {
+                        let en = mr.get_value(1)?.as_integer().copied().unwrap_or(0);
+                        existing.insert(mid.to_string(), en);
+                    }
+                }
+            }
+
+            let legacy_list: Option<Vec<String>> = emods_str
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok());
+            let preset = crate::modules::preset_modules(&btype);
+            let is_enabled = |target: &str| -> bool {
+                if let Some(val) = existing.get(target) {
+                    return *val == 1;
+                }
+                if target == "payment_applications"
+                    && let Some(val) = existing.get("payment-applications")
+                {
+                    return *val == 1;
+                }
+                if !existing.is_empty() {
+                    return false;
+                }
+                if let Some(ref list) = legacy_list {
+                    return list
+                        .iter()
+                        .any(|item| crate::modules::normalize_module_id(item) == target);
+                }
+                preset.contains(&target)
+            };
+
+            if !existing.contains_key("timesheets") {
+                let ts_enabled = if is_enabled("employees") || is_enabled("projects") {
+                    1
+                } else {
+                    0
+                };
+                conn.execute(
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, 'timesheets', ?)",
+                    [LibsqlValue::Integer(oid), LibsqlValue::Integer(ts_enabled)],
+                )
+                .await?;
+            }
+
+            if !existing.contains_key("payroll") {
+                let pay_enabled = if is_enabled("employees") { 1 } else { 0 };
+                conn.execute(
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, 'payroll', ?)",
+                    [LibsqlValue::Integer(oid), LibsqlValue::Integer(pay_enabled)],
+                )
+                .await?;
+            }
+
+            if !existing.contains_key("payment_applications") {
+                let pa_enabled = if let Some(&legacy_kebab_val) = existing.get("payment-applications")
+                {
+                    if legacy_kebab_val == 1 { 1 } else { 0 }
+                } else if let Some(ref list) = legacy_list {
+                    if list.iter().any(|item| {
+                        crate::modules::normalize_module_id(item) == "payment_applications"
+                    }) || (is_enabled("projects") && is_enabled("invoices"))
+                    {
+                        1
+                    } else {
+                        0
+                    }
+                } else {
+                    let has_pa_records = {
+                        let mut pr = conn
+                            .query(
+                                "SELECT 1 FROM payment_applications WHERE org_id = ? LIMIT 1",
+                                [LibsqlValue::Integer(oid)],
+                            )
+                            .await?;
+                        pr.next().await?.is_some()
+                    };
+                    let has_projects_and_invoices =
+                        is_enabled("projects") && is_enabled("invoices");
+                    let uninit_subcontractor = existing.is_empty() && btype == "subcontractor";
+                    if has_pa_records || has_projects_and_invoices || uninit_subcontractor {
+                        1
+                    } else {
+                        0
+                    }
+                };
+                conn.execute(
+                    "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, 'payment_applications', ?)",
+                    [LibsqlValue::Integer(oid), LibsqlValue::Integer(pa_enabled)],
+                )
+                .await?;
+            }
+        }
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (44)",
             (),
         )
         .await?;

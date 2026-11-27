@@ -12,6 +12,7 @@ import {
 } from "../../design-system";
 import { ArrowRight, FolderPlus } from "lucide-react";
 import { useAuth } from "../../auth/provider";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { billingApi } from "../../api/billing";
@@ -31,10 +32,13 @@ export function DocumentBillingActions({
   row: DocumentRow;
   presentation?: "detail";
 }) {
-  const { modules, role, context, organization } = useWorkspace();
+  const { role, context, organization } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
   const [now] = useState(() => Date.now());
   if (row.kind === "invoice") {
-    return role !== "viewer" && retentionEligible(row, now) ? (
+    return role !== "viewer" &&
+      capabilities.progressiveInvoices &&
+      retentionEligible(row, now) ? (
       <Link
         className={
           presentation === "detail"
@@ -52,8 +56,8 @@ export function DocumentBillingActions({
     <QuoteActions
       key={JSON.stringify([context, row.id])}
       row={row}
-      invoiceEnabled={modules.includes("invoices") && role !== "viewer"}
-      projectEnabled={modules.includes("projects") && role !== "viewer"}
+      invoiceEnabled={capabilities.invoices && role !== "viewer"}
+      projectEnabled={capabilities.projects && role !== "viewer"}
       orgCurrency={organization.currency}
       presentation={presentation}
     />

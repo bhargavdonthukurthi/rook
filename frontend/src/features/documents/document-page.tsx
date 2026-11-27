@@ -35,6 +35,7 @@ import {
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
 import { useDocument, useTransitions } from "./hooks";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
@@ -123,6 +124,7 @@ function DocumentDetail({
   const query = useDocument(valid ? id : null);
   const transitions = useTransitions(valid ? id : null);
   const { context, organization, role, modules } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
   const { store } = useAuth();
   const action = useResourceAction();
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
@@ -196,7 +198,7 @@ function DocumentDetail({
   const canRecordPayment =
     canEdit &&
     kind === "invoice" &&
-    modules.includes("payments") &&
+    capabilities.invoicePayments &&
     !!transitions.data?.can_record_payment;
   // Allowed moves come from the server; managers only, as before.
   const moves =
@@ -228,11 +230,19 @@ function DocumentDetail({
   const money = (minor: number | null | undefined, major: number) => (
     <MoneyText currency={currency} minor={savedMinor(minor, major, currency)} />
   );
+  const showProject =
+    capabilities.projects || Boolean(row.project && row.project.trim());
+  const showRetention =
+    kind === "invoice" &&
+    (capabilities.progressiveInvoices ||
+      (row.retention_amount_minor ?? 0) > 0 ||
+      row.retention_amount > 0 ||
+      row.retention_status === "released");
   const fields: HighlightField[] = [
     {
       label: "Client",
       value:
-        row.client_id && modules.includes("clients") && row.recipient ? (
+        row.client_id && capabilities.clients && row.recipient ? (
           <Link to={`/org/${context.orgId}/clients/${row.client_id}`}>
             {row.recipient}
           </Link>
@@ -240,17 +250,21 @@ function DocumentDetail({
           row.recipient
         ),
     },
-    {
-      label: "Project",
-      value:
-        row.project_id && modules.includes("projects") && row.project ? (
-          <Link to={`/org/${context.orgId}/projects/${row.project_id}`}>
-            {row.project}
-          </Link>
-        ) : (
-          row.project
-        ),
-    },
+    ...(showProject
+      ? [
+          {
+            label: "Project",
+            value:
+              row.project_id && capabilities.projects && row.project ? (
+                <Link to={`/org/${context.orgId}/projects/${row.project_id}`}>
+                  {row.project}
+                </Link>
+              ) : (
+                row.project
+              ),
+          },
+        ]
+      : []),
     { label: "Issue date", value: <DateText value={row.issue_date} /> },
     {
       label: kind === "quote" ? "Valid until" : "Due date",
@@ -266,10 +280,14 @@ function DocumentDetail({
             label: "Balance due",
             value: money(row.balance_due_minor, row.balance_due),
           },
-          {
-            label: "Retention",
-            value: money(row.retention_amount_minor, row.retention_amount),
-          },
+          ...(showRetention
+            ? [
+                {
+                  label: "Retention",
+                  value: money(row.retention_amount_minor, row.retention_amount),
+                },
+              ]
+            : []),
         ]
       : [{ label: "Currency", value: currency }]),
   ];
@@ -372,7 +390,8 @@ function DocumentDetail({
         ]
       : []),
     ...(kind === "invoice" &&
-    Boolean(payAppId)
+    Boolean(payAppId) &&
+    capabilities.paymentApplications
       ? [
           {
             label: `Payment Application #${payAppId}${payAppRef ? ` (${payAppRef})` : ""}`,
@@ -477,22 +496,31 @@ function DocumentDetail({
           <InlineAlert
             tone="info"
             action={
-              <Link
-                to={`/org/${context.orgId}/payment-applications/${payAppId}`}
-                className={buttonVariants({ variant: "secondary", size: "sm" })}
-              >
-                View Payment Application →
-              </Link>
+              capabilities.paymentApplications ? (
+                <Link
+                  to={`/org/${context.orgId}/payment-applications/${payAppId}`}
+                  className={buttonVariants({ variant: "secondary", size: "sm" })}
+                >
+                  View Payment Application →
+                </Link>
+              ) : undefined
             }
           >
-            <Link
-              to={`/org/${context.orgId}/payment-applications/${payAppId}`}
-              style={{ textDecoration: "none" }}
-            >
+            {capabilities.paymentApplications ? (
+              <Link
+                to={`/org/${context.orgId}/payment-applications/${payAppId}`}
+                style={{ textDecoration: "none" }}
+              >
+                <Badge tone="info">
+                  Generated from Payment Application #{payAppId}
+                </Badge>
+              </Link>
+            ) : (
               <Badge tone="info">
                 Generated from Payment Application #{payAppId}
+                {payAppRef ? ` (${payAppRef})` : ""}
               </Badge>
-            </Link>
+            )}
           </InlineAlert>
         )}
         {transitions.isError && (

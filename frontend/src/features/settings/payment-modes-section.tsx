@@ -12,7 +12,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
-import { organizationPayload } from "./schemas";
+import { organizationPayload, orgTaxJurisdiction } from "./schemas";
 import { canManage } from "../../auth/permissions";
 import {
   parsePaymentConfig,
@@ -26,6 +26,7 @@ export function PaymentModesSection() {
   const { context, organization, role } = useWorkspace();
   const action = useResourceAction();
   const manage = canManage(role);
+  const isUae = orgTaxJurisdiction(organization) === "uae";
 
   const initial = parsePaymentConfig(organization.meta_json);
   const [config, setConfig] = useState<PaymentModeConfig>(initial);
@@ -60,9 +61,9 @@ export function PaymentModesSection() {
   }
 
   return (
-    <form noValidate aria-label="Payment modes" onSubmit={handleSave}>
+    <form noValidate aria-label="Counter Payment Modes" onSubmit={handleSave}>
       <SettingsSection
-        title="Payment modes"
+        title="Counter Payment Modes"
         description="Configure which payment channels your billing counters and salespersons can accept, and customize default behavior."
       >
         {!manage && (
@@ -110,51 +111,55 @@ export function PaymentModesSection() {
                 </span>
               </Button>
 
-              <Button
-                type="button"
-                variant="ghost"
-                role="switch"
-                aria-checked={config.upi}
-                aria-label="UPI QR Code payment"
-                disabled={!manage}
-                onClick={() => updateField("upi", !config.upi)}
-                className={cn("settings-module-row", config.upi && "is-enabled")}
-              >
-                <span className="settings-module-main">
-                  <span className="settings-module-icon">
-                    <QrCode className="h-4 w-4 text-brand" aria-hidden="true" />
-                  </span>
-                  <span className="settings-module-text">
-                    <span className="settings-module-name">
-                      UPI / QR Code (PhonePe, Google Pay, Paytm, BHIM)
+              {!isUae && (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    role="switch"
+                    aria-checked={config.upi}
+                    aria-label="UPI QR Code payment"
+                    disabled={!manage}
+                    onClick={() => updateField("upi", !config.upi)}
+                    className={cn("settings-module-row", config.upi && "is-enabled")}
+                  >
+                    <span className="settings-module-main">
+                      <span className="settings-module-icon">
+                        <QrCode className="h-4 w-4 text-brand" aria-hidden="true" />
+                      </span>
+                      <span className="settings-module-text">
+                        <span className="settings-module-name">
+                          UPI / QR Code (PhonePe, Google Pay, Paytm, BHIM)
+                        </span>
+                        <span className="settings-module-description">
+                          Instant scan-and-pay via customer UPI applications.
+                        </span>
+                      </span>
                     </span>
-                    <span className="settings-module-description">
-                      Instant scan-and-pay via customer UPI applications.
+                    <span className="settings-module-state">
+                      <span aria-hidden="true" className="settings-switch">
+                        <span className="settings-switch-thumb" />
+                      </span>
                     </span>
-                  </span>
-                </span>
-                <span className="settings-module-state">
-                  <span aria-hidden="true" className="settings-switch">
-                    <span className="settings-switch-thumb" />
-                  </span>
-                </span>
-              </Button>
+                  </Button>
 
-              {config.upi && (
-                <div className="p-3 bg-muted/40 rounded-md flex flex-col gap-1.5 ml-6">
-                  <label htmlFor="pm-upi-id" className="text-sm font-medium">
-                    Store UPI ID / VPA (Optional)
-                  </label>
-                  <Input
-                    id="pm-upi-id"
-                    placeholder="e.g. store@okhdfcbank or business@upi"
-                    value={config.upi_id}
-                    onChange={(e) => updateField("upi_id", e.target.value)}
-                  />
-                  <span className="text-xs text-muted">
-                    When entered, prints your UPI VPA on sales receipts for customer scanning.
-                  </span>
-                </div>
+                  {config.upi && (
+                    <div className="p-3 bg-muted/40 rounded-md flex flex-col gap-1.5 ml-6">
+                      <label htmlFor="pm-upi-id" className="text-sm font-medium">
+                        Store UPI ID / VPA (Optional)
+                      </label>
+                      <Input
+                        id="pm-upi-id"
+                        placeholder="e.g. store@okhdfcbank or business@upi"
+                        value={config.upi_id}
+                        onChange={(e) => updateField("upi_id", e.target.value)}
+                      />
+                      <span className="text-xs text-muted">
+                        When entered, prints your UPI VPA on sales receipts for customer scanning.
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
 
               <Button
@@ -201,7 +206,9 @@ export function PaymentModesSection() {
                   </span>
                   <span className="settings-module-text">
                     <span className="settings-module-name">
-                      Bank Transfer (NEFT / RTGS / IMPS)
+                      {isUae
+                        ? "Bank Transfer (IBAN / SWIFT)"
+                        : "Bank Transfer (NEFT / RTGS / IMPS)"}
                     </span>
                     <span className="settings-module-description">
                       Direct wire transfer to your business bank account.
@@ -231,7 +238,9 @@ export function PaymentModesSection() {
                   </span>
                   <span className="settings-module-text">
                     <span className="settings-module-name">
-                      Customer Credit / Khata (On-Account)
+                      {isUae
+                        ? "Customer Credit (On-Account)"
+                        : "Customer Credit / Khata (On-Account)"}
                     </span>
                     <span className="settings-module-description">
                       Record sale balance against customer credit account to settle later.
@@ -255,15 +264,23 @@ export function PaymentModesSection() {
               </label>
               <Select
                 id="pm-default"
-                value={config.default_method}
+                value={
+                  isUae && config.default_method === "upi"
+                    ? "cash"
+                    : config.default_method
+                }
                 onChange={(e) =>
                   updateField("default_method", e.target.value as PaymentModeId)
                 }
               >
                 {config.cash && <option value="cash">Cash</option>}
-                {config.upi && <option value="upi">UPI / QR</option>}
+                {!isUae && config.upi && <option value="upi">UPI / QR</option>}
                 {config.card && <option value="card">Card / POS</option>}
-                {config.bank && <option value="bank">Bank transfer</option>}
+                {config.bank && (
+                  <option value="bank">
+                    {isUae ? "Bank transfer (IBAN)" : "Bank transfer"}
+                  </option>
+                )}
                 {config.credit && <option value="credit">Customer Credit (Unpaid)</option>}
               </Select>
               <span className="text-xs text-muted">

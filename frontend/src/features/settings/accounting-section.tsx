@@ -10,9 +10,11 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useCsvExport } from "../../api/exports";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
+import { orgTaxJurisdiction } from "./schemas";
 
 export function AccountingSection() {
-  const { role } = useWorkspace();
+  const { organization, role } = useWorkspace();
+  const isUae = orgTaxJurisdiction(organization) === "uae";
   const manage = canManage(role);
   const exporting = useCsvExport();
 
@@ -31,8 +33,16 @@ export function AccountingSection() {
   return (
     <div className="settings-section-stack">
       <SettingsSection
-        title="Accounting & Tally Prime integration"
-        description="Export sales vouchers and daybook reports formatted specifically for Chartered Accountants, auditors, and direct Tally Prime import."
+        title={
+          isUae
+            ? "Accounting & UAE VAT exports"
+            : "Accounting & Tally Prime integration"
+        }
+        description={
+          isUae
+            ? "Export sales vouchers and daybook reports formatted for UAE Federal Tax Authority (FTA) VAT 201 filing and auditors."
+            : "Export sales vouchers and daybook reports formatted specifically for Chartered Accountants, auditors, and direct Tally Prime import."
+        }
       >
         {!manage && (
           <InlineAlert tone="info">
@@ -73,14 +83,27 @@ export function AccountingSection() {
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-primary font-semibold">
                 <FileCode className="h-5 w-5 text-brand" aria-hidden="true" />
-                <span>Tally Prime XML (Vouchers)</span>
+                <span>
+                  {isUae
+                    ? "Accounting Voucher XML"
+                    : "Tally Prime XML (Vouchers)"}
+                </span>
               </div>
               <p className="text-sm text-muted">
-                Import-ready XML file containing standard Sales Vouchers. Automatically maps
-                Customer ledger, Sales Account, Output CGST, SGST, IGST, and Round-Off.
+                {isUae
+                  ? "Import-ready XML file containing standard Sales Vouchers. Maps Customer ledger, Sales Account, Output VAT (5% / 0%), and Round-Off."
+                  : "Import-ready XML file containing standard Sales Vouchers. Automatically maps Customer ledger, Sales Account, Output CGST, SGST, IGST, and Round-Off."}
               </p>
               <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
-                <strong>How to import in Tally:</strong> Open Tally Prime &rarr; Press <code>Alt + O</code> (Import) &rarr; Transactions &rarr; Select this file.
+                {isUae ? (
+                  <>
+                    <strong>Ledger Import:</strong> Standard XML sales voucher format for UAE accounting software and ERP reconciliation.
+                  </>
+                ) : (
+                  <>
+                    <strong>How to import in Tally:</strong> Open Tally Prime &rarr; Press <code>Alt + O</code> (Import) &rarr; Transactions &rarr; Select this file.
+                  </>
+                )}
               </div>
             </div>
             <Button
@@ -90,14 +113,14 @@ export function AccountingSection() {
               onClick={() =>
                 void exporting.start({
                   route: "sales/export/tally",
-                  name: "tally-sales",
+                  name: isUae ? "accounting-vouchers" : "tally-sales",
                   extension: "xml",
                   query: queryParams,
                 })
               }
             >
               <Download aria-hidden="true" />
-              Download Tally XML
+              {isUae ? "Download Voucher XML" : "Download Tally XML"}
             </Button>
           </div>
 
@@ -105,14 +128,19 @@ export function AccountingSection() {
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-primary font-semibold">
                 <FileSpreadsheet className="h-5 w-5 text-brand" aria-hidden="true" />
-                <span>Comprehensive Daybook & GST Excel</span>
+                <span>
+                  {isUae
+                    ? "Comprehensive Daybook & VAT Excel"
+                    : "Comprehensive Daybook & GST Excel"}
+                </span>
               </div>
               <p className="text-sm text-muted">
-                Full sales register with itemized CGST, SGST, IGST, Customer GSTIN numbers,
-                Outlet locations, and Salesperson tags for monthly GSTR-1 preparation.
+                {isUae
+                  ? "Full sales register with itemized Output VAT, Customer TRN numbers, Outlet locations, and Salesperson tags for UAE VAT 201 preparation."
+                  : "Full sales register with itemized CGST, SGST, IGST, Customer GSTIN numbers, Outlet locations, and Salesperson tags for monthly GSTR-1 preparation."}
               </p>
               <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
-                <strong>For your CA / Auditor:</strong> Excel-friendly CSV with all tax columns and customer ledger balances.
+                <strong>For your Auditor / Tax Agent:</strong> Excel-friendly CSV with all {isUae ? "VAT" : "tax"} columns and customer ledger balances.
               </div>
             </div>
             <Button

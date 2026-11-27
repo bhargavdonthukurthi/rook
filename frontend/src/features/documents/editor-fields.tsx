@@ -24,6 +24,7 @@ import {
 import { documentPageMargins } from "../../document-engine/table-layout";
 import { useClients, useProjects } from "../../api/resource-hooks";
 import type { TaxRate } from "../../api/resource-schemas";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
@@ -90,10 +91,11 @@ export function EditorFields({
   currencyCode?: string;
   includeNotes?: boolean;
 }) {
-  const { modules, organization } = useWorkspace();
-  const hasPriceBook = modules.includes("price_book");
-  const hasClients = modules.includes("clients");
-  const hasProjects = modules.includes("projects");
+  const { organization } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
+  const hasPriceBook = capabilities.priceBook;
+  const hasClients = capabilities.clients;
+  const hasProjects = capabilities.projects;
   const clients = useClients(hasClients);
   const projects = useProjects(hasProjects);
 
@@ -101,6 +103,7 @@ export function EditorFields({
   const watchedItems = useWatch({ control: form.control, name: "items" });
   const { errors } = useFormState({ control: form.control, name: "items" });
   const isCustomTable = form.watch("isCustomTable");
+  const showBoqMode = capabilities.multiColumnBoq || isCustomTable;
   const pdfLayout = form.watch("pdfLayout") || "letterhead";
   const printWidth =
     (tables[0]?.orientation === "landscape" ? 841.89 : 595.28) -
@@ -287,35 +290,37 @@ export function EditorFields({
             </div>
           </div>
 
-          {/* Mode switcher; the second mode is the multi-column BOQ grid. */}
-          <ButtonGroup label="Table format">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-pressed={!isCustomTable}
-              disabled={locked}
-              onClick={() =>
-                form.setValue("isCustomTable", false, { shouldDirty: true })
-              }
-            >
-              <Rows aria-hidden="true" />
-              <span>Simple Items</span>
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-pressed={isCustomTable}
-              disabled={locked}
-              onClick={() =>
-                form.setValue("isCustomTable", true, { shouldDirty: true })
-              }
-            >
-              <FileSpreadsheet aria-hidden="true" />
-              <span>Multi-Column BOQ</span>
-            </Button>
-          </ButtonGroup>
+          {/* Mode switcher; the second mode is the multi-column BOQ grid (gated to progressive billing, or historical docs already using it). */}
+          {showBoqMode && (
+            <ButtonGroup label="Table format">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-pressed={!isCustomTable}
+                disabled={locked}
+                onClick={() =>
+                  form.setValue("isCustomTable", false, { shouldDirty: true })
+                }
+              >
+                <Rows aria-hidden="true" />
+                <span>Simple Items</span>
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-pressed={isCustomTable}
+                disabled={locked}
+                onClick={() =>
+                  form.setValue("isCustomTable", true, { shouldDirty: true })
+                }
+              >
+                <FileSpreadsheet aria-hidden="true" />
+                <span>Multi-Column BOQ</span>
+              </Button>
+            </ButtonGroup>
+          )}
         </div>
 
         {/* MODE A: Standard Line Items Table */}

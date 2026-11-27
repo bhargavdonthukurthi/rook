@@ -267,7 +267,7 @@ function Composer({
   clientsEnabled: boolean;
 }) {
   const { store } = useAuth();
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, modules, role } = useWorkspace();
   const [params, setSearchParams] = useSearchParams();
   const narrow = useMediaQuery(PHONE_QUERY);
   const [pane, setPane] = useState<"compose" | "preview">("compose");
@@ -341,7 +341,10 @@ function Composer({
     { org: organization, draft, extraContext },
     !narrow || pane === "preview",
   );
-  const choices = useMemo(() => templateChoices(library), [library]);
+  const choices = useMemo(
+    () => templateChoices(library, { modules, organization, role }),
+    [library, modules, organization, role],
+  );
   const dirty = formSnapshot(form) !== baseline;
   const manage = canManage(role);
   const canSave = can(role, "saveLetters");

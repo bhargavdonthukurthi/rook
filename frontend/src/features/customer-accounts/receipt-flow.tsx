@@ -1,7 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import {
-  Button,
-  ButtonGroup,
   InlineAlert,
   useOptionalToast,
 } from "../../design-system";
@@ -10,6 +8,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { formatMoney } from "../../domain/money";
 import { methodLabel } from "./model";
+import { pdfOrgFromOrganization, type PdfOrg, type ReceiptSize } from "./pdf-common";
 import {
   PdfPreviewDialog,
   usePdfPreview,
@@ -18,10 +17,7 @@ import {
 import {
   cashSaleReceiptPdfSpec,
   paymentReceiptPdfSpec,
-  type ReceiptSize,
 } from "./receipt-pdf";
-import { pdfTaxOf } from "./sales-tax";
-import type { PdfOrg } from "./statement-pdf";
 
 type Customer = {
   name: string;
@@ -30,10 +26,18 @@ type Customer = {
   tax_id?: string;
 };
 
-const RECEIPT_SIZE_LABELS: readonly { id: ReceiptSize; label: string }[] = [
-  { id: "thermal_80mm", label: "80mm Thermal" },
-  { id: "a5", label: "A5" },
-  { id: "a4", label: "A4" },
+const SALE_RECEIPT_SIZES: readonly ReceiptSize[] = [
+  "thermal_80mm",
+  "thermal_58mm",
+  "a5",
+  "a4",
+];
+
+const PAYMENT_RECEIPT_SIZES: readonly ReceiptSize[] = [
+  "a5",
+  "thermal_80mm",
+  "thermal_58mm",
+  "a4",
 ];
 
 /**
@@ -94,21 +98,9 @@ export function useReceiptOffer() {
   const pdf = usePdfPreview();
   const currency = organization.currency;
   const org = useMemo<PdfOrg>(
-    () => ({
-      id: organization.id,
-      name: organization.name,
-      currency,
-      email: organization.email,
-      phone: organization.phone,
-      tax: pdfTaxOf(organization),
-    }),
+    () => pdfOrgFromOrganization(organization, currency),
     [organization, currency],
   );
-  const [salePreviewState, setSalePreviewState] = useState<{
-    result: SaleResult;
-    customer: Customer;
-    size: ReceiptSize;
-  } | null>(null);
   const onCloseRef = useRef<(() => void) | undefined>(undefined);
 
   const open = useCallback(
@@ -117,22 +109,45 @@ export function useReceiptOffer() {
       linkedPayment: AccountEntry | undefined,
       customer: Customer,
       entries: readonly AccountEntry[],
-      size: ReceiptSize = "a5",
+      initialSize: ReceiptSize = "a5",
     ) => {
-      const { spec, meta } = receiptFor({
-        org,
-        organizationName: organization.name,
-        currency,
-        customer,
-        entry,
-        linkedPayment,
-        entries,
-        size,
-      });
-      return pdf.show(spec, meta);
+      const sizes =
+        entry.entry_type === "SALE"
+          ? SALE_RECEIPT_SIZES
+          : PAYMENT_RECEIPT_SIZES;
+      const showSize = (size: ReceiptSize): Promise<boolean> => {
+        const { spec, meta } = receiptFor({
+          org,
+          organizationName: organization.name,
+          currency,
+          customer,
+          entry,
+          linkedPayment,
+          entries,
+          size,
+        });
+        return pdf.show(spec, {
+          ...meta,
+          size,
+          sizes,
+          onSizeChange: (nextSize) => {
+            void showSize(nextSize);
+          },
+        });
+      };
+      return showSize(initialSize);
     },
     [org, organization.name, currency, pdf],
   );
+
+  const rawDefaultSize = organization.meta_json?.default_receipt_size;
+  const defaultSaleReceiptSize: ReceiptSize =
+    rawDefaultSize === "thermal_80mm" ||
+    rawDefaultSize === "thermal_58mm" ||
+    rawDefaultSize === "a5" ||
+    rawDefaultSize === "a4"
+      ? rawDefaultSize
+      : "thermal_80mm";
 
   const previewSale = useCallback(
     (
@@ -140,33 +155,15 @@ export function useReceiptOffer() {
       customer: Customer,
       options?: { size?: ReceiptSize; onClose?: () => void },
     ) => {
-      const size = options?.size ?? "a5";
+      const size = options?.size ?? defaultSaleReceiptSize;
       onCloseRef.current = options?.onClose;
-      setSalePreviewState({ result, customer, size });
       return open(result.sale, result.payment ?? undefined, customer, [], size);
     },
-    [open],
-  );
-
-  const changeSaleReceiptSize = useCallback(
-    (nextSize: ReceiptSize) => {
-      if (!salePreviewState) return;
-      const next = { ...salePreviewState, size: nextSize };
-      setSalePreviewState(next);
-      void open(
-        next.result.sale,
-        next.result.payment ?? undefined,
-        next.customer,
-        [],
-        nextSize,
-      );
-    },
-    [salePreviewState, open],
+    [open, defaultSaleReceiptSize],
   );
 
   const handleClose = useCallback(() => {
     pdf.close();
-    setSalePreviewState(null);
     const cb = onCloseRef.current;
     onCloseRef.current = undefined;
     cb?.();
@@ -185,9 +182,14 @@ export function useReceiptOffer() {
         action: {
           label: payment ? "Print receipt" : "Print invoice",
           onSelect: () => {
-            setSalePreviewState(null);
             onCloseRef.current = undefined;
-            void open(sale, payment ?? undefined, { name, phone }, []);
+            void open(
+              sale,
+              payment ?? undefined,
+              { name, phone },
+              [],
+              defaultSaleReceiptSize,
+            );
           },
         },
       });
@@ -206,9 +208,8 @@ export function useReceiptOffer() {
         action: {
           label: "Print receipt",
           onSelect: () => {
-            setSalePreviewState(null);
             onCloseRef.current = undefined;
-            void open(entry, undefined, { name, phone }, entries);
+            void open(entry, undefined, { name, phone }, entries, "a5");
           },
         },
       });
@@ -220,26 +221,6 @@ export function useReceiptOffer() {
           <PdfPreviewDialog
             preview={pdf.preview}
             onClose={handleClose}
-            toolbar={
-              salePreviewState ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                  <span className="text-secondary text-sm">Receipt size</span>
-                  <ButtonGroup label="Receipt size">
-                    {RECEIPT_SIZE_LABELS.map((item) => (
-                      <Button
-                        key={item.id}
-                        size="xs"
-                        variant="secondary"
-                        aria-pressed={salePreviewState.size === item.id}
-                        onClick={() => changeSaleReceiptSize(item.id)}
-                      >
-                        {item.label}
-                      </Button>
-                    ))}
-                  </ButtonGroup>
-                </div>
-              ) : undefined
-            }
           />
         )}
       </>

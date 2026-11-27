@@ -58,6 +58,7 @@ import { openFromMenu } from "./menu-focus";
 import { OpeningDialog } from "./opening-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
+import { pdfOrgFromOrganization, type ReceiptSize } from "./pdf-common";
 import { receiptFor, useReceiptOffer } from "./receipt-flow";
 import { formatMoney } from "../../domain/money";
 import {
@@ -65,10 +66,9 @@ import {
   buildStatementWhatsAppMessage,
   buildWhatsAppUrl,
 } from "../../domain/whatsapp";
-import { deliveryChallanPdfSpec, type ReceiptSize } from "./receipt-pdf";
+import { deliveryChallanPdfSpec } from "./receipt-pdf";
 import { saleNewPath } from "./public";
 import { ReturnDialog } from "./return-dialog";
-import { pdfTaxOf } from "./sales-tax";
 import { balanceMessage } from "./share";
 import { accountStatementPdfSpec } from "./statement-pdf";
 import { VoidDialog } from "./void-dialog";
@@ -218,14 +218,26 @@ function Statement({ id }: { id: number }) {
     to === ""
       ? summary.balance_due_minor - summary.credit_balance_minor
       : undefined;
-  const pdfOrg = {
-    id: organization.id,
-    name: organization.name,
+  const pdfOrg = pdfOrgFromOrganization(
+    organization,
     currency,
-    email: organization.email,
-    phone: organization.phone,
-    tax: pdfTaxOf(organization),
-  };
+    statement.tax
+      ? {
+          label: statement.tax.label || "GST",
+          registrationNumber: statement.tax.registration_number,
+        }
+      : undefined,
+  );
+  const clientMeta =
+    customer.data?.meta_json && typeof customer.data.meta_json === "object"
+      ? (customer.data.meta_json as Record<string, unknown>)
+      : null;
+  const clientGstin =
+    typeof clientMeta?.gstin === "string"
+      ? clientMeta.gstin
+      : typeof clientMeta?.tax_id === "string"
+        ? clientMeta.tax_id
+        : undefined;
   const tel = dialable(phone);
   const priceListId = assignment.data?.data[0]?.price_list_id ?? null;
 
@@ -253,11 +265,15 @@ function Statement({ id }: { id: number }) {
   }
 
   async function printReceipt(entry: AccountEntry, size: ReceiptSize) {
+    const sizes: readonly ReceiptSize[] =
+      entry.entry_type === "SALE"
+        ? ["thermal_80mm", "thermal_58mm", "a5", "a4"]
+        : ["a5", "thermal_80mm", "thermal_58mm", "a4"];
     const { spec, meta } = receiptFor({
       org: pdfOrg,
       organizationName: organization.name,
       currency,
-      customer: { name, phone },
+      customer: { name, phone, gstin: clientGstin },
       entry,
       linkedPayment:
         entry.entry_type === "SALE"
@@ -266,23 +282,20 @@ function Statement({ id }: { id: number }) {
       entries,
       size,
     });
-    await pdf.show(spec, meta);
+    await pdf.show(spec, {
+      ...meta,
+      size,
+      sizes,
+      onSizeChange: (nextSize) => {
+        void printReceipt(entry, nextSize);
+      },
+    });
   }
 
   async function printChallan(entry: AccountEntry, size: ReceiptSize = "a4") {
     const challanNo = entry.reference_no
       ? `DC-${entry.reference_no}`
       : `DC-${entry.id}`;
-    const clientMeta =
-      customer.data?.meta_json && typeof customer.data.meta_json === "object"
-        ? (customer.data.meta_json as Record<string, unknown>)
-        : null;
-    const clientGstin =
-      typeof clientMeta?.gstin === "string"
-        ? clientMeta.gstin
-        : typeof clientMeta?.tax_id === "string"
-          ? clientMeta.tax_id
-          : undefined;
     await pdf.show(
       deliveryChallanPdfSpec(
         pdfOrg,
@@ -486,7 +499,7 @@ function Statement({ id }: { id: number }) {
                 onClick={() => void viewStatement()}
               >
                 <FileDown aria-hidden="true" />
-                Download or share statement
+                Statement PDF
               </Button>
               <Button
                 variant="secondary"
@@ -580,7 +593,7 @@ function Statement({ id }: { id: number }) {
       <EntryTable
         entries={entries}
         currency={currency}
-        taxLabel={statement.tax?.label || pdfOrg.tax.label}
+        taxLabel={statement.tax?.label || pdfOrg.tax?.label || "Tax"}
         canManage={manager}
         onVoid={(entry) => setDialog({ kind: "void", entry })}
         onReceipt={(entry, size) => void printReceipt(entry, size)}

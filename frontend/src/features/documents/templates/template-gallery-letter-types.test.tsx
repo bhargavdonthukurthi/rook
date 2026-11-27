@@ -2,11 +2,12 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { server } from "../../../test/identity-fixtures";
 import {
+  FULL_DOCUMENT_MODULES,
   libraryWith,
+  progressiveTemplateWorld,
   setupTemplates,
   stubObjectUrls,
   templateItem,
-  templateWorld,
 } from "../../../test/template-fixtures";
 import { chooseOption } from "../../../test/select";
 import { templateToFile } from "./template-import-export";
@@ -35,7 +36,7 @@ const quote = templateItem("q1", "Standard quote", "quote", "quotation");
 const world = () => {
   const lib = libraryWith([offerA, offerB, experience, plain, quote], { letter: "p1" });
   lib.defaultByCategory = { letter: { offer: "o1" } };
-  return templateWorld(lib);
+  return progressiveTemplateWorld(lib);
 };
 const ownTitles = () =>
   screen
@@ -58,7 +59,10 @@ test("each letter type shows its own default badge, and the uncategorised defaul
 });
 
 test("the Letter type filter offers All and the types in use, and narrows the list", async () => {
-  const { user } = await setupTemplates(LETTERS, { world: world() });
+  const { user } = await setupTemplates(LETTERS, {
+    world: world(),
+    modules: FULL_DOCUMENT_MODULES,
+  });
   await screen.findByRole("article", { name: "Offer A" });
   const filter = screen.getByRole("combobox", { name: /Letter type/ });
   await user.click(filter);
@@ -92,7 +96,10 @@ test("the Letter type filter offers All and the types in use, and narrows the li
 });
 
 test("the Letters tab lists a starter per letter type in groups, and 'Use this starter' files the template under the type", async () => {
-  const { user, world: w } = await setupTemplates(LETTERS, { world: world() });
+  const { user, world: w } = await setupTemplates(LETTERS, {
+    world: world(),
+    modules: FULL_DOCUMENT_MODULES,
+  });
   await screen.findByRole("article", { name: "Offer A" });
   for (const type of LETTER_TYPES)
     expect(screen.getByRole("group", { name: type.label })).toBeVisible();

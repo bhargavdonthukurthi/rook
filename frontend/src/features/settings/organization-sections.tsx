@@ -2,7 +2,10 @@ import {
   defaultDocumentBrand,
   documentBrandStyle,
 } from "../../design-system/document-brand-style";
-import { pdfLayoutLabels } from "../documents/templates/pdf-layouts";
+import {
+  availablePdfLayoutLabels,
+  pdfLayoutLabels,
+} from "../documents/templates/pdf-layouts";
 import { mapFormError } from "../../auth/form-errors";
 import { Link } from "react-router-dom";
 import { useMemo, useRef, useState } from "react";
@@ -36,6 +39,7 @@ import {
 import { SettingsCard, SettingsFormActions } from "../../layouts";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction, useTaxes } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
@@ -44,9 +48,14 @@ import { BrandingPreview } from "./branding-preview";
 import { canManage } from "../../auth/permissions";
 import { timeZoneOptions } from "../../domain/timezones";
 import {
+  INDIAN_GST_STATES,
+  indianStateCodeForName,
+} from "../../domain/sales-tax";
+import {
   organizationPayload,
   createProfileSchema,
-  normalizeProfileCountry,
+  orgTaxJurisdiction,
+  taxJurisdictionForCountry,
   PROFILE_PHONE_COUNTRY_CODES,
   profileDefaults,
   profilePatch,
@@ -74,6 +83,14 @@ const emirates = [
   "Ras Al Khaimah",
   "Fujairah",
 ];
+
+const indianStateOptions = Array.from(
+  new Map(
+    Object.entries(INDIAN_GST_STATES)
+      .filter(([code]) => code !== "28")
+      .map(([code, name]) => [name, { code, name }]),
+  ).values(),
+).sort((a, b) => a.name.localeCompare(b.name));
 
 /** Human labels for the error summary (field paths are the form field names). */
 const profileFieldLabels: Record<string, string> = {
@@ -150,7 +167,9 @@ export function ProfileSection() {
     defaultValues: defaults,
   });
   const values = form.watch();
-  const isUae = normalizeProfileCountry(values.country ?? "") === "AE";
+  const jurisdiction = taxJurisdictionForCountry(values.country);
+  const isUae = jurisdiction === "uae";
+  const isIndia = jurisdiction === "india";
   const vatRequired = isUae && (vatEnabled || values.vat_registered === true);
   const editable = canManage(role);
   const action = useResourceAction((e) =>
@@ -355,33 +374,65 @@ export function ProfileSection() {
               label={
                 isUae
                   ? "Tax registration number (TRN)"
-                  : "Tax registration number"
+                  : isIndia
+                    ? "GSTIN"
+                    : "Tax registration number"
               }
               required={vatRequired}
               hint={
                 isUae
                   ? "15 digits, as issued by the FTA. Required when VAT is enabled."
-                  : "Tax identifier printed on your documents, if applicable."
+                  : isIndia
+                    ? "15-character GST Identification Number (e.g. 29ABCDE1234F1Z5) printed on tax invoices."
+                    : "Tax identifier printed on your documents, if applicable."
               }
               inputProps={{
                 inputMode: isUae ? "numeric" : "text",
-                placeholder: isUae ? "15-digit TRN" : "Tax identifier",
+                placeholder: isUae
+                  ? "15-digit TRN"
+                  : isIndia
+                    ? "15-character GSTIN"
+                    : "Tax identifier",
                 maxLength: 100,
               }}
             />
             <RHFField
               control={form.control}
               name="registration_number"
-              label="Trade licence / registration number"
-              hint="Commercial register, licence or CR number"
-              inputProps={{ placeholder: "Business registration number" }}
+              label={
+                isIndia
+                  ? "CIN / Udyam / Shop Act number"
+                  : "Trade licence / registration number"
+              }
+              hint={
+                isIndia
+                  ? "Company Identification Number, MSME Udyam, or Shop & Establishment licence."
+                  : isUae
+                    ? "DED / Free Zone trade licence or commercial register (CR) number."
+                    : "Commercial register, licence or CR number"
+              }
+              inputProps={{
+                placeholder: isIndia
+                  ? "CIN / Udyam / Licence #"
+                  : "Business registration number",
+              }}
             />
             <div className="settings-vat-toggle-cell">
               <RHFCheckbox
                 control={form.control}
                 name="vat_registered"
-                label="VAT-registered business"
+                label={
+                  isIndia ? "GST-registered business" : "VAT-registered business"
+                }
               />
+              {isIndia && (
+                <RHFCheckbox
+                  control={form.control}
+                  name="is_composition"
+                  label="Composition scheme dealer"
+                  hint="Issues Bill of Supply and does not collect tax on customer sales."
+                />
+              )}
               {isUae && vatEnabled && (
                 <p className="profile-field-hint">
                   A positive tax rate is configured. A valid TRN is required for
@@ -528,6 +579,30 @@ export function ProfileSection() {
                     : []),
                 ]}
               />
+            ) : isIndia ? (
+              <RHFSelect
+                control={form.control}
+                name="emirate"
+                label="Emirate / State"
+                onValueChange={(stateName) => {
+                  const code = indianStateCodeForName(stateName);
+                  if (code) {
+                    form.setValue("state_code", code, { shouldDirty: true });
+                  }
+                }}
+                options={[
+                  { value: "", label: "Select state / UT" },
+                  ...indianStateOptions.map((st) => ({
+                    value: st.name,
+                    label: `${st.name} (${st.code})`,
+                  })),
+                  ...(!indianStateOptions.some(
+                    (st) => st.name === (values.emirate ?? ""),
+                  ) && values.emirate
+                    ? [{ value: values.emirate, label: values.emirate }]
+                    : []),
+                ]}
+              />
             ) : (
               <RHFField
                 control={form.control}
@@ -542,9 +617,18 @@ export function ProfileSection() {
             <RHFField
               control={form.control}
               name="postal_code"
-              label="Postal code"
-              hint="Optional; leave blank if your address has no postal code."
-              inputProps={{ autoComplete: "postal-code" }}
+              label={isIndia ? "PIN / Postal code" : "Postal code"}
+              hint={
+                isIndia
+                  ? "6-digit Indian PIN code."
+                  : isUae
+                    ? "Optional; P.O. Box or postal code."
+                    : "Optional; leave blank if your address has no postal code."
+              }
+              inputProps={{
+                autoComplete: "postal-code",
+                placeholder: isIndia ? "e.g. 560001" : undefined,
+              }}
             />
           </div>
         </SettingsCard>
@@ -662,7 +746,15 @@ export function ProfileSection() {
               {preview.address ||
                 "Add a registered address to include it on documents."}
             </p>
-            {values.tax_id && <p>TRN / Tax ID: {values.tax_id}</p>}
+            {values.tax_id && (
+              <p>
+                {isUae
+                  ? `TRN: ${values.tax_id}`
+                  : isIndia
+                    ? `GSTIN: ${values.tax_id}${values.is_composition ? " (Composition Dealer)" : ""}`
+                    : `TRN / Tax ID: ${values.tax_id}`}
+              </p>
+            )}
             {values.email && <p>{values.email}</p>}
           </section>
         </SettingsCard>
@@ -705,6 +797,10 @@ export function ProfileSection() {
 export function PreferencesSection() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const isIndia = jurisdiction === "india";
   const defaults = useMemo(
     () => preferencesDefaults(organization),
     [organization],
@@ -769,8 +865,20 @@ export function PreferencesSection() {
                 control={form.control}
                 name="currency"
                 label="Currency symbol or code"
-                hint="Base financial reporting currency across all projects and invoices."
-                inputProps={{ placeholder: "e.g. ₹, AED, $, SAR, €" }}
+                hint={
+                  isUae
+                    ? "Base reporting currency (e.g. AED) across invoices, statements and POS."
+                    : isIndia
+                      ? "Base reporting currency (e.g. ₹ or INR) across invoices, statements and POS."
+                      : "Base financial reporting currency across all projects and invoices."
+                }
+                inputProps={{
+                  placeholder: isUae
+                    ? "e.g. AED"
+                    : isIndia
+                      ? "e.g. ₹ or INR"
+                      : "e.g. ₹, AED, $, SAR, €",
+                }}
               />
               <RHFSelect
                 control={form.control}
@@ -787,34 +895,54 @@ export function PreferencesSection() {
                 ]}
               />
             </div>
-            <div className="settings-field-grid">
-              <RHFField
-                control={form.control}
-                name="quote_number_prefix"
-                label="Quote prefix"
-                inputProps={{ placeholder: "e.g. Q-" }}
-              />
-              <RHFField
-                control={form.control}
-                name="next_quote_number"
-                label="Next quote number"
-                inputProps={{ placeholder: "1" }}
-              />
-            </div>
-            <div className="settings-field-grid">
-              <RHFField
-                control={form.control}
-                name="invoice_number_prefix"
-                label="Invoice prefix"
-                inputProps={{ placeholder: "e.g. INV-" }}
-              />
-              <RHFField
-                control={form.control}
-                name="next_invoice_number"
-                label="Next invoice number"
-                inputProps={{ placeholder: "1" }}
-              />
-            </div>
+            {capabilities.counterOrAccounts && (
+              <div className="settings-field-grid">
+                <RHFSelect
+                  control={form.control}
+                  name="default_receipt_size"
+                  label="Default retail receipt format"
+                  hint="Paper or thermal roll width opened by default after saving a counter sale."
+                  options={[
+                    { value: "thermal_80mm", label: "80mm Thermal Roll" },
+                    { value: "thermal_58mm", label: "58mm Thermal Roll" },
+                    { value: "a5", label: "A5 Receipt / Invoice" },
+                    { value: "a4", label: "A4 Tax Invoice" },
+                  ]}
+                />
+              </div>
+            )}
+            {capabilities.quotes && (
+              <div className="settings-field-grid">
+                <RHFField
+                  control={form.control}
+                  name="quote_number_prefix"
+                  label="Quote prefix"
+                  inputProps={{ placeholder: "e.g. Q-" }}
+                />
+                <RHFField
+                  control={form.control}
+                  name="next_quote_number"
+                  label="Next quote number"
+                  inputProps={{ placeholder: "1" }}
+                />
+              </div>
+            )}
+            {capabilities.invoices && (
+              <div className="settings-field-grid">
+                <RHFField
+                  control={form.control}
+                  name="invoice_number_prefix"
+                  label="Invoice prefix"
+                  inputProps={{ placeholder: "e.g. INV-" }}
+                />
+                <RHFField
+                  control={form.control}
+                  name="next_invoice_number"
+                  label="Next invoice number"
+                  inputProps={{ placeholder: "1" }}
+                />
+              </div>
+            )}
           </div>
         </SettingsCard>
 
@@ -850,45 +978,49 @@ export function PreferencesSection() {
                 }))}
               />
             </div>
-            <div className="settings-field-grid">
-              <RHFField
-                control={form.control}
-                name="standard_hours_per_day"
-                label="Standard hours per day"
-                inputProps={{ placeholder: "8" }}
-              />
-              <RHFField
-                control={form.control}
-                name="standard_hours_per_week"
-                label="Standard hours per week"
-                inputProps={{ placeholder: "40" }}
-              />
-            </div>
-            <div className="settings-field-grid">
-              <RHFSelect
-                control={form.control}
-                name="work_week_schedule"
-                label="Work week calendar"
-                options={[
-                  { value: "mon_fri", label: "Monday – Friday (5 Days)" },
-                  {
-                    value: "sun_thu",
-                    label: "Sunday – Thursday (Gulf 5 Days)",
-                  },
-                  { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
-                ]}
-              />
-              <RHFSelect
-                control={form.control}
-                name="overtime_multiplier"
-                label="Overtime multiplier"
-                options={[
-                  { value: "1.25", label: "1.25x Base Pay" },
-                  { value: "1.5", label: "1.50x Standard Overtime" },
-                  { value: "2.0", label: "2.00x Double Time / Holiday" },
-                ]}
-              />
-            </div>
+            {capabilities.canManageWorkforce && (
+              <>
+                <div className="settings-field-grid">
+                  <RHFField
+                    control={form.control}
+                    name="standard_hours_per_day"
+                    label="Standard hours per day"
+                    inputProps={{ placeholder: "8" }}
+                  />
+                  <RHFField
+                    control={form.control}
+                    name="standard_hours_per_week"
+                    label="Standard hours per week"
+                    inputProps={{ placeholder: "40" }}
+                  />
+                </div>
+                <div className="settings-field-grid">
+                  <RHFSelect
+                    control={form.control}
+                    name="work_week_schedule"
+                    label="Work week calendar"
+                    options={[
+                      { value: "mon_fri", label: "Monday – Friday (5 Days)" },
+                      {
+                        value: "sun_thu",
+                        label: "Sunday – Thursday (Gulf 5 Days)",
+                      },
+                      { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
+                    ]}
+                  />
+                  <RHFSelect
+                    control={form.control}
+                    name="overtime_multiplier"
+                    label="Overtime multiplier"
+                    options={[
+                      { value: "1.25", label: "1.25x Base Pay" },
+                      { value: "1.5", label: "1.50x Standard Overtime" },
+                      { value: "2.0", label: "2.00x Double Time / Holiday" },
+                    ]}
+                  />
+                </div>
+              </>
+            )}
             <RHFTextarea
               control={form.control}
               name="terms_conditions"
@@ -905,7 +1037,13 @@ export function PreferencesSection() {
 
         <SettingsCard
           title="Settlement account"
-          description="Settlement bank accounts printed on payment slips and invoice footers."
+          description={
+            isUae
+              ? "UAE settlement bank account details (IBAN, SWIFT/BIC, Account Name) printed on invoice and statement footers."
+              : isIndia
+                ? "Indian bank settlement details (Account No., IFSC Code, Bank & Branch) printed on invoices and statements."
+                : "Settlement bank accounts printed on payment slips and invoice footers."
+          }
         >
           <RHFBankDetails control={form.control} name="bank_details" />
         </SettingsCard>
@@ -986,6 +1124,7 @@ const ASSET_META = {
 export function BrandingSection() {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
 
   const defaults = useMemo(
     () => ({
@@ -1082,7 +1221,10 @@ export function BrandingSection() {
                   pdfLayoutLabels.find((layout) => layout.id === pageLayout)
                     ?.description
                 }
-                options={pdfLayoutLabels.map((layout) => ({
+                options={availablePdfLayoutLabels(
+                  { modules, organization, role },
+                  defaults.default_pdf_template,
+                ).map((layout) => ({
                   value: layout.id,
                   label: layout.label,
                 }))}
@@ -1125,10 +1267,12 @@ export function BrandingSection() {
           </div>
         </SettingsCard>
 
-        {(modules.includes("quotes") || modules.includes("invoices")) && (
+        {(capabilities.quotes ||
+          capabilities.invoices ||
+          capabilities.letters) && (
           <SettingsCard
             title="Document templates"
-            description="Choose how your quotes and invoices look, and which design new documents start from."
+            description="Choose how your quotes, invoices, and letters look, and which design new documents start from."
           >
             <div>
               <Link

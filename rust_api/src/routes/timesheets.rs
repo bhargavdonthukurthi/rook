@@ -47,7 +47,7 @@ pub async fn list_timesheets_handler(
     Query(query): Query<TimesheetFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let rows = list_timesheets(
         &conn,
@@ -70,7 +70,7 @@ pub async fn create_timesheet_handler(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = save_timesheet(&conn, ctx.org_id, ctx.user_id, &payload, None, is_admin).await?;
     Ok(Json(res))
@@ -82,7 +82,7 @@ pub async fn get_timesheets_summary_handler(
     Query(query): Query<TimesheetsSummaryQuery>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = get_timesheets_summary(
         &conn,
@@ -103,7 +103,7 @@ pub async fn get_timesheet_handler(
     Path((_org_id, timesheet_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = get_timesheet(&conn, ctx.org_id, timesheet_id, is_admin).await?;
     Ok(Json(res))
@@ -117,7 +117,7 @@ pub async fn update_timesheet_handler(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = save_timesheet(
         &conn,
@@ -138,7 +138,7 @@ pub async fn delete_timesheet_handler(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     delete_timesheet(&conn, ctx.org_id, ctx.user_id, timesheet_id, is_admin).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -151,7 +151,7 @@ pub async fn update_timesheet_status_handler(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
-    ctx.require_module(&conn, "employees").await?;
+    ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
 
     let count = match payload.status.as_str() {

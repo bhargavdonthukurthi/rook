@@ -286,8 +286,8 @@ export function ClientCard({
           />
         </div>
 
-        {/* Project Linker */}
-        {showProjectPicker && (
+        {/* Project Linker (only when Projects is enabled, or read/remove historical link) */}
+        {showProjectPicker && (hasProjectsModule || Boolean(currentProjectId || form.getValues("project"))) && (
           <div className="document-editor-project-fields flex items-center gap-3">
             <Briefcase className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -343,9 +343,15 @@ export function ClientCard({
               <RHFField
                 control={form.control}
                 name="subject"
-                label="Subject / Work Description"
+                label={
+                  hasProjectsModule
+                    ? "Subject / Work Description"
+                    : "Subject / Reference"
+                }
                 inputProps={{
-                  placeholder: "e.g. ELECTRICAL SUBCONTRACT WORKS - PHASE 1",
+                  placeholder: hasProjectsModule
+                    ? "e.g. ELECTRICAL SUBCONTRACT WORKS - PHASE 1"
+                    : "e.g. Monthly Retainer or Order Reference",
                 }}
               />
             </div>
@@ -432,7 +438,7 @@ export function ClientCard({
                 Add subject
               </Button>
             )}
-            {!showProjectPicker && (
+            {hasProjectsModule && !showProjectPicker && (
               <Button
                 type="button"
                 variant="ghost"

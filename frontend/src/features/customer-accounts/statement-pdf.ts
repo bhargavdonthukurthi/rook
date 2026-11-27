@@ -1,8 +1,11 @@
 import type { AccountEntry, AccountStatement } from "../../api/accounts";
-import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
+import type {
+  PdfBlock,
+  PdfCellBlock,
+  PdfDocumentSpec,
+} from "../../document-engine/types";
 import { customTable } from "../../domain/custom-table";
-import { decimalMoney, exponentForCurrency } from "../../domain/money";
-import { formatTaxRate } from "../../domain/sales-tax";
+import { formatTaxRate, orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   coverageText,
   entryTaxView,
@@ -13,31 +16,25 @@ import {
   settlementWord,
   settlesText,
 } from "./model";
+import {
+  amountToIndianWords,
+  buildA4A5PartyMetaColumns,
+  buildBankAndUpiFooterBlocks,
+  buildOrgBranding,
+  isIndianCurrency,
+  pdfAmount,
+  receiptPages,
+  taxRegistrationLine,
+  type PdfOrg,
+  type PdfTax,
+} from "./pdf-common";
 
-/** What a taxed entry's PDF header says about the tax: its name ("GST", "VAT", "Tax") and the registration number. */
-export type PdfTax = { label: string; registrationNumber: string };
-
-export type PdfOrg = {
-  id: number;
-  name: string;
-  currency: string;
-  email?: unknown;
-  phone?: unknown;
-  /** Only used by a PDF of an entry recorded with tax; every other PDF is the same with or without it. */
-  tax?: PdfTax;
-};
-
-/** "GST No.: 29ABCDE1234F1Z5" for the header of a taxed PDF; null when the shop has no registration number. */
-export function taxRegistrationLine(tax: PdfTax | undefined): string | null {
-  return tax && tax.registrationNumber
-    ? `${tax.label} No.: ${tax.registrationNumber}`
-    : null;
-}
-
-/** Plain decimal with the currency code in front, as in the invoice statement PDF. */
-export function pdfAmount(minor: number, currency: string): string {
-  return `${currency} ${decimalMoney(minor, exponentForCurrency(currency))}`;
-}
+export {
+  pdfAmount,
+  taxRegistrationLine,
+  type PdfOrg,
+  type PdfTax,
+} from "./pdf-common";
 
 const typeWord: Record<string, string> = {
   SALE: "Sale",
@@ -98,12 +95,60 @@ export function entryStatus(entry: AccountEntry, currency: string): string {
   return `${word}${left}${entry.overdue ? " - OVERDUE" : ""}`;
 }
 
+export type StatementAgingBuckets = {
+  currentMinor: number;
+  days1To15Minor: number;
+  days16To30Minor: number;
+  daysOver30Minor: number;
+};
+
+function utcDayMillis(iso: string | null | undefined): number | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return null;
+  const ms = Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
- * Customer account statement in the style of the invoice statement (`clients/statement.ts`): organization header,
- * customer block, summary table and one row per entry with running balance. Amounts are the server's saved minor
- * units; nothing is recomputed here.
+ * Computes overdue aging buckets (`Current | 1-15d | 16-30d | 30d+`) across open debit entries
+ * relative to `asOfDate`.
  */
-export function accountStatementPdfSpec(
+export function computeStatementAgingBuckets(
+  entries: readonly AccountEntry[],
+  asOfDate: string,
+): StatementAgingBuckets {
+  const asOfMs = utcDayMillis(asOfDate);
+  const buckets: StatementAgingBuckets = {
+    currentMinor: 0,
+    days1To15Minor: 0,
+    days16To30Minor: 0,
+    daysOver30Minor: 0,
+  };
+  for (const entry of entries) {
+    if (isVoid(entry) || entry.direction !== "DEBIT") continue;
+    const rem = entry.remaining_minor ?? 0;
+    if (rem <= 0) continue;
+    const dueMs = utcDayMillis(entry.due_date || entry.entry_date);
+    if (asOfMs === null || dueMs === null) {
+      buckets.currentMinor += rem;
+      continue;
+    }
+    const daysPastDue = Math.floor((asOfMs - dueMs) / 86_400_000);
+    if (daysPastDue <= 0) buckets.currentMinor += rem;
+    else if (daysPastDue <= 15) buckets.days1To15Minor += rem;
+    else if (daysPastDue <= 30) buckets.days16To30Minor += rem;
+    else buckets.daysOver30Minor += rem;
+  }
+  return buckets;
+}
+
+export function formatDrCrBalance(minor: number, currency: string): string {
+  if (minor === 0) return pdfAmount(0, currency);
+  return minor > 0
+    ? `${pdfAmount(minor, currency)} Dr`
+    : `${pdfAmount(-minor, currency)} Cr`;
+}
+
+function legacyAccountStatementPdfSpec(
   org: PdfOrg,
   statement: AccountStatement,
   date: string,
@@ -111,7 +156,6 @@ export function accountStatementPdfSpec(
   const currency = statement.currency || org.currency;
   const amount = (minor: number) => pdfAmount(minor, currency);
   const { client, summary, entries } = statement;
-  // Tax appears only when the statement carries some; otherwise the document is exactly what it was without tax support.
   const taxCharged = summary.total_tax_minor ?? 0;
   const taxed =
     taxCharged > 0 || entries.some((entry) => entryTaxView(entry) !== null);
@@ -233,5 +277,214 @@ export function accountStatementPdfSpec(
     },
     blocks,
     page: { margin: 40 },
+  };
+}
+
+/**
+ * Indian Retail Customer Statement (A4 Portrait):
+ * Date range, 4-box KPI strip (`Opening | Billed | Paid | Closing Due`),
+ * `Dr / Cr` running ledger starting with `Opening Balance`,
+ * 1-line overdue aging strip (`Current | 1-15d | 16-30d | 30d+`),
+ * and Bank + UPI QR footer when balance > 0.
+ */
+export function accountStatementPdfSpec(
+  org: PdfOrg,
+  statement: AccountStatement,
+  date: string,
+): PdfDocumentSpec {
+  const currency = statement.currency || org.currency;
+  const isUae = orgTaxJurisdiction(org) === "uae";
+  if (isUae || !isIndianCurrency(currency)) {
+    return legacyAccountStatementPdfSpec(org, statement, date);
+  }
+
+  const amount = (minor: number) => pdfAmount(minor, currency);
+  const { client, summary, entries } = statement;
+  const taxCharged = summary.total_tax_minor ?? 0;
+  const fallbackLabel = "GST";
+  const rawTax = statement.tax
+    ? {
+        label: statement.tax.label || fallbackLabel,
+        registrationNumber: statement.tax.registration_number,
+      }
+    : org.tax;
+  const tax: PdfTax | undefined = rawTax
+    ? {
+        ...rawTax,
+        label:
+          isUae && rawTax.label.trim().toUpperCase() === "GST"
+            ? "VAT"
+            : rawTax.label,
+      }
+    : undefined;
+  const taxLabel = tax?.label || fallbackLabel;
+  const hasGstin = Boolean(tax?.registrationNumber?.trim());
+  const periodLabel =
+    statement.from || statement.to
+      ? `${statement.from ?? "Start"} to ${statement.to ?? date}`
+      : `All entries up to ${date}`;
+
+  const closing = statement.closing_balance_minor;
+  const aging = computeStatementAgingBuckets(entries, date);
+
+  const leftParty: PdfCellBlock[] = [
+    { type: "text", text: "CUSTOMER", bold: true, size: 8, color: "muted" },
+    { type: "text", text: client.name, bold: true, size: 12 },
+    ...(client.phone
+      ? [{ type: "text" as const, text: `Phone: ${client.phone}`, size: 8.5 }]
+      : []),
+    ...(client.email
+      ? [{ type: "text" as const, text: `Email: ${client.email}`, size: 8.5 }]
+      : []),
+  ];
+  const rightMeta: PdfCellBlock[] = [
+    { type: "text", text: `Statement Date: ${date}`, bold: true, size: 9, align: "right" },
+    { type: "text", text: `Period: ${periodLabel}`, size: 8.5, align: "right" },
+    ...(client.credit_days !== null && client.credit_days !== undefined
+      ? [
+          {
+            type: "text" as const,
+            text: `Credit Terms: ${client.credit_days} days`,
+            size: 8.5,
+            align: "right" as const,
+          },
+        ]
+      : []),
+  ];
+
+  const blocks: PdfBlock[] = [
+    buildA4A5PartyMetaColumns(leftParty, rightMeta),
+    { type: "rule", spacing: 4 },
+    {
+      type: "table",
+      currency,
+      columnAlign: ["right", "right", "right", "right"],
+      table: customTable({
+        label: "ACCOUNT SUMMARY",
+        headers: [
+          "OPENING",
+          "BILLED",
+          "PAID",
+          closing < 0 ? "CLOSING CREDIT" : "CLOSING DUE",
+        ],
+        rows: [
+          [
+            formatDrCrBalance(statement.opening_balance_minor, currency),
+            amount(summary.total_sales_minor),
+            amount(summary.total_received_minor),
+            amount(Math.abs(closing)),
+          ],
+        ],
+        showSubtotal: false,
+        showTotal: false,
+        fontSize: 8.5,
+        cellPadding: 5,
+      }),
+    },
+    ...(taxCharged > 0
+      ? [
+          {
+            type: "text" as const,
+            text: `Total ${taxLabel} charged in period: ${amount(taxCharged)}`,
+            size: 8,
+            color: "muted" as const,
+          },
+        ]
+      : []),
+    {
+      type: "text",
+      text: `Overdue Aging — Current: ${amount(aging.currentMinor)} | 1-15d: ${amount(aging.days1To15Minor)} | 16-30d: ${amount(aging.days16To30Minor)} | 30d+: ${amount(aging.daysOver30Minor)}`,
+      size: 8.5,
+      bold: summary.overdue_minor > 0,
+      color: summary.overdue_minor > 0 ? "warning" : "muted",
+    },
+    {
+      type: "table",
+      currency,
+      columnAlign: ["left", "left", "left", "right", "right", "right"],
+      table: customTable({
+        label: "LEDGER (DR / CR)",
+        headers: ["DATE", "REF #", "PARTICULARS", "DR", "CR", "BALANCE"],
+        columnWidths: [60, 64, 215, 58, 58, 68],
+        rows: [
+          [
+            statement.from || "—",
+            "—",
+            "Opening Balance",
+            "",
+            "",
+            formatDrCrBalance(statement.opening_balance_minor, currency),
+          ],
+          ...entries.map((entry) => {
+            const live = !isVoid(entry);
+            const statusSuffix = entryStatus(entry, currency);
+            const particulars = [
+              entryDetails(entry, entries) + taxDetails(entry, amount, taxLabel),
+              statusSuffix ? `[${statusSuffix}]` : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return [
+              entry.entry_date,
+              entry.reference_no || "—",
+              particulars,
+              live && entry.direction === "DEBIT"
+                ? amount(entry.amount_minor)
+                : "",
+              live && entry.direction === "CREDIT"
+                ? amount(entry.amount_minor)
+                : "",
+              live && entry.running_balance_minor !== null
+                ? formatDrCrBalance(entry.running_balance_minor, currency)
+                : isVoid(entry)
+                  ? "VOID"
+                  : "",
+            ];
+          }),
+        ],
+        fontSize: 7.5,
+        cellPadding: 3.5,
+        showSubtotal: false,
+        showTotal: false,
+      }),
+    },
+    {
+      type: "money",
+      label: closing < 0 ? "CREDIT ON ACCOUNT" : "BALANCE DUE",
+      minor: Math.abs(closing),
+      currency,
+      boxed: true,
+    },
+  ];
+
+  if (closing > 0) {
+    blocks.push({
+      type: "text",
+      text: `Amount due in words: ${amountToIndianWords(closing, currency)}`,
+      size: 8.5,
+      bold: true,
+    });
+  }
+
+  const orgWithTax: PdfOrg = { ...org, tax };
+  const footer =
+    closing > 0
+      ? buildBankAndUpiFooterBlocks(orgWithTax, {
+          qrAmountMinor: closing,
+          currency,
+          referenceNo: `STMT-${client.id}`,
+          showUpiQr: true,
+          compact: false,
+        })
+      : { blocks: [], qrImage: undefined };
+  blocks.push(...footer.blocks);
+
+  return {
+    orgId: org.id,
+    title: "STATEMENT OF ACCOUNT",
+    reference: "",
+    branding: buildOrgBranding(orgWithTax, "STATEMENT", hasGstin, footer.qrImage),
+    blocks,
+    page: receiptPages.a4,
   };
 }

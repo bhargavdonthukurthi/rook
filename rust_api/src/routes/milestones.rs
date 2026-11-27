@@ -20,8 +20,7 @@ pub async fn list_milestones(
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
-    ctx.require_any_module(&conn, &["projects", "expenses"])
-        .await?;
+    ctx.require_module(&conn, "projects").await?;
 
     // Verify project belongs to ctx.org_id (matching FastAPI verify_child)
     if crate::db::projects::find_by_id(&conn, ctx.org_id, project_id)

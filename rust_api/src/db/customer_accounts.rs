@@ -1655,14 +1655,13 @@ pub async fn record_sale_with_idempotency(
         meta_map.insert("is_interstate".to_string(), json!(is_interstate));
     }
 
-    let meta_json_val = if meta_map.is_empty() {
-        None
-    } else {
-        Some(Value::Object(meta_map).to_string())
-    };
-    let payment_meta_val = payment_reference
-        .as_ref()
-        .map(|pr| json!({ "payment_reference": pr }).to_string());
+    let meta_json_val = Some(Value::Object(meta_map).to_string());
+    let payment_meta_val = Some(
+        payment_reference
+            .as_ref()
+            .map(|pr| json!({ "payment_reference": pr }).to_string())
+            .unwrap_or_else(|| "{}".to_string()),
+    );
 
     let explicit_ref = normalize_opt_text(payload.reference_no.as_deref());
     if let Some(ref r) = explicit_ref {

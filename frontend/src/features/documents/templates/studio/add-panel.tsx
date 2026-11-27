@@ -60,6 +60,7 @@ export function AddPanel({
   insertAt,
   rowCount,
   hasSelectedRow,
+  schemaKind,
   onAdd,
   onPageBreak,
   onCancelInsert,
@@ -69,6 +70,7 @@ export function AddPanel({
   insertAt: number | null;
   rowCount: number;
   hasSelectedRow: boolean;
+  schemaKind?: string;
   onAdd: (item: PaletteItem) => void;
   onPageBreak: () => void;
   onCancelInsert: () => void;
@@ -76,7 +78,7 @@ export function AddPanel({
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return paletteGroups()
+    return paletteGroups(schemaKind)
       .map((section) => ({
         ...section,
         entries: section.entries.filter(
@@ -88,7 +90,7 @@ export function AddPanel({
         ),
       }))
       .filter((section) => section.entries.length > 0);
-  }, [query]);
+  }, [query, schemaKind]);
   const needle = query.trim().toLowerCase();
   const showLayoutItems =
     !needle || "2-column row columns side by side page break".includes(needle);

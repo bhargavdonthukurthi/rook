@@ -20,6 +20,7 @@ import {
   TEMPLATE_TEXT_LIMITS,
   blankDesignForKind,
   designsForKind,
+  type TemplateCapabilityContext,
   type TemplateKind,
   type TemplateLibrary,
 } from "./template-model";
@@ -59,12 +60,14 @@ function parseStart(value: string): StartFrom | null {
 export function NewTemplateDialog({
   kind,
   library,
+  capabilityContext,
   initialStart,
   onCreate,
   close,
 }: {
   kind: TemplateKind;
   library: TemplateLibrary;
+  capabilityContext?: TemplateCapabilityContext;
   initialStart?: StartFrom;
   /** Resolves when the template was created; a rejection keeps the dialog open and shows its message. */
   onCreate: (
@@ -85,7 +88,7 @@ export function NewTemplateDialog({
   );
   type Values = z.infer<typeof schema>;
   const options = [
-    ...designsForKind(kind).map((design) => ({
+    ...designsForKind(kind, capabilityContext).map((design) => ({
       value: startValue({ type: "design", id: design.id }),
       label: design.blank ? "Blank" : `${design.name} (starter)`,
     })),

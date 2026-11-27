@@ -114,7 +114,7 @@ test("the statement shows the till buttons to every role but a viewer", async ()
       `${role} Record payment`,
     ).toBe(till);
     expect(
-      screen.getByRole("button", { name: "Download or share statement" }),
+      screen.getByRole("button", { name: "Statement PDF" }),
     ).toBeVisible();
   }
 });
@@ -313,7 +313,7 @@ async function cashierCreditSale(chip?: string) {
   await screen.findByRole("link", { name: "Short Client" });
   await user.click(screen.getByRole("link", { name: "Record sale" }));
   await screen.findByRole("heading", { name: "New sale" });
-  await user.click(screen.getByRole("button", { name: "Credit (Unpaid)" }));
+  await user.click(screen.getByRole("button", { name: "Credit" }));
   await user.click(screen.getByRole("combobox", { name: "Customer" }));
   await user.click(await screen.findByRole("option", { name: /Short Client/ }));
   const today = localCalendarDate(new Date());

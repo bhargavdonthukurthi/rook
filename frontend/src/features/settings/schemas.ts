@@ -2,6 +2,13 @@ import { z } from "zod";
 import type { Organization } from "../../api/contracts";
 import type { OrganizationPayload } from "../../api/generated";
 import { isValidTimeZone } from "../../domain/timezones";
+import {
+  indianStateCodeForName,
+  normalizeCountryCode,
+  orgTaxJurisdiction,
+  taxJurisdictionForCountry,
+  type TaxJurisdiction,
+} from "../../domain/sales-tax";
 export const requiredText = z.string().trim().min(1, "Required");
 export const decimal = z
   .string()
@@ -39,13 +46,14 @@ export const PROFILE_PHONE_COUNTRY_CODES = [
 
 /** Currency is deliberately not used to infer jurisdiction. Unknown legacy labels remain editable. */
 export function normalizeProfileCountry(value: string): string {
-  const text = value.trim();
-  if (
-    ["ae", "uae", "united arab emirates", "u.a.e."].includes(text.toLowerCase())
-  )
-    return "AE";
-  return /^[a-z]{2}$/i.test(text) ? text.toUpperCase() : text;
+  return normalizeCountryCode(value);
 }
+
+export {
+  orgTaxJurisdiction,
+  taxJurisdictionForCountry,
+  type TaxJurisdiction,
+};
 const optionalEmail = z
   .string()
   .trim()
@@ -84,6 +92,8 @@ const profileFields = {
     }, "Enter a website starting with http:// or https://"),
   tax_id: z.string().trim().max(100),
   vat_registered: z.boolean().optional(),
+  is_composition: z.boolean().optional(),
+  state_code: z.string().trim().optional(),
   registration_number: z.string(),
   founded_year: z
     .string()
@@ -193,6 +203,9 @@ export const preferencesSchema = z.object({
   terms_conditions: z.string().optional(),
   invoice_notes_template: z.string().optional(),
   round_off_policy: z.string().optional(),
+  default_receipt_size: z
+    .enum(["thermal_80mm", "thermal_58mm", "a5", "a4"])
+    .optional(),
 });
 export const brandingSchema = z.object({
   name_arabic: z.string(),
@@ -349,6 +362,12 @@ export function profileDefaults(org: Organization): ProfileForm {
     emirate: profileMetadataText(address, "emirate"),
     postal_code: profileMetadataText(address, "postal_code"),
     vat_registered: meta.vat_registered === true,
+    is_composition: meta.is_composition === true,
+    state_code: profileMetadataText(
+      meta,
+      "state_code",
+      profileMetadataText(address, "state_code"),
+    ),
     legal_entity_type: profileMetadataText(meta, "legal_entity_type", "LLC"),
     billing_email: profileMetadataText(meta, "billing_email"),
     country: normalizeProfileCountry(
@@ -393,6 +412,8 @@ export function profilePatch(
     timezone,
     display_name,
     vat_registered,
+    is_composition,
+    state_code,
     address_line1,
     address_line2,
     city,
@@ -419,6 +440,19 @@ export function profilePatch(
   if (timezoneChanged) metadata.timezone = zone;
   const normalizedCountry = normalizeProfileCountry(country ?? "");
   if (country !== undefined) metadata.country = normalizedCountry;
+  if (is_composition !== undefined) {
+    metadata.is_composition =
+      normalizedCountry === "AE" ? false : is_composition;
+  }
+  const resolvedStateCode =
+    normalizedCountry === "IN"
+      ? state_code?.trim() || indianStateCodeForName(emirate)
+      : normalizedCountry === "AE"
+        ? ""
+        : (state_code?.trim() ?? "");
+  if (state_code !== undefined || normalizedCountry === "IN" || normalizedCountry === "AE") {
+    metadata.state_code = resolvedStateCode;
+  }
   const components = {
     address_line1,
     address_line2,
@@ -488,6 +522,11 @@ export function preferencesDefaults(org: Organization): PreferencesForm {
     terms_conditions: String(org.meta_json?.terms_conditions ?? ""),
     invoice_notes_template: String(org.meta_json?.invoice_notes_template ?? ""),
     round_off_policy: String(org.meta_json?.round_off_policy ?? "exact"),
+    default_receipt_size: (["thermal_80mm", "thermal_58mm", "a5", "a4"].includes(
+      String(org.meta_json?.default_receipt_size ?? ""),
+    )
+      ? String(org.meta_json?.default_receipt_size)
+      : "thermal_80mm") as PreferencesForm["default_receipt_size"],
   };
 }
 export function preferencesPatch(
@@ -512,6 +551,7 @@ export function preferencesPatch(
       terms_conditions: v.terms_conditions ?? "",
       invoice_notes_template: v.invoice_notes_template ?? "",
       round_off_policy: v.round_off_policy ?? "exact",
+      default_receipt_size: v.default_receipt_size ?? "thermal_80mm",
     },
   };
 }

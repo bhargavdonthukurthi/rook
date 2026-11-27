@@ -18,7 +18,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction, useTaxes } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { formatTaxRate, TAX_LABEL_MAX } from "../../domain/sales-tax";
-import { organizationPayload } from "./schemas";
+import { organizationPayload, orgTaxJurisdiction } from "./schemas";
 import {
   salesTaxDefaults,
   salesTaxFormSchema,
@@ -50,6 +50,15 @@ export function SalesTaxSection() {
   if (!modules.includes("customer_accounts")) return null;
 
   const manage = canManage(role);
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const isIndia = jurisdiction === "india";
+  const showIndianGst =
+    !isUae &&
+    (isIndia ||
+      (jurisdiction === "other" &&
+        (form.watch("label")?.trim().toUpperCase() === "GST" ||
+          organization.currency === "INR")));
   const dirty =
     form.formState.isDirty &&
     Object.keys(form.formState.dirtyFields).some((k) => {
@@ -85,7 +94,13 @@ export function SalesTaxSection() {
       <UnsavedChangesGuard unsaved={dirty} />
       <SettingsSection
         title="Sales tax"
-        description="Charge GST, VAT or sales tax on customer sales and returns. While this is off, sales are recorded exactly as before."
+        description={
+          isUae
+            ? "Charge UAE VAT on customer sales and returns. While this is off, sales are recorded without tax."
+            : isIndia
+              ? "Charge Indian GST on customer sales and returns. While this is off, sales are recorded exactly as before."
+              : "Charge VAT or sales tax on customer sales and returns. While this is off, sales are recorded exactly as before."
+        }
       >
         {!manage && (
           <InlineAlert tone="info">
@@ -120,14 +135,26 @@ export function SalesTaxSection() {
                   ? `Leave empty to use the organization's default tax rate, ${formatTaxRate(Number(shopRate.percent))} (${shopRate.name}).`
                   : "Leave empty for no default. Add a default tax rate above to use it here."
               }
-              inputProps={{ inputMode: "decimal", placeholder: "e.g. 18" }}
+              inputProps={{
+                inputMode: "decimal",
+                placeholder: isUae ? "e.g. 5" : "e.g. 18",
+              }}
             />
             <RHFField
               control={form.control}
               name="label"
               label="Tax name"
-              hint="What receipts call the tax: GST, VAT or Tax."
-              inputProps={{ maxLength: TAX_LABEL_MAX, placeholder: "Tax" }}
+              hint={
+                isUae
+                  ? "What receipts call the tax: VAT or Tax."
+                  : isIndia
+                    ? "What receipts call the tax: GST or Tax."
+                    : "What receipts call the tax: VAT or Tax."
+              }
+              inputProps={{
+                maxLength: TAX_LABEL_MAX,
+                placeholder: isUae ? "VAT" : "Tax",
+              }}
             />
           </div>
           <p className="settings-muted">
@@ -137,8 +164,7 @@ export function SalesTaxSection() {
             </Link>
             {registration ? ` (currently ${registration}).` : " (not set yet)."}
           </p>
-          {(form.watch("label")?.trim().toUpperCase() === "GST" ||
-            organization.currency === "INR") && (
+          {showIndianGst && (
             <div className="p-3 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
               <span className="font-semibold text-foreground">
                 Indian GST Compliance Active:
@@ -149,6 +175,19 @@ export function SalesTaxSection() {
               <span>• Inter-state sales apply full IGST.</span>
               <span>
                 • Invoices & receipts print buyer/seller GSTIN, HSN codes, and tax breakdown.
+              </span>
+            </div>
+          )}
+          {isUae && (
+            <div className="p-3 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+              <span className="font-semibold text-foreground">
+                UAE FTA VAT Compliance Active:
+              </span>
+              <span>
+                • Counter sales and returns compute UAE VAT (5% standard or 0% zero-rated) cleanly without regional splits.
+              </span>
+              <span>
+                • Receipts and invoices display your 15-digit FTA TRN and customer TRN when supplied.
               </span>
             </div>
           )}

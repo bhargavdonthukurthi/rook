@@ -17,6 +17,7 @@ export const moduleLabels = {
   timesheets: "Timesheets",
   payroll: "Payroll",
   letters: "Letters",
+  payment_applications: "Payment Applications",
   doc_stamper: "Doc Stamper",
   team: "Team & Accounts",
 } as const;
@@ -31,6 +32,7 @@ export const presets = {
       "quotes",
       "invoices",
       "payments",
+      "payment_applications",
       "doc_stamper",
       "team",
     ],
