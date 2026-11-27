@@ -80,6 +80,13 @@ function selectOnFocus(event: { target: EventTarget | null }) {
   queueMicrotask(() => input?.select?.());
 }
 
+/** Compact stock warning copy: positive shortfalls warn with unit, zero/negative preserve actual formatted stock. */
+function stockWarningText(onHand: number, unit: string): string {
+  return onHand > 0
+    ? `Only ${formatQuantity(onHand, unit)} on hand; the sale is still allowed.`
+    : `${formatQuantity(onHand)} in stock`;
+}
+
 function parsePercentDraft(raw: string): number | undefined {
   const trimmed = raw.trim();
   if (trimmed === "" || trimmed === "-" || trimmed === "." || trimmed === "-.")
@@ -238,11 +245,7 @@ const LineRow = memo(function LineRow({
   const hsnText = line.hsn_code?.trim() ? `HSN ${line.hsn_code.trim()}` : "";
   const itemMetaText = [
     hsnText,
-    short
-      ? onHand !== null && onHand > 0
-        ? `Only ${formatQuantity(onHand, unit)} on hand; the sale is still allowed.`
-        : "None on hand; the sale is still allowed."
-      : stockText,
+    short && onHand !== null ? stockWarningText(onHand, unit) : stockText,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -322,7 +325,7 @@ const LineRow = memo(function LineRow({
             rowKey={rowKey}
             inputProps={{
               id: ids.code,
-              placeholder: "SKU / Code",
+              placeholder: "Code",
               onKeyDown: (event) => {
                 if (
                   event.key !== "Enter" ||
@@ -405,6 +408,7 @@ const LineRow = memo(function LineRow({
             render={({ field: f }) => (
               <QuantityInput
                 id={ids.qty}
+                className={isPos ? "line-qty-input" : undefined}
                 aria-label={`Item ${number} quantity`}
                 aria-describedby={
                   isPos
@@ -461,10 +465,8 @@ const LineRow = memo(function LineRow({
             className="line-hint"
             data-warning={short || undefined}
           >
-            {short
-              ? onHand !== null && onHand > 0
-                ? `Only ${formatQuantity(onHand, unit)} on hand; the sale is still allowed.`
-                : "None on hand; the sale is still allowed."
+            {short && onHand !== null
+              ? stockWarningText(onHand, unit)
               : stockText}
           </p>
         )}

@@ -1,4 +1,5 @@
 /* eslint-disable local/feature-policy -- document design colours are user-facing brand data, not application theme colours (design-standard §7) */
+import type { CapabilitySpec } from "../../../app/capabilities";
 import type { LetterTypeId } from "./letter-types";
 import type {
   DocumentKind,
@@ -30,6 +31,8 @@ export interface LetterStarter {
   category: LetterTypeId;
   /** The canvas kind its schema carries. */
   schemaKind: DocumentKind;
+  /** Capability requirement to offer this letter starter in pickers and galleries. */
+  requiredCapabilities?: CapabilitySpec;
   /** A fresh copy of the canvas. */
   build: () => TemplateLayoutSchema;
   /** A fresh copy of the canvas (the same as `build()`). */
@@ -253,6 +256,23 @@ function build(type: LetterTypeId): TemplateLayoutSchema {
   };
 }
 
+const EMPLOYEE_CAPABILITY: CapabilitySpec = { allOf: ["employees"] };
+
+export const LETTER_TYPE_CAPABILITIES: Partial<
+  Record<LetterTypeId, CapabilitySpec>
+> = {
+  experience: EMPLOYEE_CAPABILITY,
+  relieving: EMPLOYEE_CAPABILITY,
+  recommendation: EMPLOYEE_CAPABILITY,
+  warning: EMPLOYEE_CAPABILITY,
+  termination: EMPLOYEE_CAPABILITY,
+  appreciation: EMPLOYEE_CAPABILITY,
+  promotion: EMPLOYEE_CAPABILITY,
+  salary_revision: EMPLOYEE_CAPABILITY,
+  offer: EMPLOYEE_CAPABILITY,
+  undertaking: { allOf: ["projects"] },
+};
+
 function starter(type: LetterTypeId): LetterStarter {
   return {
     id: `starter-letter-${type}`,
@@ -262,6 +282,7 @@ function starter(type: LetterTypeId): LetterStarter {
     icon: ICONS[type],
     category: type,
     schemaKind: type === "offer" ? "offer_letter" : "noc_letter",
+    requiredCapabilities: LETTER_TYPE_CAPABILITIES[type],
     build: () => build(type),
     get schema() {
       return build(type);

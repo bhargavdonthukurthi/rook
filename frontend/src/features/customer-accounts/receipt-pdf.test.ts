@@ -101,10 +101,23 @@ describe("receipt-pdf", () => {
       "INR",
       "a5",
     );
-    const buyerBlock = spec.blocks.find(
-      (b) => b.type === "text" && b.text.includes("Buyer GSTIN: 27BBBBB1111B1Z2"),
+    const texts = [
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+        .map((b) => b.text),
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "columns" }> => b.type === "columns")
+        .flatMap((col) =>
+          col.cells.flatMap((c) =>
+            c.blocks
+              .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+              .map((b) => b.text),
+          ),
+        ),
+    ];
+    expect(texts.some((t) => t.includes("Buyer GSTIN: 27BBBBB1111B1Z2"))).toBe(
+      true,
     );
-    expect(buyerBlock).toBeDefined();
   });
 
   test("splits into CGST and SGST for intra-state sale when tax label is GST", () => {
@@ -146,7 +159,7 @@ describe("receipt-pdf", () => {
     expect(labels.some((l) => l.includes("IGST 18%"))).toBe(true);
   });
 
-  test("generates BILL OF SUPPLY for 0% tax sale and CASH SALE RECEIPT when untaxed", () => {
+  test("generates BILL OF SUPPLY for 0% tax / composition / GSTIN untaxed sale, and CASH MEMO / INVOICE when no GSTIN", () => {
     const exemptSale = {
       ...baseSale,
       tax_minor: 0,
@@ -162,23 +175,44 @@ describe("receipt-pdf", () => {
     );
     expect(exemptSpec.title).toBe("BILL OF SUPPLY");
 
-    const untaxedSale = {
+    const untaxedWithGstin = {
       ...baseSale,
       tax_minor: 0,
       tax_breakdown: [],
     } as AccountEntry;
-    const untaxedSpec = cashSaleReceiptPdfSpec(
+    const registeredNoTaxSpec = cashSaleReceiptPdfSpec(
       mockOrg,
       { name: "John Doe" },
-      untaxedSale,
+      untaxedWithGstin,
       mockPayment,
       "INR",
       "a5",
     );
-    expect(untaxedSpec.title).toBe("CASH SALE RECEIPT");
+    expect(registeredNoTaxSpec.title).toBe("BILL OF SUPPLY");
+
+    const orgNoGstin: PdfOrg = { ...mockOrg, tax: undefined };
+    const paidNoGstinSpec = cashSaleReceiptPdfSpec(
+      orgNoGstin,
+      { name: "John Doe" },
+      untaxedWithGstin,
+      mockPayment,
+      "INR",
+      "a5",
+    );
+    expect(paidNoGstinSpec.title).toBe("CASH MEMO");
+
+    const creditNoGstinSpec = cashSaleReceiptPdfSpec(
+      orgNoGstin,
+      { name: "John Doe" },
+      untaxedWithGstin,
+      null,
+      "INR",
+      "a5",
+    );
+    expect(creditNoGstinSpec.title).toBe("INVOICE");
   });
 
-  test("renders HSN code in line item table description", () => {
+  test("renders CGST Rule 46 itemized columns (including HSN & UQC), GST breakup, and Indian words on A5/A4", () => {
     const spec = cashSaleReceiptPdfSpec(
       mockOrg,
       { name: "John Doe" },
@@ -187,36 +221,61 @@ describe("receipt-pdf", () => {
       "INR",
       "a5",
     );
-    const tableBlock = spec.blocks.find(
+    const tables = spec.blocks.filter(
       (b): b is Extract<PdfBlock, { type: "table" }> => b.type === "table",
     );
-    expect(tableBlock).toBeDefined();
-    expect(tableBlock?.table.rows[0]?.[0]).toContain("[HSN 8471]");
+    expect(tables[0]?.table.headers).toEqual([
+      "#",
+      "Item & SKU",
+      "HSN",
+      "Qty + UQC",
+      "Rate",
+      "Disc",
+      "Taxable",
+      "GST %",
+      "Amount",
+    ]);
+    expect(tables[0]?.table.rows[0]?.[2]).toBe("8471");
+    expect(tables[1]?.table.label).toBe("GST BREAKUP");
+    expect(tables[1]?.table.headers).toEqual([
+      "GST %",
+      "TAXABLE VALUE",
+      "CGST",
+      "SGST",
+      "TOTAL TAX",
+    ]);
+    const texts = spec.blocks
+      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+      .map((b) => b.text);
+    expect(texts).toContain("Original for Recipient");
+    expect(
+      texts.some((t) =>
+        t.includes("Amount in words: Rupees One Thousand One Hundred Eighty Only"),
+      ),
+    ).toBe(true);
   });
 
-  test("renders PDF successfully for a5, a4 and thermal_80mm", async () => {
+  test("renders PDF successfully for a5, a4, thermal_80mm, and thermal_58mm", async () => {
     const { renderPdf } = await import("../../document-engine");
-    const a5Spec = cashSaleReceiptPdfSpec(
-      mockOrg,
-      { name: "John Doe" },
-      baseSale,
-      mockPayment,
-      "INR",
-      "a5",
-    );
-    const a5Blob = await renderPdf(a5Spec);
-    expect(a5Blob.size).toBeGreaterThan(0);
-
-    const thermalSpec = cashSaleReceiptPdfSpec(
-      mockOrg,
-      { name: "John Doe" },
-      baseSale,
-      mockPayment,
-      "INR",
-      "thermal_80mm",
-    );
-    const thermalBlob = await renderPdf(thermalSpec);
-    expect(thermalBlob.size).toBeGreaterThan(0);
+    const orgWithQr: PdfOrg = {
+      ...mockOrg,
+      address: "12 MG Road, Bengaluru",
+      upiVpa: "nikith@okicici",
+      bankDetails: "HDFC Bank\nA/C 1234567890\nIFSC HDFC0001234",
+      terms: "Goods once sold will not be taken back.",
+    };
+    for (const size of ["a5", "a4", "thermal_80mm", "thermal_58mm"] as const) {
+      const spec = cashSaleReceiptPdfSpec(
+        orgWithQr,
+        { name: "John Doe", gstin: "29BBBBB1111B1Z2" },
+        baseSale,
+        mockPayment,
+        "INR",
+        size,
+      );
+      const blob = await renderPdf(spec);
+      expect(blob.size, size).toBeGreaterThan(0);
+    }
   });
 
   test("generates Delivery Challan spec under Rule 55 with vehicle and HSN", () => {
@@ -298,12 +357,23 @@ describe("receipt-pdf", () => {
       "INR",
       "a5",
     );
-    const texts = spec.blocks
-      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
-      .map((b) => b.text);
+    const texts = [
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+        .map((b) => b.text),
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "columns" }> => b.type === "columns")
+        .flatMap((col) =>
+          col.cells.flatMap((c) =>
+            c.blocks
+              .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+              .map((b) => b.text),
+          ),
+        ),
+    ];
     expect(texts).toContain("Outlet: Main Counter");
-    expect(texts).toContain("Served by: Asha");
-    expect(texts).toContain("Payment ref: UTR-9988");
+    expect(texts).toContain("Salesperson: Asha");
+    expect(texts).toContain("Payment Ref / UTR: UTR-9988");
 
     const moneyLabels = spec.blocks
       .filter((b): b is Extract<PdfBlock, { type: "money" }> => b.type === "money")
@@ -316,9 +386,10 @@ describe("receipt-pdf", () => {
       (b): b is Extract<PdfBlock, { type: "table" }> => b.type === "table",
     );
     const row = tableBlock?.table.rows[0];
-    expect(row?.[0]).toBe("Steel Bolt [HSN 7318] (BLT-10)");
-    expect(row?.[0]?.match(/\[HSN 7318\]/g)).toHaveLength(1);
-    expect(row?.[1]).toBe("1.25 kg");
+    expect(row?.[1]).toBe("Steel Bolt [HSN 7318] (BLT-10)");
+    expect(row?.[1]?.match(/\[HSN 7318\]/g)).toHaveLength(1);
+    expect(row?.[2]).toBe("7318");
+    expect(row?.[3]).toBe("1.25 KGS");
   });
 
   test("falls back to note tags when structured fields are absent", () => {
@@ -335,12 +406,23 @@ describe("receipt-pdf", () => {
       "INR",
       "a5",
     );
-    const texts = spec.blocks
-      .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
-      .map((b) => b.text);
+    const texts = [
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+        .map((b) => b.text),
+      ...spec.blocks
+        .filter((b): b is Extract<PdfBlock, { type: "columns" }> => b.type === "columns")
+        .flatMap((col) =>
+          col.cells.flatMap((c) =>
+            c.blocks
+              .filter((b): b is Extract<PdfBlock, { type: "text" }> => b.type === "text")
+              .map((b) => b.text),
+          ),
+        ),
+    ];
     expect(texts).toContain("Outlet: Legacy Counter");
-    expect(texts).toContain("Served by: Ravi");
-    expect(texts).toContain("Payment ref: CHQ-12");
+    expect(texts).toContain("Salesperson: Ravi");
+    expect(texts).toContain("Payment Ref / UTR: CHQ-12");
   });
 
   test("renders Delivery Challan PDF successfully via document engine", async () => {
@@ -355,5 +437,47 @@ describe("receipt-pdf", () => {
     );
     const blob = await renderPdf(spec);
     expect(blob.size).toBeGreaterThan(0);
+  });
+
+  test("UAE organization receipts emit VAT and Buyer TRN with zero GST/CGST/SGST/IGST/GSTIN", () => {
+    const uaeOrg: PdfOrg = {
+      id: 99,
+      name: "Emirates Mart LLC",
+      currency: "AED",
+      meta_json: { country: "AE" },
+      tax: { label: "GST", registrationNumber: "100123456789012" },
+    };
+    const uaeSale: AccountEntry = {
+      ...baseSale,
+      amount_minor: 10500,
+      subtotal_minor: 10000,
+      tax_minor: 500,
+      tax_breakdown: [{ rate: 5, taxable_minor: 10000, tax_minor: 500 }],
+      lines: [
+        {
+          description: "Arabic Coffee 500g",
+          quantity: 1,
+          unit_price_minor: 10000,
+          amount_minor: 10000,
+          item_id: null,
+          tax_rate: 5,
+          tax_minor: 500,
+          covered_minor: 10000,
+          coverage: "covered",
+        },
+      ],
+    };
+    const spec = cashSaleReceiptPdfSpec(
+      uaeOrg,
+      { name: "Gulf Trading", tax_id: "100998877665544" },
+      uaeSale,
+      { ...mockPayment, amount_minor: 10500 },
+      "AED",
+      "a4",
+    );
+    const serialized = JSON.stringify(spec);
+    expect(serialized).toContain("VAT");
+    expect(serialized).toContain("Buyer TRN: 100998877665544");
+    expect(serialized).not.toMatch(/\b(GST|CGST|SGST|IGST|GSTIN)\b/i);
   });
 });

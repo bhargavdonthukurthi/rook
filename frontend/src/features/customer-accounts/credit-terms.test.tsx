@@ -63,7 +63,7 @@ async function openStatement(
     accountModules,
     organization,
   );
-  await screen.findByRole("button", { name: "Download or share statement" });
+  await screen.findByRole("button", { name: "Statement PDF" });
   return route;
 }
 /** The text of one highlights-panel field of the statement header. */
@@ -174,7 +174,7 @@ test("the walk-in customer is not offered Edit credit terms (the server refuses 
     }),
   );
   await user.click(screen.getByRole("link", { name: "Statement Short Client" }));
-  await screen.findByRole("button", { name: "Download or share statement" });
+  await screen.findByRole("button", { name: "Statement PDF" });
   await waitFor(() => expect(overviews).toBeGreaterThan(0));
   await new Promise((resolve) => setTimeout(resolve, 150));
   await user.click(screen.getByRole("button", { name: "More actions" }));

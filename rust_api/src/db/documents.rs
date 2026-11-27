@@ -938,6 +938,50 @@ pub async fn save_document_with_opts(
         None
     };
 
+    let prev_client_id = previous
+        .as_ref()
+        .and_then(|p| p.get("client_id"))
+        .and_then(|v| v.as_i64());
+    if let Some(cid) = payload.client_id
+        && Some(cid) != prev_client_id
+        && !crate::auth::is_module_enabled_for_org(db, org_id, "clients").await?
+    {
+        return Err(AppError::ModuleNotEnabled("clients".to_string()));
+    }
+
+    let prev_project_id = previous
+        .as_ref()
+        .and_then(|p| p.get("project_id"))
+        .and_then(|v| v.as_i64());
+    if let Some(pid) = payload.project_id
+        && Some(pid) != prev_project_id
+        && !crate::auth::is_module_enabled_for_org(db, org_id, "projects").await?
+    {
+        return Err(AppError::ModuleNotEnabled("projects".to_string()));
+    }
+
+    let next_pa_id = meta_obj
+        .and_then(|m| m.get("payment_application_id"))
+        .and_then(|v| v.as_i64());
+    let prev_pa_id = previous
+        .as_ref()
+        .and_then(|p| p.get("meta_json"))
+        .and_then(|v| match v {
+            Value::Object(m) => Some(m.clone()),
+            Value::String(s) => serde_json::from_str::<Value>(s)
+                .ok()
+                .and_then(|x| x.as_object().cloned()),
+            _ => None,
+        })
+        .and_then(|m| m.get("payment_application_id").and_then(|v| v.as_i64()));
+    if next_pa_id.is_some() && next_pa_id != prev_pa_id {
+        for m in ["payment_applications", "projects", "invoices"] {
+            if !crate::auth::is_module_enabled_for_org(db, org_id, m).await? {
+                return Err(AppError::ModuleNotEnabled(m.to_string()));
+            }
+        }
+    }
+
     let previous_kind = previous
         .as_ref()
         .and_then(|p| p.get("kind"))
@@ -1138,6 +1182,84 @@ pub async fn save_document_with_opts(
         round_off,
         retention_percent,
     );
+
+    let parse_items_value = |v: &Value| -> Value {
+        if let Some(s) = v.as_str() {
+            serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
+        } else {
+            v.clone()
+        }
+    };
+    let prev_items_parsed = previous
+        .as_ref()
+        .and_then(|p| p.get("items_json"))
+        .map(parse_items_value)
+        .unwrap_or(Value::Null);
+    let extract_item_ids = |val: &Value| -> std::collections::HashSet<i64> {
+        let mut ids = std::collections::HashSet::new();
+        if let Some(arr) = val.as_array() {
+            for item in arr {
+                if let Some(iid) = item
+                    .get("itemId")
+                    .or_else(|| item.get("item_id"))
+                    .and_then(|v| v.as_i64())
+                    .filter(|id| *id > 0)
+                {
+                    ids.insert(iid);
+                }
+            }
+        }
+        ids
+    };
+    let prev_item_ids = extract_item_ids(&prev_items_parsed);
+    let next_item_ids = extract_item_ids(&items_json_val);
+    if next_item_ids.difference(&prev_item_ids).next().is_some()
+        && !crate::auth::is_module_enabled_for_org(db, org_id, "price_book").await?
+    {
+        return Err(AppError::ModuleNotEnabled("price_book".to_string()));
+    }
+
+    let prev_retention = previous
+        .as_ref()
+        .and_then(|p| p.get("retention_percent"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let retention_added_or_changed =
+        retention_percent > 0.0 && (previous.is_none() || (retention_percent - prev_retention).abs() > 1e-9);
+    let next_is_boq = items_json_val
+        .as_object()
+        .and_then(|o| o.get("isCustomTable"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let prev_is_boq = prev_items_parsed
+        .as_object()
+        .and_then(|o| o.get("isCustomTable"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let boq_added = next_is_boq && !prev_is_boq;
+    let next_pdf_layout = if !payload.pdf_layout.is_empty() {
+        payload.pdf_layout.as_str()
+    } else {
+        meta_obj
+            .and_then(|m| m.get("pdf_layout"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+    };
+    let prev_pdf_layout = previous
+        .as_ref()
+        .and_then(|p| p.get("pdf_layout"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let construction_layout_added = next_pdf_layout == "construction_subcontractor"
+        && prev_pdf_layout != "construction_subcontractor";
+    if retention_added_or_changed || boq_added || construction_layout_added {
+        if !crate::auth::is_module_enabled_for_org(db, org_id, "projects").await? {
+            return Err(AppError::ModuleNotEnabled("projects".to_string()));
+        }
+        if !crate::capabilities::org_has_feature(db, org_id, "milestone_billing").await? {
+            return Err(AppError::ModuleNotEnabled("milestone_billing".to_string()));
+        }
+    }
 
     if source_rates_id.is_some() && b.total <= 0 {
         return Err(AppError::UnprocessableEntity(

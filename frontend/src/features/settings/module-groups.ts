@@ -30,7 +30,7 @@ export const moduleGroupDefs: readonly {
   {
     id: "projects",
     label: "Projects",
-    modules: ["projects", "clients"],
+    modules: ["projects", "clients", "payment_applications"],
   },
 ];
 

@@ -67,6 +67,7 @@ export function StudioLeftRail({
           insertAt={insertAt}
           rowCount={schema.rows.length}
           hasSelectedRow={selection.rowId !== null}
+          schemaKind={schema.kind}
           onAdd={onAdd}
           onPageBreak={onPageBreak}
           onCancelInsert={onCancelInsert}

@@ -5,6 +5,9 @@
  * draws the organization's uploaded letterhead behind the page for the letterhead layout only.
  */
 
+import { deriveCapabilities } from "../../../app/capabilities";
+import type { TemplateCapabilityContext } from "./template-model";
+
 export const PDF_LAYOUT_IDS = [
   "letterhead",
   "modern",
@@ -62,6 +65,25 @@ export function isPdfLayoutId(value: unknown): value is PdfLayoutId {
   return (
     typeof value === "string" &&
     (PDF_LAYOUT_IDS as readonly string[]).includes(value)
+  );
+}
+
+/** Filter available PDF layouts by workspace capability, while keeping the already-selected layout intact. */
+export function availablePdfLayoutLabels(
+  capabilityContext?: TemplateCapabilityContext,
+  currentLayoutId?: string | null,
+): readonly PdfLayoutLabel[] {
+  if (!capabilityContext?.modules) return pdfLayoutLabels;
+  const capabilities = deriveCapabilities(
+    capabilityContext.modules,
+    capabilityContext.organization,
+    capabilityContext.role,
+  );
+  return pdfLayoutLabels.filter(
+    (layout) =>
+      layout.id !== "construction_subcontractor" ||
+      capabilities.progressiveBilling ||
+      currentLayoutId === "construction_subcontractor",
   );
 }
 

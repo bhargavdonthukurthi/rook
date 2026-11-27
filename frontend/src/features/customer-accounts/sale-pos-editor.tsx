@@ -71,6 +71,7 @@ import {
   resolveActiveVehicle,
 } from "../../domain/outlets-staff";
 import { parsePaymentConfig } from "../../domain/payment-modes";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import { CreditNotice, NO_CREDIT_BLOCK, type CreditState } from "./credit-notice";
 import { creditPolicyOf } from "./credit-model";
 import { CustomerCombobox } from "./customer-search";
@@ -239,9 +240,9 @@ function CustomerPicker({
 }
 
 /**
- * Checkout panel: Total Payable + one-line subtotal/GST summary first, Balance due when applicable,
- * explicit payment mode selection (default Cash), editable Paid now with prefix currency symbol and `0.00` placeholder,
- * optional bill discount & GST interstate toggle, conditional due date, credit notice, and pinned Save & Receipt / Save & New.
+ * Checkout panel: pinned Total Payable + one-line subtotal/GST summary on top, scrollable payment controls
+ * (equal-width mode grid with Cash/UPI/Credit, Paid now, discount/GST, conditional due date & credit notice),
+ * and pinned Save & Receipt / Save & New footer.
  */
 function CheckoutPanel({
   control,
@@ -299,8 +300,12 @@ function CheckoutPanel({
   );
   const discountInputId = useId();
   const [autoPayFull, setAutoPayFull] = useState(false);
-  const isGst = tax?.label?.trim().toUpperCase() === "GST";
-  const isIndianGst = isGst && currency === "INR";
+  const { organization } = useWorkspace();
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const isGst = !isUae && tax?.label?.trim().toUpperCase() === "GST";
+  const isIndianGst =
+    isGst && (jurisdiction === "india" || currency === "INR");
   const isInterstate = Boolean(isInterstateWatched);
   const isPercent = billDiscIsPercent !== false;
 
@@ -320,13 +325,25 @@ function CheckoutPanel({
   const balanceDue = total !== null ? Math.max(0, total - paid) : 0;
   const placeholder = decimalMoney(0, exponentForCurrency(currency));
   const prefix = currencyPrefix(currency);
-  const { organization } = useWorkspace();
   const paymentConfig = useMemo(
     () => parsePaymentConfig(organization?.meta_json),
     [organization?.meta_json],
   );
+  const availableMethods = useMemo(
+    () =>
+      isUae ? methodOptions.filter((opt) => opt.value !== "upi") : methodOptions,
+    [isUae],
+  );
   const selectedMode = paymentMode ?? "cash";
   const isCreditMode = selectedMode === "credit";
+  const modeCount = [
+    paymentConfig.cash,
+    !isUae && paymentConfig.upi,
+    paymentConfig.card,
+    paymentConfig.bank,
+    paymentConfig.credit,
+  ].filter(Boolean).length;
+  const modeCols = modeCount <= 1 ? 1 : modeCount === 2 || modeCount === 4 ? 2 : 3;
   const prevWalkIn = useRef(isWalkIn);
   const prevTotal = useRef(total);
 
@@ -387,7 +404,7 @@ function CheckoutPanel({
   }
 
   return (
-    <div className="pos-side-scroll">
+    <>
       <div className="pos-total-card" aria-label="Sale summary" aria-live="polite">
         {totals === null ? (
           <p role="status" className="entry-summary-note">
@@ -450,82 +467,88 @@ function CheckoutPanel({
         )}
       </div>
 
-      <div className="pos-payment-panel">
-        <div className="pos-mode-bar" role="group" aria-label="Payment mode">
-          {paymentConfig.cash && (
-            <Button
-              type="button"
-              size="xs"
-              aria-pressed={selectedMode === "cash"}
-              variant={selectedMode === "cash" ? "primary" : "secondary"}
-              onClick={() => pickInstantMode("cash")}
-            >
-              <Banknote size={14} aria-hidden="true" />
-              Cash
-            </Button>
-          )}
-          {paymentConfig.upi && (
-            <Button
-              type="button"
-              size="xs"
-              aria-pressed={selectedMode === "upi"}
-              variant={selectedMode === "upi" ? "primary" : "secondary"}
-              onClick={() => pickInstantMode("upi")}
-            >
-              <QrCode size={14} aria-hidden="true" />
-              UPI / QR
-            </Button>
-          )}
-          {paymentConfig.card && (
-            <Button
-              type="button"
-              size="xs"
-              aria-pressed={selectedMode === "card"}
-              variant={selectedMode === "card" ? "primary" : "secondary"}
-              onClick={() => pickInstantMode("card")}
-            >
-              <CreditCard size={14} aria-hidden="true" />
-              Card
-            </Button>
-          )}
-          {paymentConfig.bank && (
-            <Button
-              type="button"
-              size="xs"
-              aria-pressed={selectedMode === "bank"}
-              variant={selectedMode === "bank" ? "primary" : "secondary"}
-              onClick={() => pickInstantMode("bank")}
-            >
-              <Landmark size={14} aria-hidden="true" />
-              Bank
-            </Button>
-          )}
-          {paymentConfig.credit && (
-            <Button
-              type="button"
-              size="xs"
-              disabled={isWalkIn}
-              aria-pressed={!isWalkIn && selectedMode === "credit"}
-              title={
-                isWalkIn
-                  ? "Credit is not available for walk-in customers"
-                  : undefined
-              }
-              variant={!isWalkIn && selectedMode === "credit" ? "primary" : "secondary"}
-              onClick={() => {
-                setAutoPayFull(false);
-                setValue("payment_mode", "credit", { shouldDirty: true });
-                setValue("paid_now_minor", null, {
-                  shouldDirty: true,
-                  shouldValidate: true,
-                });
-              }}
-            >
-              <FileClock size={14} aria-hidden="true" />
-              Credit (Unpaid)
-            </Button>
-          )}
-        </div>
+      <div className="pos-side-scroll">
+        <div className="pos-payment-panel">
+          <div
+            className="pos-mode-bar"
+            data-cols={modeCols}
+            role="group"
+            aria-label="Payment mode"
+          >
+            {paymentConfig.cash && (
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "cash"}
+                variant={selectedMode === "cash" ? "primary" : "secondary"}
+                onClick={() => pickInstantMode("cash")}
+              >
+                <Banknote size={14} aria-hidden="true" />
+                Cash
+              </Button>
+            )}
+            {!isUae && paymentConfig.upi && (
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "upi"}
+                variant={selectedMode === "upi" ? "primary" : "secondary"}
+                onClick={() => pickInstantMode("upi")}
+              >
+                <QrCode size={14} aria-hidden="true" />
+                UPI / QR
+              </Button>
+            )}
+            {paymentConfig.card && (
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "card"}
+                variant={selectedMode === "card" ? "primary" : "secondary"}
+                onClick={() => pickInstantMode("card")}
+              >
+                <CreditCard size={14} aria-hidden="true" />
+                Card
+              </Button>
+            )}
+            {paymentConfig.bank && (
+              <Button
+                type="button"
+                size="xs"
+                aria-pressed={selectedMode === "bank"}
+                variant={selectedMode === "bank" ? "primary" : "secondary"}
+                onClick={() => pickInstantMode("bank")}
+              >
+                <Landmark size={14} aria-hidden="true" />
+                Bank
+              </Button>
+            )}
+            {paymentConfig.credit && (
+              <Button
+                type="button"
+                size="xs"
+                disabled={isWalkIn}
+                aria-pressed={!isWalkIn && selectedMode === "credit"}
+                title={
+                  isWalkIn
+                    ? "Credit is not available for walk-in customers"
+                    : undefined
+                }
+                variant={!isWalkIn && selectedMode === "credit" ? "primary" : "secondary"}
+                onClick={() => {
+                  setAutoPayFull(false);
+                  setValue("payment_mode", "credit", { shouldDirty: true });
+                  setValue("paid_now_minor", null, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  });
+                }}
+              >
+                <FileClock size={14} aria-hidden="true" />
+                Credit
+              </Button>
+            )}
+          </div>
 
         <div className="pos-paid-grid">
           <RHFMoneyInput
@@ -581,7 +604,7 @@ function CheckoutPanel({
               control={control}
               name="method"
               label="Payment method"
-              options={methodOptions}
+              options={availableMethods}
               onValueChange={(nextMethod) => {
                 if (
                   nextMethod === "cash" ||
@@ -600,8 +623,12 @@ function CheckoutPanel({
           <RHFField
             control={control}
             name="payment_reference"
-            label="UTR / Reference #"
-            inputProps={{ placeholder: "e.g. UTR / Auth / Cheque #" }}
+            label={isUae ? "Reference #" : "UTR / Reference #"}
+            inputProps={{
+              placeholder: isUae
+                ? "e.g. Auth / Transfer / Cheque #"
+                : "e.g. UTR / Auth / Cheque #",
+            }}
           />
         )}
 
@@ -749,6 +776,7 @@ function CheckoutPanel({
 
         {needsDueDate && dueDateSlot}
         {creditNoticeSlot}
+        </div>
       </div>
 
       <div className="pos-checkout-actions">
@@ -771,7 +799,7 @@ function CheckoutPanel({
           Save &amp; New
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -1700,10 +1728,6 @@ export function SalePosEditor({
           </section>
 
           <section className="pos-side-col" aria-label="Payment and totals">
-            <div className="entry-section-head">
-              <h2 className="entry-section-title">Checkout</h2>
-            </div>
-
             <CheckoutPanel
               key={resetSeq}
               control={form.control}

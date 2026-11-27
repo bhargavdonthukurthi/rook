@@ -3,11 +3,13 @@ import { Banknote } from "lucide-react";
 import {
   Button,
   ButtonGroup,
+  EmptyState,
   ListHeader,
   buttonVariants,
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentMethods } from "./model";
 import { ALL_METHODS, PaymentSummary, PaymentsTable } from "./payments-table";
@@ -24,18 +26,35 @@ const METHOD_PARAM = "method";
 
 export default function PaymentsPage() {
   const [search, setSearch] = useSearchParams();
-  const { context, modules, role } = useWorkspace();
-  // With Customer accounts on, money received from customers is listed here too (a payment recorded there is not an
-  // invoice payment). With it off the page is exactly the invoice payments page.
-  const withAccounts = modules.includes("customer_accounts");
+  const { context, role } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
+  const hasInvoicePayments = capabilities.invoicePayments;
+  const hasAccounts = capabilities.counterAccounts;
+  const availableSources: ReceivedSource[] =
+    hasInvoicePayments && hasAccounts
+      ? [...receivedSources]
+      : hasInvoicePayments
+        ? ["invoices"]
+        : hasAccounts
+          ? ["accounts"]
+          : [];
   const requestedSource = search.get(SOURCE_PARAM);
-  const source: ReceivedSource = !withAccounts
-    ? "invoices"
-    : (receivedSources.find((s) => s === requestedSource) ?? "all");
+  const defaultSource: ReceivedSource =
+    availableSources.length > 1
+      ? "all"
+      : (availableSources[0] ?? "invoices");
+  const source: ReceivedSource = availableSources.includes(
+    requestedSource as ReceivedSource,
+  )
+    ? (requestedSource as ReceivedSource)
+    : defaultSource;
+
   const requested = search.get(METHOD_PARAM);
   const method =
     requested &&
-    (withAccounts && source !== "invoices" ? receivedMethods : paymentMethods).includes(requested)
+    (hasAccounts && source !== "invoices" ? receivedMethods : paymentMethods).includes(
+      requested,
+    )
       ? requested
       : ALL_METHODS;
   function changeMethod(next: string) {
@@ -46,7 +65,7 @@ export default function PaymentsPage() {
   }
   function changeSource(next: ReceivedSource) {
     const params = new URLSearchParams(search);
-    if (next === "all") params.delete(SOURCE_PARAM);
+    if (next === defaultSource) params.delete(SOURCE_PARAM);
     else params.set(SOURCE_PARAM, next);
     setSearch(params, { replace: true });
   }
@@ -60,14 +79,34 @@ export default function PaymentsPage() {
             onRemove: () => changeMethod(ALL_METHODS),
           },
         ];
-  const mergedSource = withAccounts && source !== "invoices" ? source : null;
+
+  if (availableSources.length === 0) {
+    return (
+      <ListPage
+        title="Payments"
+        description="Money received from service invoices and customer accounts."
+      >
+        <EmptyState
+          title="No payment workflows enabled"
+          description="Enable Invoices or Customer accounts under Modules & Features to view incoming payments."
+        />
+      </ListPage>
+    );
+  }
+
+  const mergedSource =
+    hasAccounts && source !== "invoices"
+      ? (source as Exclude<ReceivedSource, "invoices">)
+      : null;
   return (
     <ListPage
       title="Payments"
       description={
-        withAccounts
+        hasInvoicePayments && hasAccounts
           ? "Money received from invoices and customer accounts, newest first."
-          : "View incoming transaction logs, payment methods, and reconcile customer balances."
+          : hasAccounts
+            ? "Money received from customer accounts, newest first."
+            : "View incoming transaction logs, payment methods, and reconcile customer balances."
       }
       metrics={mergedSource ? undefined : <PaymentSummary />}
       filters={
@@ -78,7 +117,7 @@ export default function PaymentsPage() {
           chips={chips}
           onClearChips={() => changeMethod(ALL_METHODS)}
           primaryAction={
-            withAccounts && role !== "viewer" ? (
+            hasAccounts && role !== "viewer" ? (
               <Link
                 to={`/org/${context.orgId}/customer_accounts`}
                 className={buttonVariants({ variant: "primary" })}
@@ -88,9 +127,9 @@ export default function PaymentsPage() {
             ) : undefined
           }
           actions={
-            withAccounts ? (
+            availableSources.length > 1 ? (
               <ButtonGroup label="Payment source">
-                {receivedSources.map((key) => (
+                {availableSources.map((key) => (
                   <Button
                     key={key}
                     variant="secondary"

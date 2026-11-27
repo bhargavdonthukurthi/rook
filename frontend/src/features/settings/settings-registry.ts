@@ -21,8 +21,10 @@ import {
   SlidersHorizontal,
   Store,
 } from "lucide-react";
-import type { Role } from "../../api/contracts";
+import type { Organization, Role } from "../../api/contracts";
+import { matchesCapability, type CapabilitySpec } from "../../app/capabilities";
 import { canEditRecords, canManage } from "../../auth/permissions";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 
 export type SettingsScope = "common" | "module";
 
@@ -50,15 +52,27 @@ export interface SettingsSectionDefinition {
   group: SettingsGroupKey;
   groupTitle: string;
   requiredModules?: readonly string[];
+  requiredCapabilities?: CapabilitySpec;
   allowed?: (role: Role) => boolean;
   keywords: string;
 }
 
-/** Check whether a setting or section is entitled based on active modules. */
+/** Check whether a setting or section is entitled based on active modules and capabilities. */
 export function isSettingEnabled(
-  setting: { requiredModules?: readonly string[] },
+  setting: {
+    requiredModules?: readonly string[];
+    requiredCapabilities?: CapabilitySpec;
+  },
   activeModules: readonly string[],
+  organization?: Pick<Organization, "meta_json"> | null,
 ): boolean {
+  if (setting.requiredCapabilities) {
+    return matchesCapability(
+      { ...setting.requiredCapabilities, allowed: undefined },
+      activeModules,
+      organization,
+    );
+  }
   if (!setting.requiredModules || setting.requiredModules.length === 0) return true;
   return setting.requiredModules.some((m) => activeModules.includes(m));
 }
@@ -68,9 +82,29 @@ export function isSettingPermitted(
   setting: { allowed?: (role: Role) => boolean },
   role: Role | undefined,
 ): boolean {
-  if (!setting.allowed) return true;
+  const effectiveAllowed = setting.allowed;
+  if (!effectiveAllowed) return true;
   if (!role) return false;
-  return setting.allowed(role);
+  return effectiveAllowed(role);
+}
+
+/** Combined module, capability, and role availability check for a settings section. */
+export function isSettingAvailable(
+  setting: SettingsSectionDefinition,
+  activeModules: readonly string[],
+  organization?: Pick<Organization, "meta_json"> | null,
+  role?: Role,
+): boolean {
+  if (!isSettingPermitted(setting, role)) return false;
+  if (setting.requiredCapabilities) {
+    return matchesCapability(
+      setting.requiredCapabilities,
+      activeModules,
+      organization,
+      role,
+    );
+  }
+  return isSettingEnabled(setting, activeModules, organization);
 }
 
 /** Full declarative registry of all SoloHQ Settings sections. */
@@ -120,18 +154,20 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     group: "operations",
     groupTitle: "Sales & Operations",
     requiredModules: RETAIL_MODULES,
+    requiredCapabilities: { anyOf: RETAIL_MODULES },
     keywords:
       "outlets staff branches registers counter cashier pos store location attendants physical counter sales",
   },
   {
     id: "payments",
-    label: "Payment Modes",
+    label: "Counter Payment Modes",
     subtitle: "Accepted payment channels & counter default methods",
     icon: CreditCard,
-    scope: "common",
+    scope: "module",
     group: "operations",
     groupTitle: "Sales & Operations",
-    requiredModules: ["payments", "invoices", "sales", "customer_accounts"],
+    requiredModules: ["sales", "customer_accounts"],
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts"] },
     keywords:
       "payment modes bank accounts upi cash card methods transfer settlement gateway check channels",
   },
@@ -140,9 +176,13 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     label: "Taxes & VAT",
     subtitle: "Standard tax rates, default VAT/GST & calculation rules",
     icon: Receipt,
-    scope: "common",
+    scope: "module",
     group: "operations",
     groupTitle: "Sales & Operations",
+    requiredModules: ["invoices", "quotes", "sales", "customer_accounts"],
+    requiredCapabilities: {
+      anyOf: ["invoices", "quotes", "sales", "customer_accounts"],
+    },
     keywords:
       "taxes vat tax rates rules gst exemptions fta zatca 5% 15% 18% calculation taxable",
   },
@@ -169,6 +209,10 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     groupTitle: "Workspace",
     allowed: canManage,
     requiredModules: ["invoices", "sales", "payments", "customer_accounts"],
+    requiredCapabilities: {
+      anyOf: ["invoices", "sales", "payments", "customer_accounts"],
+      allowed: canManage,
+    },
     keywords:
       "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
   },
@@ -191,7 +235,7 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     label: "Notifications",
     subtitle: "Client email & SMS drafts, customer receipts & automated outbox",
     icon: Bell,
-    scope: "common",
+    scope: "module",
     group: "administration",
     groupTitle: "Administration",
     allowed: canEditRecords,
@@ -202,6 +246,10 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
       "customer_accounts",
       "clients",
     ],
+    requiredCapabilities: {
+      anyOf: ["invoices", "quotes", "sales", "customer_accounts", "clients"],
+      allowed: canEditRecords,
+    },
     keywords:
       "notifications email sms drafts receipts outbox automation delivery alerts customer messages",
   },
@@ -233,20 +281,89 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
   },
 ] as const;
 
+/** Adapts section labels, subtitles, and search keywords to the organization's selected country. */
+export function localizeSettingsSection(
+  item: SettingsSectionDefinition,
+  organization?: Pick<Organization, "meta_json"> | null,
+): SettingsSectionDefinition {
+  const jurisdiction = orgTaxJurisdiction(organization);
+  if (jurisdiction === "uae") {
+    switch (item.id) {
+      case "profile":
+        return {
+          ...item,
+          subtitle: "Legal identity, trade licence, FTA TRN & address",
+          keywords:
+            "legal company name registration trn vat uae emirate headquarters address country timezone identity structure cr licence commercial register",
+        };
+      case "payments":
+        return {
+          ...item,
+          subtitle: "Accepted payment channels (Cash, Card, Bank IBAN & Credit)",
+          keywords:
+            "payment modes bank accounts iban cash card methods transfer settlement gateway check channels",
+        };
+      case "taxes":
+        return {
+          ...item,
+          label: "Taxes & VAT",
+          subtitle: "UAE VAT rates (0% / 5%) & FTA TRN compliance rules",
+          keywords:
+            "taxes vat tax rates rules exemptions fta trn 5% 0% calculation taxable",
+        };
+      case "accounting":
+        return {
+          ...item,
+          label: "Accounting & VAT",
+          subtitle: "Voucher XML & UAE VAT 201 Daybook Excel export",
+          keywords:
+            "accounting vat 201 fta xml export ledger mapping sync daybook audit erp",
+        };
+      default:
+        return item;
+    }
+  }
+  if (jurisdiction === "india") {
+    switch (item.id) {
+      case "profile":
+        return {
+          ...item,
+          subtitle: "Legal identity, GSTIN, state & registered address",
+        };
+      case "taxes":
+        return {
+          ...item,
+          label: "Taxes & GST",
+          subtitle: "Indian GST slabs (0–28%), GSTIN & CGST/SGST/IGST rules",
+        };
+      case "accounting":
+        return {
+          ...item,
+          label: "Accounting & Tally",
+          subtitle: "Tally Prime XML & GSTR-1 / Daybook GST Excel export for CA audit",
+        };
+      default:
+        return item;
+    }
+  }
+  return item;
+}
+
 /** Grouped settings navigation items derived directly from the registry. */
 export function getSettingsNavigationGroups(
   activeModules: readonly string[],
   role: Role | undefined,
+  organization?: Pick<Organization, "meta_json"> | null,
 ) {
   const groups: {
     title: string;
     items: SettingsSectionDefinition[];
   }[] = [];
 
-  for (const item of SETTINGS_REGISTRY) {
-    if (!isSettingEnabled(item, activeModules)) continue;
-    if (!isSettingPermitted(item, role)) continue;
+  for (const rawItem of SETTINGS_REGISTRY) {
+    if (!isSettingAvailable(rawItem, activeModules, organization, role)) continue;
 
+    const item = localizeSettingsSection(rawItem, organization);
     let group = groups.find((g) => g.title === item.groupTitle);
     if (!group) {
       group = { title: item.groupTitle, items: [] };

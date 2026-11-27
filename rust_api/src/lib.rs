@@ -5,11 +5,13 @@
 
 pub mod auth;
 pub mod backup;
+pub mod capabilities;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod export;
 pub mod migrations;
+pub mod modules;
 pub mod routes;
 pub mod state;
 pub mod storage;

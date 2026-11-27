@@ -98,7 +98,7 @@ test("a statement without tax shows no Tax charged and no tax toggle", async () 
 test("the statement PDF and the cash sale receipt carry the tax and the registration number", async () => {
   const { user } = await open(taxOrg, taxCashStatement);
   await user.click(
-    screen.getByRole("button", { name: "Download or share statement" }),
+    screen.getByRole("button", { name: "Statement PDF" }),
   );
   await screen.findByRole("dialog", { name: "Statement of account" });
   expect(lastSpec().branding.details).toContain("GST No.: 29ABCDE1234F1Z5");

@@ -65,9 +65,14 @@ test("the Sales tax section sits under the tax rates, off by default, with its e
 });
 
 test("the section is not offered without Customer accounts", async () => {
-  await open(noTaxOrg, "owner", ["clients"]);
+  await open(noTaxOrg, "owner", ["clients", "invoices"]);
   expect(screen.queryByRole("form", { name: "Sales tax" })).toBeNull();
   expect(screen.queryByText("Charge tax on customer sales")).toBeNull();
+});
+
+test("Taxes & VAT section itself is disabled when no billing or retail modules are enabled", async () => {
+  await coreSetup("/org/21/settings/taxes", "owner", ["clients"], noTaxOrg);
+  expect(await screen.findByText("This module is not enabled")).toBeVisible();
 });
 
 test.each<Role>(["member", "viewer"])(

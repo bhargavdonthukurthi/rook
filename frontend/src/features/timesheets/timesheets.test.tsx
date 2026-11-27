@@ -105,7 +105,7 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 async function openWeek(
   role: "owner" | "viewer" | "member" = "owner",
-  modules = ["employees", "projects"],
+  modules = ["employees", "projects", "timesheets"],
 ) {
   const app = await coreSetup("/org/21/timesheets", role, modules);
   await screen.findByRole("heading", { name: "Workforce timesheets" });
@@ -115,34 +115,20 @@ async function openWeek(
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   return app;
 }
-test("source any-module route mounts timesheets with projects alone but never reads disabled roster or finance", async () => {
+test("projects alone cannot open timesheets without timesheets and employees enabled", async () => {
   setup();
-  let roster = 0;
-  server.use(
-    http.get(`${base}/organizations/:org/employees`, () => {
-      roster++;
-      return HttpResponse.json([]);
-    }),
-  );
-  await openWeek("viewer", ["projects"]);
+  await coreSetup("/org/21/timesheets", "owner", ["projects"]);
+  await screen.findByText("This page is unavailable in your workspace.");
+  expect(reads).toBe(0);
+});
+test("employees plus timesheets works even when projects module is disabled", async () => {
+  setup();
+  await openWeek("owner", ["employees", "timesheets"]);
   expect(
     await within(
       await screen.findByRole("table", { name: "Weekly timesheets" }),
     ).findByText("Ada Worker"),
   ).toBeVisible();
-  expect(roster).toBe(0);
-  expect(
-    screen.queryByRole("button", { name: /log week timesheet/i }),
-  ).not.toBeInTheDocument();
-});
-test("projects-only manager keeps weekly entry and can inspect historical monthly records", async () => {
-  setup();
-  const { user } = await coreSetup("/org/21/timesheets", "owner", ["projects"]);
-  expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
-  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
-  expect(await screen.findByText(/Employees module is needed to review the full roster/)).toBeVisible();
-  expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Ada Worker")).toBeVisible();
-  expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeDisabled();
 });
 test("weekly Active Workers counts one employee across multiple projects once", async () => {
   setup();
@@ -163,7 +149,7 @@ test("no feature reads with all source modules disabled", async () => {
 });
 test("employee and project deep links open the existing weekly workflow", async () => {
   setup();
-  await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects"]);
+  await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects", "timesheets"]);
   expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(shownOption(screen.getByLabelText("Worker"))).toBe("Ada Worker"));
   await waitFor(() => expect(shownOption(screen.getByLabelText("Project"))).toBe("Site"));
@@ -427,7 +413,7 @@ test("unknown organization currency keeps hours readable and does not invent USD
   const { user } = await coreSetup(
     "/org/21/timesheets",
     "owner",
-    ["employees", "projects"],
+    ["employees", "projects", "timesheets"],
     {
       id: 21,
       name: "Alpha",

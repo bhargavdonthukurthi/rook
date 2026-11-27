@@ -75,6 +75,18 @@ export function templateWorld(
   return world;
 }
 
+export function progressiveTemplateWorld(
+  library: TemplateLibrary = emptyLibrary(),
+  extra: Record<string, unknown> = {},
+): TemplateWorld {
+  const w = templateWorld(library, extra);
+  w.meta = {
+    unknown: { keep: 1 },
+    features: { milestone_billing: true },
+  };
+  return w;
+}
+
 /** The organization a template screen is opened for: Alpha (id 21) without a logo unless `extra` brings one. */
 function orgOf(world: TemplateWorld) {
   const { logo_url: _logo, signature_url: _signature, ...rest } = coreOrg;
@@ -90,6 +102,19 @@ function orgOf(world: TemplateWorld) {
 }
 
 export const ALL_DOCUMENT_MODULES = ["clients", "projects", "invoices", "quotes"];
+export const FULL_DOCUMENT_MODULES = [
+  "clients",
+  "projects",
+  "invoices",
+  "quotes",
+  "employees",
+  "payment_applications",
+  "letters",
+  "sales",
+  "inventory",
+  "price_book",
+  "goods_ledger",
+];
 
 export async function setupTemplates(
   path: string,

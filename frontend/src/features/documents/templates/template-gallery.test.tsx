@@ -4,7 +4,9 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../../test/identity-fixtures";
 import {
+  FULL_DOCUMENT_MODULES,
   libraryWith,
+  progressiveTemplateWorld,
   setupTemplates,
   templateItem,
   templateWorld,
@@ -33,14 +35,17 @@ const invoice = templateItem("i1", "Standard invoice", "invoice", "tax_invoice")
 const designNames = (kind: "quote" | "invoice" | "letter") => designsForKind(kind).map((d) => d.name);
 
 function worldWith(items: TemplateItem[] = [standard, site, invoice]) {
-  return templateWorld(libraryWith(items, { quote: "q1" }));
+  return progressiveTemplateWorld(libraryWith(items, { quote: "q1" }));
 }
 const savedLibrary = (world: ReturnType<typeof templateWorld>) => world.library();
 const titles = () =>
   screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
 
 test("lists the organization's templates first, then the built-in starters, with the default marked", async () => {
-  await setupTemplates(GALLERY, { world: worldWith() });
+  await setupTemplates(GALLERY, {
+    world: worldWith(),
+    modules: FULL_DOCUMENT_MODULES,
+  });
   await screen.findByRole("heading", { name: "Document templates", level: 1 });
   await screen.findByText("Standard quote"); // the list arrives after the page
   expect(titles()).toEqual(["Standard quote", "Site quote", ...designNames("quote")]);
@@ -63,7 +68,10 @@ test("lists the organization's templates first, then the built-in starters, with
 });
 
 test("the Quotes and Invoices tabs follow the kind in the URL", async () => {
-  const { user } = await setupTemplates(`${GALLERY}?kind=invoice`, { world: worldWith() });
+  const { user } = await setupTemplates(`${GALLERY}?kind=invoice`, {
+    world: worldWith(),
+    modules: FULL_DOCUMENT_MODULES,
+  });
   const tabs = await screen.findByRole("navigation", { name: "Document types" });
   expect(within(tabs).getByRole("link", { name: "Invoices" })).toHaveAttribute("aria-current", "page");
   expect(within(tabs).getByRole("link", { name: "Quotes" })).not.toHaveAttribute("aria-current");
@@ -425,4 +433,17 @@ test("every card button's accessible name starts with its visible text (WCAG 2.5
   }
   expect(screen.getAllByRole("button", { name: /^Use this starter: / }).length).toBeGreaterThan(0);
   expect(screen.getAllByRole("button", { name: /^Use as default: / }).length).toBeGreaterThan(0);
+});
+
+test("template gallery hides construction, payment-app, and HR starters when required capabilities are off", async () => {
+  const plainWorld = templateWorld(libraryWith([standard, invoice]));
+  await setupTemplates(`${GALLERY}?kind=invoice`, {
+    world: plainWorld,
+    modules: ["clients", "invoices", "quotes"],
+  });
+  await screen.findByRole("article", { name: "Standard invoice" });
+  expect(screen.getByRole("article", { name: "Tax invoice" })).toBeVisible();
+  expect(screen.queryByRole("article", { name: "Commercial invoice" })).toBeNull();
+  expect(screen.queryByRole("article", { name: "Interim payment application" })).toBeNull();
+  expect(screen.queryByRole("article", { name: "Delivery note" })).toBeNull();
 });

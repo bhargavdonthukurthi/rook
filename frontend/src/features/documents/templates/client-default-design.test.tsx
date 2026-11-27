@@ -4,12 +4,13 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../../test/identity-fixtures";
 import { coreClient } from "../../../test/core-fixtures";
 import {
+  FULL_DOCUMENT_MODULES,
   libraryWith,
+  progressiveTemplateWorld,
   setViewport,
   setupTemplates,
   stubObjectUrls,
   templateItem,
-  templateWorld,
 } from "../../../test/template-fixtures";
 import { chooseOption } from "../../../test/select";
 import { CLIENT_DEFAULT_HINT } from "./document-design-row";
@@ -52,7 +53,13 @@ function newDocument(kind: "quote" | "invoice") {
   );
   return saves;
 }
-const worldOf = (items: TemplateItem[], defaults = {}) => templateWorld(libraryWith(items, defaults));
+const worldOf = (items: TemplateItem[], defaults = {}) =>
+  progressiveTemplateWorld(libraryWith(items, defaults));
+const openTemplates = (
+  path: string,
+  options: Parameters<typeof setupTemplates>[1] = {},
+) =>
+  setupTemplates(path, { modules: FULL_DOCUMENT_MODULES, ...options });
 const designSelect = () => screen.findByRole("combobox", { name: "Document design" });
 const refOf = (saves: Record<string, unknown>[]) =>
   (saves.at(-1)?.meta_json as Record<string, unknown>).template_ref;
@@ -61,7 +68,7 @@ test("the customer's default beats the organization's default for a new quote op
   const saves = newDocument("quote");
   const world = worldOf([orgQuote, clientQuote], { quote: "q1" });
   world.clientDefaults[4] = { quote: "q2" };
-  const { user } = await setupTemplates("/org/21/quotes/new?clientId=4", { world });
+  const { user } = await openTemplates("/org/21/quotes/new?clientId=4", { world });
   expect(await designSelect()).toHaveValue("Client quote");
   expect(await screen.findByText(CLIENT_DEFAULT_HINT)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Save draft" }));
@@ -73,7 +80,7 @@ test("only the default of this document's kind applies", async () => {
   const saves = newDocument("invoice");
   const world = worldOf([orgQuote, clientQuote, clientInvoice]);
   world.clientDefaults[4] = { quote: "q2", invoice: "i2" };
-  const { user } = await setupTemplates("/org/21/invoices/new?clientId=4", { world });
+  const { user } = await openTemplates("/org/21/invoices/new?clientId=4", { world });
   expect(await designSelect()).toHaveValue("Client invoice");
   await user.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saves).toHaveLength(1));
@@ -83,7 +90,7 @@ test("only the default of this document's kind applies", async () => {
 test("a customer without a default leaves today's behaviour: the organization's default, and no hint", async () => {
   newDocument("quote");
   const world = worldOf([orgQuote, clientQuote], { quote: "q1" });
-  await setupTemplates("/org/21/quotes/new?clientId=4", { world });
+  await openTemplates("/org/21/quotes/new?clientId=4", { world });
   expect(await designSelect()).toHaveValue("Org quote");
   expect(screen.queryByText(CLIENT_DEFAULT_HINT)).toBeNull();
   expect(world.clientDefaultGets).toEqual([4]);
@@ -93,7 +100,7 @@ test("a default that points at a template that is gone (or of another kind) is i
   newDocument("quote");
   const world = worldOf([orgQuote], { quote: "q1" });
   world.clientDefaults[4] = { quote: "missing" };
-  await setupTemplates("/org/21/quotes/new?clientId=4", { world });
+  await openTemplates("/org/21/quotes/new?clientId=4", { world });
   expect(await designSelect()).toHaveValue("Org quote");
   expect(screen.queryByText(CLIENT_DEFAULT_HINT)).toBeNull();
 });
@@ -102,7 +109,7 @@ test("no customer, no request for defaults", async () => {
   newDocument("quote");
   const world = worldOf([orgQuote, clientQuote], { quote: "q1" });
   world.clientDefaults[4] = { quote: "q2" };
-  await setupTemplates("/org/21/quotes/new", { world });
+  await openTemplates("/org/21/quotes/new", { world });
   expect(await designSelect()).toHaveValue("Org quote");
   expect(world.clientDefaultGets).toEqual([]);
   expect(screen.queryByText(CLIENT_DEFAULT_HINT)).toBeNull();
@@ -113,7 +120,7 @@ test("a request for the defaults that fails never blocks the document", async ()
   const world = worldOf([orgQuote, clientQuote], { quote: "q1" });
   world.clientDefaults[4] = { quote: "q2" };
   world.clientDefaultsStatus = 500;
-  await setupTemplates("/org/21/quotes/new?clientId=4", { world });
+  await openTemplates("/org/21/quotes/new?clientId=4", { world });
   expect(await designSelect()).toHaveValue("Org quote");
   expect(world.clientDefaultGets.length).toBeGreaterThan(0);
   expect(screen.queryByText(CLIENT_DEFAULT_HINT)).toBeNull();
@@ -122,13 +129,26 @@ test("a request for the defaults that fails never blocks the document", async ()
 /** Opens a new quote with no customer and adds a second customer to the list. */
 async function openWithTwoClients(world: ReturnType<typeof worldOf>) {
   newDocument("quote");
-  const view = await setupTemplates("/org/21/quotes/new", { world });
+  const view = await openTemplates("/org/21/quotes/new", { world });
   server.use(
     http.get(`${base}/organizations/:id/clients`, () => HttpResponse.json([coreClient, otherClient])),
   );
   await view.queryClient.invalidateQueries({ predicate: (q) => q.queryKey.includes("clients") });
   return view;
 }
+
+test("disallowed progressive org/client default is skipped for new documents and falls back to Quotation", async () => {
+  newDocument("quote");
+  const world = progressiveTemplateWorld(libraryWith([orgQuote], { quote: "q1" }));
+  world.meta = { unknown: { keep: 1 } };
+  world.clientDefaults[4] = { quote: "q1" };
+  await setupTemplates("/org/21/quotes/new?clientId=4", {
+    world,
+    modules: ["clients", "quotes"],
+  });
+  expect(await designSelect()).toHaveValue("Quotation");
+  expect(screen.queryByText(CLIENT_DEFAULT_HINT)).toBeNull();
+});
 
 test("picking a customer changes the design only until the person chose a design", async () => {
   const world = worldOf([orgQuote, clientQuote], { quote: "q1" });

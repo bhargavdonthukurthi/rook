@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { DraftStore } from "../../domain/draft-store";
 import { toDraft, documentRowSchema } from "./model";
-import { coreSetup } from "../../test/core-fixtures";
+import { coreOrg, coreSetup } from "../../test/core-fixtures";
 import { chooseOption, optionLabels } from "../../test/select";
 export const doc = {
   id: 8,
@@ -408,7 +408,12 @@ test("stale draft restoration retains the original concurrency version and does 
 });
 test("saving one item mode preserves the inactive editor data for deliberate switching", async () => {
   handlers();
-  const { user } = await coreSetup("/org/21/invoices/8/edit");
+  const { user } = await coreSetup(
+    "/org/21/invoices/8/edit",
+    "owner",
+    ["clients", "projects", "invoices", "quotes"],
+    { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
+  );
   server.use(
     http.put(`${base}/organizations/21/documents/8`, async ({ request }) => {
       const payload = (await request.json()) as Record<string, unknown>;
@@ -447,7 +452,12 @@ test("saving one item mode preserves the inactive editor data for deliberate swi
 });
 test("quote validity presets preserve entered payment wording and positive retention supplies a release date", async () => {
   handlers();
-  const { user } = await coreSetup("/org/21/quotes/new");
+  const { user } = await coreSetup(
+    "/org/21/quotes/new",
+    "owner",
+    ["clients", "projects", "invoices", "quotes"],
+    { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
+  );
   await screen.findByLabelText("Payment terms");
   await user.clear(screen.getByLabelText("Payment terms"));
   await user.type(
@@ -463,11 +473,20 @@ test("quote validity presets preserve entered payment wording and positive reten
   expect(screen.getByLabelText("Payment terms")).toHaveValue(
     "Agreed quote wording",
   );
-  // On a quote the retention panel is already open, so its fields exist without adding it.
+  // Progressive billing unlocks retention on quotes; clear the release date and confirm positive percent refills it.
   await user.clear(screen.getByLabelText("Retention release date"));
   await user.clear(screen.getByLabelText("Retention percent"));
   await user.type(screen.getByLabelText("Retention percent"), "5");
   expect(screen.getByLabelText("Retention release date")).not.toHaveValue("");
+});
+
+test("quotes hide retention controls and Multi-Column BOQ when progressive billing is disabled", async () => {
+  handlers();
+  await coreSetup("/org/21/quotes/new", "owner", ["clients", "quotes"]);
+  await screen.findByLabelText("Payment terms");
+  expect(screen.queryByLabelText("Retention percent")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add retention" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Multi-Column BOQ" })).toBeNull();
 });
 test("viewer custom grid disables keyboard resize along with form controls", async () => {
   handlers();
@@ -702,7 +721,11 @@ test("document page displays linked payment application origin badge when meta_j
     ),
   );
 
-  await coreSetup("/org/21/invoices/99", "member");
+  await coreSetup(
+    "/org/21/invoices/99",
+    "member",
+    ["clients", "projects", "invoices", "quotes", "payment_applications"],
+  );
 
   const badge = await screen.findByText(/Generated from Payment Application #12/i);
   expect(badge).toBeVisible();
@@ -711,5 +734,43 @@ test("document page displays linked payment application origin badge when meta_j
     name: /Generated from Payment Application #12/i,
   });
   expect(link).toHaveAttribute("href", "/org/21/payment-applications/12");
+});
+
+test("historical payment application origin badge stays visible as read-only text when payment_applications is disabled", async () => {
+  const payAppDoc = {
+    ...doc,
+    id: 99,
+    kind: "invoice",
+    reference: "INV-PA-12",
+    status: "draft",
+    meta_json: {
+      payment_application_id: 12,
+      payment_application_ref: "APP-001",
+    },
+  };
+
+  server.use(
+    http.get(`${base}/organizations/21/documents/99`, () =>
+      HttpResponse.json(payAppDoc),
+    ),
+    http.get(`${base}/organizations/21/documents/99/transitions`, () =>
+      HttpResponse.json({
+        kind: "invoice",
+        status: "draft",
+        allowed: ["open"],
+        money_locked: false,
+        can_record_payment: false,
+      }),
+    ),
+  );
+
+  await coreSetup("/org/21/invoices/99", "member", ["clients", "invoices"]);
+
+  expect(
+    await screen.findByText(/Generated from Payment Application #12/i),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: /Generated from Payment Application #12/i }),
+  ).toBeNull();
 });
 

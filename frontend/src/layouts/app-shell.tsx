@@ -129,7 +129,7 @@ const SETTINGS_SECTION_NAMES: Record<string, string> = {
   branding: "Branding",
   general: "General Preferences",
   outlets: "Outlets & Staff",
-  payments: "Payment Modes",
+  payments: "Counter Payment Modes",
   taxes: "Taxes & VAT",
   modules: "Modules & Features",
   accounting: "Accounting & Tally",

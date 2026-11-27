@@ -59,6 +59,7 @@ test("modules are grouped, with retail first and each module in its own group", 
   expect(names(screen.getByRole("region", { name: "Projects" }))).toEqual([
     "Projects",
     "Clients",
+    "Payment Applications",
   ]);
   // Anything the groups do not name is still shown, under Other.
   expect(names(screen.getByRole("region", { name: "Other" }))).toEqual([

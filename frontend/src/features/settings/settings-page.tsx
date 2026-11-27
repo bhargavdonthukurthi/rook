@@ -36,6 +36,7 @@ import {
   SETTINGS_REGISTRY,
   getSettingsNavigationGroups,
   isSettingEnabled,
+  localizeSettingsSection,
   type SettingsSectionDefinition,
 } from "./settings-registry";
 
@@ -60,22 +61,23 @@ const SEARCH_MIN_SECTIONS = 8;
 const isSectionAvailable = (
   item: SettingsSectionDefinition | undefined,
   modules: readonly string[],
+  organization: Parameters<typeof isSettingEnabled>[2],
 ) => {
   if (!item) return false;
-  return isSettingEnabled(item, modules);
+  return isSettingEnabled(item, modules, organization);
 };
 
 export default function SettingsPage() {
   const { section: raw = "profile" } = useParams();
   const section = sectionAliases[raw] ?? raw;
-  const { context, role, modules = [] } = useWorkspace();
+  const { context, organization, role, modules = [] } = useWorkspace();
   const navigate = useNavigate();
   const selectorId = useId();
   const [query, setQuery] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Sections the role cannot use or whose required modules are disabled are hidden from navigation.
-  const visibleGroups = getSettingsNavigationGroups(modules, role);
+  const visibleGroups = getSettingsNavigationGroups(modules, role, organization);
   const visibleCount = visibleGroups.reduce(
     (total, group) => total + group.items.length,
     0,
@@ -100,9 +102,14 @@ export default function SettingsPage() {
         .filter((group) => group.items.length > 0)
     : visibleGroups;
 
-  const currentItem = allNavItems.find((item) => item.id === section);
+  const rawCurrentItem = allNavItems.find((item) => item.id === section);
+  const currentItem = rawCurrentItem
+    ? localizeSettingsSection(rawCurrentItem, organization)
+    : undefined;
   const roleDenied = currentItem?.allowed ? !currentItem.allowed(role) : false;
-  const moduleDisabled = currentItem ? !isSectionAvailable(currentItem, modules) : false;
+  const moduleDisabled = currentItem
+    ? !isSectionAvailable(currentItem, modules, organization)
+    : false;
   const denied = roleDenied || moduleDisabled;
   const settingsHome = `/org/${context.orgId}/settings/profile`;
 

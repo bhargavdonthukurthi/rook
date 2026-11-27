@@ -35,8 +35,7 @@ pub async fn milestone_invoice(
     Json(payload): Json<DocumentPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_module(&conn, "projects").await?;
-    ctx.require_module(&conn, "invoices").await?;
+    ctx.require_progressive_billing(&conn).await?;
     ctx.require_edit()?;
     let res = db_create_milestone_invoice(
         &conn,

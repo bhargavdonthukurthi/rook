@@ -24,6 +24,7 @@ import {
 import {
   designById,
   designsForKind,
+  isTemplateAllowed,
   type TemplateKind,
 } from "./template-model";
 
@@ -70,7 +71,8 @@ export function DocumentDesignRow({
    */
   followClient?: { startedFromClient: boolean };
 }) {
-  const { organization, context } = useWorkspace();
+  const { organization, context, modules, role } = useWorkspace();
+  const capabilityContext = { modules, organization, role };
   const { library } = useDocumentTemplates();
   const snapshot = form.watch("templateLayoutV2");
   const customization = form.watch("templateCustomization");
@@ -105,7 +107,11 @@ export function DocumentDesignRow({
     [kind, library, snapshot, customization, templateRef, organization],
   );
   const offered = kindsOffered(kind);
-  const templates = library.items.filter((item) => offered.includes(item.kind));
+  const templates = library.items.filter(
+    (item) =>
+      offered.includes(item.kind) &&
+      (item.id === templateRef || isTemplateAllowed(item, capabilityContext)),
+  );
 
   const value =
     state.kind === "template"
@@ -173,18 +179,32 @@ export function DocumentDesignRow({
                 ))}
               </optgroup>
             )}
-            {offered.map((offeredKind) => (
-              <optgroup
-                key={offeredKind}
-                label={offeredKind === kind ? "Designs" : "Letters and agreements"}
-              >
-                {designsForKind(offeredKind).map((design) => (
-                  <option key={design.id} value={`${DESIGN_PREFIX}${design.id}`}>
-                    {design.blank && offeredKind !== kind ? "Blank letter" : design.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            {offered.map((offeredKind) => {
+              const allowedDesigns = designsForKind(
+                offeredKind,
+                capabilityContext,
+              );
+              if (allowedDesigns.length === 0) return null;
+              return (
+                <optgroup
+                  key={offeredKind}
+                  label={
+                    offeredKind === kind ? "Designs" : "Letters and agreements"
+                  }
+                >
+                  {allowedDesigns.map((design) => (
+                    <option
+                      key={design.id}
+                      value={`${DESIGN_PREFIX}${design.id}`}
+                    >
+                      {design.blank && offeredKind !== kind
+                        ? "Blank letter"
+                        : design.name}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </Select>
         </FormField>
         <Link

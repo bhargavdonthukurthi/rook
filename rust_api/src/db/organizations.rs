@@ -7,28 +7,13 @@ use std::collections::{HashMap, HashSet};
 use crate::{
     db::{row_to_json, uow::UnitOfWork},
     error::AppError,
+    modules::{
+        BASE_MODULE_IDS, CANONICAL_MODULE_IDS, KNOWN_FEATURE_FLAGS, module_dependencies,
+        normalize_module_id, preset_modules,
+    },
 };
 
-pub const CURRENT_MODULE_IDS: [&str; 15] = [
-    "dashboard",
-    "projects",
-    "clients",
-    "quotes",
-    "invoices",
-    "payments",
-    "employees",
-    "team",
-    "letters",
-    "doc_stamper",
-    "price_book",
-    "customer_accounts",
-    "inventory",
-    "goods_ledger",
-    "sales",
-];
-
-pub const BASE_MODULE_IDS: [&str; 1] = ["team"];
-pub const KNOWN_FEATURE_FLAGS: [&str; 2] = ["milestone_billing", "seal_stamping"];
+pub const CURRENT_MODULE_IDS: [&str; 18] = CANONICAL_MODULE_IDS;
 pub const DEFAULT_PLAN_ID: &str = "trial";
 
 pub fn role_rank(role: &str) -> i32 {
@@ -135,10 +120,14 @@ pub fn resolve_module_selection(
     requested: &[String],
     plan_id: &str,
 ) -> Result<HashSet<String>, AppError> {
+    let mut normalized = Vec::with_capacity(requested.len());
     let mut unknown = Vec::new();
     for r in requested {
-        if !CURRENT_MODULE_IDS.contains(&r.as_str()) {
+        let canonical = normalize_module_id(r);
+        if !CANONICAL_MODULE_IDS.contains(&canonical) {
             unknown.push(r.clone());
+        } else {
+            normalized.push(canonical.to_string());
         }
     }
     if !unknown.is_empty() {
@@ -157,23 +146,15 @@ pub fn resolve_module_selection(
         )));
     }
 
-    let mut selected: HashSet<String> = requested.iter().cloned().collect();
+    let mut selected: HashSet<String> = normalized.into_iter().collect();
     for base in BASE_MODULE_IDS {
         selected.insert(base.to_string());
     }
 
-    // Check dependencies
-    let requires: [(&str, &[&str]); 4] = [
-        ("inventory", &["price_book"]),
-        ("customer_accounts", &["clients"]),
-        ("goods_ledger", &["clients"]),
-        ("sales", &["customer_accounts"]),
-    ];
-
-    for (mod_id, needs) in requires {
+    for mod_id in CANONICAL_MODULE_IDS {
         if selected.contains(mod_id) {
             let mut missing = Vec::new();
-            for need in needs {
+            for need in module_dependencies(mod_id) {
                 if !selected.contains(*need) {
                     missing.push(*need);
                 }
@@ -207,79 +188,34 @@ pub fn resolve_preset(
     payment_terms_override: Option<&str>,
     base_meta_json: Option<&JsonValue>,
 ) -> Result<ResolvedPreset, AppError> {
-    let (preset_modules, def_due_days, def_payment_terms, def_retention, def_features) =
-        match business_type {
-            "subcontractor" => (
-                vec![
-                    "dashboard",
-                    "projects",
-                    "clients",
-                    "quotes",
-                    "invoices",
-                    "payments",
-                    "doc_stamper",
-                    "team",
-                ],
-                30,
-                "Net 30 Days. 5% Retention withheld until practical completion.",
-                5.0,
-                vec![("milestone_billing", true)],
-            ),
-            "agency" => (
-                vec![
-                    "dashboard",
-                    "projects",
-                    "clients",
-                    "quotes",
-                    "invoices",
-                    "payments",
-                    "team",
-                    "employees",
-                ],
-                15,
-                "50% Advance on project kickoff, 50% upon final delivery.",
-                0.0,
-                vec![],
-            ),
-            "professional" => (
-                vec![
-                    "dashboard",
-                    "clients",
-                    "quotes",
-                    "invoices",
-                    "payments",
-                    "letters",
-                    "doc_stamper",
-                    "team",
-                ],
-                14,
-                "Payment due within 14 days of invoice date.",
-                0.0,
-                vec![("seal_stamping", true)],
-            ),
-            "retail" => (
-                vec![
-                    "dashboard",
-                    "clients",
-                    "invoices",
-                    "payments",
-                    "team",
-                    "price_book",
-                    "customer_accounts",
-                    "sales",
-                ],
-                0,
-                "Due upon receipt.",
-                0.0,
-                vec![],
-            ),
-            _ => (CURRENT_MODULE_IDS.to_vec(), 15, "", 0.0, vec![]),
-        };
+    let default_modules = preset_modules(business_type);
+    let (def_due_days, def_payment_terms, def_retention, def_features) = match business_type {
+        "subcontractor" => (
+            30,
+            "Net 30 Days. 5% Retention withheld until practical completion.",
+            5.0,
+            vec![("milestone_billing", true)],
+        ),
+        "agency" => (
+            15,
+            "50% Advance on project kickoff, 50% upon final delivery.",
+            0.0,
+            vec![],
+        ),
+        "professional" => (
+            14,
+            "Payment due within 14 days of invoice date.",
+            0.0,
+            vec![("seal_stamping", true)],
+        ),
+        "retail" => (0, "Due upon receipt.", 0.0, vec![]),
+        _ => (15, "", 0.0, vec![]),
+    };
 
     let modules_to_resolve: Vec<String> = if let Some(req) = requested_modules {
         req.to_vec()
     } else {
-        preset_modules.iter().map(|s| s.to_string()).collect()
+        default_modules.iter().map(|s| s.to_string()).collect()
     };
 
     let resolved_modules = resolve_module_selection(&modules_to_resolve, plan_id)?;
@@ -421,10 +357,14 @@ pub async fn list_org_modules(db: &Connection, org_id: i64) -> Result<Vec<String
         )
         .await?;
 
+    let mut seen = HashSet::new();
     let mut modules = Vec::new();
     while let Some(r) = rows.next().await? {
         if let Some(id) = r.get_value(0)?.as_text() {
-            modules.push(id.to_string());
+            let canonical = normalize_module_id(id);
+            if seen.insert(canonical.to_string()) {
+                modules.push(canonical.to_string());
+            }
         }
     }
     Ok(modules)

@@ -155,6 +155,89 @@ export type SalesTaxOrganization = {
 export const DEFAULT_TAX_LABEL = "Tax";
 export const TAX_LABEL_MAX = 20;
 
+export type TaxJurisdiction = "uae" | "india" | "other";
+
+/** Indian GST State / UT code directory (2-digit codes per GSTIN spec). */
+export const INDIAN_GST_STATES: Readonly<Record<string, string>> = {
+  "01": "Jammu and Kashmir",
+  "02": "Himachal Pradesh",
+  "03": "Punjab",
+  "04": "Chandigarh",
+  "05": "Uttarakhand",
+  "06": "Haryana",
+  "07": "Delhi",
+  "08": "Rajasthan",
+  "09": "Uttar Pradesh",
+  "10": "Bihar",
+  "11": "Sikkim",
+  "12": "Arunachal Pradesh",
+  "13": "Nagaland",
+  "14": "Manipur",
+  "15": "Mizoram",
+  "16": "Tripura",
+  "17": "Meghalaya",
+  "18": "Assam",
+  "19": "West Bengal",
+  "20": "Jharkhand",
+  "21": "Odisha",
+  "22": "Chhattisgarh",
+  "23": "Madhya Pradesh",
+  "24": "Gujarat",
+  "26": "Dadra and Nagar Haveli and Daman and Diu",
+  "27": "Maharashtra",
+  "28": "Andhra Pradesh",
+  "29": "Karnataka",
+  "30": "Goa",
+  "31": "Lakshadweep",
+  "32": "Kerala",
+  "33": "Tamil Nadu",
+  "34": "Puducherry",
+  "35": "Andaman and Nicobar Islands",
+  "36": "Telangana",
+  "37": "Andhra Pradesh",
+  "38": "Ladakh",
+  "97": "Other Territory",
+  "99": "Centre Jurisdiction",
+};
+
+/** Finds the 2-digit GST state code matching an Indian state/UT name, if any. */
+export function indianStateCodeForName(name: string | null | undefined): string {
+  const needle = name?.trim().toLowerCase() ?? "";
+  if (!needle) return "";
+  for (const [code, label] of Object.entries(INDIAN_GST_STATES)) {
+    if (label.toLowerCase() === needle) return code;
+  }
+  return "";
+}
+
+/** Normalizes known country names/abbreviations (`AE`/`UAE`, `IN`/`India`) while keeping unknown labels editable. */
+export function normalizeCountryCode(value: string): string {
+  const text = value.trim();
+  const lower = text.toLowerCase();
+  if (["ae", "uae", "united arab emirates", "u.a.e."].includes(lower))
+    return "AE";
+  if (["in", "ind", "india", "bharat"].includes(lower)) return "IN";
+  return /^[a-z]{2}$/i.test(text) ? text.toUpperCase() : text;
+}
+
+/** Classifies an organization country string into `"uae"`, `"india"`, or `"other"` without inferring from currency. */
+export function taxJurisdictionForCountry(
+  country: string | null | undefined,
+): TaxJurisdiction {
+  const code = normalizeCountryCode(typeof country === "string" ? country : "");
+  if (code === "AE") return "uae";
+  if (code === "IN") return "india";
+  return "other";
+}
+
+/** Resolves tax jurisdiction from `org.meta_json.country` (explicit country selection only). */
+export function orgTaxJurisdiction(
+  org: { meta_json?: Record<string, unknown> | null } | null | undefined,
+): TaxJurisdiction {
+  const raw = org?.meta_json?.country;
+  return taxJurisdictionForCountry(typeof raw === "string" ? raw : "");
+}
+
 export function salesTaxSettings(org: SalesTaxOrganization): SalesTaxSettings {
   const rate = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) ? value : null;

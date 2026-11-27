@@ -21,9 +21,16 @@ test("Payment modes section renders channels, toggles methods, and saves to orga
     }),
   );
 
-  const { user } = await coreSetup("/org/21/settings/payments", "owner");
+  const { user } = await coreSetup("/org/21/settings/payments", "owner", [
+    "clients",
+    "customer_accounts",
+    "sales",
+  ]);
   expect(
-    await screen.findByRole("heading", { name: "Payment modes" }),
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Counter Payment Modes",
+    }),
   ).toBeInTheDocument();
 
   // Check toggle switches exist
@@ -68,4 +75,52 @@ test("Accounting section renders Tally XML and Daybook download cards", async ()
   expect(
     screen.getByRole("button", { name: "Download Daybook CSV" }),
   ).toBeInTheDocument();
+});
+
+test("UAE organization hides Indian UPI/Khata/Tally/GST labels across Payment modes and Accounting", async () => {
+  await coreSetup(
+    "/org/21/settings/payments",
+    "owner",
+    ["clients", "customer_accounts", "sales"],
+    {
+      ...coreOrg,
+      currency: "AED",
+      meta_json: { country: "AE" },
+    },
+  );
+  expect(
+    await screen.findByRole("heading", {
+      level: 2,
+      name: "Counter Payment Modes",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("switch", { name: "UPI QR Code payment" }),
+  ).toBeNull();
+  expect(
+    screen.getByText("Bank Transfer (IBAN / SWIFT)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Customer Credit (On-Account)"),
+  ).toBeInTheDocument();
+  expect(document.body.textContent ?? "").not.toMatch(
+    /\b(GST|CGST|SGST|IGST|GSTIN|GSTR-1|PhonePe|Paytm|BHIM|Khata)\b/i,
+  );
+
+  await coreSetup("/org/21/settings/accounting", "owner", undefined, {
+    ...coreOrg,
+    currency: "AED",
+    meta_json: { country: "AE" },
+  });
+  expect(
+    await screen.findByRole("heading", {
+      name: "Accounting & UAE VAT exports",
+    }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Comprehensive Daybook & VAT Excel"),
+  ).toBeInTheDocument();
+  expect(document.body.textContent ?? "").not.toMatch(
+    /\b(GST|CGST|SGST|IGST|GSTIN|GSTR-1|Tally)\b/i,
+  );
 });

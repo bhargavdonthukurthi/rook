@@ -15,12 +15,96 @@ use crate::db::document_templates::{
 use crate::error::AppError;
 use crate::state::AppState;
 
+const DOC_TEMPLATE_MODULES: &[&str] = &["quotes", "invoices", "letters"];
+
+async fn require_template_kind_module(
+    ctx: &OrgContext,
+    conn: &libsql::Connection,
+    kind: &str,
+) -> Result<(), AppError> {
+    match kind {
+        "quote" => ctx.require_module(conn, "quotes").await,
+        "invoice" => ctx.require_module(conn, "invoices").await,
+        "letter" => ctx.require_any_module(conn, DOC_TEMPLATE_MODULES).await,
+        _ => Err(AppError::UnprocessableEntity(
+            "kind must be quote, invoice, or letter".to_string(),
+        )),
+    }
+}
+
+fn schema_has_progressive_items(schema: &JsonValue) -> bool {
+    let Some(rows) = schema.get("rows").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    rows.iter().any(|row| {
+        row.get("columns")
+            .and_then(|v| v.as_array())
+            .map(|cols| {
+                cols.iter().any(|col| {
+                    let Some(block) = col.get("block") else {
+                        return false;
+                    };
+                    if block.get("type").and_then(|t| t.as_str()) != Some("waterfall_totals") {
+                        return false;
+                    }
+                    block
+                        .get("items")
+                        .and_then(|v| v.as_array())
+                        .map(|items| {
+                            items.iter().any(|it| {
+                                let visible =
+                                    it.get("visible").and_then(|v| v.as_bool()).unwrap_or(true);
+                                let kind = it.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+                                visible
+                                    && matches!(
+                                        kind,
+                                        "retention" | "advance_recovery" | "previously_certified"
+                                    )
+                            })
+                        })
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
+    })
+}
+
+async fn require_schema_capabilities(
+    ctx: &OrgContext,
+    conn: &libsql::Connection,
+    schema: &JsonValue,
+) -> Result<(), AppError> {
+    let schema_kind = schema.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    match schema_kind {
+        "ipc_payment_app" => ctx.require_payment_applications(conn).await?,
+        "purchase_order" => {
+            ctx.require_any_module(conn, &["projects", "inventory", "price_book"])
+                .await?
+        }
+        "delivery_note" => {
+            ctx.require_any_module(conn, &["projects", "sales", "inventory", "goods_ledger"])
+                .await?
+        }
+        "subcontract_agreement" | "completion_certificate" => {
+            ctx.require_module(conn, "projects").await?
+        }
+        "offer_letter" => ctx.require_module(conn, "employees").await?,
+        _ => {}
+    }
+    if schema_has_progressive_items(schema) {
+        ctx.require_capability(conn, &["projects"], &[], &["milestone_billing"])
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn list_document_templates(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let templates = document_templates::list_templates(&conn, ctx.org_id).await?;
     Ok(Json(templates))
 }
@@ -32,6 +116,8 @@ pub async fn create_document_template(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    require_template_kind_module(&ctx, &conn, &payload.kind).await?;
+    require_schema_capabilities(&ctx, &conn, &payload.schema_).await?;
     let template =
         document_templates::create_template(&conn, ctx.org_id, Some(ctx.user_id), payload)
             .await?;
@@ -46,6 +132,13 @@ pub async fn set_document_template_default(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    require_template_kind_module(&ctx, &conn, &kind).await?;
+    if let Some(tid) = payload.template_id.as_deref() {
+        let existing = document_templates::get_template(&conn, ctx.org_id, tid).await?;
+        if let Some(schema) = existing.get("schema") {
+            require_schema_capabilities(&ctx, &conn, schema).await?;
+        }
+    }
     let res = document_templates::set_default(
         &conn,
         ctx.org_id,
@@ -64,6 +157,7 @@ pub async fn get_document_template(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let template = document_templates::get_template(&conn, ctx.org_id, &template_id).await?;
     Ok(Json(template))
 }
@@ -76,6 +170,25 @@ pub async fn update_document_template(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    let current = document_templates::get_template(&conn, ctx.org_id, &template_id).await?;
+    let kind = current.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    require_template_kind_module(&ctx, &conn, kind).await?;
+    if let Some(ref new_schema) = payload.schema_ {
+        let cur_schema = current.get("schema").cloned().unwrap_or(JsonValue::Null);
+        let cur_kind = cur_schema
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let new_kind = new_schema
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let cur_prog = schema_has_progressive_items(&cur_schema);
+        let new_prog = schema_has_progressive_items(new_schema);
+        if new_kind != cur_kind || (new_prog && !cur_prog) {
+            require_schema_capabilities(&ctx, &conn, new_schema).await?;
+        }
+    }
     let template = document_templates::update_template(
         &conn,
         ctx.org_id,
@@ -94,6 +207,7 @@ pub async fn delete_document_template(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     document_templates::delete_template(&conn, ctx.org_id, Some(ctx.user_id), &template_id)
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -105,6 +219,7 @@ pub async fn get_document_template_usage(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let usage = document_templates::usage_counts(&conn, ctx.org_id).await?;
     Ok(Json(usage))
 }
@@ -116,6 +231,7 @@ pub async fn list_document_template_versions(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let versions = document_templates::list_versions(&conn, ctx.org_id, &template_id).await?;
     Ok(Json(versions))
 }
@@ -127,6 +243,7 @@ pub async fn get_document_template_version(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let ver = document_templates::get_version(&conn, ctx.org_id, &template_id, version).await?;
     Ok(Json(ver))
 }
@@ -139,6 +256,9 @@ pub async fn restore_document_template_version(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    let current = document_templates::get_template(&conn, ctx.org_id, &template_id).await?;
+    let kind = current.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    require_template_kind_module(&ctx, &conn, kind).await?;
     let restored = document_templates::restore_version(
         &conn,
         ctx.org_id,
@@ -158,6 +278,8 @@ pub async fn get_client_template_defaults(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "clients").await?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
     let defaults = document_templates::get_client_defaults(&conn, ctx.org_id, client_id).await?;
     Ok(Json(defaults))
 }
@@ -170,6 +292,14 @@ pub async fn set_client_template_default(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&conn, "clients").await?;
+    require_template_kind_module(&ctx, &conn, &payload.kind).await?;
+    if let Some(tid) = payload.template_id.as_deref() {
+        let existing = document_templates::get_template(&conn, ctx.org_id, tid).await?;
+        if let Some(schema) = existing.get("schema") {
+            require_schema_capabilities(&ctx, &conn, schema).await?;
+        }
+    }
     let defaults = document_templates::set_client_default(
         &conn,
         ctx.org_id,

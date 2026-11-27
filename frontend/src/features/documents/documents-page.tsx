@@ -27,6 +27,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { useDocuments } from "./hooks";
 import {
@@ -103,6 +104,7 @@ export default function DocumentsPage() {
   const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
   const noun = kind === "quote" ? "quote" : "invoice";
   const { context, organization, role } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
   const query = useDocuments(kind);
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
@@ -146,7 +148,9 @@ export default function DocumentsPage() {
         cell: ({ row }) => clientName(row.original),
         header: "Client",
       },
-      { accessorKey: "project", header: "Project" },
+      ...(capabilities.projects
+        ? [{ accessorKey: "project", header: "Project" } as ColumnDef<DocumentRow>]
+        : []),
       {
         accessorKey: "issue_date",
         header: "Issue date",
@@ -231,7 +235,7 @@ export default function DocumentsPage() {
         },
       },
     ],
-    [path, kind, noun, organization.currency, canEdit],
+    [path, kind, noun, organization.currency, canEdit, capabilities.projects],
   );
 
   const rows = useMemo(() => query.data ?? [], [query.data]);
@@ -252,7 +256,23 @@ export default function DocumentsPage() {
     () => filterDocuments(scoped, kind, status),
     [scoped, kind, status],
   );
-  const tabValues: string[] = [...STATUS_TABS[kind]];
+  const hasRetentionHistory = useMemo(
+    () =>
+      rows.some(
+        (r) =>
+          r.retention_amount > 0 ||
+          (r.retention_amount_minor ?? 0) > 0 ||
+          r.status === "paid_retention",
+      ),
+    [rows],
+  );
+  const tabValues: string[] = [...STATUS_TABS[kind]].filter(
+    (tab) =>
+      tab !== "paid_retention" ||
+      capabilities.progressiveInvoices ||
+      hasRetentionHistory ||
+      status === "paid_retention",
+  );
   // A status from an old link that has no tab still gets one so the active filter stays visible.
   if (!tabValues.includes(status)) tabValues.push(status);
   const clients = useMemo(() => {
@@ -336,7 +356,9 @@ export default function DocumentsPage() {
         description={
           kind === "quote"
             ? "Create, track, and convert client proposals and cost estimates."
-            : "Manage billing, track outstanding receivables, and record retention."
+            : capabilities.progressiveInvoices
+              ? "Manage billing, track outstanding receivables, and record retention."
+              : "Manage billing and track outstanding receivables."
         }
         filters={
           <>

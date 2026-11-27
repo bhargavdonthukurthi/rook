@@ -9,6 +9,7 @@ import {
   Select,
 } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
+import { useOptionalWorkspaceCapabilities } from "../../app/capabilities";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
 import { X, Plus } from "lucide-react";
@@ -42,6 +43,7 @@ export function InvoiceExtras({
   taxes,
   kind,
   includeDates = true,
+  allowRetention: allowRetentionProp,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
@@ -49,7 +51,11 @@ export function InvoiceExtras({
   currencyCode: string;
   kind: "quote" | "invoice";
   includeDates?: boolean;
+  allowRetention?: boolean;
 }) {
+  const capabilities = useOptionalWorkspaceCapabilities();
+  const allowRetention =
+    allowRetentionProp ?? (capabilities ? capabilities.progressiveBilling : true);
   const issueDate = form.watch("issueDate");
   const dueDate = form.watch("dueDate");
   const currentTaxStr = form.watch("taxPercent");
@@ -70,10 +76,12 @@ export function InvoiceExtras({
 
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
-    if (
-      kind === "quote" ||
+    const hasSavedRetention =
       Number(form.getValues("retentionPercent") || 0) !== 0 ||
-      form.getValues("retentionReleaseDate")
+      Boolean(form.getValues("retentionReleaseDate"));
+    if (
+      (kind === "quote" && allowRetention) ||
+      hasSavedRetention
     )
       s.add("retention");
     if (Number(form.getValues("discountValue")) > 0) s.add("discount");
@@ -192,7 +200,7 @@ export function InvoiceExtras({
       <fieldset disabled={locked} className="space-y-3 pt-1">
         <div className="grid grid-cols-2 gap-2">
           {!extras.has("retention") ? (
-            chip("retention", "Add retention")
+            allowRetention ? chip("retention", "Add retention") : null
           ) : (
             <div className="document-editor-extra-panel col-span-2 space-y-2">
               <div className="flex items-center justify-between">

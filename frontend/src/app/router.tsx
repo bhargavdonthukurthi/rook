@@ -17,6 +17,7 @@ import { moduleVisible } from "./module-registry";
 import { useWorkspace } from "./workspace-context";
 import {
   BackOfficeBoundary,
+  CapabilityBoundary,
   Landing,
   OrganizationBoundary,
   PendingFeature,
@@ -111,11 +112,15 @@ function RouteError() {
  */
 function DocumentTemplatesBoundary() {
   const { modules, role } = useWorkspace();
-  return (
-    <ModuleBoundary
-      module={moduleVisible("quotes", modules, role) ? "quotes" : "invoices"}
-    />
-  );
+  const active =
+    moduleVisible("quotes", modules, role)
+      ? "quotes"
+      : moduleVisible("invoices", modules, role)
+        ? "invoices"
+        : moduleVisible("letters", modules, role)
+          ? "letters"
+          : "invoices";
+  return <ModuleBoundary module={active} />;
 }
 export function createAppRoutes(): RouteObject[] {
   return [
@@ -449,11 +454,24 @@ export function createAppRoutes(): RouteObject[] {
                               })),
                               {
                                 path: "linked/retention/:sourceId",
-                                lazy: async () => ({
-                                  Component: (
-                                    await import("../features/billing/linked-invoice-page")
-                                  ).default,
-                                }),
+                                element: (
+                                  <CapabilityBoundary
+                                    capability={{
+                                      allOf: ["projects", "invoices"],
+                                      features: ["milestone_billing"],
+                                    }}
+                                  />
+                                ),
+                                children: [
+                                  {
+                                    index: true,
+                                    lazy: async () => ({
+                                      Component: (
+                                        await import("../features/billing/linked-invoice-page")
+                                      ).default,
+                                    }),
+                                  },
+                                ],
                               },
                             ]
                           : []),
@@ -543,7 +561,7 @@ export function createAppRoutes(): RouteObject[] {
                     },
                     {
                       path: "payroll",
-                      element: <ModuleBoundary module="employees" />,
+                      element: <ModuleBoundary module="payroll" />,
                       children: [
                         {
                           index: true,
@@ -597,7 +615,7 @@ export function createAppRoutes(): RouteObject[] {
                     },
                     {
                       path: "payment-applications",
-                      element: <ModuleBoundary module="payment-applications" />,
+                      element: <ModuleBoundary module="payment_applications" />,
                       children: [
                         {
                           index: true,

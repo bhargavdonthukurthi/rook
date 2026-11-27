@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
-import { coreSetup } from "../../test/core-fixtures";
+import { coreOrg, coreSetup } from "../../test/core-fixtures";
 import { chooseOption } from "../../test/select";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
@@ -48,6 +48,9 @@ for (const kind of ["quote", "invoice"] as const) {
     );
     const { user } = await coreSetup(
       `/org/21/${kind === "quote" ? "quotes" : "invoices"}/8/edit`,
+      "owner",
+      ["clients", "projects", "invoices", "quotes"],
+      { ...coreOrg, meta_json: { ...coreOrg.meta_json, features: { milestone_billing: true } } },
     );
     const design = await screen.findByRole("combobox", {
       name: "Document design",
