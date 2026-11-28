@@ -32,6 +32,7 @@ import { ListPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditNonRetail } from "../../auth/permissions";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import { paymentApplicationSpec } from "./payment-application-spec";
@@ -62,13 +63,17 @@ export function PaymentApplicationsListPage() {
   const allApps = useMemo(() => query.data ?? [], [query.data]);
 
   const metrics = useMemo(() => {
+    const matchingCurrencyApps = allApps.filter(
+      (app) => (normalizeCurrency(app.currency) || currency) === currency,
+    );
+    const hasMixedCurrencies = matchingCurrencyApps.length !== allApps.length;
     let totalContractsValue = 0;
     let cumulativeWorkDone = 0;
     let retentionWithheld = 0;
     let pendingAmount = 0;
     let pendingCount = 0;
 
-    for (const app of allApps) {
+    for (const app of matchingCurrencyApps) {
       totalContractsValue += app.contract_total_minor || 0;
       cumulativeWorkDone += app.cumulative_work_minor || 0;
       retentionWithheld += app.retention_amount_minor || 0;
@@ -84,8 +89,9 @@ export function PaymentApplicationsListPage() {
       retentionWithheld,
       pendingAmount,
       pendingCount,
+      hasMixedCurrencies,
     };
-  }, [allApps]);
+  }, [allApps, currency]);
 
   const tableState = useMemo(() => {
     const read = readTableState(params);
@@ -246,7 +252,7 @@ export function PaymentApplicationsListPage() {
     [organization, handleDownload, basePath],
   );
 
-  const canCreate = role !== "viewer";
+  const canCreate = canEditNonRetail(role);
 
   const newButton = canCreate ? (
     <Link
@@ -254,7 +260,7 @@ export function PaymentApplicationsListPage() {
       className={buttonVariants({ variant: "primary" })}
     >
       <Plus aria-hidden="true" style={{ marginRight: 4 }} />
-      + New Payment Application
+      New Payment Application
     </Link>
   ) : undefined;
 
@@ -282,7 +288,11 @@ export function PaymentApplicationsListPage() {
                   locale="en-US"
                 />
               }
-              scope="Across all contracts"
+              scope={
+                metrics.hasMixedCurrencies
+                  ? `Showing ${currency} claims only`
+                  : "Across all contracts"
+              }
             />
             <SummaryTile
               label="Cumulative Work Done"

@@ -17,21 +17,106 @@ mod state;
 mod storage;
 mod worker;
 
-use axum::http::HeaderName;
+use axum::http::{HeaderName, HeaderValue, Method, header, request::Parts as RequestParts};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tower_http::{
-    cors::CorsLayer,
+    cors::{AllowOrigin, CorsLayer},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     trace::TraceLayer,
 };
 use tracing::{Level, info};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
+const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
+    "https://nikithtechservice.com",
+    "https://www.nikithtechservice.com",
+    "https://rook-web.pages.dev",
+];
+
+fn is_allowed_origin(origin: &str, configured: &[String], is_dev_or_test: bool) -> bool {
+    if configured.iter().any(|o| o.eq_ignore_ascii_case(origin))
+        || DEFAULT_ALLOWED_ORIGINS
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case(origin))
+    {
+        return true;
+    }
+
+    // Match subdomains like https://app.nikithtechservice.com or https://preview.rook-web.pages.dev
+    if let Some(host_with_port) = origin.strip_prefix("https://") {
+        let host = host_with_port
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if host == "nikithtechservice.com"
+            || host.ends_with(".nikithtechservice.com")
+            || host == "pages.dev"
+            || host.ends_with(".pages.dev")
+        {
+            return true;
+        }
+    }
+
+    is_dev_or_test
+        && (origin == "http://localhost"
+            || origin.starts_with("http://localhost:")
+            || origin == "http://127.0.0.1"
+            || origin.starts_with("http://127.0.0.1:"))
+}
+
+fn build_cors_layer(config: &config::Config) -> CorsLayer {
+    let configured = config.cors_origins();
+    let is_dev_or_test = config.is_dev_or_test_env();
+    let allow_methods = [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::PATCH,
+        Method::DELETE,
+        Method::OPTIONS,
+    ];
+    let allow_headers = [
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        header::ACCEPT,
+        header::ORIGIN,
+        HeaderName::from_static("idempotency-key"),
+        HeaderName::from_static("x-request-id"),
+    ];
+    let expose_headers = [HeaderName::from_static("x-request-id")];
+
+    if configured.iter().any(|o| o == "*") {
+        return CorsLayer::new()
+            .allow_origin(AllowOrigin::any())
+            .allow_methods(allow_methods)
+            .allow_headers(allow_headers)
+            .expose_headers(expose_headers);
+    }
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(
+            move |origin: &HeaderValue, _parts: &RequestParts| {
+                origin
+                    .to_str()
+                    .map(|s| is_allowed_origin(s, &configured, is_dev_or_test))
+                    .unwrap_or(false)
+            },
+        ))
+        .allow_credentials(true)
+        .allow_methods(allow_methods)
+        .allow_headers(allow_headers)
+        .expose_headers(expose_headers)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Load config
+    // 1. Load & validate config
     let config = config::Config::from_env();
+    config
+        .validate_api_startup()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
 
     // 2. Init structured JSON logging
     let env_filter =
@@ -66,6 +151,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 4. Build router
     let x_request_id = HeaderName::from_static("x-request-id");
 
+    let cors_layer = build_cors_layer(state.config.as_ref());
+
     let app = routes::create_router(state)
         // Ensure request ID is generated/propagated for tracing
         .layer(SetRequestIdLayer::new(
@@ -78,7 +165,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(Level::INFO))
                 .on_response(tower_http::trace::DefaultOnResponse::new().level(Level::INFO)),
         )
-        .layer(CorsLayer::permissive()); // Adjust CORS for production
+        .layer(cors_layer);
 
     // 5. Serve with graceful shutdown
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

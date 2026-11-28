@@ -76,13 +76,19 @@ export async function saveLocalPdf(blob: Blob, filename: string) {
     throw Error("PDF is unavailable.");
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
+  let clicked = false;
   try {
     link.href = url;
     link.download = filename.replace(/[^a-zA-Z0-9_.-]/g, "_");
     document.body.append(link);
     link.click();
+    clicked = true;
   } finally {
     link.remove();
-    URL.revokeObjectURL(url);
+    if (clicked) {
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else {
+      URL.revokeObjectURL(url);
+    }
   }
 }

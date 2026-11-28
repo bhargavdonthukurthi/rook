@@ -184,19 +184,42 @@ pub async fn upload_attachment(
     Ok(Json(result))
 }
 
+fn sanitize_attachment_filename(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let base = normalized.rsplit('/').next().unwrap_or("attachment");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '"' | '\\' | '/' | ';') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() {
+        "attachment".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub async fn get_attachment_content(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, attachment_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
 
-    let filename = row
-        .get("filename")
-        .and_then(|v| v.as_str())
-        .unwrap_or("attachment");
+    let filename = sanitize_attachment_filename(
+        row.get("filename")
+            .and_then(|v| v.as_str())
+            .unwrap_or("attachment"),
+    );
     let mime_type = row
         .get("mime_type")
         .or_else(|| row.get("content_type"))
@@ -305,4 +328,22 @@ pub async fn delete_attachment(
     .await?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_attachment_filename;
+
+    #[test]
+    fn sanitizes_header_injection_and_traversal_from_filenames() {
+        assert_eq!(
+            sanitize_attachment_filename("../../evil\"\r\nX-Inject: 1; report.pdf"),
+            "evil---X-Inject: 1- report.pdf"
+        );
+        assert_eq!(
+            sanitize_attachment_filename("dir\\subdir\\statement.pdf"),
+            "statement.pdf"
+        );
+        assert_eq!(sanitize_attachment_filename("..."), "attachment");
+    }
 }

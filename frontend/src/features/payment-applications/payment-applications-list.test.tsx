@@ -221,7 +221,7 @@ describe("PaymentApplicationsListPage", () => {
 
     // CTA Button / Link
     const newButton = screen.getByRole("link", {
-      name: /\+ New Payment Application/i,
+      name: /New Payment Application/i,
     });
     expect(newButton).toBeInTheDocument();
     expect(newButton.getAttribute("href")).toMatch(/payment-applications\/new$/);

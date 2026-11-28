@@ -91,8 +91,8 @@ pub async fn list_customer_accounts(
         query.only_owing,
         query.overdue,
         query.include_walk_in,
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
         query.over_limit,
     )
     .await?;
@@ -123,8 +123,8 @@ pub async fn list_account_payments(
     let res = customer_accounts::list_account_payments(
         &conn,
         ctx.org_id,
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
         query.date_from.as_deref(),
         query.date_to.as_deref(),
         query.method.as_deref(),

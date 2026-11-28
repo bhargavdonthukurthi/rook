@@ -167,20 +167,43 @@ pub async fn create_milestone_invoice(
         ));
     }
 
+    if milestone.get("invoice_id").and_then(|v| v.as_i64()).is_some()
+        || matches!(
+            milestone.get("status").and_then(|v| v.as_str()),
+            Some("Invoiced" | "Billed")
+        )
+    {
+        return Err(AppError::Conflict(
+            "Milestone has already been invoiced".to_string(),
+        ));
+    }
+
     let saved_invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;
     let invoice_id = saved_invoice
         .get("id")
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Invoice missing id".to_string()))?;
 
-    db.execute(
-        "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ?",
-        [
-            LibsqlValue::Integer(invoice_id),
-            LibsqlValue::Integer(milestone_id),
-        ],
-    )
-    .await?;
+    let affected = db
+        .execute(
+            "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ? AND invoice_id IS NULL",
+            [
+                LibsqlValue::Integer(invoice_id),
+                LibsqlValue::Integer(milestone_id),
+            ],
+        )
+        .await?;
+    if affected == 0 {
+        let _ = db
+            .execute(
+                "DELETE FROM documents WHERE id = ? AND org_id = ?",
+                [LibsqlValue::Integer(invoice_id), LibsqlValue::Integer(org_id)],
+            )
+            .await;
+        return Err(AppError::Conflict(
+            "Milestone has already been invoiced".to_string(),
+        ));
+    }
 
     emit_event(
         db,

@@ -635,3 +635,117 @@ async fn test_refresh_revoked_session_returns_401() {
             .unwrap();
     assert_eq!(err_body["detail"], "Invalid refresh token");
 }
+
+#[tokio::test]
+async fn test_logout_cannot_revoke_another_users_session() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+
+    // Owner logs in
+    let owner_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "email": "owner@example.com",
+                        "password": "correctpassword"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let owner_body: Value = serde_json::from_slice(
+        &owner_login.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let owner_session_id = owner_body["tokens"]["session_id"].as_str().unwrap();
+    let owner_refresh = owner_body["tokens"]["refresh_token"].as_str().unwrap();
+
+    // Admin logs in
+    let admin_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "email": "admin@example.com",
+                        "password": "correctpassword"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let admin_body: Value = serde_json::from_slice(
+        &admin_login.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let admin_access = admin_body["tokens"]["access_token"].as_str().unwrap();
+
+    // Admin attempts to log out Owner's session_id
+    let logout_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/logout")
+                .header("Authorization", format!("Bearer {}", admin_access))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({ "session_id": owner_session_id })).unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::NO_CONTENT);
+
+    // Owner's session must STILL be active for refresh
+    let owner_refresh_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/refresh")
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "session_id": owner_session_id,
+                        "refresh_token": owner_refresh
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_refresh_resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_rk_live_api_key_rejected_consistently() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/auth/me")
+                .header("Authorization", "Bearer rk_live_example_key_12345")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}

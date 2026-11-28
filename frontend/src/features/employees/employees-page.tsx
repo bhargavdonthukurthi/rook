@@ -41,6 +41,8 @@ import {
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
+import { moduleVisible } from "../../app/module-registry";
+import { canEditNonRetail } from "../../auth/permissions";
 import { safeMessage } from "../../api/errors";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import {
@@ -400,7 +402,7 @@ export default function EmployeesPage() {
     setAdding(null);
     navigate(`/org/${context.orgId}/employees/${row.id}`);
   };
-  const canAdd = role !== "viewer";
+  const canAdd = canEditNonRetail(role);
   const addButton = canAdd ? (
     <Button onClick={() => setAdding("quick")}>
       <Plus aria-hidden="true" />
@@ -408,6 +410,7 @@ export default function EmployeesPage() {
     </Button>
   ) : undefined;
   const showTable = view === "table" || query.isPending || query.isError;
+  const { modules } = useWorkspace();
 
   return (
     <ListPage
@@ -415,13 +418,15 @@ export default function EmployeesPage() {
       description="Manage workforce records, roles, compensation, and compliance records."
       actions={
         <>
-          <Link
-            to={`/org/${context.orgId}/payroll`}
-            className={cn(buttonVariants({ variant: "secondary" }))}
-          >
-            <Banknote aria-hidden="true" />
-            Payroll & Payslips
-          </Link>
+          {moduleVisible("payroll", modules, role) && (
+            <Link
+              to={`/org/${context.orgId}/payroll`}
+              className={cn(buttonVariants({ variant: "secondary" }))}
+            >
+              <Banknote aria-hidden="true" />
+              Payroll & Payslips
+            </Link>
+          )}
           {addButton}
         </>
       }

@@ -16,7 +16,7 @@ export function calculateLineDiscount(
   isPercent: boolean,
 ): number {
   safeMinor(grossMinor);
-  if (grossMinor <= 0 || value <= 0) return 0;
+  if (!Number.isFinite(value) || grossMinor <= 0 || value <= 0) return 0;
   if (!isPercent) {
     return Math.min(grossMinor, Math.max(0, Math.round(value)));
   }

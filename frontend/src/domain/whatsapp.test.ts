@@ -54,6 +54,26 @@ describe("whatsapp domain", () => {
     expect(msg).toContain("Total Billed:* ₹50,000.00");
     expect(msg).toContain("Outstanding Balance:* ₹15,000.00");
     expect(msg).toContain("Pay via UPI ID:* apex@okaxis");
+
+    const zeroMsg = buildStatementWhatsAppMessage({
+      customerName: "Acme Retailers",
+      orgName: "Apex Supplies",
+      totalInvoiced: "₹10,000.00",
+      totalPaid: "₹10,000.00",
+      balanceDue: "₹0.00",
+      upiId: "apex@okaxis",
+    });
+    expect(zeroMsg).not.toContain("Pay via UPI ID");
+
+    const usdMsg = buildStatementWhatsAppMessage({
+      customerName: "Global LLC",
+      orgName: "Apex Supplies",
+      totalInvoiced: "$5,000.00",
+      totalPaid: "$1,000.00",
+      balanceDue: "$4,000.00",
+      upiId: "apex@okaxis",
+    });
+    expect(usdMsg).not.toContain("Pay via UPI ID");
   });
 
   it("generates wa.me URL with pre-filled message", () => {

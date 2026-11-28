@@ -434,12 +434,8 @@ pub fn derive_document_expiry_status(
         _ => return ("VALID".to_string(), false, false, None),
     };
 
-    let date_part = if exp_str.len() >= 10 {
-        &exp_str[..10]
-    } else {
-        exp_str
-    };
-    if let Ok(exp) = chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
+    let date_part: String = exp_str.chars().take(10).collect();
+    if let Ok(exp) = chrono::NaiveDate::parse_from_str(&date_part, "%Y-%m-%d") {
         let today = Utc::now().date_naive();
         let diff = (exp - today).num_days();
         if diff < 0 {
@@ -500,12 +496,59 @@ pub async fn list_employees(
     let vault = PiiVault::default();
     let mut shaped_rows = Vec::new();
 
+    // Batch-load active compensations and components once for the org to avoid N+1 queries.
+    let mut active_comp_by_emp: std::collections::HashMap<i64, Value> =
+        std::collections::HashMap::new();
+    let mut components_by_comp: std::collections::HashMap<i64, Vec<Value>> =
+        std::collections::HashMap::new();
+    if can_view_compensation && !raw_rows.is_empty() {
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let comp_sql = r#"
+            SELECT * FROM employee_compensation
+            WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            ORDER BY effective_from DESC, id DESC
+        "#;
+        let comp_stmt = db.prepare(comp_sql).await?;
+        let mut comp_rows = comp_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(today.clone()),
+                LibsqlValue::Text(today),
+            ])
+            .await?;
+        while let Some(cr) = comp_rows.next().await? {
+            let cj = row_to_json(&cr)?;
+            if let Some(eid) = cj.get("employee_id").and_then(|v| v.as_i64()) {
+                active_comp_by_emp.entry(eid).or_insert(cj);
+            }
+        }
+
+        if !active_comp_by_emp.is_empty() {
+            let cc_stmt = db
+                .prepare("SELECT * FROM compensation_components WHERE org_id = ? ORDER BY id ASC")
+                .await?;
+            let mut cc_rows = cc_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+            while let Some(ccr) = cc_rows.next().await? {
+                let cc_json = shape_component_row(row_to_json(&ccr)?);
+                if let Some(cid) = cc_json.get("compensation_id").and_then(|v| v.as_i64()) {
+                    components_by_comp.entry(cid).or_default().push(cc_json);
+                }
+            }
+        }
+    }
+
     for r in raw_rows {
         let emp_id = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
         let mut shaped = vault.shape_employee(r, false);
 
         if can_view_compensation {
-            let active_comp = get_active_compensation(db, org_id, emp_id, None).await?;
+            let active_comp = if let Some(raw_comp) = active_comp_by_emp.get(&emp_id) {
+                let cid = raw_comp.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let comps = components_by_comp.remove(&cid).unwrap_or_default();
+                Some(shape_compensation_row(db, org_id, raw_comp, Some(comps)).await?)
+            } else {
+                None
+            };
             if let Some(comp) = active_comp {
                 shaped["active_compensation"] = comp.clone();
                 let is_masked = shaped
@@ -1522,6 +1565,24 @@ pub async fn delete_employee_document(
 // Compensations CRUD
 // ----------------------------------------------------------------------------
 
+fn shape_component_row(mut c_json: Value) -> Value {
+    let a_minor = c_json
+        .get("amount_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if let Value::Object(ref mut cmap) = c_json {
+        cmap.insert("amount".to_string(), json!((a_minor as f64) / 100.0));
+        let taxable = cmap.get("is_taxable").and_then(|v| v.as_i64()).unwrap_or(1) == 1;
+        cmap.insert("is_taxable".to_string(), json!(taxable));
+        if let Some(m_str) = cmap.get("meta_json").and_then(|v| v.as_str()) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
+                cmap.insert("meta_json".to_string(), parsed);
+            }
+        }
+    }
+    c_json
+}
+
 async fn shape_compensation_row(
     db: &Connection,
     org_id: i64,
@@ -1570,22 +1631,7 @@ async fn shape_compensation_row(
             .await?;
         let mut list = Vec::new();
         while let Some(r) = c_rows.next().await? {
-            let mut c_json = row_to_json(&r)?;
-            let a_minor = c_json
-                .get("amount_minor")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            if let Value::Object(ref mut cmap) = c_json {
-                cmap.insert("amount".to_string(), json!((a_minor as f64) / 100.0));
-                let taxable = cmap.get("is_taxable").and_then(|v| v.as_i64()).unwrap_or(1) == 1;
-                cmap.insert("is_taxable".to_string(), json!(taxable));
-                if let Some(m_str) = cmap.get("meta_json").and_then(|v| v.as_str()) {
-                    if let Ok(parsed) = serde_json::from_str::<Value>(m_str) {
-                        cmap.insert("meta_json".to_string(), parsed);
-                    }
-                }
-            }
-            list.push(c_json);
+            list.push(shape_component_row(row_to_json(&r)?));
         }
         list
     };

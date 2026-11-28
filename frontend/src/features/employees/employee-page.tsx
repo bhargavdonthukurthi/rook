@@ -474,7 +474,7 @@ function Profile({ id }: { id: number }) {
   const displayName = employeeDisplayName(row);
   const cur = employeeCurrency(row, organization.currency);
   const base = `/org/${context.orgId}`;
-  // Compensation is manager-only (unchanged); a hand-edited ?tab=compensation falls back.
+  // Compensation is manager-only; a hand-edited ?tab=compensation falls back.
   const tab: ProfileTab =
     requested === "compensation" && !canManage(role) ? "overview" : requested;
 

@@ -47,8 +47,8 @@ pub async fn list_goods_ledger(
         query.client_id,
         query.status.as_deref(),
         query.q.as_deref(),
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res))

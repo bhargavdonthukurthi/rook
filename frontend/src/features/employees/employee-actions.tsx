@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { Clock, Pencil, User } from "lucide-react";
 import type { RowActionItem } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
+import { moduleVisible } from "../../app/module-registry";
+import { canEditNonRetail } from "../../auth/permissions";
 import { EmployeeDialog } from "./employee-dialog";
 import { LifecycleDialog } from "./lifecycle-dialog";
 import { lifecycleActions, type Employee } from "./model";
@@ -21,7 +23,7 @@ export const isDestructiveLifecycle = (kind: LifecycleKind) =>
  * viewers cannot edit; lifecycle actions are the existing manager-only `lifecycleActions`.
  */
 export function useEmployeeActions() {
-  const { role, context } = useWorkspace();
+  const { role, context, modules } = useWorkspace();
   const navigate = useNavigate();
   const [edit, setEdit] = useState<Employee>();
   const [lifecycle, setLifecycle] = useState<{
@@ -45,12 +47,16 @@ export function useEmployeeActions() {
       icon: <User />,
       href: `${base}/employees/${employee.id}`,
     },
-    {
-      label: "Timesheets",
-      icon: <Clock />,
-      href: `${base}/timesheets?employee_id=${employee.id}`,
-    },
-    ...(role !== "viewer"
+    ...(moduleVisible("timesheets", modules, role)
+      ? [
+          {
+            label: "Timesheets",
+            icon: <Clock />,
+            href: `${base}/timesheets?employee_id=${employee.id}`,
+          },
+        ]
+      : []),
+    ...(canEditNonRetail(role)
       ? [
           {
             label: "Edit",

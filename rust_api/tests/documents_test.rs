@@ -1466,3 +1466,59 @@ async fn test_invalid_status_transition_returns_422() {
         "'not_a_real_status' is not a valid invoice status"
     );
 }
+
+#[tokio::test]
+async fn test_document_save_optimistic_concurrency_conflict() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "v1"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let doc: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = doc["id"].as_i64().unwrap();
+
+    // Update with stale expected_updated_at must return 409 CONFLICT
+    let conflict_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "kind": "invoice",
+                        "client_id": 10,
+                        "notes": "stale overwrite",
+                        "expected_updated_at": "1999-01-01 00:00:00"
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
+}

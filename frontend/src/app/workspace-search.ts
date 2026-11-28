@@ -10,7 +10,7 @@ import {
   isSettingAvailable,
   localizeSettingsSection,
 } from "../features/settings/settings-registry";
-import { canUseCounter } from "../auth/permissions";
+import { canEditNonRetail, canEditRecords, canUseCounter } from "../auth/permissions";
 
 /**
  * Global search source (design-standard 4.7, decision 9.7): reads ONLY query-cache data that
@@ -91,7 +91,7 @@ export function collectSearchEntries(
           href: `${base}/clients/${id}`,
         });
       }
-    } else if (resource === "projects" && moduleVisible("projects", modules)) {
+    } else if (resource === "projects" && moduleVisible("projects", modules, role)) {
       for (const row of rows(data)) {
         const id = rowId(row.id);
         const name = text(row.name);
@@ -107,7 +107,7 @@ export function collectSearchEntries(
     } else if (resource === "documents") {
       const kind = part === "invoice" || part === "quote" ? part : null;
       const module = kind === "invoice" ? "invoices" : "quotes";
-      if (!kind || !moduleVisible(module, modules)) continue;
+      if (!kind || !moduleVisible(module, modules, role)) continue;
       for (const row of rows(data)) {
         const id = rowId(row.id);
         if (id === null) continue;
@@ -123,7 +123,7 @@ export function collectSearchEntries(
       }
     } else if (
       resource === "employees" &&
-      moduleVisible("employees", modules)
+      moduleVisible("employees", modules, role)
     ) {
       for (const row of rows(data)) {
         const id = rowId(row.id);
@@ -141,7 +141,7 @@ export function collectSearchEntries(
     } else if (
       resource === "items" &&
       (part === "list" || part === "picker") &&
-      moduleVisible("price_book", modules)
+      moduleVisible("price_book", modules, role)
     ) {
       // Price-book pages cache a paged envelope ({ data: [...] }); only the names and SKUs already loaded are searched.
       for (const row of rows(isRecord(data) ? data.data : undefined)) {
@@ -159,7 +159,7 @@ export function collectSearchEntries(
     } else if (
       resource === "sales" &&
       part === "list" &&
-      moduleVisible("sales", modules)
+      moduleVisible("sales", modules, role)
     ) {
       // The sales register caches a paged envelope; only the bills and customers already loaded are searched.
       for (const row of rows(isRecord(data) ? data.data : undefined)) {
@@ -208,7 +208,9 @@ export function collectStaticSearchEntries(
   }
 
   // Cross-module quick actions
-  if (capabilities.invoices) {
+  const canCreateNonRetail = role === undefined || canEditNonRetail(role);
+  const canCreateRecords = role === undefined || canEditRecords(role);
+  if (capabilities.invoices && canCreateNonRetail) {
     entries.push({
       id: "action:new-invoice",
       group: "Action",
@@ -218,7 +220,7 @@ export function collectStaticSearchEntries(
       keywords: "new invoice create bill client charge",
     });
   }
-  if (capabilities.quotes) {
+  if (capabilities.quotes && canCreateNonRetail) {
     entries.push({
       id: "action:new-quote",
       group: "Action",
@@ -228,33 +230,33 @@ export function collectStaticSearchEntries(
       keywords: "new quote quotation estimate proposal bid",
     });
   }
-  if (capabilities.clients && role !== "cashier") {
+  if (capabilities.clients && canCreateRecords) {
     entries.push({
       id: "action:new-client",
       group: "Action",
       label: "Add Client",
       detail: "Add a new client or customer account",
-      href: `${base}/clients/new`,
+      href: `${base}/clients`,
       keywords: "new client add customer business contact",
     });
   }
-  if (capabilities.projects) {
+  if (capabilities.projects && canCreateNonRetail) {
     entries.push({
       id: "action:new-project",
       group: "Action",
       label: "Create Project",
       detail: "Start a new project or job track",
-      href: `${base}/projects/new`,
+      href: `${base}/projects`,
       keywords: "new project job contract start engagement",
     });
   }
-  if (capabilities.priceBook) {
+  if (capabilities.priceBook && canCreateRecords) {
     entries.push({
       id: "action:new-item",
       group: "Action",
       label: "Add Price Item",
       detail: "Add a product or rate to price book",
-      href: `${base}/price_book/new`,
+      href: `${base}/price_book`,
       keywords: "new price item product sku catalog rate inventory",
     });
   }

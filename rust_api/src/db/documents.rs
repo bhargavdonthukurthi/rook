@@ -1529,14 +1529,26 @@ pub async fn save_document_with_opts(
             args.push(LibsqlValue::Integer(balance_minor));
         }
 
-        let sql = format!(
-            "UPDATE documents SET {} WHERE org_id=? AND id=?",
-            set_clauses.join(", ")
-        );
+        let mut where_clause = "org_id=? AND id=?".to_string();
         args.push(LibsqlValue::Integer(org_id));
         args.push(LibsqlValue::Integer(id));
+        if let Some(expected_ts) = expected_updated_at {
+            where_clause.push_str(" AND COALESCE(updated_at, created_at) = ?");
+            args.push(LibsqlValue::Text(expected_ts.to_string()));
+        }
 
-        db.execute(&sql, args).await?;
+        let sql = format!(
+            "UPDATE documents SET {} WHERE {}",
+            set_clauses.join(", "),
+            where_clause
+        );
+
+        let affected = db.execute(&sql, args).await?;
+        if expected_updated_at.is_some() && affected == 0 {
+            return Err(AppError::Conflict(
+                "This document was changed by someone else. Reload it and try again.".to_string(),
+            ));
+        }
         final_id = id;
     } else {
         let mut cols = vec![

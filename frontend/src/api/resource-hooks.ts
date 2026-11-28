@@ -68,13 +68,15 @@ export function useResourceAction(
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const readInline = useRef({ notice: false, error: false });
+  const inFlight = useRef(false);
   const run = useCallback(
     async function run(
       action: () => Promise<unknown>,
       resources: readonly string[] = [],
       message = "Changes saved.",
     ) {
-      if (pending) return false;
+      if (inFlight.current) return false;
+      inFlight.current = true;
       setPending(true);
       setError("");
       setNotice("");
@@ -107,10 +109,11 @@ export function useResourceAction(
         }
         return false;
       } finally {
+        inFlight.current = false;
         if (store.isCurrent(context)) setPending(false);
       }
     },
-    [pending, store, context, cache, onError, toast, waitForRefresh],
+    [store, context, cache, onError, toast, waitForRefresh],
   );
   return useMemo(
     () => ({

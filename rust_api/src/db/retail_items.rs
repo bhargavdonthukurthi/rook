@@ -531,6 +531,76 @@ pub fn sku_prefix(category: Option<&str>) -> String {
     }
 }
 
+async fn resolve_pricing_context(
+    db: &Connection,
+    org_id: i64,
+    price_list_id: Option<i64>,
+    client_id: Option<i64>,
+) -> Result<(bool, Option<i64>), AppError> {
+    if price_list_id.is_some() && client_id.is_some() {
+        return Err(AppError::UnprocessableEntity(
+            "Pass either price_list_id or client_id, not both".to_string(),
+        ));
+    }
+    if let Some(plid) = price_list_id {
+        let mut rows = db
+            .query(
+                "SELECT id FROM price_lists WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(plid)],
+            )
+            .await?;
+        if rows.next().await?.is_none() {
+            return Err(AppError::ResourceNotFound);
+        }
+        return Ok((true, Some(plid)));
+    }
+    if let Some(cid) = client_id {
+        let mut rows = db
+            .query(
+                "SELECT price_list_id FROM clients WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)],
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Err(AppError::ResourceNotFound);
+        };
+        let plid: Option<i64> = row.get(0)?;
+        return Ok((true, plid));
+    }
+    Ok((false, None))
+}
+
+fn shape_item_with_pricing(
+    row: &Value,
+    include_pricing: bool,
+    resolved_price_list_id: Option<i64>,
+) -> Value {
+    let mut obj = shape_item(row);
+    if include_pricing && let Some(map) = obj.as_object_mut() {
+        let base_price = map
+            .get("price_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let eff_price = row
+            .get("effective_price_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(base_price);
+        let src = row
+            .get("price_source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("base");
+        map.insert("effective_price_minor".to_string(), json!(eff_price));
+        map.insert("price_source".to_string(), json!(src));
+        map.insert(
+            "price_list_id".to_string(),
+            resolved_price_list_id
+                .map(|id| json!(id))
+                .unwrap_or(Value::Null),
+        );
+    }
+    obj
+}
+
 pub fn shape_item(row: &Value) -> Value {
     let track_stock = match row.get("track_stock") {
         Some(Value::Bool(b)) => *b,
@@ -586,11 +656,50 @@ pub async fn list_items(
     limit: i64,
     offset: i64,
 ) -> Result<Value, AppError> {
+    list_items_with_pricing(
+        db,
+        org_id,
+        inventory_enabled,
+        q,
+        sku,
+        barcode,
+        category,
+        archived,
+        track_stock,
+        stock,
+        None,
+        None,
+        limit,
+        offset,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_items_with_pricing(
+    db: &Connection,
+    org_id: i64,
+    inventory_enabled: bool,
+    q: Option<&str>,
+    sku: Option<&str>,
+    barcode: Option<&str>,
+    category: Option<&str>,
+    archived: bool,
+    track_stock: Option<bool>,
+    stock: Option<&str>,
+    price_list_id: Option<i64>,
+    client_id: Option<i64>,
+    limit: i64,
+    offset: i64,
+) -> Result<Value, AppError> {
     if stock.is_some() && !inventory_enabled {
         return Err(AppError::UnprocessableEntity(
             "stock filtering requires the inventory module".to_string(),
         ));
     }
+
+    let (include_pricing, resolved_pl_id) =
+        resolve_pricing_context(db, org_id, price_list_id, client_id).await?;
 
     let stock_col = if inventory_enabled {
         "(SELECT COALESCE(SUM(sm.quantity_milli), 0) FROM stock_movements sm WHERE sm.org_id = i.org_id AND sm.item_id = i.id) AS stock_on_hand_milli"
@@ -660,9 +769,21 @@ pub async fn list_items(
         0
     };
 
+    let (price_select, price_join) = if let Some(pl_id) = resolved_pl_id {
+        (
+            ", COALESCE(pli.price_minor, i.price_minor) AS effective_price_minor, CASE WHEN pli.price_minor IS NOT NULL THEN 'list' ELSE 'base' END AS price_source",
+            format!(
+                "LEFT JOIN price_list_items pli ON pli.org_id = i.org_id AND pli.price_list_id = {} AND pli.item_id = i.id",
+                pl_id
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
+
     let sql = format!(
-        "SELECT i.*, {} FROM items i WHERE {} ORDER BY i.name COLLATE NOCASE ASC, i.id ASC LIMIT ? OFFSET ?",
-        stock_col, clause
+        "SELECT i.*, {}{} FROM items i {} WHERE {} ORDER BY i.name COLLATE NOCASE ASC, i.id ASC LIMIT ? OFFSET ?",
+        stock_col, price_select, price_join, clause
     );
     let mut query_params = params;
     query_params.push(LibsqlValue::Integer(limit));
@@ -673,7 +794,7 @@ pub async fn list_items(
     let mut items = Vec::new();
     while let Some(row) = rows.next().await? {
         let r = row_to_json(&row)?;
-        items.push(shape_item(&r));
+        items.push(shape_item_with_pricing(&r, include_pricing, resolved_pl_id));
     }
 
     Ok(json!({
@@ -746,15 +867,41 @@ pub async fn get_item(
     item_id: i64,
     inventory_enabled: bool,
 ) -> Result<Value, AppError> {
+    get_item_with_pricing(db, org_id, item_id, inventory_enabled, None, None).await
+}
+
+pub async fn get_item_with_pricing(
+    db: &Connection,
+    org_id: i64,
+    item_id: i64,
+    inventory_enabled: bool,
+    price_list_id: Option<i64>,
+    client_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let (include_pricing, resolved_pl_id) =
+        resolve_pricing_context(db, org_id, price_list_id, client_id).await?;
+
     let stock_col = if inventory_enabled {
         "(SELECT COALESCE(SUM(sm.quantity_milli), 0) FROM stock_movements sm WHERE sm.org_id = i.org_id AND sm.item_id = i.id) AS stock_on_hand_milli"
     } else {
         "NULL AS stock_on_hand_milli"
     };
 
+    let (price_select, price_join) = if let Some(pl_id) = resolved_pl_id {
+        (
+            ", COALESCE(pli.price_minor, i.price_minor) AS effective_price_minor, CASE WHEN pli.price_minor IS NOT NULL THEN 'list' ELSE 'base' END AS price_source",
+            format!(
+                "LEFT JOIN price_list_items pli ON pli.org_id = i.org_id AND pli.price_list_id = {} AND pli.item_id = i.id",
+                pl_id
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
+
     let sql = format!(
-        "SELECT i.*, {} FROM items i WHERE i.org_id = ? AND i.id = ?",
-        stock_col
+        "SELECT i.*, {}{} FROM items i {} WHERE i.org_id = ? AND i.id = ?",
+        stock_col, price_select, price_join
     );
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt
@@ -762,7 +909,7 @@ pub async fn get_item(
         .await?;
     if let Some(row) = rows.next().await? {
         let r = row_to_json(&row)?;
-        Ok(shape_item(&r))
+        Ok(shape_item_with_pricing(&r, include_pricing, resolved_pl_id))
     } else {
         Err(AppError::ResourceNotFound)
     }

@@ -483,7 +483,7 @@ async fn test_price_lists_and_customer_assignment() {
         serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let pl_id = pl_json["id"].as_i64().unwrap();
 
-    // Update item override in price list
+    // Dry-run update item override in price list (writes nothing)
     let req = Request::builder()
         .method("PUT")
         .uri(format!(
@@ -494,15 +494,63 @@ async fn test_price_lists_and_customer_assignment() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "items": [{ "item_id": item_id, "price_minor": 800 }]
+                "rows": [{ "item_id": item_id, "price_minor": 800 }],
+                "dry_run": true
             })
             .to_string(),
         ))
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+    let dry_report: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(dry_report["dry_run"], true);
+    assert_eq!(dry_report["created"], 1);
 
-    // Assign price list to customer
+    // Commit update item override in price list
+    let req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/price-lists/{}/items",
+            pl_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            json!({
+                "rows": [{ "item_id": item_id, "price_minor": 800 }],
+                "dry_run": false
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let commit_report: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(commit_report["dry_run"], false);
+    assert_eq!(commit_report["created"], 1);
+    assert_eq!(commit_report["results"][0]["action"], "create");
+
+    // List price list items and verify contract shape (price_minor, effective_price_minor, source)
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/price-lists/{}/items",
+            pl_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let pl_items: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(pl_items["data"][0]["price_minor"], 800);
+    assert_eq!(pl_items["data"][0]["effective_price_minor"], 800);
+    assert_eq!(pl_items["data"][0]["source"], "list");
+
+    // Assign price list to customer and verify assignment response shape
     let req = Request::builder()
         .method("PUT")
         .uri(format!(
@@ -515,6 +563,43 @@ async fn test_price_lists_and_customer_assignment() {
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+    let assign_json: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(assign_json["client_name"], "VIP Customer");
+    assert_eq!(assign_json["price_list_name"], "VIP Tier");
+    assert_eq!(assign_json["price_list_archived"], false);
+
+    // Fetch price list metadata and confirm item_count / assigned_customer_count
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/price-lists/{}", pl_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let pl_detail: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(pl_detail["item_count"], 1);
+    assert_eq!(pl_detail["assigned_customer_count"], 1);
+
+    // Resolve item price via client_id query param
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/api/v1/organizations/1/items?client_id={}",
+            client_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let items_res: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(items_res["data"][0]["effective_price_minor"], 800);
+    assert_eq!(items_res["data"][0]["price_source"], "list");
+    assert_eq!(items_res["data"][0]["price_list_id"], pl_id);
 }
 
 #[tokio::test]
@@ -602,6 +687,35 @@ async fn test_goods_ledger_deposit_and_release() {
     assert_eq!(release_json["held_milli"], 30000);
     assert_eq!(release_json["released_milli"], 20000);
     assert_eq!(release_json["status"], "partially_released");
+
+    // Delete the 'OUT' release entry -> restored held_milli = 50000
+    let release_id = release_json["releases"][0]["id"].as_i64().unwrap();
+    let del_rel_req = Request::builder()
+        .method("DELETE")
+        .uri(format!("/api/v1/organizations/1/goods-ledger/{}", release_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let del_rel_res = app.clone().oneshot(del_rel_req).await.unwrap();
+    assert_eq!(del_rel_res.status(), StatusCode::NO_CONTENT);
+
+    let _ = deposit_id;
+    let after_del_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/goods-ledger/summary")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let after_del_res = app.clone().oneshot(after_del_req).await.unwrap();
+    assert_eq!(after_del_res.status(), StatusCode::OK);
+    let after_del_json: Value = serde_json::from_slice(
+        &after_del_res.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        after_del_json["data"][0]["held_lines"][0]["held_milli"],
+        50000
+    );
 }
 
 #[tokio::test]
@@ -1268,5 +1382,120 @@ async fn test_record_sale_atomic_rollback_on_mid_transaction_failure() {
             .unwrap();
         let count = r.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
         assert_eq!(count, 0, "Expected 0 rows in {} after atomic rollback", table);
+    }
+}
+
+#[tokio::test]
+async fn test_credit_check_and_customer_import_contract_shapes() {
+    let state = setup_domain4_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    // Import customers (dry run and commit)
+    let import_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/customer-accounts/import")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "dry_run": false,
+                        "rows": [{
+                            "name": "Contract Customer",
+                            "phone": "9999999999",
+                            "opening_balance_minor": 1500,
+                            "credit_limit_minor": 5000,
+                            "credit_days": 15
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(import_res.status(), StatusCode::OK);
+    let import_json: Value = serde_json::from_slice(
+        &import_res.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(import_json["dry_run"], false);
+    assert_eq!(import_json["created"], 1);
+    assert_eq!(import_json["balances"], 1);
+    assert_eq!(import_json["balance_total_minor"], 1500);
+    assert_eq!(import_json["terms_set"], 1);
+    assert!(import_json["errors"].as_array().unwrap().is_empty());
+    assert!(import_json["warnings"].as_array().unwrap().is_empty());
+    assert_eq!(import_json["results"][0]["action"], "create");
+    assert_eq!(import_json["results"][0]["balance_added"], true);
+    let cid = import_json["results"][0]["client_id"].as_i64().unwrap();
+
+    // Verify credit-check schema keys match creditCheckSchema
+    let cc_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/organizations/1/customer-accounts/{}/credit-check?amount_minor=4000",
+                    cid
+                ))
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cc_res.status(), StatusCode::OK);
+    let cc_json: Value =
+        serde_json::from_slice(&cc_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(cc_json["limit_minor"], 5000);
+    assert_eq!(cc_json["balance_minor"], 1500);
+    assert_eq!(cc_json["balance_after_minor"], 5500);
+    assert_eq!(cc_json["over_by_minor"], 500);
+    assert_eq!(cc_json["policy"], "off");
+    assert_eq!(cc_json["allowed"], true);
+
+    // Negative offset/limit pagination must clamp safely without crashing
+    let page_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/organizations/1/customer-accounts?offset=-50&limit=0")
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page_res.status(), StatusCode::OK);
+
+    // Zero or negative customer account adjustment must return 422
+    for bad_amt in [0, -250] {
+        let adj_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/organizations/1/customer-accounts/{}/adjustments", cid))
+                    .header("Authorization", format!("Bearer {}", token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "direction": "charge",
+                            "amount_minor": bad_amt,
+                            "reason": "invalid"
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(adj_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

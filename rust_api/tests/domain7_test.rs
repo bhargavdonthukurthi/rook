@@ -657,6 +657,71 @@ async fn test_purge_expired_orgs() {
         .copied()
         .unwrap();
     assert_eq!(client_count, 0);
+
+    // Pending deletion list must parse SQLite datetime('now') and compute non-null purge_after
+    conn.execute(
+        "INSERT INTO users (id, username, email, password_hash) VALUES (99, 'tenant_owner', 'owner@tenant.test', 'hash')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (3, 99, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+    let pending = rust_api::db::tenant::list_pending_deletion(&conn, 99, false, 30)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0]["purge_after"].is_string());
+
+    // Project child tables + idempotency_keys must also purge when RFC3339 timestamp is expired
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, deletion_requested_at) VALUES (4, 'rfc-old', 'RFC Old', 'pending_deletion', '2020-01-01T00:00:00Z')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO projects (id, org_id, name, start_date) VALUES (40, 4, 'Purge Project', '2020-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO project_milestones (project_id, title, amount) VALUES (40, 'M1', 1000)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO idempotency_keys (org_id, principal, idem_key, method, path, request_hash) VALUES (4, 'u1', 'k1', 'POST', '/test', 'h1')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let purged_rfc = purge_expired_orgs(&conn, Utc::now(), 30).await.unwrap();
+    assert_eq!(purged_rfc, 1);
+
+    let mut ms_rows = conn
+        .query("SELECT COUNT(*) FROM project_milestones WHERE project_id = 40", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        ms_rows.next().await.unwrap().unwrap().get_value(0).unwrap().as_integer().copied().unwrap(),
+        0
+    );
+    let mut idem_rows = conn
+        .query("SELECT COUNT(*) FROM idempotency_keys WHERE org_id = 4", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        idem_rows.next().await.unwrap().unwrap().get_value(0).unwrap().as_integer().copied().unwrap(),
+        0
+    );
 }
 
 // ---------------------------------------------------------------------- 7. Single Pass Runner

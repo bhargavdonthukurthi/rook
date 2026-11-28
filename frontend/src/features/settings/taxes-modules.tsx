@@ -620,18 +620,19 @@ export function ModulesSection() {
     saving.current = rowId;
     setRuleNotice(null);
     setOptimisticModules(enabled_modules);
-    const success = await action.run(
-      () =>
-        organizationsApi.updateModules(store.api, context, {
-          enabled_modules: [...new Set([...enabled_modules, ...CORE_MODULES])],
-        }),
-      ["modules"],
-      "Modules updated.",
-    );
-    if (!success) {
+    try {
+      const success = await action.run(
+        () =>
+          organizationsApi.updateModules(store.api, context, {
+            enabled_modules: [...new Set([...enabled_modules, ...CORE_MODULES])],
+          }),
+        ["modules"],
+        "Modules updated.",
+      );
+      return success;
+    } finally {
       setOptimisticModules(null);
     }
-    return success;
   }
 
   /** Hiding modules is confirmed first (data stays); turning modules on needs no confirmation. */

@@ -24,14 +24,14 @@ pub async fn ensure_day_open(
     if day.is_empty() {
         return Ok(());
     }
-    let day_str = if day.len() >= 10 { &day[..10] } else { day };
+    let day_str: String = day.chars().take(10).collect();
 
     let mut rows = match conn
         .query(
             "SELECT 1 FROM day_closes WHERE org_id = ? AND close_date = ? AND status = 'closed'",
             [
                 LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(day_str.to_string()),
+                LibsqlValue::Text(day_str),
             ],
         )
         .await

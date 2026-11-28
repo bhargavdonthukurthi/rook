@@ -16,6 +16,14 @@ impl EnvGuard {
             env::remove_var("TURSO_DATABASE_URL");
             env::remove_var("TURSO_AUTH_TOKEN");
             env::remove_var("LOCAL_DB_PATH");
+            env::remove_var("JWT_SECRET");
+            env::remove_var("ENVIRONMENT");
+            env::remove_var("APP_ENV");
+            env::remove_var("ROOK_ENV");
+            env::remove_var("FIREBASE_PROJECT_ID");
+            env::remove_var("CORS_ORIGINS");
+            env::remove_var("ALLOWED_ORIGINS");
+            env::set_var("ENVIRONMENT", "test");
         }
         Self {
             _mutex_guard: guard,
@@ -30,6 +38,13 @@ impl Drop for EnvGuard {
             env::remove_var("TURSO_DATABASE_URL");
             env::remove_var("TURSO_AUTH_TOKEN");
             env::remove_var("LOCAL_DB_PATH");
+            env::remove_var("JWT_SECRET");
+            env::remove_var("ENVIRONMENT");
+            env::remove_var("APP_ENV");
+            env::remove_var("ROOK_ENV");
+            env::remove_var("FIREBASE_PROJECT_ID");
+            env::remove_var("CORS_ORIGINS");
+            env::remove_var("ALLOWED_ORIGINS");
         }
     }
 }
@@ -135,4 +150,42 @@ fn test_config_local_db_path_whitespace_trimmed() {
         cfg.local_db_path,
         Some("/tmp/trimmed_replica.db".to_string())
     );
+}
+
+#[test]
+#[should_panic(expected = "JWT_SECRET must be set outside development/test environments")]
+fn test_config_requires_jwt_secret_in_production() {
+    let _guard = EnvGuard::new();
+
+    unsafe {
+        env::set_var("ENVIRONMENT", "production");
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+    }
+
+    let _ = Config::from_env_vars();
+}
+
+#[test]
+fn test_validate_api_startup_rejects_weak_secret_and_missing_firebase_project() {
+    let _guard = EnvGuard::new();
+
+    unsafe {
+        env::set_var("ENVIRONMENT", "production");
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_SECRET", "development_secret");
+    }
+
+    let cfg = Config::from_env_vars();
+    assert!(cfg.validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("JWT_SECRET", "super-strong-production-secret-32chars");
+    }
+    let cfg_no_firebase = Config::from_env_vars();
+    assert!(cfg_no_firebase.validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("FIREBASE_PROJECT_ID", "rook-prod");
+    }
+    assert!(cfg_no_firebase.validate_api_startup().is_ok());
 }

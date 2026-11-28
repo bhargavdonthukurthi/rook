@@ -74,6 +74,62 @@ test("router renders new payment application form at /org/21/payment-application
   expect(screen.getByText("DESCRIPTION")).toBeVisible();
 });
 
+const samplePaymentApp = (status: "draft" | "submitted" | "certified" | "invoiced" | "void") => ({
+  id: 1,
+  org_id: 21,
+  project_id: 3,
+  contract_id: 9,
+  application_number: 1,
+  reference: "IPC-001",
+  issue_date: "2026-03-01",
+  subject: "Progress Claim 1",
+  client_name: "Acme GC",
+  project_name: "Tower A",
+  retention_percent: 10,
+  tax_percent: 5,
+  contract_total_minor: 100000,
+  contract_total: 1000,
+  previous_work_minor: 0,
+  previous_work: 0,
+  current_work_minor: 36000,
+  current_work: 360,
+  cumulative_work_minor: 36000,
+  cumulative_work: 360,
+  retention_amount_minor: 3600,
+  retention_amount: 36,
+  overall_current_minor: 36000,
+  overall_current: 360,
+  tax_amount_minor: 1800,
+  tax_amount: 18,
+  total_amount_minor: 37800,
+  total_amount: 378,
+  currency: "₹",
+  status,
+  lines: [],
+  created_at: "2026-03-01T00:00:00Z",
+  updated_at: "2026-03-01T00:00:00Z",
+});
+
+test("paymentApplicationsApi.list sends project_id and contract_id via query string safely", async () => {
+  let requestedUrl = "";
+  server.use(
+    http.get("*/organizations/:org/payment-applications", ({ request }) => {
+      requestedUrl = request.url;
+      return HttpResponse.json([samplePaymentApp("submitted")]);
+    }),
+  );
+
+  const res = await paymentApplicationsApi.list(mockApi, mockContext, {
+    project_id: 3,
+    contract_id: 9,
+  });
+
+  expect(res).toHaveLength(1);
+  expect(res[0]!.reference).toBe("IPC-001");
+  expect(requestedUrl).toContain("project_id=3");
+  expect(requestedUrl).toContain("contract_id=9");
+});
+
 test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoice payload", async () => {
   let requestedUrl = "";
   let sentBody: unknown = null;
@@ -83,7 +139,7 @@ test("paymentApplicationsApi.convertToInvoice calls convert endpoint with invoic
       sentBody = await request.json();
       return HttpResponse.json({
         invoice: { id: 42, reference: "INV-2026-001", kind: "invoice", total: 37800 },
-        payment_application: { id: 1, status: "invoiced" }
+        payment_application: samplePaymentApp("invoiced"),
       });
     })
   );
@@ -111,10 +167,7 @@ test("paymentApplicationsApi.updateStatus calls status endpoint with status payl
     http.post("*/organizations/:org/payment-applications/:appId/status", async ({ request }) => {
       requestedUrl = request.url;
       sentBody = await request.json();
-      return HttpResponse.json({
-        id: 1,
-        status: "certified",
-      });
+      return HttpResponse.json(samplePaymentApp("certified"));
     })
   );
 

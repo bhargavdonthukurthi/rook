@@ -1476,8 +1476,11 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         )
         .await?;
 
-        // Rebuild org_members table to allow 'cashier' role in check constraint
-        conn.execute(
+        // Rebuild org_members table atomically to allow 'cashier' role in check constraint
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
             r#"CREATE TABLE IF NOT EXISTS org_members_v34 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
                 role TEXT NOT NULL CHECK(role IN ('owner','admin','member','cashier','viewer')), invited_by INTEGER,
@@ -1487,28 +1490,28 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         )
         .await?;
 
-        let _ = conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO org_members_v34 (id, org_id, user_id, role, invited_by, joined_at) \
              SELECT id, org_id, user_id, role, invited_by, joined_at FROM org_members",
             (),
-        ).await;
+        )
+        .await?;
 
-        let _ = conn.execute("DROP TABLE org_members", ()).await;
-        let _ = conn
-            .execute("ALTER TABLE org_members_v34 RENAME TO org_members", ())
-            .await;
-        let _ = conn
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)",
-                (),
-            )
-            .await;
+        tx.execute("DROP TABLE org_members", ()).await?;
+        tx.execute("ALTER TABLE org_members_v34 RENAME TO org_members", ())
+            .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)",
+            (),
+        )
+        .await?;
 
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (34)",
             (),
         )
         .await?;
+        tx.commit().await?;
     }
 
     // Migration 35: Sales tax settings and tax_minor
@@ -1936,7 +1939,10 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
 
     // Migration 45: Allow `receipt` templates in `document_templates` and `client_template_defaults`.
     if !versions.contains(&45) {
-        conn.execute(
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
             r#"CREATE TABLE IF NOT EXISTS document_templates_v45 (
                 org_id INTEGER NOT NULL,
                 id TEXT NOT NULL,
@@ -1955,7 +1961,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        conn.execute(
+        tx.execute(
             r#"INSERT OR IGNORE INTO document_templates_v45 (
                 org_id, id, kind, name, schema_json, legacy_json, pdf_layout,
                 is_default, version, created_at, updated_at, category
@@ -1966,25 +1972,26 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        conn.execute("DROP TABLE document_templates", ()).await?;
-        conn.execute("ALTER TABLE document_templates_v45 RENAME TO document_templates", ()).await?;
-        conn.execute(
+        tx.execute("DROP TABLE document_templates", ()).await?;
+        tx.execute("ALTER TABLE document_templates_v45 RENAME TO document_templates", ())
+            .await?;
+        tx.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_org_kind_name ON document_templates(org_id, kind, name COLLATE NOCASE)",
             (),
         )
         .await?;
-        conn.execute(
+        tx.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1",
             (),
         )
         .await?;
-        conn.execute(
+        tx.execute(
             "CREATE INDEX IF NOT EXISTS idx_document_templates_org_kind ON document_templates(org_id, kind, name)",
             (),
         )
         .await?;
 
-        conn.execute(
+        tx.execute(
             r#"CREATE TABLE IF NOT EXISTS client_template_defaults_v45 (
                 org_id INTEGER NOT NULL,
                 client_id INTEGER NOT NULL,
@@ -1996,7 +2003,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        conn.execute(
+        tx.execute(
             r#"INSERT OR IGNORE INTO client_template_defaults_v45 (
                 org_id, client_id, kind, template_id, updated_at
             )
@@ -2005,19 +2012,24 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        conn.execute("DROP TABLE client_template_defaults", ()).await?;
-        conn.execute("ALTER TABLE client_template_defaults_v45 RENAME TO client_template_defaults", ()).await?;
-        conn.execute(
+        tx.execute("DROP TABLE client_template_defaults", ()).await?;
+        tx.execute(
+            "ALTER TABLE client_template_defaults_v45 RENAME TO client_template_defaults",
+            (),
+        )
+        .await?;
+        tx.execute(
             "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)",
             (),
         )
         .await?;
 
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (45)",
             (),
         )
         .await?;
+        tx.commit().await?;
     }
 
     Ok(())

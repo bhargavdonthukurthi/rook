@@ -99,8 +99,14 @@ export function Button({
       disabled={disabled || pending}
       aria-busy={pending || undefined}
     >
-      <span className="button-label">{children}</span>
-      {pending && <LoaderCircle className="pending-icon" aria-hidden="true" />}
+      {asChild ? (
+        children
+      ) : (
+        <>
+          <span className="button-label">{children}</span>
+          {pending && <LoaderCircle className="pending-icon" aria-hidden="true" />}
+        </>
+      )}
     </ShadcnButton>
   );
 }

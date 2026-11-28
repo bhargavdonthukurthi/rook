@@ -1,6 +1,6 @@
 use crate::db::emit_event;
 use crate::error::AppError;
-use libsql::{Connection, Value as LibsqlValue};
+use libsql::{Connection, TransactionBehavior, Value as LibsqlValue};
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
@@ -117,22 +117,22 @@ impl<'a> UnitOfWork<'a> {
     }
 
     pub async fn commit(self) -> Result<i64, AppError> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
         let mut last_id: i64 = 0;
 
         for (sql, args) in self.steps {
-            let stmt = self.db.prepare(&sql).await?;
+            let stmt = tx.prepare(&sql).await?;
             stmt.query(args).await?;
-            let id_stmt = self.db.prepare("SELECT last_insert_rowid() AS id").await?;
-            let mut id_rows = id_stmt.query(libsql::params::Params::None).await?;
-            if let Some(r) = id_rows.next().await? {
-                let id: i64 = r.get(0).unwrap_or(0);
-                if id > 0 {
-                    last_id = id;
-                }
+            let id = tx.last_insert_rowid();
+            if id > 0 {
+                last_id = id;
             }
         }
 
-        // Emit events via emit_event
+        // Emit events via emit_event inside the same atomic transaction
         for (event_type, entity_type, entity_id_opt, payload) in self.events {
             let resolved_id = match entity_id_opt {
                 Some(EntityId::Integer(id)) => id,
@@ -141,7 +141,7 @@ impl<'a> UnitOfWork<'a> {
             };
 
             emit_event(
-                self.db,
+                &tx,
                 self.org_id,
                 &event_type,
                 entity_type.as_deref().unwrap_or(""),
@@ -152,6 +152,7 @@ impl<'a> UnitOfWork<'a> {
             .await?;
         }
 
+        tx.commit().await?;
         Ok(last_id)
     }
 }
