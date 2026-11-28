@@ -15,7 +15,9 @@ use crate::db::document_templates::{
 use crate::error::AppError;
 use crate::state::AppState;
 
-const DOC_TEMPLATE_MODULES: &[&str] = &["quotes", "invoices", "letters"];
+const DOC_TEMPLATE_MODULES: &[&str] =
+    &["quotes", "invoices", "letters", "sales", "customer_accounts", "payments"];
+const RECEIPT_TEMPLATE_MODULES: &[&str] = &["sales", "customer_accounts", "payments"];
 
 async fn require_template_kind_module(
     ctx: &OrgContext,
@@ -25,9 +27,10 @@ async fn require_template_kind_module(
     match kind {
         "quote" => ctx.require_module(conn, "quotes").await,
         "invoice" => ctx.require_module(conn, "invoices").await,
-        "letter" => ctx.require_any_module(conn, DOC_TEMPLATE_MODULES).await,
+        "receipt" => ctx.require_any_module(conn, RECEIPT_TEMPLATE_MODULES).await,
+        "letter" => ctx.require_any_module(conn, &["quotes", "invoices", "letters"]).await,
         _ => Err(AppError::UnprocessableEntity(
-            "kind must be quote, invoice, or letter".to_string(),
+            "kind must be quote, invoice, letter, or receipt".to_string(),
         )),
     }
 }
@@ -89,6 +92,9 @@ async fn require_schema_capabilities(
             ctx.require_module(conn, "projects").await?
         }
         "offer_letter" => ctx.require_module(conn, "employees").await?,
+        "sales_receipt" | "payment_receipt" => {
+            ctx.require_any_module(conn, RECEIPT_TEMPLATE_MODULES).await?
+        }
         _ => {}
     }
     if schema_has_progressive_items(schema) {

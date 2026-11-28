@@ -460,21 +460,21 @@ test("roles: editors can start a sale, only owners and admins can void, viewers 
     await user.click(await screen.findByRole("button", { name: "Actions for S-000010" }));
     const items = within(await screen.findByRole("menu"));
     expect(!!items.queryByRole("menuitem", { name: "Void" }), role).toBe(canVoid);
-    // Everyone can open the customer's statement; a credit sale has no receipt.
+    // Everyone can open the customer's statement and print the A4 receipt for a non-void sale.
     expect(items.getByRole("menuitem", { name: "Open customer statement" })).toBeVisible();
-    expect(items.queryByRole("menuitem", { name: "Receipt (A5)" })).toBeNull();
+    expect(items.getByRole("menuitem", { name: "Receipt (A4 PDF)" })).toBeVisible();
     cleanup();
     server.resetHandlers();
   }
 });
 
-test("a cash sale row offers receipts; voided rows offer neither a receipt nor a void", async () => {
+test("any non-void sale row offers an A4 receipt; voided rows offer neither a receipt nor a void", async () => {
   const { user } = await setup();
   await registerRows();
   await user.click(screen.getByRole("button", { name: "Actions for S-000012" }));
   const cash = within(await screen.findByRole("menu"));
-  expect(cash.getByRole("menuitem", { name: "Receipt (A5)" })).toBeVisible();
-  expect(cash.getByRole("menuitem", { name: "Receipt (A4)" })).toBeVisible();
+  expect(cash.getByRole("menuitem", { name: "Receipt (A4 PDF)" })).toBeVisible();
+  expect(cash.queryByRole("menuitem", { name: "Receipt (A5)" })).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Actions for S-000009" }));
   const voided = within(await screen.findByRole("menu"));

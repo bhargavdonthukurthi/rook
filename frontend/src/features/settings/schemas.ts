@@ -526,7 +526,7 @@ export function preferencesDefaults(org: Organization): PreferencesForm {
       String(org.meta_json?.default_receipt_size ?? ""),
     )
       ? String(org.meta_json?.default_receipt_size)
-      : "thermal_80mm") as PreferencesForm["default_receipt_size"],
+      : "a4") as PreferencesForm["default_receipt_size"],
   };
 }
 export function preferencesPatch(
@@ -551,7 +551,7 @@ export function preferencesPatch(
       terms_conditions: v.terms_conditions ?? "",
       invoice_notes_template: v.invoice_notes_template ?? "",
       round_off_policy: v.round_off_policy ?? "exact",
-      default_receipt_size: v.default_receipt_size ?? "thermal_80mm",
+      default_receipt_size: v.default_receipt_size ?? "a4",
     },
   };
 }

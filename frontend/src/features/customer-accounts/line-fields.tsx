@@ -316,7 +316,7 @@ const LineRow = memo(function LineRow({
             Code
           </label>
           <ItemPicker
-            exactCode
+            searchMode="code"
             label={`Item ${number} code`}
             value={line.sku ?? ""}
             disabled={disabled}

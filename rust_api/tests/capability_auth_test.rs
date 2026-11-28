@@ -503,4 +503,88 @@ async fn test_document_template_capability_guards() {
         .unwrap();
     let (status, sale_body) = read_json(app.clone().oneshot(req).await.unwrap()).await;
     assert_eq!(status, StatusCode::OK, "sale response: {:?}", sale_body);
+
+    // Receipt template refused when sales/customer_accounts/payments are disabled (403)
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "kind": "receipt", "name": "R1", "schema": { "version": 2, "kind": "sales_receipt", "rows": [] } }).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+    // Retail org with sales + customer_accounts enabled can create & list receipt templates (even without quotes/invoices)
+    set_org_caps(&conn, &["dashboard", "clients", "customer_accounts", "sales"], false).await;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "kind": "receipt",
+                "name": "Standard Sales Receipt",
+                "schema": { "version": 2, "kind": "sales_receipt", "rows": [] },
+                "is_default": true
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (receipt_status, receipt_body) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(receipt_status, StatusCode::OK, "receipt create: {:?}", receipt_body);
+    assert_eq!(receipt_body["kind"], "receipt");
+    assert_eq!(receipt_body["is_default"], true);
+
+    // Retail org is refused saving a G702 / progress invoice template schema (403)
+    let g702_payload = json!({
+        "kind": "invoice",
+        "name": "G702 IPC Portrait",
+        "schema": {
+            "version": 2,
+            "kind": "ipc_payment_app",
+            "rows": [{
+                "id": "r1",
+                "columns": [{
+                    "id": "c1",
+                    "block": {
+                        "type": "waterfall_totals",
+                        "id": "w1",
+                        "items": [
+                            { "id": "ret", "label": "Less: retention", "kind": "retention", "visible": true },
+                            { "id": "prev", "label": "Less: previous", "kind": "previously_certified", "visible": true }
+                        ]
+                    }
+                }]
+            }]
+        }
+    });
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(g702_payload.to_string()))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+
+    // Subcontractor org with payment_applications + projects + invoices + milestone_billing is allowed (200)
+    set_org_caps(
+        &conn,
+        &["dashboard", "clients", "projects", "quotes", "invoices", "payment_applications"],
+        true,
+    )
+    .await;
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(g702_payload.to_string()))
+        .unwrap();
+    let (g702_status, g702_body) = read_json(app.oneshot(req).await.unwrap()).await;
+    assert_eq!(g702_status, StatusCode::OK, "g702 create: {:?}", g702_body);
+    assert_eq!(g702_body["kind"], "invoice");
 }

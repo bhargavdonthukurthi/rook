@@ -100,7 +100,7 @@ describe("import", () => {
 
   test("an unknown document type is refused", () => {
     const file = templateToFile(quote);
-    const parsed = parseTemplateFile(text({ ...file, kind: "receipt" }));
+    const parsed = parseTemplateFile(text({ ...file, kind: "packing_slip" }));
     expect(parsed.ok).toBe(false);
     expect(!parsed.ok && parsed.message).toMatch(/document type/);
   });

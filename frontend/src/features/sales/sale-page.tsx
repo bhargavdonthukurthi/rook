@@ -412,7 +412,7 @@ function SaleRecord({ id }: { id: number }) {
                 <Button
                   variant="secondary"
                   pending={receipt.pending}
-                  onClick={() => void receipt.showSale(sale, "a5")}
+                  onClick={() => void receipt.showSale(sale, "a4")}
                 >
                   <Printer aria-hidden="true" />
                   Receipt
@@ -428,7 +428,7 @@ function SaleRecord({ id }: { id: number }) {
             </>
           }
           overflow={
-            canReceipt || (manager && !voided) ? (
+            manager && !voided ? (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="secondary">
@@ -437,19 +437,10 @@ function SaleRecord({ id }: { id: number }) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {canReceipt && (
-                    <DropdownMenuItem
-                      onSelect={() => void receipt.showSale(sale, "a4")}
-                    >
-                      Receipt (A4)
-                    </DropdownMenuItem>
-                  )}
-                  {manager && !voided && (
-                    <DropdownMenuItem onSelect={() => later("void")}>
-                      <Ban aria-hidden="true" />
-                      Void sale
-                    </DropdownMenuItem>
-                  )}
+                  <DropdownMenuItem onSelect={() => later("void")}>
+                    <Ban aria-hidden="true" />
+                    Void sale
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : undefined

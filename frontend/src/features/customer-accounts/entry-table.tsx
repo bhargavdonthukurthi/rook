@@ -287,15 +287,7 @@ export function EntryTable({
   const columns = useMemo<ColumnDef<AccountEntry>[]>(() => {
     const hasReceipt = (entry: AccountEntry) =>
       !isVoid(entry) &&
-      (entry.entry_type === "PAYMENT" ||
-        (entry.entry_type === "SALE" &&
-          entry.related_entry_id !== null &&
-          entries.some(
-            (other) =>
-              other.id === entry.related_entry_id &&
-              other.entry_type === "PAYMENT" &&
-              !isVoid(other),
-          )));
+      (entry.entry_type === "SALE" || entry.entry_type === "PAYMENT");
     return [
       {
         id: "date",
@@ -402,24 +394,6 @@ export function EntryTable({
           const receipt = hasReceipt(entry);
           const isSale = entry.entry_type === "SALE" && !isVoid(entry);
           const items: RowActionItem[] = [];
-          if (receipt)
-            items.push(
-              {
-                label: "Receipt (Thermal 80mm)",
-                icon: <Printer />,
-                onSelect: () => latest.current.onReceipt(entry, "thermal_80mm"),
-              },
-              {
-                label: "Receipt (Thermal 58mm)",
-                icon: <Printer />,
-                onSelect: () => latest.current.onReceipt(entry, "thermal_58mm"),
-              },
-              {
-                label: "Receipt (A4)",
-                icon: <Printer />,
-                onSelect: () => latest.current.onReceipt(entry, "a4"),
-              },
-            );
           if (canManage && !isVoid(entry)) {
             if (isSale && latest.current.onChallan)
               items.push({
@@ -450,7 +424,7 @@ export function EntryTable({
                   ? {
                       label: "Receipt",
                       icon: <Printer />,
-                      onSelect: () => latest.current.onReceipt(entry, "a5"),
+                      onSelect: () => latest.current.onReceipt(entry, "a4"),
                     }
                   : undefined
               }

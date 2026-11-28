@@ -18,6 +18,7 @@ describe("TemplateLayoutSchema v2 Definition & Validation", () => {
     expect(DOCUMENT_KINDS).toEqual([
       "quote",
       "tax_invoice",
+      "sales_receipt",
       "ipc_payment_app",
       "purchase_order",
       "delivery_note",

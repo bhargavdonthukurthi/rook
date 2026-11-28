@@ -687,7 +687,9 @@ function TemplateEditor({
               ? "Quote"
               : kind === "invoice"
                 ? "Invoice"
-                : "Letter"
+                : kind === "receipt"
+                  ? "Receipt"
+                  : "Letter"
           } template`}</Badge>
           {starter && <Badge tone="neutral">Starter</Badge>}
         </span>

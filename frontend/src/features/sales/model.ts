@@ -176,9 +176,9 @@ export const isOverdue = (sale: Pick<SaleRow, "overdue" | "status">) =>
 export const isVoidSale = (sale: Pick<SaleRow, "status">) =>
   sale.status === "void";
 
-/** A receipt exists for a cash sale (its payment is the money taken at the counter) that is not void. */
-export const hasReceipt = (sale: Pick<SaleRow, "is_cash_sale" | "status">) =>
-  Boolean(sale.is_cash_sale && sale.status !== "void");
+/** Every non-void sale (cash, partial, or credit) has an A4 printable sales receipt / tax invoice. */
+export const hasReceipt = (sale: Pick<SaleRow, "status">) =>
+  sale.status !== "void";
 
 /** Whole percent of `part` in `whole`, clamped to 0 to 100 (the paid / on-credit share bar). */
 export function sharePercent(part: number, whole: number): number {

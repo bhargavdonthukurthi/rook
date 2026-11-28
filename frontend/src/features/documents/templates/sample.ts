@@ -45,7 +45,7 @@ export function sampleDraft(
   today: string = calendarToday(),
 ): DocumentDraft {
   // The organization's own defaults (terms, due days, bank details, currency) come from the same code a new document uses.
-  const baseKind = kind === "invoice" ? "invoice" : "quote";
+  const baseKind = kind === "invoice" || kind === "receipt" ? "invoice" : "quote";
   const base = newDocument(org, baseKind, today);
   const isLetter = kind === "letter";
   return documentDraft({

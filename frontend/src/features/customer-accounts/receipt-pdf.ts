@@ -4,6 +4,8 @@ import type {
   PdfCellBlock,
   PdfDocumentSpec,
 } from "../../document-engine/types";
+import type { TemplateLayoutSchema } from "../documents/templates/types/template-schema";
+import { renderSaleReceiptFromTemplate } from "./receipt-template";
 import { customTable } from "../../domain/custom-table";
 import { calculateLineDiscount, isInterstateGst, splitGstTax } from "../../domain/discount-math";
 import { formatTaxRate } from "../../domain/sales-tax";
@@ -367,8 +369,19 @@ export function cashSaleReceiptPdfSpec(
   sale: AccountEntry,
   payment: AccountEntry | null | undefined,
   currency: string,
-  size: ReceiptSize = "a5",
+  size: ReceiptSize = "a4",
+  options?: { templateSchema?: TemplateLayoutSchema | null },
 ): PdfDocumentSpec {
+  if (options?.templateSchema) {
+    return renderSaleReceiptFromTemplate({
+      schema: options.templateSchema,
+      org,
+      customer,
+      sale,
+      payment,
+      currency,
+    });
+  }
   const isUae = orgTaxJurisdiction(org) === "uae";
   if (isUae || !isIndianCurrency(currency)) {
     return legacyCashSaleReceiptPdfSpec(

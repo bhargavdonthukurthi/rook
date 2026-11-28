@@ -6,6 +6,7 @@ import { buildDesignForSchemaKind, designDefById } from "../template-designs";
 export const DOCUMENT_KINDS = [
   "quote",
   "tax_invoice",
+  "sales_receipt",
   "ipc_payment_app",
   "purchase_order",
   "delivery_note",

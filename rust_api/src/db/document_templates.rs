@@ -17,7 +17,7 @@ pub const STALE: &str = "This template was changed elsewhere; reload it and try 
 pub const KIND_MISMATCH: &str = "This template is for the other document type";
 #[allow(dead_code)]
 pub const NOT_FOUND: &str = "Resource not found";
-pub const CLIENT_KINDS: [&str; 3] = ["quote", "invoice", "letter"];
+pub const CLIENT_KINDS: [&str; 4] = ["quote", "invoice", "letter", "receipt"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentTemplateCreatePayload {

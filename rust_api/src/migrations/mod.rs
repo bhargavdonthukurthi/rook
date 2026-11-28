@@ -1934,5 +1934,91 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 45: Allow `receipt` templates in `document_templates` and `client_template_defaults`.
+    if !versions.contains(&45) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS document_templates_v45 (
+                org_id INTEGER NOT NULL,
+                id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter', 'receipt')),
+                name TEXT NOT NULL,
+                schema_json TEXT NOT NULL DEFAULT '{}',
+                legacy_json TEXT,
+                pdf_layout TEXT,
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)),
+                version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                category TEXT,
+                PRIMARY KEY (org_id, id)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"INSERT OR IGNORE INTO document_templates_v45 (
+                org_id, id, kind, name, schema_json, legacy_json, pdf_layout,
+                is_default, version, created_at, updated_at, category
+            )
+            SELECT org_id, id, kind, name, schema_json, legacy_json, pdf_layout,
+                   is_default, version, created_at, updated_at, category
+            FROM document_templates"#,
+            (),
+        )
+        .await?;
+        conn.execute("DROP TABLE document_templates", ()).await?;
+        conn.execute("ALTER TABLE document_templates_v45 RENAME TO document_templates", ()).await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_org_kind_name ON document_templates(org_id, kind, name COLLATE NOCASE)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_templates_org_kind ON document_templates(org_id, kind, name)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS client_template_defaults_v45 (
+                org_id INTEGER NOT NULL,
+                client_id INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter', 'receipt')),
+                template_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (org_id, client_id, kind)
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"INSERT OR IGNORE INTO client_template_defaults_v45 (
+                org_id, client_id, kind, template_id, updated_at
+            )
+            SELECT org_id, client_id, kind, template_id, updated_at
+            FROM client_template_defaults"#,
+            (),
+        )
+        .await?;
+        conn.execute("DROP TABLE client_template_defaults", ()).await?;
+        conn.execute("ALTER TABLE client_template_defaults_v45 RENAME TO client_template_defaults", ()).await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)",
+            (),
+        )
+        .await?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (45)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

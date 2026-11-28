@@ -30,7 +30,12 @@ import {
   type TemplateBlock,
   type TemplateLayoutSchema,
 } from "./types/template-schema";
-import { TEMPLATE_VARIABLES } from "./variables";
+import {
+  buildVariableContext,
+  resolveVariables,
+  sampleVariableContext,
+  TEMPLATE_VARIABLES,
+} from "./variables";
 
 const fonts = {
   regular: new Uint8Array(readFileSync("public/fonts/documents/Inter.ttf")),
@@ -211,6 +216,7 @@ describe("the built-in designs", () => {
       "quotation",
       "proposal",
       "boq_quote",
+      "subcontractor_boq_quote",
       "purchase_order",
       "tax_invoice",
       "commercial_invoice",
@@ -274,5 +280,79 @@ describe("tax invoice design", () => {
     const lines = printed(spec);
     expect(lines.join("\n")).toContain("Tax amount (7.5%)");
     expect(spec.blocks.filter((b) => b.type === "money").every((b) => b.currency === "JPY")).toBe(true);
+  });
+});
+
+describe("subcontracting A4 portrait template pack", () => {
+  const SUB_IDS = [
+    "subcontractor_boq_quote",
+    "tm_variation_quote",
+    "subcontractor_progress_invoice",
+    "tm_change_order_invoice",
+    "aia_g702_g703_pay_app",
+  ] as const;
+
+  it("uses A4 portrait, fits snapshot limits, and resolves all merge variables without leftover tokens", () => {
+    for (const id of SUB_IDS) {
+      const schema = designSchema(id);
+      expect(schema.pageConfig.size).toBe("A4");
+      expect(schema.pageConfig.orientation).toBe("portrait");
+      expect(schemaBytes(minimalLayout(schema))).toBeLessThanOrEqual(LAYOUT_SNAPSHOT_MAX_BYTES);
+
+      const sampleCtx = sampleVariableContext(id.includes("quote") ? "quote" : "invoice", org);
+      const renderedSample = resolveVariables(JSON.stringify(schema), sampleCtx);
+      expect(renderedSample, id).not.toMatch(/\{\{[^}]+\}\}/);
+
+      const draft = newDocument(org, id.includes("quote") ? "quote" : "invoice", "2026-11-15");
+      draft.reference = "SUB-001";
+      draft.dueDate = "2026-12-15" as typeof draft.dueDate;
+      draft.project = "Tower B";
+      draft.clientName = "Prime Builder Co";
+      draft.clientTaxId = "29ABCDE1234F1Z5";
+      draft.metaJson = {
+        ...draft.metaJson,
+        site_address: "Plot 12, Sector 5",
+        subcontract_no: "SC-104",
+        billing_period: "Nov 2026",
+        variation_ref: "VO-07",
+        previous_billed_minor: 250_000,
+      };
+      const liveCtx = buildVariableContext(org, draft);
+      const resolvedLive = resolveVariables(JSON.stringify(schema), liveCtx);
+      expect(resolvedLive, id).not.toMatch(/\{\{[^}]+\}\}/);
+    }
+  });
+
+  it("hides subcontracting templates from Retail/Service workspaces and shows all 5 for Subcontractors", () => {
+    const retailCtx = {
+      modules: ["dashboard", "clients", "invoices", "payments", "sales", "price_book", "customer_accounts"],
+      organization: { meta_json: {} },
+    };
+    const serviceCtx = {
+      modules: ["dashboard", "clients", "quotes", "invoices", "payments"],
+      organization: { meta_json: {} },
+    };
+    const subCtx = {
+      modules: ["dashboard", "clients", "projects", "quotes", "invoices", "payment_applications"],
+      organization: { meta_json: { features: { milestone_billing: true } } },
+    };
+
+    for (const ctx of [retailCtx, serviceCtx]) {
+      const visibleIds = [
+        ...designsForKind("quote", ctx),
+        ...designsForKind("invoice", ctx),
+      ].map((d) => d.id);
+      for (const id of SUB_IDS) {
+        expect(visibleIds, id).not.toContain(id);
+      }
+    }
+
+    const subQuoteIds = designsForKind("quote", subCtx).map((d) => d.id);
+    const subInvoiceIds = designsForKind("invoice", subCtx).map((d) => d.id);
+    expect(subQuoteIds).toContain("subcontractor_boq_quote");
+    expect(subQuoteIds).toContain("tm_variation_quote");
+    expect(subInvoiceIds).toContain("subcontractor_progress_invoice");
+    expect(subInvoiceIds).toContain("tm_change_order_invoice");
+    expect(subInvoiceIds).toContain("aia_g702_g703_pay_app");
   });
 });

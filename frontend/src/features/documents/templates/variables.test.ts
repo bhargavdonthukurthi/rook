@@ -70,11 +70,60 @@ describe("template variables", () => {
       "doc.due_date",
       "project.name",
       "project.plot_number",
+      "project.site_address",
       "doc.valuation_period",
+      "doc.billing_period",
       "doc.contract_ref",
+      "doc.subcontract_no",
+      "doc.variation_ref",
       "project.consultant",
       "doc.reference",
+      "totals.previous_billed",
     ])
       expect(keys).toContain(k);
+  });
+
+  it("populates subcontracting variables from meta_json/fallbacks and filters by capabilities", async () => {
+    const { variablesForSchemaKind } = await import("./variables");
+    const subDraft = documentDraft({
+      orgId: 1,
+      kind: "invoice",
+      reference: "PA-04",
+      project: "Tower B",
+      issueDate: "2026-11-15",
+      currencyCode: "AED",
+      items: [{ description: "MEP rough-in", quantity: 1, unitPrice: 1000 }],
+      metaJson: {
+        site_address: "Sector 14, Plot 8",
+        subcontract_no: "SC-901",
+        billing_period: "01 Nov - 30 Nov 2026",
+        variation_ref: "VO-12",
+        previous_billed_minor: 500_000,
+      },
+    });
+    const ctx = buildVariableContext(org, subDraft);
+    expect(ctx["project.site_address"]).toBe("Sector 14, Plot 8");
+    expect(ctx["doc.subcontract_no"]).toBe("SC-901");
+    expect(ctx["doc.billing_period"]).toBe("01 Nov - 30 Nov 2026");
+    expect(ctx["doc.variation_ref"]).toBe("VO-12");
+    expect(ctx["totals.previous_billed"]).toBe("5000.00");
+
+    const retailVars = variablesForSchemaKind("tax_invoice", {
+      modules: ["dashboard", "clients", "invoices", "sales", "customer_accounts"],
+      organization: { meta_json: {} },
+    }).map((v) => v.key);
+    expect(retailVars).not.toContain("project.site_address");
+    expect(retailVars).not.toContain("doc.subcontract_no");
+    expect(retailVars).not.toContain("totals.previous_billed");
+
+    const subVars = variablesForSchemaKind("ipc_payment_app", {
+      modules: ["dashboard", "clients", "projects", "quotes", "invoices", "payment_applications"],
+      organization: { meta_json: { features: { milestone_billing: true } } },
+    }).map((v) => v.key);
+    expect(subVars).toContain("project.site_address");
+    expect(subVars).toContain("doc.subcontract_no");
+    expect(subVars).toContain("doc.billing_period");
+    expect(subVars).toContain("doc.variation_ref");
+    expect(subVars).toContain("totals.previous_billed");
   });
 });

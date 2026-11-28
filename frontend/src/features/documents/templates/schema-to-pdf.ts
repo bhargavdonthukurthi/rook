@@ -375,7 +375,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           }
           break;
         case "balance_due":
-          if (d.kind === "invoice" && once("balance"))
+          if ((d.kind === "invoice" || schema.kind === "sales_receipt") && once("balance"))
             money(label, b.balance, isCorporate || isSubcontractor || boxTotal);
           break;
         case "custom":

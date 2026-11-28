@@ -115,6 +115,7 @@ const clientDefaultsSchema = z.object({
     quote: nullableText,
     invoice: nullableText,
     letter: nullableText,
+    receipt: nullableText,
   }),
 });
 export type ClientTemplateDefaults = z.infer<

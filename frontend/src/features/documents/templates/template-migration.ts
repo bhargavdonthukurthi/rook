@@ -49,20 +49,24 @@ const one = (id: string, block: TemplateBlock): GridColumn => ({
 });
 
 function schemaKindOf(
-  kind: DocumentKind | "invoice" | "letter",
+  kind: DocumentKind | "invoice" | "receipt" | "letter",
 ): DocumentKind {
   if (kind === "invoice") return "tax_invoice";
+  if (kind === "receipt") return "sales_receipt";
   if (kind === "letter") return "noc_letter";
   return kind;
 }
 
 const isInvoiceKind = (kind: DocumentKind) =>
-  kind === "tax_invoice" || kind === "ipc_payment_app" || kind === "delivery_note";
+  kind === "tax_invoice" ||
+  kind === "sales_receipt" ||
+  kind === "ipc_payment_app" ||
+  kind === "delivery_note";
 
 /** Migrates a flat template design to a canvas design. */
 export function migrateLegacyTemplateToV2(
   legacy?: Partial<DocumentTemplateConfig>,
-  kind: DocumentKind | "invoice" | "letter" = "quote",
+  kind: DocumentKind | "invoice" | "receipt" | "letter" = "quote",
 ): TemplateLayoutSchema {
   const defined = Object.fromEntries(
     Object.entries(legacy ?? {}).filter(([, v]) => v !== undefined && v !== null),

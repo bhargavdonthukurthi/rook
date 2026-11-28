@@ -4,6 +4,8 @@ import type {
   PdfCellBlock,
   PdfDocumentSpec,
 } from "../../document-engine/types";
+import type { TemplateLayoutSchema } from "../documents/templates/types/template-schema";
+import { renderPaymentReceiptFromTemplate } from "./receipt-template";
 import { customTable } from "../../domain/custom-table";
 import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import { methodLabel, settlesText } from "./model";
@@ -165,8 +167,19 @@ export function paymentReceiptPdfSpec(
   payment: AccountEntry,
   entries: readonly AccountEntry[],
   currency: string,
-  size: ReceiptSize = "a5",
+  size: ReceiptSize = "a4",
+  options?: { templateSchema?: TemplateLayoutSchema | null },
 ): PdfDocumentSpec {
+  if (options?.templateSchema) {
+    return renderPaymentReceiptFromTemplate({
+      schema: options.templateSchema,
+      org,
+      customer,
+      payment,
+      entries,
+      currency,
+    });
+  }
   if (orgTaxJurisdiction(org) === "uae" || !isIndianCurrency(currency)) {
     return legacyPaymentReceiptPdfSpec(
       org,

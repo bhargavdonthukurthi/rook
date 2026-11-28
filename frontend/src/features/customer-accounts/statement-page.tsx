@@ -59,7 +59,9 @@ import { OpeningDialog } from "./opening-dialog";
 import { PaymentDialog } from "./payment-dialog";
 import { PdfPreviewDialog, usePdfPreview } from "./pdf-preview";
 import { pdfOrgFromOrganization, type ReceiptSize } from "./pdf-common";
+import { useDocumentTemplates } from "../../api/document-templates";
 import { receiptFor, useReceiptOffer } from "./receipt-flow";
+import { activeReceiptTemplateSchema } from "./receipt-template";
 import { formatMoney } from "../../domain/money";
 import {
   buildSaleWhatsAppMessage,
@@ -124,6 +126,7 @@ function Statement({ id }: { id: number }) {
   const hasPriceBook = modules.includes("price_book");
   const assignment = usePriceListAssignments({ client_id: id }, hasPriceBook);
   const pdf = usePdfPreview();
+  const { library } = useDocumentTemplates();
   const receipts = useReceiptOffer();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const today = todayFor(organization);
@@ -264,32 +267,26 @@ function Statement({ id }: { id: number }) {
     );
   }
 
-  async function printReceipt(entry: AccountEntry, size: ReceiptSize) {
-    const sizes: readonly ReceiptSize[] =
-      entry.entry_type === "SALE"
-        ? ["thermal_80mm", "thermal_58mm", "a5", "a4"]
-        : ["a5", "thermal_80mm", "thermal_58mm", "a4"];
+  async function printReceipt(entry: AccountEntry, size: ReceiptSize = "a4") {
+    const isSale = entry.entry_type === "SALE";
+    const templateSchema = activeReceiptTemplateSchema(
+      library,
+      isSale ? "sale" : "payment",
+    );
     const { spec, meta } = receiptFor({
       org: pdfOrg,
       organizationName: organization.name,
       currency,
       customer: { name, phone, gstin: clientGstin },
       entry,
-      linkedPayment:
-        entry.entry_type === "SALE"
-          ? entries.find((e) => e.id === entry.related_entry_id)
-          : undefined,
+      linkedPayment: isSale
+        ? entries.find((e) => e.id === entry.related_entry_id && !isVoid(e))
+        : undefined,
       entries,
       size,
+      templateSchema,
     });
-    await pdf.show(spec, {
-      ...meta,
-      size,
-      sizes,
-      onSizeChange: (nextSize) => {
-        void printReceipt(entry, nextSize);
-      },
-    });
+    await pdf.show(spec, meta);
   }
 
   async function printChallan(entry: AccountEntry, size: ReceiptSize = "a4") {

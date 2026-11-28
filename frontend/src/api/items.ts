@@ -386,6 +386,62 @@ export function useItemCategories(enabled = true) {
 }
 
 /**
+ * Preload active price-book items into memory for instant 0ms filtering on POS `Code` and `Item` pickers.
+ * Loads up to 1,000 items (five pages of 200) per organization/price-list context and flags whether more exist on server.
+ */
+export const CATALOG_PAGE_SIZE = 200;
+export const CATALOG_MAX_ITEMS = 1000;
+
+export function useItemCatalog(
+  enabled: boolean,
+  opts: {
+    priceListId?: number | null;
+    clientId?: number | null;
+  } = {},
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const priceListId = opts.priceListId ?? null;
+  const clientId = opts.clientId ?? null;
+  return useQuery({
+    queryKey: queryKey(context, "items", "catalog", priceListId, clientId),
+    queryFn: async ({ signal }) => {
+      const first = await itemsApi.list(
+        store.api,
+        context,
+        { limit: CATALOG_PAGE_SIZE, offset: 0, priceListId, clientId },
+        signal,
+      );
+      const items = [...first.data];
+      let offset = items.length;
+      while (
+        items.length < first.total &&
+        items.length < CATALOG_MAX_ITEMS &&
+        !signal?.aborted
+      ) {
+        const next = await itemsApi.list(
+          store.api,
+          context,
+          { limit: CATALOG_PAGE_SIZE, offset, priceListId, clientId },
+          signal,
+        );
+        if (next.data.length === 0) break;
+        items.push(...next.data);
+        offset += next.data.length;
+      }
+      return {
+        items,
+        total: first.total,
+        complete: items.length >= first.total,
+      };
+    },
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+/**
  * Server-side name/SKU/barcode search for the item picker (small page, tenant-keyed, only while enabled). With a price
  * list or a customer the rows also carry `effective_price_minor` / `price_source` / `price_list_id`.
  */

@@ -144,9 +144,14 @@ test("a payment row prints a receipt and a cash sale row prints a cash sale rece
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(screen.getByRole("button", { name: "Receipt S-000005" }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
-  expect(lastSpec().title).toBe("CASH SALE RECEIPT");
+  await screen.findByRole("dialog", { name: "Sales receipt" });
+  expect(lastSpec().title).toBe("SALES RECEIPT");
   expect(lastSpec().reference).toBe("S-000005");
+  expect(lastSpec().page).toMatchObject({ width: 595.28 });
+  await user.click(screen.getByRole("button", { name: "Close dialog" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // Non-cash / settled statement sale rows also offer a Receipt button.
+  expect(screen.getByRole("button", { name: "Receipt S-000001" })).toBeVisible();
 });
 
 test("a failed render shows the error on the page and no preview", async () => {

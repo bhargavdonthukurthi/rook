@@ -388,4 +388,26 @@ describe("resolveInitialTemplate", () => {
     const start = resolveInitialTemplate({}, "quote", emptyLibrary());
     expect(start.source).toBe("design");
   });
+
+  test("subcontracting pack starter filtering respects project, milestone, and payment_application gates", () => {
+    const noProjects = {
+      modules: ["dashboard", "clients", "quotes", "invoices"],
+      organization: { meta_json: {} },
+    };
+    const projectsOnly = {
+      modules: ["dashboard", "clients", "projects", "quotes", "invoices"],
+      organization: { meta_json: {} },
+    };
+    const projectsAndMilestones = {
+      modules: ["dashboard", "clients", "projects", "quotes", "invoices"],
+      organization: { meta_json: { features: { milestone_billing: true } } },
+    };
+    expect(designsForKind("quote", noProjects).map((d) => d.id)).not.toContain("subcontractor_boq_quote");
+    expect(designsForKind("quote", projectsOnly).map((d) => d.id)).toContain("subcontractor_boq_quote");
+    expect(designsForKind("quote", projectsOnly).map((d) => d.id)).toContain("tm_variation_quote");
+    expect(designsForKind("invoice", projectsOnly).map((d) => d.id)).toContain("tm_change_order_invoice");
+    expect(designsForKind("invoice", projectsOnly).map((d) => d.id)).not.toContain("subcontractor_progress_invoice");
+    expect(designsForKind("invoice", projectsOnly).map((d) => d.id)).not.toContain("aia_g702_g703_pay_app");
+    expect(designsForKind("invoice", projectsAndMilestones).map((d) => d.id)).toContain("subcontractor_progress_invoice");
+  });
 });

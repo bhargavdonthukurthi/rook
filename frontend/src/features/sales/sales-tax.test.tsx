@@ -151,7 +151,7 @@ test("the sale detail shows each line's tax and Subtotal / tax per rate / bill a
 test("the sale detail's receipt shows the subtotal, tax per rate and the registration number", async () => {
   const { user } = await open("/org/21/sales/22", taxOrg, serveTax);
   await user.click(await screen.findByRole("button", { name: "Receipt" }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
+  await screen.findByRole("dialog", { name: "Sales receipt" });
   const labels = lastSpec()
     .blocks.filter((b) => b.type === "money")
     .map((b) => (b as { label: string }).label);

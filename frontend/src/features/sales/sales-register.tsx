@@ -321,22 +321,7 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
         if (hasReceipt(sale))
           items.push(
             {
-              label: "Receipt (Thermal 80mm)",
-              icon: <Printer />,
-              onSelect: () => void receipt.show(sale.id, "thermal_80mm"),
-            },
-            {
-              label: "Receipt (Thermal 58mm)",
-              icon: <Printer />,
-              onSelect: () => void receipt.show(sale.id, "thermal_58mm"),
-            },
-            {
-              label: "Receipt (A5)",
-              icon: <Printer />,
-              onSelect: () => void receipt.show(sale.id, "a5"),
-            },
-            {
-              label: "Receipt (A4)",
+              label: "Receipt (A4 PDF)",
               icon: <Printer />,
               onSelect: () => void receipt.show(sale.id, "a4"),
             },
@@ -371,7 +356,7 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
                 label={`Print receipt for ${sale.reference_no || sale.id}`}
                 variant="ghost"
                 size="sm"
-                onClick={() => void receipt.show(sale.id, "thermal_80mm")}
+                onClick={() => void receipt.show(sale.id, "a4")}
               >
                 <Printer aria-hidden="true" />
               </IconButton>

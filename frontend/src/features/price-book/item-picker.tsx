@@ -1,13 +1,19 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
   type KeyboardEvent,
 } from "react";
 import { Input, MoneyText, usePopupPlacement } from "../../design-system";
-import { itemsApi, useItemSearch, type Item } from "../../api/items";
+import {
+  itemsApi,
+  useItemCatalog,
+  useItemSearch,
+  type Item,
+} from "../../api/items";
 import { usePriceLists } from "../../api/price-lists";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -65,18 +71,32 @@ export type ItemPickerProps = {
   rowKey?: string | number;
   /** Optional passthrough for the text field. Key handling here runs after the picker's own Enter/Arrow handling. */
   inputProps?: PickerInputProps;
-  /** Exact SKU / barcode lookup on Enter without fuzzy search dropdowns. */
+  /**
+   * `"all"` matches item name, SKU, and barcode (default for the Item column);
+   * `"code"` prioritizes SKU & barcode matches and enables instant Enter pick from Code.
+   */
+  searchMode?: "all" | "code";
+  /** Alias for `searchMode="code"`. */
   exactCode?: boolean;
 };
 
-const SEARCH_DELAY_MS = 250;
-/** Scanner-like text: one token with at least one digit. Only these trigger the exact barcode lookup on Enter. */
+const SEARCH_DELAY_MS = 120;
+/** Scanner-like text: one token with at least one digit. Triggers exact barcode lookup on rapid Enter in `"all"` mode. */
 const BARCODE_LIKE = /^(?=.*\d)[A-Za-z0-9-]{4,}$/;
 /** Price lists offered by name (the server's page maximum; a shop has a handful). */
 const LIST_NAMES_LIMIT = 200;
+const LOCAL_RESULT_LIMIT = 10;
+
+type IndexedItem = {
+  item: Item;
+  nameLower: string;
+  skuLower: string;
+  barcodeLower: string;
+};
 
 function toPicked(item: Item): PickedItem {
-  const meta = (item.meta_json && typeof item.meta_json === "object") ? item.meta_json : null;
+  const meta =
+    item.meta_json && typeof item.meta_json === "object" ? item.meta_json : null;
   const hsn = meta && typeof meta.hsn_code === "string" ? meta.hsn_code : null;
   return {
     id: item.id,
@@ -95,11 +115,71 @@ function toPicked(item: Item): PickedItem {
   };
 }
 
+function rankCodeItems(
+  items: readonly IndexedItem[],
+  queryLower: string,
+): Item[] {
+  if (!queryLower) return [];
+  const exact: Item[] = [];
+  const prefix: Item[] = [];
+  const contains: Item[] = [];
+  for (const entry of items) {
+    const { item, skuLower, barcodeLower } = entry;
+    if (!skuLower && !barcodeLower) continue;
+    if (skuLower === queryLower || barcodeLower === queryLower) {
+      exact.push(item);
+    } else if (
+      skuLower.startsWith(queryLower) ||
+      barcodeLower.startsWith(queryLower)
+    ) {
+      prefix.push(item);
+    } else if (
+      skuLower.includes(queryLower) ||
+      barcodeLower.includes(queryLower)
+    ) {
+      contains.push(item);
+    }
+  }
+  return [...exact, ...prefix, ...contains].slice(0, LOCAL_RESULT_LIMIT);
+}
+
+function rankAllItems(
+  items: readonly IndexedItem[],
+  queryLower: string,
+): Item[] {
+  if (!queryLower) return [];
+  const exact: Item[] = [];
+  const prefix: Item[] = [];
+  const contains: Item[] = [];
+  for (const entry of items) {
+    const { item, nameLower, skuLower, barcodeLower } = entry;
+    if (
+      barcodeLower === queryLower ||
+      skuLower === queryLower ||
+      nameLower === queryLower
+    ) {
+      exact.push(item);
+    } else if (
+      nameLower.startsWith(queryLower) ||
+      skuLower.startsWith(queryLower) ||
+      barcodeLower.startsWith(queryLower)
+    ) {
+      prefix.push(item);
+    } else if (
+      nameLower.includes(queryLower) ||
+      skuLower.includes(queryLower) ||
+      barcodeLower.includes(queryLower)
+    ) {
+      contains.push(item);
+    }
+  }
+  return [...exact, ...prefix, ...contains].slice(0, LOCAL_RESULT_LIMIT);
+}
+
 /**
- * Description field backed by the price book. Typing searches the items by name and SKU on the server; picking one
- * hands it to `onPick`. Free text always stays valid. Keyboard: with the list open Enter picks the highlighted item, else
- * the only or first match, else keeps the typed text as it is (it never submits the form around it). Enter on a scanned
- * barcode picks the exact match. Without the `price_book` module it is a plain text field and makes no requests.
+ * Description / Code field backed by the price book. Preloads the org's catalog in memory for 0ms keystroke
+ * suggestions across both Item and Code (including numeric SKUs/barcodes) while keeping fast server fallback for
+ * very large catalogs or dynamically added items. Without `price_book` it renders a plain text input.
  */
 export function ItemPicker(props: ItemPickerProps) {
   const { modules } = useWorkspace();
@@ -114,134 +194,7 @@ export function ItemPicker(props: ItemPickerProps) {
       />
     );
   }
-  return props.exactCode ? (
-    <ExactCodePicker {...props} />
-  ) : (
-    <PriceBookPicker {...props} />
-  );
-}
-
-function ExactCodePicker({
-  label,
-  value,
-  onTextChange,
-  onPick,
-  disabled,
-  priceListId = null,
-  clientId = null,
-  rowKey,
-  inputProps,
-}: ItemPickerProps) {
-  const { store } = useAuth();
-  const { context } = useWorkspace();
-  const [notice, setNotice] = useState("");
-  const [checking, setChecking] = useState(false);
-  const text = value.trim();
-  const { onKeyDown, ...passthrough } = inputProps ?? {};
-
-  const latest = useRef({ onPick, rowKey, text });
-  useEffect(() => {
-    latest.current = { onPick, rowKey, text };
-  });
-  const lookup = useRef<AbortController | null>(null);
-  useEffect(() => () => lookup.current?.abort(), []);
-
-  async function lookUpCode(code: string) {
-    lookup.current?.abort();
-    const controller = new AbortController();
-    lookup.current = controller;
-    const key = latest.current.rowKey;
-    const stillHere = () =>
-      !controller.signal.aborted &&
-      store.isCurrent(context) &&
-      latest.current.rowKey === key &&
-      latest.current.text === code;
-    setChecking(true);
-    try {
-      // Rust combines `sku` and `barcode` with AND, so run separate exact lookups.
-      const [barcodeRes, skuRes] = await Promise.allSettled([
-        itemsApi.exact(
-          store.api,
-          context,
-          { barcode: code, priceListId, clientId },
-          controller.signal,
-        ),
-        itemsApi.exact(
-          store.api,
-          context,
-          { sku: code, priceListId, clientId },
-          controller.signal,
-        ),
-      ]);
-      if (!stillHere()) return;
-      const barcodeMatch =
-        barcodeRes.status === "fulfilled"
-          ? barcodeRes.value.data.find((item) => item.barcode === code)
-          : undefined;
-      const lowered = code.toLowerCase();
-      const skuMatch =
-        skuRes.status === "fulfilled"
-          ? skuRes.value.data.find(
-              (item) => item.sku?.toLowerCase() === lowered,
-            )
-          : undefined;
-      const match = barcodeMatch ?? skuMatch;
-      if (match) {
-        setNotice("");
-        latest.current.onPick(toPicked(match));
-      } else if (
-        barcodeRes.status === "rejected" &&
-        skuRes.status === "rejected"
-      ) {
-        setNotice("Code could not be checked.");
-      } else {
-        setNotice(`No item matches code ${code}.`);
-      }
-    } finally {
-      if (!controller.signal.aborted && store.isCurrent(context)) {
-        setChecking(false);
-      }
-    }
-  }
-
-  return (
-    <div className="exact-code-picker" data-disabled={disabled || undefined}>
-      <Input
-        {...passthrough}
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={label}
-        aria-busy={checking || undefined}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => {
-          lookup.current?.abort();
-          setChecking(false);
-          setNotice("");
-          onTextChange(event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (
-            !disabled &&
-            !event.nativeEvent.isComposing &&
-            event.key === "Enter" &&
-            !event.ctrlKey &&
-            !event.metaKey &&
-            text !== ""
-          ) {
-            event.preventDefault();
-            void lookUpCode(text);
-            return;
-          }
-          onKeyDown?.(event);
-        }}
-      />
-      <div className="sr-only" role="status" aria-live="polite">
-        {checking ? "Checking code..." : notice}
-      </div>
-      {notice && <p className="field-hint">{notice}</p>}
-    </div>
-  );
+  return <PriceBookPicker {...props} />;
 }
 
 function PriceBookPicker({
@@ -254,7 +207,12 @@ function PriceBookPicker({
   clientId = null,
   rowKey,
   inputProps,
+  searchMode,
+  exactCode,
 }: ItemPickerProps) {
+  const effectiveMode = searchMode ?? (exactCode ? "code" : "all");
+  const isCodeMode = effectiveMode === "code";
+
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const baseId = useId();
@@ -265,18 +223,69 @@ function PriceBookPicker({
   const [notice, setNotice] = useState("");
   const wrapperRef = useRef<HTMLDivElement>(null);
   const text = value.trim();
+  const textLower = text.toLowerCase();
+
+  // Warm catalog cache for 0ms keystroke filtering on Code and Item.
+  const catalog = useItemCatalog(!disabled, { priceListId, clientId });
+  const indexedCatalog = useMemo<IndexedItem[]>(
+    () =>
+      (catalog.data?.items ?? []).map((item) => ({
+        item,
+        nameLower: item.name.toLowerCase(),
+        skuLower: (item.sku ?? "").toLowerCase(),
+        barcodeLower: (item.barcode ?? "").toLowerCase(),
+      })),
+    [catalog.data?.items],
+  );
+
+  const localResults = useMemo(() => {
+    if (!textLower) return [];
+    return isCodeMode
+      ? rankCodeItems(indexedCatalog, textLower)
+      : rankAllItems(indexedCatalog, textLower);
+  }, [indexedCatalog, isCodeMode, textLower]);
+
   const settled = useDebounced(text, SEARCH_DELAY_MS);
   const search = useItemSearch(settled, open && !disabled, {
     priceListId,
     clientId,
   });
-  // Results belong to the settled text; while the user is still typing they are stale for Enter.
+
+  // While server search is catching up, show 0ms local matches; once settled, prefer fresh server ranking/updates.
   const fresh = settled === text;
-  const results = search.data?.data ?? [];
-  const isSearching = open && text !== "" && (search.isPending || !fresh);
+  const serverResults = useMemo(() => {
+    const raw = search.data?.data ?? [];
+    if (!isCodeMode) return raw;
+    const indexedServer: IndexedItem[] = raw.map((item) => ({
+      item,
+      nameLower: item.name.toLowerCase(),
+      skuLower: (item.sku ?? "").toLowerCase(),
+      barcodeLower: (item.barcode ?? "").toLowerCase(),
+    }));
+    const rankedServer = rankCodeItems(indexedServer, textLower);
+    const seen = new Set(rankedServer.map((item) => item.id));
+    return [
+      ...rankedServer,
+      ...localResults.filter((item) => !seen.has(item.id)),
+    ].slice(0, LOCAL_RESULT_LIMIT);
+  }, [isCodeMode, localResults, search.data?.data, textLower]);
+
+  const results = useMemo(() => {
+    if (text === "") return [];
+    if (fresh && search.isSuccess) return serverResults;
+    if (localResults.length > 0) return localResults;
+    return serverResults;
+  }, [fresh, localResults, search.isSuccess, serverResults, text]);
+
+  const isSearching =
+    open && text !== "" && results.length === 0 && (search.isPending || !fresh);
   const showList = open && text !== "" && results.length > 0;
   const noMatch =
-    open && text !== "" && fresh && search.isSuccess && results.length === 0;
+    open &&
+    text !== "" &&
+    fresh &&
+    search.isSuccess &&
+    results.length === 0;
   const hasListPrice =
     showList && results.some((r) => r.price_source === "list");
   const lists = usePriceLists({ limit: LIST_NAMES_LIMIT }, hasListPrice);
@@ -331,6 +340,63 @@ function PriceBookPicker({
     }
   }
 
+  async function lookUpExactCode(code: string) {
+    lookup.current?.abort();
+    const controller = new AbortController();
+    lookup.current = controller;
+    const key = latest.current.rowKey;
+    const stillHere = () =>
+      !controller.signal.aborted &&
+      store.isCurrent(context) &&
+      latest.current.rowKey === key &&
+      latest.current.text === code;
+    try {
+      // Rust combines `sku` and `barcode` with AND, so run separate exact lookups.
+      const [barcodeRes, skuRes] = await Promise.allSettled([
+        itemsApi.exact(
+          store.api,
+          context,
+          { barcode: code, priceListId, clientId },
+          controller.signal,
+        ),
+        itemsApi.exact(
+          store.api,
+          context,
+          { sku: code, priceListId, clientId },
+          controller.signal,
+        ),
+      ]);
+      if (!stillHere()) return;
+      const barcodeMatch =
+        barcodeRes.status === "fulfilled"
+          ? barcodeRes.value.data.find((item) => item.barcode === code)
+          : undefined;
+      const lowered = code.toLowerCase();
+      const skuMatch =
+        skuRes.status === "fulfilled"
+          ? skuRes.value.data.find(
+              (item) => item.sku?.toLowerCase() === lowered,
+            )
+          : undefined;
+      const match = barcodeMatch ?? skuMatch;
+      if (match) {
+        latest.current.onPick(toPicked(match));
+        setOpen(false);
+        setActiveIndex(-1);
+        setNotice("");
+      } else if (
+        barcodeRes.status === "rejected" &&
+        skuRes.status === "rejected"
+      ) {
+        setNotice("Code could not be checked.");
+      } else {
+        setNotice(`No item matches code ${code}.`);
+      }
+    } catch {
+      if (stillHere()) setNotice("Code could not be checked.");
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (!disabled && !event.nativeEvent.isComposing) {
       if (event.key === "ArrowDown" && showList) {
@@ -352,32 +418,56 @@ function PriceBookPicker({
         setActiveIndex(-1);
         return;
       }
-      if (event.key === "Enter" && open && text !== "") {
-        const exact = fresh
-          ? results.find((item) => item.barcode === text)
-          : undefined;
-        // The highlighted option, else an exact barcode, else the only or first match of the current text.
-        const chosen =
-          exact ??
-          (showList && activeIndex >= 0 ? results[activeIndex] : undefined) ??
-          (showList && fresh ? results[0] : undefined);
-        if (chosen) {
+      if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && text !== "") {
+        if (isCodeMode) {
           event.preventDefault();
-          pick(chosen);
+          const pool = results.length > 0 ? results : localResults;
+          const exactMatch = pool.find(
+            (item) =>
+              item.barcode === text ||
+              item.sku?.toLowerCase() === textLower,
+          );
+          const highlighted =
+            showList && activeIndex >= 0 ? results[activeIndex] : undefined;
+          const chosen = highlighted ?? exactMatch ?? pool[0];
+          if (chosen) {
+            pick(chosen);
+            return;
+          }
+          void lookUpExactCode(text);
           return;
         }
-        if (BARCODE_LIKE.test(text)) {
+        if (open) {
+          if (!fresh && BARCODE_LIKE.test(text)) {
+            event.preventDefault();
+            void lookUpBarcode(text);
+            return;
+          }
+          const exact = results.find((item) => item.barcode === text);
+          const chosen =
+            exact ??
+            (showList && activeIndex >= 0 ? results[activeIndex] : undefined) ??
+            (showList && (fresh || localResults.length > 0)
+              ? results[0]
+              : undefined);
+          if (chosen) {
+            event.preventDefault();
+            pick(chosen);
+            return;
+          }
+          if (BARCODE_LIKE.test(text)) {
+            event.preventDefault();
+            void lookUpBarcode(text);
+            return;
+          }
+          // Nothing to pick: the text stays as typed. Enter never submits the form around the field; the caller's own
+          // key handling (move to the next cell) still runs.
           event.preventDefault();
-          void lookUpBarcode(text);
-          return;
+          if (fresh && search.isSuccess)
+            setNotice("No match, will be added as typed");
+          setOpen(false);
+          setActiveIndex(-1);
         }
-        // Nothing to pick: the text stays as typed. Enter never submits the form around the field; the caller's own
-        // key handling (move to the next cell) still runs.
-        event.preventDefault();
-        if (fresh && search.isSuccess)
-          setNotice("No match, will be added as typed");
-        setOpen(false);
-        setActiveIndex(-1);
       }
     }
     onKeyDown?.(event);
@@ -395,6 +485,7 @@ function PriceBookPicker({
         role="combobox"
         className={`combobox-input ${passthrough.className ?? ""}`.trim()}
         autoComplete="off"
+        spellCheck={false}
         aria-label={label}
         aria-autocomplete="list"
         aria-expanded={showList}
@@ -425,15 +516,22 @@ function PriceBookPicker({
         {isSearching
           ? "Searching items..."
           : notice ||
-            (noMatch ? "No match, will be added as typed" : "") ||
+            (noMatch
+              ? isCodeMode
+                ? `No item matches code ${text}.`
+                : "No match, will be added as typed"
+              : "") ||
             (showList
               ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
               : "")}
       </div>
-      {(notice || noMatch) && (
+      {(notice || (noMatch && !isCodeMode)) && (
         <p className="field-hint">
           {notice || "No match, will be added as typed"}
         </p>
+      )}
+      {noMatch && isCodeMode && !notice && (
+        <p className="field-hint">{`No item matches code ${text}.`}</p>
       )}
       {showList && (
         <div className="combobox-popup item-picker-popup" style={placement}>
@@ -447,48 +545,53 @@ function PriceBookPicker({
             aria-label={`${label} suggestions`}
             className="combobox-list"
           >
-            {results.map((item, index) => (
-              <li
-                key={item.id}
-                id={optionId(index)}
-                role="option"
-                aria-selected={index === activeIndex}
-                className="combobox-option item-option"
-                data-active={index === activeIndex || undefined}
-                // Pick on mousedown so the input keeps focus and blur does not close the list first.
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  pick(item);
-                }}
-                onMouseMove={() => setActiveIndex(index)}
-              >
-                <span className="item-option-main">
-                  <span className="combobox-option-label item-option-name">
-                    {item.name}
-                  </span>
-                  <span className="combobox-option-description item-option-meta">
-                    {[
-                      item.sku,
-                      item.stock_on_hand_milli !== null
-                        ? `${formatQuantity(item.stock_on_hand_milli, item.unit)} on hand`
-                        : item.unit,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                  {item.price_source === "list" && (
-                    <span className="item-option-tag">
-                      {listName(item.price_list_id ?? null)}
+            {results.map((item, index) => {
+              const codeLabel = item.sku || item.barcode || "";
+              const primaryLabel =
+                isCodeMode && codeLabel ? `${codeLabel} — ${item.name}` : item.name;
+              return (
+                <li
+                  key={item.id}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  className="combobox-option item-option"
+                  data-active={index === activeIndex || undefined}
+                  // Pick on mousedown so the input keeps focus and blur does not close the list first.
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    pick(item);
+                  }}
+                  onMouseMove={() => setActiveIndex(index)}
+                >
+                  <span className="item-option-main">
+                    <span className="combobox-option-label item-option-name">
+                      {primaryLabel}
                     </span>
-                  )}
-                </span>
-                <MoneyText
-                  className="item-option-price"
-                  minor={item.effective_price_minor ?? item.price_minor}
-                  currency={organization.currency}
-                />
-              </li>
-            ))}
+                    <span className="combobox-option-description item-option-meta">
+                      {[
+                        isCodeMode ? item.barcode : item.sku,
+                        item.stock_on_hand_milli !== null
+                          ? `${formatQuantity(item.stock_on_hand_milli, item.unit)} on hand`
+                          : item.unit,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                    {item.price_source === "list" && (
+                      <span className="item-option-tag">
+                        {listName(item.price_list_id ?? null)}
+                      </span>
+                    )}
+                  </span>
+                  <MoneyText
+                    className="item-option-price"
+                    minor={item.effective_price_minor ?? item.price_minor}
+                    currency={organization.currency}
+                  />
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

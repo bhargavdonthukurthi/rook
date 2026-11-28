@@ -29,7 +29,7 @@ import { LETTER_STARTERS } from "./letter-starters";
  * This file holds data only and imports types only, so `types/template-schema.ts` can build its default schemas from it.
  */
 
-export type DesignKind = "quote" | "invoice" | "letter";
+export type DesignKind = "quote" | "invoice" | "receipt" | "letter";
 
 export interface DesignDef {
   id: string;
@@ -231,7 +231,7 @@ const line = (
 const totals = (
   layoutStyle: "boxed" | "clean_ruled",
   ...items: WaterfallItem[]
-): TemplateBlock => ({
+): Extract<TemplateBlock, { type: "waterfall_totals" }> => ({
   type: "waterfall_totals",
   id: "waterfall_totals_1",
   layoutStyle,
@@ -425,6 +425,158 @@ function boqQuote(): TemplateLayoutSchema {
     richNotes("Notes and exclusions"),
     signatures(signer("Prepared by"), signer("Authorised signatory", true)),
   ]);
+}
+
+function subcontractorBoqQuote(): TemplateLayoutSchema {
+  return schema(
+    "quote",
+    page({ marginsMm: { top: 12, right: 12, bottom: 12, left: 12 } }),
+    brand("#1E40AF", "#EFF6FF", "split_2col"),
+    [
+      header(),
+      title("QUOTATION / BOQ", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Quote #:",
+        showReferenceBadge: true,
+        showDate: true,
+        dateLabel: "Date:",
+      }),
+      row(
+        "row_parties",
+        col("col_party", 50, client("Prepared for", { showPhone: true, showTaxId: true })),
+        col(
+          "col_facts",
+          50,
+          facts(
+            "facts_1",
+            ["Valid until", DUE],
+            ["Project", PROJECT],
+            ["Work site", "{{project.site_address}}"],
+            ["Est. start / ref", "{{doc.subcontract_no}}"],
+          ),
+        ),
+      ),
+      full(
+        "items",
+        table(
+          [
+            column("c_sn", "#", "sn", 5, "center"),
+            column("c_desc", "Scope / Material & Labor Description", "description", 37),
+            column("c_uom", "Unit", "uom", 8, "center"),
+            column("c_qty", "Qty", "quantity", 10, "right"),
+            column("c_rate", "Rate", "rate", 14, "right"),
+            column("c_tax", "Tax %", "tax_rate", 9, "right"),
+            column("c_amt", "Amount", "amount", 17, "right", "quantity * rate"),
+          ],
+          { density: "compact", gridStyle: "bordered", headerStyle: "charcoal" },
+          { hasSectionHeaders: true },
+        ),
+      ),
+      row(
+        "row_totals",
+        col("col_terms", 54, terms("Payment schedule & terms")),
+        col(
+          "col_totals",
+          46,
+          totals(
+            "boxed",
+            line("subtotal", "Subtotal", "subtotal"),
+            line("discount", "Discount / Contingency", "discount"),
+            line("tax", "Tax", "tax"),
+            line("total", "Total", "grand_total"),
+          ),
+        ),
+      ),
+      full(
+        "exclusions",
+        text(
+          "rich_text_exclusions",
+          "<p>Unless expressly stated in this BOQ, temporary utilities, third-party permit fees, and unforeseen subsurface or structural remedial work are excluded.</p>",
+          "Exclusions & assumptions",
+        ),
+      ),
+      richNotes("Notes"),
+      signatures(
+        signer("Contractor Authorised Signatory", true),
+        signer("Client Acceptance", true),
+      ),
+    ],
+  );
+}
+
+function tmVariationQuote(): TemplateLayoutSchema {
+  return schema(
+    "quote",
+    page(),
+    brand("#0D9488", "#F0FDFA", "minimal_left", { showTagline: false }),
+    [
+      header(),
+      title("VARIATION / T&M ESTIMATE", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Variation #:",
+        showReferenceBadge: true,
+        showDate: true,
+        dateLabel: "Date:",
+      }),
+      rule(),
+      row(
+        "row_parties",
+        col("col_party", 50, client("Client / Main Contractor", { showTaxId: true })),
+        col(
+          "col_facts",
+          50,
+          facts(
+            "facts_1",
+            ["Project", PROJECT],
+            ["Variation / RFI ref", "{{doc.variation_ref}}"],
+            ["Work site", "{{project.site_address}}"],
+            ["Valid until", DUE],
+          ),
+        ),
+      ),
+      full(
+        "items",
+        table(
+          [
+            column("c_sn", "#", "sn", 6, "center"),
+            column("c_desc", "Trade / Material & Spec", "description", 42),
+            column("c_uom", "Unit / Hrs", "uom", 10, "center"),
+            column("c_qty", "Qty", "quantity", 11, "right"),
+            column("c_rate", "Rate", "rate", 14, "right"),
+            column("c_amt", "Amount", "amount", 17, "right", "quantity * rate"),
+          ],
+          { density: "standard", gridStyle: "horizontal", headerStyle: "subtle" },
+        ),
+      ),
+      row(
+        "row_totals",
+        col(
+          "col_approval",
+          54,
+          text(
+            "rich_text_approval",
+            "<p>Work proceeds only upon signed approval of this variation order.</p>",
+            "Approval notice",
+          ),
+        ),
+        col(
+          "col_totals",
+          46,
+          totals(
+            "clean_ruled",
+            line("subtotal", "Subtotal", "subtotal"),
+            line("tax", "Tax", "tax"),
+            line("total", "Total", "grand_total"),
+          ),
+        ),
+      ),
+      richNotes("Notes"),
+      signatures(
+        signer("Submitted by (Subcontractor)"),
+        signer("Approved by (Client / GC)", true),
+      ),
+    ],
+  );
 }
 
 function purchaseOrder(): TemplateLayoutSchema {
@@ -674,6 +826,244 @@ function ipcPaymentApplication(): TemplateLayoutSchema {
   );
 }
 
+function subcontractorProgressInvoice(): TemplateLayoutSchema {
+  return schema(
+    "tax_invoice",
+    page({ marginsMm: { top: 12, right: 12, bottom: 12, left: 12 } }),
+    brand("#7C2D12", "#FFF7ED", "bilingual_3col", {
+      trnLabel: "Tax reg. no.:",
+      crnLabel: "License #:",
+    }),
+    [
+      header(),
+      title("PROGRESS TAX INVOICE", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Invoice #:",
+        showReferenceBadge: true,
+      }),
+      row(
+        "row_parties",
+        col("col_party", 50, client("Billed to", { showPhone: true, showTaxId: true })),
+        col(
+          "col_facts",
+          50,
+          facts(
+            "facts_1",
+            ["Date", ISSUE],
+            ["Due date", DUE],
+            ["Subcontract / PO #", "{{doc.subcontract_no}}"],
+            ["Project", PROJECT],
+            ["Site address", "{{project.site_address}}"],
+            ["Billing period", "{{doc.billing_period}}"],
+          ),
+        ),
+      ),
+      full(
+        "items",
+        table(
+          [
+            column("c_sn", "#", "sn", 5, "center"),
+            column("c_desc", "Scope / Work Package", "description", 37),
+            column("c_uom", "Unit", "uom", 8, "center"),
+            column("c_qty", "Qty", "quantity", 10, "right"),
+            column("c_rate", "Rate", "rate", 14, "right"),
+            column("c_tax", "Tax %", "tax_rate", 9, "right"),
+            column("c_amt", "Amount", "amount", 17, "right", "quantity * rate"),
+          ],
+          { density: "compact", gridStyle: "bordered", headerStyle: "solid" },
+          { hasSectionHeaders: true },
+        ),
+      ),
+      row(
+        "row_totals",
+        col(
+          "col_waiver",
+          52,
+          text(
+            "rich_text_waiver",
+            "<p><strong>Retention summary:</strong> Held {{totals.retention}} {{totals.currency}} per subcontract schedule. Conditional lien waiver applies upon receipt of cleared funds.</p>",
+            "Retention & waiver",
+          ),
+        ),
+        col(
+          "col_totals",
+          48,
+          totals(
+            "boxed",
+            line("subtotal", "Subtotal", "subtotal"),
+            line("retention", "Less: retention holdback", "retention"),
+            line("tax", "Tax", "tax"),
+            line("total", "Total invoice", "grand_total"),
+            line("balance", "Balance due", "balance_due"),
+          ),
+        ),
+      ),
+      full("bank", bank("Bank / wire instructions (quote invoice #)")),
+      richNotes("Notes"),
+      signatures(signer("Contractor Authorised Signatory", true)),
+    ],
+  );
+}
+
+function tmChangeOrderInvoice(): TemplateLayoutSchema {
+  return schema(
+    "tax_invoice",
+    page(),
+    brand("#1E293B", "#F8FAFC", "split_2col"),
+    [
+      header(),
+      title("TAX INVOICE — T&M / CHANGE ORDER", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Invoice #:",
+        showReferenceBadge: true,
+      }),
+      row(
+        "row_parties",
+        col("col_party", 50, client("Billed to", { showPhone: true, showTaxId: true })),
+        col(
+          "col_facts",
+          50,
+          facts(
+            "facts_1",
+            ["Date", ISSUE],
+            ["Due date", DUE],
+            ["PO / Change order #", "{{doc.variation_ref}}"],
+            ["Project", PROJECT],
+            ["Site address", "{{project.site_address}}"],
+            ["Service period", "{{doc.billing_period}}"],
+          ),
+        ),
+      ),
+      full(
+        "items",
+        table(
+          [
+            column("c_sn", "#", "sn", 5, "center"),
+            column("c_desc", "Labor / Material / Equipment / Approved CO", "description", 37),
+            column("c_uom", "Unit / Hrs", "uom", 9, "center"),
+            column("c_qty", "Qty", "quantity", 10, "right"),
+            column("c_rate", "Rate", "rate", 13, "right"),
+            column("c_tax", "Tax %", "tax_rate", 9, "right"),
+            column("c_amt", "Amount", "amount", 17, "right", "quantity * rate"),
+          ],
+          { density: "standard", gridStyle: "bordered", headerStyle: "charcoal" },
+        ),
+      ),
+      row(
+        "row_totals",
+        col(
+          "col_backup",
+          52,
+          text(
+            "rich_text_backup",
+            "<p>Supported by signed daily timesheets & delivery tickets.</p>",
+            "Backup documentation",
+          ),
+        ),
+        col(
+          "col_totals",
+          48,
+          totals(
+            "boxed",
+            line("subtotal", "Subtotal", "subtotal"),
+            line("tax", "Tax", "tax"),
+            line("total", "Total invoice", "grand_total"),
+            line("balance", "Balance due", "balance_due"),
+          ),
+        ),
+      ),
+      full("bank", bank()),
+      richNotes("Notes"),
+      signatures(signer("Authorised signatory", true)),
+    ],
+  );
+}
+
+function aiaG702G703PayApp(): TemplateLayoutSchema {
+  return schema(
+    "ipc_payment_app",
+    page({ size: "A4", orientation: "portrait", marginsMm: { top: 12, right: 12, bottom: 12, left: 12 } }),
+    brand("#9F1239", "#FFF1F2", "split_2col"),
+    [
+      header(),
+      title("APPLICATION & CERTIFICATE FOR PAYMENT (IPC)", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Application #:",
+        showReferenceBadge: true,
+      }),
+      row(
+        "row_parties",
+        col("col_party", 48, client("General Contractor / Owner", { showTaxId: true })),
+        col(
+          "col_facts",
+          52,
+          facts(
+            "facts_1",
+            ["Period to", "{{doc.billing_period}}"],
+            ["Contract date", ISSUE],
+            ["Project", PROJECT],
+            ["Subcontract #", "{{doc.subcontract_no}}"],
+          ),
+        ),
+      ),
+      full(
+        "items",
+        table(
+          [
+            column("c_num", "#", "sn", 5, "center"),
+            column("c_desc", "Work Item / Description", "description", 29),
+            column("c_sched", "Scheduled Value", "contract_amount", 14, "right"),
+            column("c_prev", "Previous", "previous_amount", 13, "right"),
+            column("c_curr", "This Period", "current_amount", 13, "right"),
+            column("c_pct", "Stored / % Complete", "work_done_pct", 11, "right"),
+            column("c_amt", "Balance to Finish", "amount", 15, "right", "quantity * rate"),
+          ],
+          { density: "compact", gridStyle: "bordered", headerStyle: "charcoal" },
+          { hasSectionHeaders: true, isProgressValuation: true },
+        ),
+      ),
+      row(
+        "row_totals",
+        col(
+          "col_contract_summary",
+          48,
+          text(
+            "rich_text_contract_summary",
+            "<p><strong>Subcontract #:</strong> {{doc.subcontract_no}}</p><p><strong>Previously billed:</strong> {{totals.previous_billed}} {{totals.currency}}</p><p><strong>Current retention held:</strong> {{totals.retention}} {{totals.currency}}</p>",
+            "Contract summary",
+          ),
+        ),
+        col(
+          "col_totals",
+          52,
+          totals(
+            "boxed",
+            line("subtotal", "Gross completed & stored to date", "subtotal"),
+            line("retention", "Less: retention", "retention"),
+            line("prev", "Less: previous applications", "previously_certified"),
+            line("tax", "Tax", "tax"),
+            line("total", "Net certified for payment", "grand_total"),
+            line("balance", "Balance due", "balance_due"),
+          ),
+        ),
+      ),
+      full(
+        "certification",
+        text(
+          "rich_text_certification",
+          "<p>The undersigned Contractor certifies that to the best of its knowledge, information and belief, the Work covered by this Application for Payment has been completed in accordance with the Subcontract Documents and all prior certified amounts have been paid to sub-tier suppliers.</p>",
+          "Contractor certification",
+        ),
+      ),
+      richNotes("Remarks"),
+      signatures(
+        signer("Subcontractor Signature & Stamp", true),
+        signer("GC / Consultant Certification", true),
+      ),
+    ],
+  );
+}
+
 function deliveryNote(): TemplateLayoutSchema {
   return schema("delivery_note", page(), brand("#475569", "#F8FAFC", "split_2col"), [
     header(),
@@ -710,6 +1100,256 @@ function deliveryNote(): TemplateLayoutSchema {
     ),
     richNotes("Delivery notes"),
     signatures(signer("Delivered by"), signer("Received by", true)),
+  ]);
+}
+
+/* ---------------------------------------------------------------- receipts */
+
+function blankReceipt(): TemplateLayoutSchema {
+  return schema("sales_receipt", page(), brand("#334155", "#F8FAFC", "minimal_left"), [
+    header(),
+    richNotes(),
+  ]);
+}
+
+function standardSalesReceipt(): TemplateLayoutSchema {
+  return schema("sales_receipt", page(), brand("#1D4ED8", "#EFF6FF", "split_2col"), [
+    header(),
+    title("SALES RECEIPT", {
+      layoutStyle: "left_title_badge_right",
+      referenceLabel: "Receipt no.:",
+      showReferenceBadge: true,
+    }),
+    row(
+      "row_parties",
+      col("col_party", 52, client("Sold to", { showPhone: true, showTrn: true })),
+      col(
+        "col_facts",
+        48,
+        facts(
+          "facts_1",
+          ["Receipt date", ISSUE],
+          ["Payment mode", "{{doc.payment_method}}"],
+          ["Ref / Transaction ID", "{{doc.payment_ref}}"],
+          ["Counter", "{{doc.outlet}}"],
+          ["Status", "{{doc.settlement_status}}"],
+        ),
+      ),
+    ),
+    full(
+      "items",
+      table(
+        standardColumns({ description: "Item & description", amount: "Amount" }),
+        { density: "standard", gridStyle: "horizontal", headerStyle: "solid" },
+      ),
+    ),
+    row(
+      "row_totals",
+      col(
+        "col_receipt_meta",
+        50,
+        text(
+          "rich_text_receipt_summary",
+          "<p><strong>Amount paid:</strong> {{totals.paid}} {{totals.currency}}</p><p><strong>Served by:</strong> {{doc.salesperson}}</p>",
+          "Confirmation",
+        ),
+      ),
+      col(
+        "col_totals",
+        50,
+        totals(
+          "boxed",
+          line("subtotal", "Subtotal", "subtotal"),
+          line("discount", "Discount", "discount"),
+          line("tax", "Tax", "tax"),
+          line("round_off", "Round off", "round_off"),
+          line("total", "Total", "grand_total"),
+          line("balance", "Balance due", "balance_due"),
+        ),
+      ),
+    ),
+    richNotes("Notes & return policy"),
+    signatures(signer("Authorised signatory")),
+  ]);
+}
+
+function taxGstReceipt(): TemplateLayoutSchema {
+  return schema(
+    "sales_receipt",
+    page(),
+    brand("#0F766E", "#F0FDFA", "bilingual_3col", {
+      trnLabel: "Tax registration no.:",
+      showTagline: false,
+    }),
+    [
+      header(),
+      title("TAX RECEIPT", {
+        layoutStyle: "left_title_badge_right",
+        referenceLabel: "Bill no.:",
+        showReferenceBadge: true,
+      }),
+      row(
+        "row_parties",
+        col("col_supplier", 50, company("Seller")),
+        col("col_client", 50, client("Customer", { showPhone: true, showTrn: true })),
+      ),
+      full(
+        "facts",
+        facts(
+          "facts_1",
+          ["Bill date", ISSUE],
+          ["Due date", DUE],
+          ["Payment mode", "{{doc.payment_method}}"],
+          ["Counter", "{{doc.outlet}}"],
+          ["Salesperson", "{{doc.salesperson}}"],
+        ),
+      ),
+      full(
+        "items",
+        table(standardColumns({ description: "Item & HSN", amount: "Amount" }), {
+          density: "compact",
+          gridStyle: "bordered",
+          headerStyle: "charcoal",
+        }),
+      ),
+      row(
+        "row_totals",
+        col("col_bank", 48, bank()),
+        col(
+          "col_totals",
+          52,
+          {
+            ...totals(
+              "boxed",
+              line("subtotal", "Subtotal", "subtotal"),
+              line("discount", "Discount", "discount"),
+              line("tax", "Tax", "tax"),
+              line("round_off", "Round off", "round_off"),
+              line("total", "Total", "grand_total"),
+              line("balance", "Balance due", "balance_due"),
+            ),
+          },
+        ),
+      ),
+      richNotes("Declaration & notes"),
+      signatures(signer("Authorised signatory", true)),
+    ],
+  );
+}
+
+function modernReceipt(): TemplateLayoutSchema {
+  return schema("sales_receipt", page(), brand("#4338CA", "#EEF2FF", "minimal_left"), [
+    header(),
+    title("RECEIPT", {
+      layoutStyle: "center_title_ref_left_date_right",
+      underline: true,
+      referenceLabel: "Receipt no.:",
+      showDate: true,
+      dateLabel: "Date:",
+    }),
+    rule(),
+    row(
+      "row_parties",
+      col("col_party", 50, client("Billed to", { showPhone: true })),
+      col(
+        "col_facts",
+        50,
+        facts(
+          "facts_1",
+          ["Payment mode", "{{doc.payment_method}}"],
+          ["Ref / UTR", "{{doc.payment_ref}}"],
+          ["Amount paid", "{{totals.paid}} {{totals.currency}}"],
+          ["Balance due", "{{totals.balance}} {{totals.currency}}"],
+        ),
+      ),
+    ),
+    full(
+      "items",
+      table(standardColumns({ description: "Item" }), {
+        density: "relaxed",
+        gridStyle: "minimal",
+        headerStyle: "subtle",
+      }),
+    ),
+    row(
+      "row_totals",
+      col(
+        "col_thanks",
+        50,
+        text("rich_text_thanks", "<p>Thank you for your business.</p>", "Receipt note"),
+      ),
+      col(
+        "col_totals",
+        50,
+        totals(
+          "clean_ruled",
+          line("subtotal", "Subtotal", "subtotal"),
+          line("discount", "Discount", "discount"),
+          line("tax", "Tax", "tax"),
+          line("round_off", "Round off", "round_off"),
+          line("total", "Total payable", "grand_total"),
+          line("balance", "Balance due", "balance_due"),
+        ),
+      ),
+    ),
+    richNotes(),
+  ]);
+}
+
+function paymentReceiptA4(): TemplateLayoutSchema {
+  return schema("sales_receipt", page(), brand("#0E7490", "#ECFEFF", "banner_full"), [
+    header(),
+    title("PAYMENT RECEIPT", {
+      layoutStyle: "left_title_badge_right",
+      referenceLabel: "Receipt no.:",
+      showReferenceBadge: true,
+    }),
+    row(
+      "row_parties",
+      col("col_party", 50, client("Received from", { showPhone: true, showTrn: true })),
+      col(
+        "col_facts",
+        50,
+        facts(
+          "facts_1",
+          ["Payment date", ISSUE],
+          ["Payment mode", "{{doc.payment_method}}"],
+          ["Ref / UTR", "{{doc.payment_ref}}"],
+          ["Amount received", "{{totals.paid}} {{totals.currency}}"],
+        ),
+      ),
+    ),
+    full(
+      "items",
+      table(standardColumns({ description: "Details / towards", amount: "Amount" }), {
+        density: "standard",
+        gridStyle: "horizontal",
+        headerStyle: "solid",
+      }),
+    ),
+    row(
+      "row_totals",
+      col(
+        "col_summary",
+        50,
+        text(
+          "rich_text_settlement",
+          "<p>Status: {{doc.settlement_status}}</p>",
+          "Settlement",
+        ),
+      ),
+      col(
+        "col_totals",
+        50,
+        totals(
+          "boxed",
+          line("total", "Total", "grand_total"),
+          line("balance", "Balance due", "balance_due"),
+        ),
+      ),
+    ),
+    richNotes(),
+    signatures(signer("Received by", true)),
   ]);
 }
 
@@ -926,6 +1566,26 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     build: boqQuote,
   },
   {
+    id: "subcontractor_boq_quote",
+    name: "Subcontractor BOQ & Scope Quote",
+    description: "A4 trade quotation with work site details, itemized BOQ, exclusions and dual sign-off.",
+    icon: "HardHat",
+    kind: "quote",
+    schemaKind: "quote",
+    requiredCapabilities: { allOf: ["projects"] },
+    build: subcontractorBoqQuote,
+  },
+  {
+    id: "tm_variation_quote",
+    name: "Time & Materials / Variation Quote",
+    description: "A4 trade T&M or RFI variation estimate with signed approval notice.",
+    icon: "FileText",
+    kind: "quote",
+    schemaKind: "quote",
+    requiredCapabilities: { allOf: ["projects"] },
+    build: tmVariationQuote,
+  },
+  {
     id: "purchase_order",
     name: "Purchase order",
     description: "Order to a vendor with delivery instructions and approval.",
@@ -966,6 +1626,26 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     build: commercialInvoice,
   },
   {
+    id: "subcontractor_progress_invoice",
+    name: "Subcontractor Progress & Retention Invoice",
+    description: "A4 progress tax invoice with billing period, retention holdback, lien waiver and wire instructions.",
+    icon: "FileSpreadsheet",
+    kind: "invoice",
+    schemaKind: "tax_invoice",
+    requiredCapabilities: { allOf: ["projects"], features: ["milestone_billing"] },
+    build: subcontractorProgressInvoice,
+  },
+  {
+    id: "tm_change_order_invoice",
+    name: "T&M & Change Order Invoice",
+    description: "A4 time & materials or approved change-order invoice with daily timesheet backup note.",
+    icon: "Receipt",
+    kind: "invoice",
+    schemaKind: "tax_invoice",
+    requiredCapabilities: { allOf: ["projects"] },
+    build: tmChangeOrderInvoice,
+  },
+  {
     id: "ipc_payment_application",
     name: "Interim payment application",
     description: "Landscape valuation with previous, current and cumulative work and three sign-offs.",
@@ -974,6 +1654,19 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     schemaKind: "ipc_payment_app",
     requiredCapabilities: { allOf: ["payment_applications", "projects", "invoices"] },
     build: ipcPaymentApplication,
+  },
+  {
+    id: "aia_g702_g703_pay_app",
+    name: "Interim Payment Application (G702 / IPC)",
+    description: "A4 portrait certificate of payment with contract summary, SOV breakdown and certification.",
+    icon: "ClipboardList",
+    kind: "invoice",
+    schemaKind: "ipc_payment_app",
+    requiredCapabilities: {
+      allOf: ["payment_applications", "projects", "invoices"],
+      features: ["milestone_billing"],
+    },
+    build: aiaG702G703PayApp,
   },
   {
     id: "delivery_note",
@@ -986,6 +1679,57 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
       anyOf: ["projects", "sales", "inventory", "goods_ledger"],
     },
     build: deliveryNote,
+  },
+  {
+    id: "blank_receipt",
+    name: "Blank",
+    description: "Only your company header and an empty A4 receipt to build on.",
+    icon: "File",
+    kind: "receipt",
+    schemaKind: "sales_receipt",
+    blank: true,
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+    build: blankReceipt,
+  },
+  {
+    id: "standard_sales_receipt",
+    name: "Standard sales receipt",
+    description: "Clean A4 receipt with customer info, payment mode, item table, paid total and return policy.",
+    icon: "Receipt",
+    kind: "receipt",
+    schemaKind: "sales_receipt",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+    build: standardSalesReceipt,
+  },
+  {
+    id: "tax_gst_receipt",
+    name: "Tax receipt",
+    description: "Bordered A4 statutory receipt with seller/buyer tax IDs, HSN/item table, tax split and words.",
+    icon: "FileSpreadsheet",
+    kind: "receipt",
+    schemaKind: "sales_receipt",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+    build: taxGstReceipt,
+  },
+  {
+    id: "modern_receipt",
+    name: "Modern retail receipt",
+    description: "Minimal A4 counter receipt with centered title, compact payment facts and clean ruled totals.",
+    icon: "FileText",
+    kind: "receipt",
+    schemaKind: "sales_receipt",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+    build: modernReceipt,
+  },
+  {
+    id: "payment_receipt_a4",
+    name: "Payment receipt",
+    description: "A4 account settlement receipt highlighting paid amount, towards allocations and closing balance.",
+    icon: "Banknote",
+    kind: "receipt",
+    schemaKind: "sales_receipt",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+    build: paymentReceiptA4,
   },
   {
     id: "blank_letter",
@@ -1065,6 +1809,7 @@ export function designDefById(id: string): DesignDef | undefined {
 const DEFAULT_FOR_SCHEMA_KIND: Record<DocumentKind, string> = {
   quote: "quotation",
   tax_invoice: "tax_invoice",
+  sales_receipt: "standard_sales_receipt",
   ipc_payment_app: "ipc_payment_application",
   purchase_order: "purchase_order",
   delivery_note: "delivery_note",
@@ -1082,6 +1827,7 @@ export function buildDesignForSchemaKind(kind: DocumentKind): TemplateLayoutSche
 export const DEFAULT_DESIGN_FOR_KIND: Record<DesignKind, string> = {
   quote: "quotation",
   invoice: "tax_invoice",
+  receipt: "standard_sales_receipt",
   letter: "noc_letter",
 };
 

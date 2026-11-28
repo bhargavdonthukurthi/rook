@@ -50,6 +50,24 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "doc.valuation_period", label: "Valuation period", group: "Document", hidden: true },
   { key: "doc.contract_ref", label: "Contract reference", group: "Document", hidden: true },
   {
+    key: "doc.subcontract_no",
+    label: "Subcontract / PO #",
+    group: "Document",
+    requiredCapabilities: { allOf: ["projects"] },
+  },
+  {
+    key: "doc.billing_period",
+    label: "Billing period",
+    group: "Document",
+    requiredCapabilities: { allOf: ["projects"] },
+  },
+  {
+    key: "doc.variation_ref",
+    label: "Variation / RFI ref",
+    group: "Document",
+    requiredCapabilities: { allOf: ["projects"] },
+  },
+  {
     key: "custom.field_name",
     label: "Additional detail (replace field_name with its label, lower case, words joined by _)",
     group: "Document",
@@ -59,12 +77,54 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "doc.payment_terms", label: "Payment terms", group: "Document" },
   { key: "doc.bank_details", label: "Bank details", group: "Document" },
   { key: "doc.salutation", label: "Salutation", group: "Document" },
+  {
+    key: "doc.payment_method",
+    label: "Payment mode",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+  },
+  {
+    key: "doc.payment_ref",
+    label: "Payment reference",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+  },
+  {
+    key: "doc.outlet",
+    label: "Counter / outlet",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts"] },
+  },
+  {
+    key: "doc.salesperson",
+    label: "Salesperson",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts"] },
+  },
+  {
+    key: "doc.vehicle",
+    label: "Delivery vehicle",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts"] },
+  },
+  {
+    key: "doc.settlement_status",
+    label: "Settlement status",
+    group: "Document",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+  },
   { key: "client.name", label: "Client name", group: "Client" },
   { key: "client.address", label: "Client address", group: "Client" },
   { key: "client.email", label: "Client email", group: "Client" },
   { key: "client.tax_id", label: "Client tax number", group: "Client" },
   { key: "project.name", label: "Project name", group: "Project", requiredCapabilities: { allOf: ["projects"] } },
   { key: "project.subject", label: "Subject", group: "Project", requiredCapabilities: { allOf: ["projects"] } },
+  {
+    key: "project.site_address",
+    label: "Work site address",
+    group: "Project",
+    requiredCapabilities: { allOf: ["projects"] },
+  },
   { key: "project.plot_number", label: "Plot number", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
   { key: "project.consultant", label: "Consultant", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
   { key: "company.name", label: "Company name", group: "Company" },
@@ -76,6 +136,18 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "totals.tax", label: "Tax", group: "Totals" },
   { key: "totals.total", label: "Total", group: "Totals" },
   { key: "totals.retention", label: "Retention", group: "Totals", requiredCapabilities: { allOf: ["projects"], features: ["milestone_billing"] } },
+  {
+    key: "totals.previous_billed",
+    label: "Previously certified / billed",
+    group: "Totals",
+    requiredCapabilities: { allOf: ["payment_applications", "projects", "invoices"] },
+  },
+  {
+    key: "totals.paid",
+    label: "Amount paid",
+    group: "Totals",
+    requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
+  },
   { key: "totals.balance", label: "Balance due", group: "Totals" },
   { key: "totals.currency", label: "Currency", group: "Totals" },
 ];
@@ -175,6 +247,7 @@ function companyContext(org: OrgLike): VariableContext {
 const KIND_LABEL: Record<string, string> = {
   quote: "Quote",
   invoice: "Invoice",
+  receipt: "Receipt",
   letter: "Letter",
 };
 
@@ -202,6 +275,12 @@ export function buildVariableContext(
   const exp = exponentForCurrency(currency);
   const money = (minor: number) => decimalMoney(minor, exp);
   const meta = draft.metaJson;
+  const paidMinor =
+    typeof meta.paid_minor === "number"
+      ? meta.paid_minor
+      : Math.max(0, b.total - b.balance);
+  const previousBilledMinor =
+    typeof meta.previous_billed_minor === "number" ? meta.previous_billed_minor : 0;
   return {
     "doc.reference": draft.reference,
     "doc.kind": KIND_LABEL[draft.kind] ?? draft.kind,
@@ -210,6 +289,15 @@ export function buildVariableContext(
     "doc.status": draft.status,
     "doc.valuation_period": str(meta.valuation_period),
     "doc.contract_ref": str(meta.contract_ref),
+    "doc.subcontract_no": str(meta.subcontract_no) || str(meta.contract_ref),
+    "doc.billing_period": str(meta.billing_period) || str(meta.valuation_period),
+    "doc.variation_ref": str(meta.variation_ref),
+    "doc.payment_method": str(meta.payment_method),
+    "doc.payment_ref": str(meta.payment_ref),
+    "doc.outlet": str(meta.outlet),
+    "doc.salesperson": str(meta.salesperson),
+    "doc.vehicle": str(meta.vehicle),
+    "doc.settlement_status": str(meta.settlement_status),
     "doc.notes": draft.notes,
     "doc.payment_terms": draft.paymentTerms,
     "doc.bank_details": draft.bankDetails,
@@ -220,6 +308,7 @@ export function buildVariableContext(
     "client.tax_id": draft.clientTaxId,
     "project.name": draft.project,
     "project.subject": draft.subject,
+    "project.site_address": str(meta.site_address) || str(meta.plot_number),
     "project.plot_number": str(meta.plot_number),
     "project.consultant": str(meta.consultant),
     ...companyContext(org),
@@ -227,6 +316,8 @@ export function buildVariableContext(
     "totals.tax": money(b.tax),
     "totals.total": money(b.total),
     "totals.retention": money(b.retention),
+    "totals.previous_billed": money(previousBilledMinor),
+    "totals.paid": money(paidMinor),
     "totals.balance": money(b.balance),
     "totals.currency": currency,
     ...customFieldContext(meta),
@@ -245,13 +336,23 @@ export function sampleVariableContext(
       )
     : {};
   return {
-    "doc.reference": kind === "letter" ? "LTR-2026-001" : "SAMPLE-001",
+    "doc.reference":
+      kind === "letter" ? "LTR-2026-001" : kind === "receipt" ? "RCP-2026-001" : "SAMPLE-001",
     "doc.kind": KIND_LABEL[kind] ?? "Document",
     "doc.issue_date": today,
     "doc.due_date": "2026-11-29",
-    "doc.status": "draft",
+    "doc.status": kind === "receipt" ? "paid" : "draft",
     "doc.valuation_period": "01 Nov 2026 - 30 Nov 2026",
     "doc.contract_ref": "CONTRACT-001",
+    "doc.subcontract_no": "SC-2026-014",
+    "doc.billing_period": "01 Nov 2026 - 30 Nov 2026",
+    "doc.variation_ref": "VO-004 / RFI-19",
+    "doc.payment_method": "UPI / QR",
+    "doc.payment_ref": "UTR-90421831",
+    "doc.outlet": "Main Counter",
+    "doc.salesperson": "Counter Staff",
+    "doc.vehicle": "Dispatch Van 01",
+    "doc.settlement_status": "Paid in full",
     "doc.notes": "Sample note for the customer.",
     "doc.payment_terms": "Payment due within 30 days of invoice date.",
     "doc.bank_details": "Sample Bank, Account 0000000000",
@@ -262,6 +363,7 @@ export function sampleVariableContext(
     "client.tax_id": "100000000000003",
     "project.name": "Sample project",
     "project.subject": "Sample subject",
+    "project.site_address": "Plot 421-B, Industrial Zone",
     "project.plot_number": "Plot 421-B, Downtown",
     "project.consultant": "Consultant Engineer LLC",
     "company.name": "Sample Company LLC",
@@ -274,7 +376,9 @@ export function sampleVariableContext(
     "totals.tax": "340.00",
     "totals.total": "7,140.00",
     "totals.retention": "357.00",
-    "totals.balance": "7,140.00",
+    "totals.previous_billed": "18,500.00",
+    "totals.paid": "7,140.00",
+    "totals.balance": kind === "receipt" ? "0.00" : "7,140.00",
     "totals.currency": "AED",
     "custom.field_name": "Sample detail",
     // Letters also show sample people, pay and dates; every other kind is unchanged.

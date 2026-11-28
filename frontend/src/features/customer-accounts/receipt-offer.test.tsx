@@ -80,8 +80,8 @@ test("a cash sale via Save & Receipt opens the receipt preview directly, and Sav
   await user.type(screen.getByLabelText(/^Sale total/), "5");
   await user.click(screen.getByRole("button", { name: "Paid in full" }));
   await user.click(screen.getByRole("button", { name: /Save & Receipt/ }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
-  expect(lastSpec().title).toBe("CASH SALE RECEIPT");
+  await screen.findByRole("dialog", { name: "Sales receipt" });
+  expect(lastSpec().title).toBe("SALES RECEIPT");
   expect(lastSpec().reference).toBe(cashSale.reference_no);
 
   // Close receipt and save another via Save & New

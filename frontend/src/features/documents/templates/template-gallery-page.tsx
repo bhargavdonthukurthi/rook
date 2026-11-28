@@ -86,11 +86,13 @@ import "./templates.css";
 const MODULE_OF: Record<TemplateKind, string> = {
   quote: "quotes",
   invoice: "invoices",
+  receipt: "sales",
   letter: "quotes",
 };
 const TAB_LABEL: Record<TemplateKind, string> = {
   quote: "Quotes",
   invoice: "Invoices",
+  receipt: "Receipts",
   letter: "Letters & Agreements",
 };
 
@@ -173,6 +175,13 @@ export default function TemplateGalleryPage() {
 
   // A kind is offered only while its document module is on (the route needs at least one of them).
   const kinds = TEMPLATE_KINDS.filter((kind) => {
+    if (kind === "receipt") {
+      return (
+        moduleVisible("sales", modules, role) ||
+        moduleVisible("customer_accounts", modules, role) ||
+        moduleVisible("payments", modules, role)
+      );
+    }
     if (kind === "letter") {
       return (
         moduleVisible("letters", modules, role) ||

@@ -895,22 +895,6 @@ export function PreferencesSection() {
                 ]}
               />
             </div>
-            {capabilities.counterOrAccounts && (
-              <div className="settings-field-grid">
-                <RHFSelect
-                  control={form.control}
-                  name="default_receipt_size"
-                  label="Default retail receipt format"
-                  hint="Paper or thermal roll width opened by default after saving a counter sale."
-                  options={[
-                    { value: "thermal_80mm", label: "80mm Thermal Roll" },
-                    { value: "thermal_58mm", label: "58mm Thermal Roll" },
-                    { value: "a5", label: "A5 Receipt / Invoice" },
-                    { value: "a4", label: "A4 Tax Invoice" },
-                  ]}
-                />
-              </div>
-            )}
             {capabilities.quotes && (
               <div className="settings-field-grid">
                 <RHFField
@@ -1269,10 +1253,12 @@ export function BrandingSection() {
 
         {(capabilities.quotes ||
           capabilities.invoices ||
+          capabilities.counterOrAccounts ||
+          capabilities.invoicePayments ||
           capabilities.letters) && (
           <SettingsCard
             title="Document templates"
-            description="Choose how your quotes, invoices, and letters look, and which design new documents start from."
+            description="Choose how your quotes, invoices, receipts, and letters look, and which design new documents start from."
           >
             <div>
               <Link

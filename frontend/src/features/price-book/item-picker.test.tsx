@@ -233,4 +233,31 @@ describe("item picker in the document editor", () => {
     await waitFor(() => expect(description).toHaveValue("Rice cooker"));
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
   });
+
+  test("searchMode='code' searches numeric/text SKU & barcode instantaneously and Enter picks top match into Qty", async () => {
+    const numericItem = {
+      ...bag,
+      id: 42,
+      name: "Cement 50kg",
+      sku: "10125",
+      barcode: "8901234567890",
+      price_minor: 35000,
+    };
+    editorHandlers({});
+    registerItemList([rice, numericItem]);
+    const { user } = await coreSetup(
+      "/org/21/sales/new",
+      "owner",
+      [...withBook, "customer_accounts", "sales"],
+    );
+    const code = await screen.findByLabelText("Item 1 code");
+    await user.type(code, "10125");
+    const option = await screen.findByRole("option", { name: /10125 — Cement 50kg/ });
+    expect(option).toBeVisible();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Item 1 description")).toHaveValue("Cement 50kg"),
+    );
+    expect(screen.getByLabelText("Item 1 quantity")).toHaveFocus();
+  });
 });

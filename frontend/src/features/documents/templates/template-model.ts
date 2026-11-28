@@ -35,10 +35,11 @@ import {
  * document (`applyTemplateToDocument`), so editing or deleting a template later changes no existing document.
  */
 
-export type TemplateKind = "quote" | "invoice" | "letter";
+export type TemplateKind = "quote" | "invoice" | "receipt" | "letter";
 export const TEMPLATE_KINDS: readonly TemplateKind[] = [
   "quote",
   "invoice",
+  "receipt",
   "letter",
 ];
 export function isTemplateKind(value: unknown): value is TemplateKind {
@@ -104,10 +105,11 @@ export interface BrokenTemplate {
 
 export interface TemplateLibrary {
   v: 1;
-  /** The default of each kind for templates WITHOUT a category (the only default quotes and invoices have). */
+  /** The default of each kind for templates WITHOUT a category. */
   defaultByKind: {
     quote?: string | null;
     invoice?: string | null;
+    receipt?: string | null;
     letter?: string | null;
   };
   /** The default of each (kind, category): one per letter type. Absent when there is none. Read with `defaultIdFor`. */
@@ -260,6 +262,10 @@ export function isTemplateAllowed(
     schemaKind === "completion_certificate"
   ) {
     if (!check({ allOf: ["projects"] })) return false;
+  } else if (schemaKind === "sales_receipt") {
+    if (!check({ anyOf: ["sales", "customer_accounts", "payments"] })) {
+      return false;
+    }
   } else if (schemaKind === "offer_letter") {
     if (!check({ allOf: ["employees"] })) return false;
   }

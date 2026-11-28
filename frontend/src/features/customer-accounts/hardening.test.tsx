@@ -1022,8 +1022,9 @@ test("the picker prices items through the customer's list: effective price, the 
   );
   const item = within(dialog).getByLabelText("Item 1 description");
   await user.type(item, "a");
-  const option = await screen.findByRole("option", { name: /Basmati rice/ });
+  await waitFor(() => expect(requests.length).toBeGreaterThan(0));
   expect(requests.at(-1)!.get("client_id")).toBe("4");
+  const option = await screen.findByRole("option", { name: /Basmati rice/ });
   expect(option).toHaveTextContent(
     formatMoney(9000, "KWD").replace(/\s/g, " "),
   );

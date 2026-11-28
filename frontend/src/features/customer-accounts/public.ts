@@ -38,6 +38,7 @@ export {
   type DeliveryChallanOptions,
   type ReceiptSize,
 } from "./receipt-pdf";
+export { activeReceiptTemplateSchema } from "./receipt-template";
 export {
   amountToIndianWords,
   buildUpiQrDataUrl,

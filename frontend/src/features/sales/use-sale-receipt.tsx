@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { InlineAlert } from "../../design-system";
+import { useDocumentTemplates } from "../../api/document-templates";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
 import { useClients } from "../../api/resource-hooks";
 import { salesApi, type SaleDetail } from "../../api/sales";
@@ -7,6 +8,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatMoney } from "../../domain/money";
 import {
+  activeReceiptTemplateSchema,
   cashSaleReceiptPdfSpec,
   deliveryChallanPdfSpec,
   methodLabel,
@@ -33,18 +35,20 @@ import { hasReceipt, paymentEntry, saleEntry } from "./model";
 export function useSaleReceipt() {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const { library } = useDocumentTemplates();
   const clients = useClients();
   const pdf = usePdfPreview();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
-  async function showSale(sale: SaleDetail, size: ReceiptSize) {
+  async function showSale(sale: SaleDetail, size: ReceiptSize = "a4") {
     if (!hasReceipt(sale)) {
       setError("This sale is void and has no receipt.");
       return;
     }
     const payment = paymentEntry(sale);
     const hasPayment = payment && payment.status === "active" && payment.amount_minor > 0;
+    const settledMinor = hasPayment ? payment.amount_minor : (sale.settled_minor ?? 0);
     const client = clients.data?.find((c) => c.id === sale.client_id);
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
@@ -70,12 +74,7 @@ export function useSaleReceipt() {
           ? clientMeta.gstin
           : "";
     const isTax = Boolean(sale.tax);
-    const sizes: readonly ReceiptSize[] = [
-      "thermal_80mm",
-      "thermal_58mm",
-      "a5",
-      "a4",
-    ];
+    const templateSchema = activeReceiptTemplateSchema(library, "sale");
     await pdf.show(
       cashSaleReceiptPdfSpec(
         org,
@@ -88,20 +87,16 @@ export function useSaleReceipt() {
         hasPayment ? payment : null,
         currency,
         size,
+        { templateSchema },
       ),
       {
-        title: hasPayment ? "Cash sale receipt" : isTax ? "Tax invoice" : "Sale invoice",
+        title: settledMinor > 0 ? "Sales receipt" : isTax ? "Tax invoice" : "Sale receipt",
         description: `${sale.reference_no} for ${name}.`,
         filename: `${isTax ? "tax-invoice" : "receipt"}-${sale.reference_no || sale.id}.pdf`,
         shareText: hasPayment
           ? `Receipt ${sale.reference_no} from ${organization.name}: ${formatMoney(payment.amount_minor, currency)} received on ${payment.entry_date}${payment.method ? ` (${methodLabel(payment.method)})` : ""}. Thank you, ${name}.`
-          : `Invoice ${sale.reference_no} from ${organization.name}: ${formatMoney(sale.amount_minor, currency)} for ${name}. Thank you.`,
+          : `Sale ${sale.reference_no} from ${organization.name}: ${formatMoney(sale.amount_minor, currency)} for ${name}. Thank you.`,
         phone,
-        size,
-        sizes,
-        onSizeChange: (nextSize) => {
-          void showSale(sale, nextSize);
-        },
       },
     );
   }
@@ -109,7 +104,7 @@ export function useSaleReceipt() {
   async function showPayment(
     sale: SaleDetail,
     settled: SaleDetail["settled_by"][number],
-    size: ReceiptSize = "a5",
+    size: ReceiptSize = "a4",
   ) {
     const client = clients.data?.find((c) => c.id === sale.client_id);
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
@@ -159,12 +154,7 @@ export function useSaleReceipt() {
         },
       ],
     };
-    const sizes: readonly ReceiptSize[] = [
-      "a5",
-      "thermal_80mm",
-      "thermal_58mm",
-      "a4",
-    ];
+    const templateSchema = activeReceiptTemplateSchema(library, "payment");
     await pdf.show(
       paymentReceiptPdfSpec(
         org,
@@ -173,6 +163,7 @@ export function useSaleReceipt() {
         [saleEntry(sale)],
         currency,
         size,
+        { templateSchema },
       ),
       {
         title: "Payment receipt",
@@ -180,16 +171,11 @@ export function useSaleReceipt() {
         filename: `receipt-${settled.reference_no || settled.id}.pdf`,
         shareText: `Payment receipt ${settled.reference_no || `#${settled.id}`} from ${organization.name}: ${formatMoney(settled.payment_amount_minor, currency)} received on ${settled.entry_date}. Thank you, ${name}.`,
         phone,
-        size,
-        sizes,
-        onSizeChange: (nextSize) => {
-          void showPayment(sale, settled, nextSize);
-        },
       },
     );
   }
 
-  async function show(id: number, size: ReceiptSize) {
+  async function show(id: number, size: ReceiptSize = "a4") {
     setError("");
     setPending(true);
     try {

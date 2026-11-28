@@ -1,3 +1,4 @@
+/* eslint-disable local/feature-policy -- document template colors in test assertions are user-configured branding data */
 import { describe, expect, it } from "vitest";
 import type { AccountEntry } from "../../api/accounts";
 import type { PdfTable } from "../../document-engine/types";
@@ -124,7 +125,7 @@ describe("account statement PDF spec", () => {
 describe("receipt PDF specs", () => {
   const customer = { name: "Short Client", phone: "+965 5555 1234" };
   const pay = payment as unknown as AccountEntry;
-  it("builds a payment receipt on A5 with what it settled", () => {
+  it("builds a payment receipt on A4 by default with what it settled", () => {
     const spec = paymentReceiptPdfSpec(
       org,
       customer,
@@ -134,7 +135,7 @@ describe("receipt PDF specs", () => {
     );
     expect(spec.title).toBe("PAYMENT RECEIPT");
     expect(spec.reference).toBe("R-000001");
-    expect(spec.page).toEqual(receiptPages.a5);
+    expect(spec.page).toEqual(receiptPages.a4);
     expect(spec.blocks).toContainEqual({
       type: "money",
       label: "AMOUNT RECEIVED",
@@ -221,5 +222,57 @@ describe("receipt PDF specs", () => {
     expect(JSON.stringify(spec.blocks)).toContain(
       "Left on account for this sale: KWD 1.500",
     );
+  });
+  it("renders standard A4 sales & payment receipts through Document Template schemas while preserving Payment Receipt allocation layout", async () => {
+    const { designSchema } = await import("../documents/templates/template-model");
+    const { renderSaleReceiptFromTemplate, renderPaymentReceiptFromTemplate } =
+      await import("./receipt-template");
+    const customSchema = designSchema("standard_sales_receipt");
+    customSchema.brandConfig.accentColor = "#0F766E";
+
+    const creditSaleSpec = renderSaleReceiptFromTemplate({
+      schema: customSchema,
+      org: { ...org, tax: { label: "GST", registrationNumber: "29ABCDE1234F1Z5" } },
+      customer: { name: "Acme Retail", phone: "9876543210" },
+      sale: {
+        ...cashSale,
+        reference_no: "S-000099",
+        amount_minor: 15000,
+        settled_minor: 0,
+      } as unknown as AccountEntry,
+      payment: null,
+      currency: "INR",
+    });
+    expect(creditSaleSpec.page).toEqual(receiptPages.a4);
+    expect(creditSaleSpec.branding.color).toBe("#0F766E");
+    expect(creditSaleSpec.blocks).toContainEqual({
+      type: "money",
+      label: "BALANCE DUE",
+      minor: 15000,
+      currency: "INR",
+      boxed: true,
+    });
+
+    const paymentSpec = renderPaymentReceiptFromTemplate({
+      schema: customSchema,
+      org,
+      customer,
+      payment: {
+        ...pay,
+        method: "cash",
+        amount_minor: 600_000,
+      } as unknown as AccountEntry,
+      entries: statementEntries,
+      currency: "INR",
+    });
+    expect(paymentSpec.title).toBe("PAYMENT RECEIPT");
+    expect(paymentSpec.page).toEqual(receiptPages.a4);
+    expect(paymentSpec.branding.color).toBe("#0F766E");
+    const paymentJson = JSON.stringify(paymentSpec.blocks);
+    expect(paymentJson).toContain("TOWARDS");
+    expect(paymentJson).toContain("S-000001");
+    expect(paymentJson).toContain("PREVIOUS");
+    expect(paymentJson).toContain("CLOSING");
+    expect(paymentJson).toContain("[ Affix ₹1 Revenue Stamp ]");
   });
 });

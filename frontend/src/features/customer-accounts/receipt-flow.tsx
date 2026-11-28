@@ -1,12 +1,11 @@
 import { useCallback, useMemo, useRef } from "react";
-import {
-  InlineAlert,
-  useOptionalToast,
-} from "../../design-system";
+import { InlineAlert, useOptionalToast } from "../../design-system";
 import type { AccountEntry, SaleResult } from "../../api/accounts";
+import { useDocumentTemplates } from "../../api/document-templates";
 import { useWorkspace } from "../../app/workspace-context";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { formatMoney } from "../../domain/money";
+import type { TemplateLayoutSchema } from "../documents/templates/types/template-schema";
 import { methodLabel } from "./model";
 import { pdfOrgFromOrganization, type PdfOrg, type ReceiptSize } from "./pdf-common";
 import {
@@ -18,6 +17,7 @@ import {
   cashSaleReceiptPdfSpec,
   paymentReceiptPdfSpec,
 } from "./receipt-pdf";
+import { activeReceiptTemplateSchema } from "./receipt-template";
 
 type Customer = {
   name: string;
@@ -26,56 +26,47 @@ type Customer = {
   tax_id?: string;
 };
 
-const SALE_RECEIPT_SIZES: readonly ReceiptSize[] = [
-  "thermal_80mm",
-  "thermal_58mm",
-  "a5",
-  "a4",
-];
-
-const PAYMENT_RECEIPT_SIZES: readonly ReceiptSize[] = [
-  "a5",
-  "thermal_80mm",
-  "thermal_58mm",
-  "a4",
-];
-
 /**
- * The receipt for a payment, or for a cash sale (a sale with its linked payment), with the texts the preview dialog
- * shows and shares. One place for the statement's row action and for the "Print receipt" action after saving.
+ * The A4 receipt for a payment, or for any non-void sale (cash, partial, or credit), rendered via the
+ * organization's active default `"receipt"` template.
  */
 export function receiptFor(input: {
   org: PdfOrg;
   organizationName: string;
   currency: string;
   customer: Customer;
-  /** The payment, or the cash sale. */
+  /** The payment or sale entry. */
   entry: AccountEntry;
-  /** The payment linked to a cash sale. */
+  /** The payment linked to a counter sale, if any. */
   linkedPayment?: AccountEntry;
   /** The statement entries, to say "part of" for a bill this payment did not clear alone. */
   entries: readonly AccountEntry[];
-  size: ReceiptSize;
+  size?: ReceiptSize;
+  templateSchema?: TemplateLayoutSchema | null;
 }): { spec: PdfDocumentSpec; meta: PdfPreviewMeta } {
-  const { org, organizationName, currency, customer, entry, size } = input;
+  const { org, organizationName, currency, customer, entry } = input;
   const isSale = entry.entry_type === "SALE";
   const paid = input.linkedPayment ?? null;
+  const paidTotalMinor = paid ? paid.amount_minor : (entry.settled_minor ?? 0);
   const spec = isSale
-    ? cashSaleReceiptPdfSpec(org, customer, entry, paid, currency, size)
+    ? cashSaleReceiptPdfSpec(org, customer, entry, paid, currency, "a4", {
+        templateSchema: input.templateSchema,
+      })
     : paymentReceiptPdfSpec(
         org,
         customer,
         entry,
         input.entries,
         currency,
-        size,
+        "a4",
+        { templateSchema: input.templateSchema },
       );
   return {
     spec,
     meta: {
       title: isSale
-        ? paid
-          ? "Cash sale receipt"
+        ? paidTotalMinor > 0
+          ? "Sales receipt"
           : "Tax invoice / Sale receipt"
         : "Payment receipt",
       description: `${entry.reference_no} for ${customer.name}.`,
@@ -89,11 +80,12 @@ export function receiptFor(input: {
 }
 
 /**
- * After a sale or payment is saved: a success toast whose "Print receipt" action opens the receipt (preview, download,
+ * After a sale or payment is saved: a success toast whose action opens the standard A4 receipt (preview, download,
  * share), or a direct `previewSale` call for the POS workflow. Render `view` once on the page.
  */
 export function useReceiptOffer() {
   const { organization } = useWorkspace();
+  const { library } = useDocumentTemplates();
   const toast = useOptionalToast();
   const pdf = usePdfPreview();
   const currency = organization.currency;
@@ -109,45 +101,26 @@ export function useReceiptOffer() {
       linkedPayment: AccountEntry | undefined,
       customer: Customer,
       entries: readonly AccountEntry[],
-      initialSize: ReceiptSize = "a5",
     ) => {
-      const sizes =
-        entry.entry_type === "SALE"
-          ? SALE_RECEIPT_SIZES
-          : PAYMENT_RECEIPT_SIZES;
-      const showSize = (size: ReceiptSize): Promise<boolean> => {
-        const { spec, meta } = receiptFor({
-          org,
-          organizationName: organization.name,
-          currency,
-          customer,
-          entry,
-          linkedPayment,
-          entries,
-          size,
-        });
-        return pdf.show(spec, {
-          ...meta,
-          size,
-          sizes,
-          onSizeChange: (nextSize) => {
-            void showSize(nextSize);
-          },
-        });
-      };
-      return showSize(initialSize);
+      const templateSchema = activeReceiptTemplateSchema(
+        library,
+        entry.entry_type === "SALE" ? "sale" : "payment",
+      );
+      const { spec, meta } = receiptFor({
+        org,
+        organizationName: organization.name,
+        currency,
+        customer,
+        entry,
+        linkedPayment,
+        entries,
+        size: "a4",
+        templateSchema,
+      });
+      return pdf.show(spec, meta);
     },
-    [org, organization.name, currency, pdf],
+    [library, org, organization.name, currency, pdf],
   );
-
-  const rawDefaultSize = organization.meta_json?.default_receipt_size;
-  const defaultSaleReceiptSize: ReceiptSize =
-    rawDefaultSize === "thermal_80mm" ||
-    rawDefaultSize === "thermal_58mm" ||
-    rawDefaultSize === "a5" ||
-    rawDefaultSize === "a4"
-      ? rawDefaultSize
-      : "thermal_80mm";
 
   const previewSale = useCallback(
     (
@@ -155,11 +128,10 @@ export function useReceiptOffer() {
       customer: Customer,
       options?: { size?: ReceiptSize; onClose?: () => void },
     ) => {
-      const size = options?.size ?? defaultSaleReceiptSize;
       onCloseRef.current = options?.onClose;
-      return open(result.sale, result.payment ?? undefined, customer, [], size);
+      return open(result.sale, result.payment ?? undefined, customer, []);
     },
-    [open, defaultSaleReceiptSize],
+    [open],
   );
 
   const handleClose = useCallback(() => {
@@ -180,16 +152,10 @@ export function useReceiptOffer() {
         description: [sale.reference_no, name].filter(Boolean).join(" · "),
         duration: 10_000,
         action: {
-          label: payment ? "Print receipt" : "Print invoice",
+          label: "Print receipt",
           onSelect: () => {
             onCloseRef.current = undefined;
-            void open(
-              sale,
-              payment ?? undefined,
-              { name, phone },
-              [],
-              defaultSaleReceiptSize,
-            );
+            void open(sale, payment ?? undefined, { name, phone }, []);
           },
         },
       });
@@ -209,7 +175,7 @@ export function useReceiptOffer() {
           label: "Print receipt",
           onSelect: () => {
             onCloseRef.current = undefined;
-            void open(entry, undefined, { name, phone }, entries, "a5");
+            void open(entry, undefined, { name, phone }, entries);
           },
         },
       });
@@ -218,10 +184,7 @@ export function useReceiptOffer() {
       <>
         {pdf.error && <InlineAlert tone="error">{pdf.error}</InlineAlert>}
         {pdf.preview && (
-          <PdfPreviewDialog
-            preview={pdf.preview}
-            onClose={handleClose}
-          />
+          <PdfPreviewDialog preview={pdf.preview} onClose={handleClose} />
         )}
       </>
     ),

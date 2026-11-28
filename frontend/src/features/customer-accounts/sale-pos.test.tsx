@@ -216,7 +216,13 @@ test("Paid in full fills the sale total and checkout summary shows Total Payable
     total,
   );
 
-  // Cash is selected by default; clicking Paid in full fills 3.000 with zero owing.
+  // Credit is selected by default on named/empty customer sales.
+  expect(within(pos).getByRole("button", { name: "Credit" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  // Clicking Cash + Paid in full fills 3.000 with zero owing.
+  await user.click(within(pos).getByRole("button", { name: "Cash" }));
   await user.click(action);
   expect(within(pos).getByLabelText(/^Paid now/)).toHaveValue("3.000");
   expect(summary.querySelector("[data-owing]")).toBeNull();
@@ -235,12 +241,38 @@ test("Paid in full fills the sale total and checkout summary shows Total Payable
   );
 });
 
-test("payment mode defaults to Cash, payment method syncs plain labels, and reference input appears only for non-cash", async () => {
-  const { user, pos } = await openPos();
-  expect(within(pos).getByRole("button", { name: "Cash" })).toHaveAttribute(
+test("payment mode defaults to Credit, Walk-in switches to Cash and back, and reference input appears only for non-cash", async () => {
+  const { user, pos } = await openPos({
+    path: "/org/21/customer_accounts",
+    modules: withSalesAndBook,
+  });
+  expect(within(pos).getByRole("button", { name: "Credit" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  // Walk-in defaults to instant Cash, and picking a named customer restores Credit.
+  const walkInBtn = within(pos).getByRole("button", {
+    name: /Walk-in customer/i,
+  });
+  await user.click(walkInBtn);
+  await waitFor(() =>
+    expect(within(pos).getByRole("button", { name: "Cash" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+  await user.click(within(pos).getByRole("combobox", { name: "Customer" }));
+  await user.click(
+    await screen.findByRole("option", { name: /Short Client/ }),
+  );
+  await waitFor(() =>
+    expect(within(pos).getByRole("button", { name: "Credit" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+
+  await user.click(within(pos).getByRole("button", { name: "Cash" }));
   await user.type(within(pos).getByLabelText(/^Paid now/), "1");
   const method = within(pos).getByRole("combobox", { name: "Payment method" });
   expect(shownOption(method)).toBe("Cash");
@@ -312,30 +344,30 @@ test("Price Book items render a read-only unit badge, while ad-hoc lines allow e
   expect(unitSelect).toBeEnabled();
 });
 
-test("exact SKU and exact barcode lookups make separate API queries, focus Qty, and Enter on completed row appends and focuses row 2", async () => {
+test("searchable Code dropdown picks instantaneously with Enter into Qty, and uncached codes fall back to exact barcode and SKU queries", async () => {
+  const externalItem = {
+    ...bag,
+    id: 99,
+    name: "External scan item",
+    sku: "990042",
+    barcode: "990042",
+    price_minor: 4500,
+  };
   const { user, pos, itemRequests } = await openPos({
     path: "/org/21/customer_accounts",
     modules: withBook,
   });
 
+  // Override server to simulate an uncached barcode lookup on row 2 while row 1 uses preloaded catalog at 0ms.
   const code1 = within(pos).getByLabelText("Item 1 code");
-  await user.clear(code1);
-  await user.type(code1, "RICE-5{Enter}");
+  await user.type(code1, "RICE");
+  expect(await screen.findByRole("option", { name: /RICE-5/ })).toBeVisible();
+  await user.keyboard("{Enter}");
 
   await waitFor(() =>
     expect(within(pos).getByLabelText("Item 1 description")).toHaveValue(
       "Basmati rice 5 kg",
     ),
-  );
-  // Separate exact barcode and sku lookups were issued without combining both params.
-  const exactCalls = itemRequests.filter(
-    (q) => q.has("barcode") || q.has("sku"),
-  );
-  expect(exactCalls.some((q) => q.get("barcode") === "RICE-5" && !q.has("sku"))).toBe(
-    true,
-  );
-  expect(exactCalls.some((q) => q.get("sku") === "RICE-5" && !q.has("barcode"))).toBe(
-    true,
   );
   expect(within(pos).getByLabelText("Item 1 quantity")).toHaveFocus();
 
@@ -344,12 +376,31 @@ test("exact SKU and exact barcode lookups make separate API queries, focus Qty, 
   const code2 = await within(pos).findByLabelText("Item 2 code");
   expect(code2).toHaveFocus();
 
-  // Barcode scan on row 2 resolves Rice as well.
-  await user.type(code2, `${rice.barcode}{Enter}`);
+  // Numeric code not in the preloaded list falls back to exact barcode and sku API lookups.
+  server.use(
+    http.get(`${base}/organizations/21/items`, ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      itemRequests.push(q);
+      if (q.get("sku") === "990042" || q.get("barcode") === "990042") {
+        return HttpResponse.json({ data: [externalItem], total: 1, limit: 8, offset: 0 });
+      }
+      return HttpResponse.json({ data: [rice, bag], total: 2, limit: 200, offset: 0 });
+    }),
+  );
+  await user.type(code2, "990042{Enter}");
   await waitFor(() =>
     expect(within(pos).getByLabelText("Item 2 description")).toHaveValue(
-      "Basmati rice 5 kg",
+      "External scan item",
     ),
+  );
+  const exactCalls = itemRequests.filter(
+    (q) => q.has("barcode") || q.has("sku"),
+  );
+  expect(exactCalls.some((q) => q.get("barcode") === "990042" && !q.has("sku"))).toBe(
+    true,
+  );
+  expect(exactCalls.some((q) => q.get("sku") === "990042" && !q.has("barcode"))).toBe(
+    true,
   );
   expect(within(pos).getByLabelText("Item 2 quantity")).toHaveFocus();
 });
@@ -504,7 +555,7 @@ test("Save & New resets cleanly, clears clientId from URL, renews Idempotency-Ke
   );
   expect(router.state.location.search).toBe("");
   expect(within(pos).getByLabelText("Item 1 description")).toHaveValue("");
-  expect(within(pos).getByRole("button", { name: "Cash" })).toHaveAttribute(
+  expect(within(pos).getByRole("button", { name: "Credit" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -549,7 +600,7 @@ test("mode=walkin initializes Walk-in and preserves walk-in selection across Sav
   expect(within(pos).getByLabelText("Item 1 description")).toHaveValue("");
 });
 
-test("Save & Receipt opens receipt preview with size switcher, resets cleanly, and returns focus to row 1 on close", async () => {
+test("Save & Receipt opens standard A4 receipt preview, resets cleanly, and returns focus to row 1 on close", async () => {
   const posts: Record<string, unknown>[] = [];
   const { user, pos } = await openPos({
     path: "/org/21/customer_accounts/4",
@@ -569,30 +620,19 @@ test("Save & Receipt opens receipt preview with size switcher, resets cleanly, a
   await user.type(desc, "Tea");
   await user.type(within(pos).getByLabelText("Item 1 unit price"), "5");
 
-  // Ctrl+Enter triggers Save & Receipt and opens preview dialog directly.
+  // Ctrl+Enter triggers Save & Receipt and opens A4 preview dialog directly.
   await user.click(desc);
   await user.keyboard("{Control>}{Enter}{/Control}");
   await waitFor(() => expect(posts).toHaveLength(1));
 
   const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("button", { name: "80mm Thermal" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  expect(within(dialog).getByRole("button", { name: "58mm Thermal" })).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "A5" })).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "A4" })).toBeVisible();
-
-  await user.click(within(dialog).getByRole("button", { name: "58mm Thermal" }));
-  expect(within(dialog).getByRole("button", { name: "58mm Thermal" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await user.click(within(dialog).getByRole("button", { name: "A5" }));
-  expect(within(dialog).getByRole("button", { name: "A5" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(within(dialog).getByRole("link", { name: "Download PDF" })).toBeVisible();
+  expect(within(dialog).queryByRole("button", { name: "80mm Thermal" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "58mm Thermal" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "A5" })).toBeNull();
+  expect((pdf.render.mock.calls.at(-1)![0] as { page: { width: number } }).page).toMatchObject({
+    width: 595.28,
+  });
 
   // Underlying form has already reset cleanly.
   expect(within(pos).getByLabelText("Item 1 description")).toHaveValue("");

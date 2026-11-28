@@ -171,7 +171,7 @@ for (const viewport of [
     await expect(pos.getByRole("heading", { name: "Checkout" })).toHaveCount(0);
 
     // Empty/ad-hoc row: Code placeholder, Qty width, and Unit width are all readable and non-overlapping.
-    const codeInput = pos.getByLabel("Item 1 code");
+    const codeInput = pos.getByRole("combobox", { name: "Item 1 code" });
     await expect(codeInput).toHaveAttribute("placeholder", "Code");
     const codeBox = await codeInput.boundingBox();
     expect(codeBox).not.toBeNull();
@@ -209,7 +209,7 @@ for (const viewport of [
     await expect(zeroWarn).toHaveAttribute("data-warning", "true");
 
     await pos.getByRole("button", { name: "Add item", exact: true }).click();
-    const code2 = pos.getByLabel("Item 2 code");
+    const code2 = pos.getByRole("combobox", { name: "Item 2 code" });
     await code2.fill("OIL-G5");
     await code2.press("Enter");
     const negWarn = pos.getByText("-2 in stock");

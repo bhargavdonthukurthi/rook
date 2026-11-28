@@ -105,7 +105,7 @@ test("the statement PDF and the cash sale receipt carry the tax and the registra
   expect(JSON.stringify(lastSpec().blocks)).toContain("TAX CHARGED");
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   await user.click(screen.getByRole("button", { name: "Receipt S-000022" }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
+  await screen.findByRole("dialog", { name: "Sales receipt" });
   const blocks = lastSpec().blocks.filter((b) => b.type === "money") as {
     label: string;
     minor: number;

@@ -1719,9 +1719,9 @@ function lettersRoute(method, sub, query, data) {
   return json({ detail: "Method Not Allowed" }, 405);
 }
 const DEFAULT_ROLE = identity.organizations[0].role;
-const TEMPLATE_KINDS = ["quote", "invoice", "letter"];
+const TEMPLATE_KINDS = ["quote", "invoice", "receipt", "letter"];
 const SCHEMA_KINDS = [
-  "quote", "tax_invoice", "ipc_payment_app", "purchase_order", "delivery_note",
+  "quote", "tax_invoice", "sales_receipt", "ipc_payment_app", "purchase_order", "delivery_note",
   "subcontract_agreement", "completion_certificate", "offer_letter", "noc_letter",
 ];
 const BLOCK_TYPES = [

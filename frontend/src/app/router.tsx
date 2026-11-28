@@ -112,14 +112,22 @@ function RouteError() {
  */
 function DocumentTemplatesBoundary() {
   const { modules, role } = useWorkspace();
+  const templateModules = [
+    "quotes",
+    "invoices",
+    "sales",
+    "customer_accounts",
+    "payments",
+    "letters",
+  ];
+  if (!templateModules.some((m) => modules.includes(m))) {
+    return <ModuleBoundary module="invoices" />;
+  }
+  if (role === "cashier") {
+    return <BackOfficeBoundary />;
+  }
   const active =
-    moduleVisible("quotes", modules, role)
-      ? "quotes"
-      : moduleVisible("invoices", modules, role)
-        ? "invoices"
-        : moduleVisible("letters", modules, role)
-          ? "letters"
-          : "invoices";
+    templateModules.find((m) => moduleVisible(m, modules, role)) ?? "invoices";
   return <ModuleBoundary module={active} />;
 }
 export function createAppRoutes(): RouteObject[] {

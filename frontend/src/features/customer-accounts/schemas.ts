@@ -310,7 +310,7 @@ export function saleDefaults(today: string, dueDate: string): SaleForm {
     amount_minor: null,
     paid_now_minor: null,
     method: "cash",
-    payment_mode: "cash",
+    payment_mode: "credit",
     bill_discount_value: null,
     bill_discount_is_percent: true,
     payment_reference: "",

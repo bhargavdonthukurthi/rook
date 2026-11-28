@@ -178,10 +178,10 @@ test("a sale recorded as a total says it has no item lines", async () => {
 
 test("permissions on the sale: viewers can read and print, members can take payments, only managers void", async () => {
   for (const [role, canPay, canVoid, canReceipt] of [
-    ["owner", true, true, false],
-    ["admin", true, true, false],
-    ["member", true, false, false],
-    ["viewer", false, false, false],
+    ["owner", true, true, true],
+    ["admin", true, true, true],
+    ["member", true, false, true],
+    ["viewer", false, false, true],
   ] as const) {
     await open("/org/21/sales/11", role);
     await screen.findByRole("heading", { level: 1, name: "S-000011" });
@@ -208,35 +208,29 @@ test("a manager voids the sale from its page with a reason", async () => {
   await waitFor(() => expect(requests.detail.length).toBeGreaterThan(1));
 });
 
-test("the Receipt button previews a cash sale receipt with download and share", async () => {
+test("the Receipt button previews a standard A4 sale receipt with download and share", async () => {
   const { user } = await open("/org/21/sales/12");
   await user.click(await screen.findByRole("button", { name: "Receipt" }));
-  const dialog = await screen.findByRole("dialog", { name: "Cash sale receipt" });
-  expect(lastSpec().title).toBe("CASH SALE RECEIPT");
+  const dialog = await screen.findByRole("dialog", { name: "Sales receipt" });
+  expect(lastSpec().title).toBe("SALES RECEIPT");
   expect(lastSpec().reference).toBe("S-000012");
-  expect(lastSpec().page).toMatchObject({ width: 419.53 });
+  expect(lastSpec().page).toMatchObject({ width: 595.28 });
   expect(within(dialog).getByRole("link", { name: "Download PDF" })).toHaveAttribute(
     "download",
     "receipt-S-000012.pdf",
   );
   expect(within(dialog).getByRole("button", { name: "Share" })).toBeVisible();
-
-  await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await user.click(screen.getByRole("button", { name: "More actions" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Receipt (A4)" }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
-  expect(lastSpec().page).toMatchObject({ width: 595.28 });
 });
 
-test("a register row prints the receipt after loading the sale's lines", async () => {
+test("a register row prints the A4 receipt after loading the sale's lines", async () => {
   const { user, requests } = await open("/org/21/sales");
   await user.click(await screen.findByRole("button", { name: "Actions for S-000012" }));
   expect(requests.detail).toEqual([]);
-  await user.click(await screen.findByRole("menuitem", { name: "Receipt (A5)" }));
-  await screen.findByRole("dialog", { name: "Cash sale receipt" });
+  await user.click(await screen.findByRole("menuitem", { name: "Receipt (A4 PDF)" }));
+  await screen.findByRole("dialog", { name: "Sales receipt" });
   expect(requests.detail).toEqual([12]);
   expect(lastSpec().reference).toBe("S-000012");
+  expect(lastSpec().page).toMatchObject({ width: 595.28 });
 });
 
 test("a sale that does not exist says so and links back to Sales", async () => {

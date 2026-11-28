@@ -182,9 +182,10 @@ describe("view helpers", () => {
     expect(isOverdue(saleRowSchema.parse(unpaidRow))).toBe(false);
   });
 
-  it("offers a receipt for a cash sale that is not void", () => {
+  it("offers a receipt for every non-void sale (cash, partial, or credit)", () => {
     expect(hasReceipt(saleRowSchema.parse(cashSaleRow))).toBe(true);
-    expect(hasReceipt(saleRowSchema.parse(unpaidRow))).toBe(false);
+    expect(hasReceipt(saleRowSchema.parse(unpaidRow))).toBe(true);
+    expect(hasReceipt(saleRowSchema.parse(partlyPaidRow))).toBe(true);
     expect(hasReceipt(row({ status: "void" }))).toBe(false);
   });
 

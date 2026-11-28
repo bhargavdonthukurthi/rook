@@ -13,6 +13,7 @@ import type { TemplateLayoutSchema } from "./types/template-schema";
 export const KIND_LABEL: Record<TemplateKind, { one: string; many: string }> = {
   quote: { one: "quote", many: "quotes" },
   invoice: { one: "invoice", many: "invoices" },
+  receipt: { one: "receipt", many: "receipts" },
   letter: { one: "letter", many: "letters" },
 };
 
@@ -20,6 +21,7 @@ export const KIND_LABEL: Record<TemplateKind, { one: string; many: string }> = {
 export const KIND_TYPE_LABEL: Record<TemplateKind, string> = {
   quote: "Quote",
   invoice: "Invoice",
+  receipt: "Receipt",
   letter: "Letter or agreement",
 };
 

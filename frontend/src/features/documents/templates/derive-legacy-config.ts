@@ -20,7 +20,7 @@ import type {
  * here from the canvas so there is a single source of truth. Pure.
  */
 
-export type DerivedKind = "quote" | "invoice" | "letter";
+export type DerivedKind = "quote" | "invoice" | "receipt" | "letter";
 
 /** The template kind a canvas kind belongs to. */
 export function templateKindOfSchema(schema: TemplateLayoutSchema): DerivedKind {
@@ -29,6 +29,8 @@ export function templateKindOfSchema(schema: TemplateLayoutSchema): DerivedKind 
     case "ipc_payment_app":
     case "delivery_note":
       return "invoice";
+    case "sales_receipt":
+      return "receipt";
     case "subcontract_agreement":
     case "completion_certificate":
     case "offer_letter":

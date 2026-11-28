@@ -334,7 +334,19 @@ function CheckoutPanel({
       isUae ? methodOptions.filter((opt) => opt.value !== "upi") : methodOptions,
     [isUae],
   );
-  const selectedMode = paymentMode ?? "cash";
+  const fallbackInstantMode: "cash" | "upi" | "card" | "bank" = paymentConfig.cash
+    ? "cash"
+    : !isUae && paymentConfig.upi
+      ? "upi"
+      : paymentConfig.card
+        ? "card"
+        : paymentConfig.bank
+          ? "bank"
+          : "cash";
+  const defaultMode: NonNullable<SaleForm["payment_mode"]> = paymentConfig.credit
+    ? "credit"
+    : fallbackInstantMode;
+  const selectedMode = paymentMode ?? defaultMode;
   const isCreditMode = selectedMode === "credit";
   const modeCount = [
     paymentConfig.cash,
@@ -357,13 +369,20 @@ function CheckoutPanel({
 
     if (justLeftWalkIn) {
       setAutoPayFull(false);
+      if (paymentConfig.credit) {
+        setValue("payment_mode", "credit", { shouldDirty: false });
+        setValue("paid_now_minor", null, {
+          shouldDirty: false,
+          shouldValidate: true,
+        });
+      }
       return;
     }
 
     if (justSwitchedToWalkIn) {
       setAutoPayFull(true);
       const nextMethod =
-        method && method !== "credit" ? method : "cash";
+        method && method !== "credit" ? method : fallbackInstantMode;
       setValue("payment_mode", nextMethod as SaleForm["payment_mode"], {
         shouldDirty: false,
       });
@@ -386,7 +405,16 @@ function CheckoutPanel({
         shouldValidate: true,
       });
     }
-  }, [isWalkIn, autoPayFull, isCreditMode, total, method, setValue]);
+  }, [
+    isWalkIn,
+    autoPayFull,
+    isCreditMode,
+    total,
+    method,
+    fallbackInstantMode,
+    paymentConfig.credit,
+    setValue,
+  ]);
 
   const needsDueDate =
     !isWalkIn && (isCreditMode || (total !== null && total > 0 && paid < total));
@@ -895,6 +923,24 @@ export function SalePosEditor({
     [tax],
   );
 
+  const initialPaymentConfig = useMemo(
+    () => parsePaymentConfig(organization?.meta_json),
+    [organization?.meta_json],
+  );
+  const initialIsUae = orgTaxJurisdiction(organization) === "uae";
+  const initialInstantMethod: "cash" | "upi" | "card" | "bank" =
+    initialPaymentConfig.cash
+      ? "cash"
+      : !initialIsUae && initialPaymentConfig.upi
+        ? "upi"
+        : initialPaymentConfig.card
+          ? "card"
+          : initialPaymentConfig.bank
+            ? "bank"
+            : "cash";
+  const initialDefaultMode: NonNullable<SaleForm["payment_mode"]> =
+    initialPaymentConfig.credit ? "credit" : initialInstantMethod;
+
   const form = useForm<SaleForm>({
     resolver,
     defaultValues: {
@@ -903,6 +949,8 @@ export function SalePosEditor({
       salesperson: initialSalesperson,
       vehicle: initialVehicle,
       client_id: initialClientId ? String(initialClientId) : "",
+      payment_mode: initialDefaultMode,
+      method: initialInstantMethod,
     },
   });
   const action = useResourceAction(
@@ -1168,8 +1216,10 @@ export function SalePosEditor({
         vehicle: savedForm.vehicle ?? initialVehicle,
         client_id: keepWalkIn && walkIn ? String(walkIn.id) : "",
         is_walk_in: keepWalkIn,
-        payment_mode: "cash",
-        method: "cash",
+        payment_mode: keepWalkIn
+          ? initialInstantMethod
+          : initialDefaultMode,
+        method: initialInstantMethod,
       });
       setResetSeq((n) => n + 1);
       onClearClientParam?.();
@@ -1187,6 +1237,8 @@ export function SalePosEditor({
       initialOutlet,
       initialSalesperson,
       initialVehicle,
+      initialDefaultMode,
+      initialInstantMethod,
       onClearClientParam,
     ],
   );
