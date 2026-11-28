@@ -75,8 +75,8 @@ pub async fn list_price_lists(
         ctx.org_id,
         query.q.as_deref(),
         query.include_archived,
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res))
@@ -170,8 +170,8 @@ pub async fn list_price_list_items(
         query.category.as_deref(),
         query.only_overridden,
         query.archived,
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res))
@@ -203,8 +203,8 @@ pub async fn list_assignments(
         query.client_id,
         query.price_list_id,
         query.q.as_deref(),
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res))

@@ -949,6 +949,7 @@ export function DocumentEditor({
         onConfirm={async () => {
           if (!saved) return;
           setPending(true);
+          setFailure(null);
           try {
             const updated = await documentsApi.status(
               store.api,
@@ -958,14 +959,20 @@ export function DocumentEditor({
             );
             if (!store.isCurrent(context)) return;
             setSaved(updated);
+            setVersion(updated.updated_at || updated.created_at || null);
             setBase((d) => ({
               ...d,
               status: toDraft(updated, organization.currency).status,
             }));
+            setStatusTarget("");
             await invalidate(context);
+          } catch (error) {
+            if (active()) {
+              setFailure({ step: "status", error });
+            }
+            throw error;
           } finally {
             if (active()) setPending(false);
-            setStatusTarget("");
           }
         }}
       />

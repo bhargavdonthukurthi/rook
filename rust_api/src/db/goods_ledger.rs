@@ -185,14 +185,15 @@ pub async fn list_goods_ledger(
 
     let sql = format!(
         r#"
-        SELECT g.id
+        SELECT g.id, g.client_id, COALESCE(c.name, '') AS client_name, g.description, g.quantity_milli, g.unit, g.entry_date,
+               g.ticket_ref, g.note, g.created_at,
+               {released_subquery} AS released_milli
         FROM goods_ledger_entries g
         LEFT JOIN clients c ON c.id = g.client_id AND c.org_id = g.org_id
-        WHERE {}
+        WHERE {condition}
         ORDER BY g.entry_date DESC, g.id DESC
         LIMIT ? OFFSET ?
         "#,
-        condition
     );
 
     let mut query_params = params;
@@ -201,19 +202,85 @@ pub async fn list_goods_ledger(
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(query_params).await?;
+    let mut parent_rows = Vec::new();
     let mut entry_ids = Vec::new();
     while let Some(row) = rows.next().await? {
         let r = row_to_json(&row)?;
         if let Some(id) = r.get("id").and_then(|v| v.as_i64()) {
             entry_ids.push(id);
         }
+        parent_rows.push(r);
     }
 
-    let mut data = Vec::new();
-    for id in entry_ids {
-        if let Ok(h) = get_holding(db, org_id, id).await {
-            data.push(h);
+    let mut releases_by_parent: BTreeMap<i64, Vec<Value>> = BTreeMap::new();
+    if !entry_ids.is_empty() {
+        let placeholders = vec!["?"; entry_ids.len()].join(",");
+        let rel_sql = format!(
+            "SELECT id, parent_entry_id, quantity_milli, entry_date, note, created_at \
+             FROM goods_ledger_entries \
+             WHERE org_id = ? AND direction = 'OUT' AND parent_entry_id IN ({placeholders}) \
+             ORDER BY entry_date ASC, id ASC"
+        );
+        let mut rel_params = vec![LibsqlValue::Integer(org_id)];
+        for id in &entry_ids {
+            rel_params.push(LibsqlValue::Integer(*id));
         }
+        let rel_stmt = db.prepare(&rel_sql).await?;
+        let mut rel_rows = rel_stmt.query(rel_params).await?;
+        while let Some(r) = rel_rows.next().await? {
+            let rel_json = row_to_json(&r)?;
+            let parent_id = rel_json
+                .get("parent_entry_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            releases_by_parent.entry(parent_id).or_default().push(json!({
+                "id": rel_json.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                "parent_entry_id": parent_id,
+                "quantity_milli": rel_json.get("quantity_milli").and_then(|v| v.as_i64()).unwrap_or(0),
+                "entry_date": rel_json.get("entry_date").and_then(|v| v.as_str()).unwrap_or(""),
+                "note": rel_json.get("note").and_then(|v| v.as_str()).unwrap_or(""),
+                "created_at": rel_json.get("created_at").and_then(|v| v.as_str()).unwrap_or(""),
+            }));
+        }
+    }
+
+    let mut data = Vec::with_capacity(parent_rows.len());
+    for row in parent_rows {
+        let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let quantity = row
+            .get("quantity_milli")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let released = row
+            .get("released_milli")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let held = quantity - released;
+        let row_status = if held <= 0 {
+            "released"
+        } else if released > 0 {
+            "partially_released"
+        } else {
+            "held"
+        };
+        let releases = releases_by_parent.remove(&id).unwrap_or_default();
+        data.push(json!({
+            "id": id,
+            "client_id": row.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0),
+            "client_name": row.get("client_name").and_then(|v| v.as_str()).unwrap_or(""),
+            "direction": "IN",
+            "description": row.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+            "quantity_milli": quantity,
+            "unit": row.get("unit").and_then(|v| v.as_str()).unwrap_or(""),
+            "entry_date": row.get("entry_date").and_then(|v| v.as_str()).unwrap_or(""),
+            "ticket_ref": row.get("ticket_ref").and_then(|v| v.as_str()).unwrap_or(""),
+            "note": row.get("note").and_then(|v| v.as_str()).unwrap_or(""),
+            "released_milli": released,
+            "held_milli": held,
+            "status": row_status,
+            "releases": releases,
+            "created_at": row.get("created_at").and_then(|v| v.as_str()).unwrap_or(""),
+        }));
     }
 
     Ok(json!({
@@ -577,18 +644,71 @@ pub async fn delete_goods_entry(
     user_id: i64,
     goods_entry_id: i64,
 ) -> Result<(), AppError> {
-    let holding = get_holding(db, org_id, goods_entry_id).await?;
-    let releases = holding.get("releases").and_then(|v| v.as_array());
-    if releases.map(|r| !r.is_empty()).unwrap_or(false) {
+    let find_sql = "SELECT id, client_id, parent_entry_id, direction, description, quantity_milli FROM goods_ledger_entries WHERE org_id = ? AND id = ?";
+    let find_stmt = db.prepare(find_sql).await?;
+    let mut rows = find_stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(goods_entry_id),
+        ])
+        .await?;
+    let entry = match rows.next().await? {
+        Some(r) => row_to_json(&r)?,
+        None => return Err(AppError::ResourceNotFound),
+    };
+
+    let direction = entry
+        .get("direction")
+        .and_then(|v| v.as_str())
+        .unwrap_or("IN");
+    let client_id = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+
+    if direction == "OUT" {
+        db.execute(
+            "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'OUT'",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(goods_entry_id),
+            ],
+        )
+        .await?;
+
+        emit_event(
+            db,
+            org_id,
+            "goods.deleted",
+            "goods_ledger_entries",
+            goods_entry_id,
+            Some(&json!({
+                "client_id": client_id,
+                "direction": "OUT",
+                "parent_entry_id": entry.get("parent_entry_id"),
+                "quantity_milli": entry.get("quantity_milli"),
+            })),
+            Some(user_id),
+        )
+        .await?;
+
+        return Ok(());
+    }
+
+    let rel_stmt = db
+        .prepare("SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND direction = 'OUT' AND parent_entry_id = ? LIMIT 1")
+        .await?;
+    let mut rel_rows = rel_stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(goods_entry_id),
+        ])
+        .await?;
+    if rel_rows.next().await?.is_some() {
         return Err(AppError::Conflict(
             "Cannot delete a holding with releases against it".to_string(),
         ));
     }
 
-    let del_sql =
-        "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'IN'";
     db.execute(
-        del_sql,
+        "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'IN'",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(goods_entry_id),
@@ -603,8 +723,9 @@ pub async fn delete_goods_entry(
         "goods_ledger_entries",
         goods_entry_id,
         Some(&json!({
-            "client_id": holding.get("client_id"),
-            "description": holding.get("description"),
+            "client_id": client_id,
+            "direction": "IN",
+            "description": entry.get("description"),
         })),
         Some(user_id),
     )

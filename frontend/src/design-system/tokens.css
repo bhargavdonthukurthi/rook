@@ -189,8 +189,11 @@
   color-scheme: dark;
   --background: #0f172a;
   --foreground: var(--text-primary);
+  --brand: #60a5fa;
+  --brand-hover: #93c5fd;
+  --on-brand: #0f172a;
   --primary: var(--brand);
-  --primary-foreground: #0f172a;
+  --primary-foreground: var(--on-brand);
   --secondary: var(--surface-subtle);
   --secondary-foreground: var(--text-primary);
   --muted: var(--surface-subtle);

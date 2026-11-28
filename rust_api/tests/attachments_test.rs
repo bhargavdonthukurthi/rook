@@ -333,3 +333,58 @@ async fn test_attachment_rbac_and_tenancy() {
     let resp = router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn test_attachment_content_disposition_sanitization() {
+    let (state, org_id, emp_id, token) = setup_test_app().await;
+    let router = create_router(state);
+
+    let (ct, body) = build_multipart_file(
+        "file",
+        "../../evil;\nX-Inject: 1_report.pdf",
+        "application/pdf",
+        b"%PDF-1.4\n",
+    );
+
+    let req = Request::post(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .header("content-type", ct)
+    .body(Body::from(body))
+    .unwrap();
+
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, created) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let att_id = created["id"].as_i64().unwrap();
+
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/attachments/{}/content",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+
+    let resp = router.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cd = resp
+        .headers()
+        .get("content-disposition")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(!cd.contains('\r'));
+    assert!(!cd.contains('\n'));
+    assert!(!cd.contains(".."));
+    assert!(cd.starts_with("attachment; filename=\""));
+    assert!(cd.ends_with('"'));
+    let fname_param = cd
+        .strip_prefix("attachment; filename=\"")
+        .unwrap()
+        .strip_suffix('"')
+        .unwrap();
+    assert!(!fname_param.contains(';'));
+}

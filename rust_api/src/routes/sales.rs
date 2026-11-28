@@ -61,8 +61,8 @@ pub async fn list_sales(
         query.q.as_deref(),
         &query.sort,
         query.include_void,
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res).into_response())

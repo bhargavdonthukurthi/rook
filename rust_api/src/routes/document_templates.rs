@@ -159,6 +159,7 @@ pub async fn set_document_template_default(
         Some(ctx.user_id),
         &kind,
         payload.template_id.as_deref(),
+        payload.category.as_deref(),
     )
     .await?;
     Ok(Json(res))

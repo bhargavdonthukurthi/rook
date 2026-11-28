@@ -881,3 +881,22 @@ async fn test_refresh_revoked_session_returns_401() {
             .unwrap();
     assert_eq!(err_body["detail"], "Invalid refresh token");
 }
+
+#[tokio::test]
+async fn test_rk_live_api_key_rejected_consistently() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/auth/me")
+                .header("Authorization", "Bearer rk_live_example_key_12345")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}

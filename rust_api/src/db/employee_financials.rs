@@ -506,6 +506,11 @@ pub async fn repay_advance(
         .get("amount_minor")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
+    if repay_amount <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Repayment amount must be greater than 0".to_string(),
+        ));
+    }
     if repay_amount > remaining {
         return Err(AppError::BadRequest(format!(
             "Repayment amount ({}) exceeds outstanding balance ({})",
@@ -545,18 +550,28 @@ pub async fn repay_advance(
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Repayment on advance #{}", adv_num));
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
-        "UPDATE employee_advances SET repaid_amount_minor = ?, status = ?, updated_at = (datetime('now')) \
-         WHERE org_id = ? AND id = ?",
-        vec![
-            libsql::Value::Integer(new_repaid),
-            libsql::Value::Text(new_status.to_string()),
-            libsql::Value::Integer(org_id),
-            libsql::Value::Integer(advance_id),
-        ],
-    );
-    uow.add(
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let affected = tx
+        .execute(
+            "UPDATE employee_advances SET repaid_amount_minor = ?, status = ?, updated_at = (datetime('now')) \
+             WHERE org_id = ? AND id = ? AND status = 'DISBURSED' AND (amount_minor - repaid_amount_minor) >= ?",
+            vec![
+                libsql::Value::Integer(new_repaid),
+                libsql::Value::Text(new_status.to_string()),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(advance_id),
+                libsql::Value::Integer(repay_amount),
+            ],
+        )
+        .await?;
+    if affected == 0 {
+        return Err(AppError::Conflict(
+            "Advance status or balance changed concurrently; reload and retry".to_string(),
+        ));
+    }
+    tx.execute(
         "INSERT INTO employee_ledger ( \
             org_id, employee_id, entry_date, entry_type, amount_minor, \
             direction, reference_type, reference_id, notes, currency \
@@ -570,18 +585,23 @@ pub async fn repay_advance(
             libsql::Value::Text(notes),
             libsql::Value::Text(curr.to_string()),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
         "advance.repaid",
         "employee_advances",
         advance_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "repaid_minor": repay_amount,
             "new_status": new_status
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
 
     get_advance(db, org_id, advance_id).await
 }
@@ -1050,6 +1070,11 @@ pub async fn repay_loan(
         .get("amount_minor")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
+    if repay_amount <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Repayment amount must be greater than 0".to_string(),
+        ));
+    }
     if repay_amount > balance_minor {
         return Err(AppError::BadRequest(format!(
             "Repayment amount ({}) exceeds outstanding balance ({})",
@@ -1090,19 +1115,29 @@ pub async fn repay_loan(
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("EMI / Repayment on loan #{}", ln_num));
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
-        "UPDATE employee_loans SET balance_minor = ?, total_repaid_minor = ?, status = ?, updated_at = (datetime('now')) \
-         WHERE org_id = ? AND id = ?",
-        vec![
-            libsql::Value::Integer(new_balance),
-            libsql::Value::Integer(new_repaid),
-            libsql::Value::Text(new_status.to_string()),
-            libsql::Value::Integer(org_id),
-            libsql::Value::Integer(loan_id),
-        ],
-    );
-    uow.add(
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let affected = tx
+        .execute(
+            "UPDATE employee_loans SET balance_minor = ?, total_repaid_minor = ?, status = ?, updated_at = (datetime('now')) \
+             WHERE org_id = ? AND id = ? AND status = 'ACTIVE' AND balance_minor >= ?",
+            vec![
+                libsql::Value::Integer(new_balance),
+                libsql::Value::Integer(new_repaid),
+                libsql::Value::Text(new_status.to_string()),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(loan_id),
+                libsql::Value::Integer(repay_amount),
+            ],
+        )
+        .await?;
+    if affected == 0 {
+        return Err(AppError::Conflict(
+            "Loan status or balance changed concurrently; reload and retry".to_string(),
+        ));
+    }
+    tx.execute(
         "INSERT INTO employee_ledger ( \
             org_id, employee_id, entry_date, entry_type, amount_minor, \
             direction, reference_type, reference_id, notes, currency \
@@ -1116,19 +1151,24 @@ pub async fn repay_loan(
             libsql::Value::Text(notes),
             libsql::Value::Text(curr.to_string()),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
         "loan.repaid",
         "employee_loans",
         loan_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "repaid_minor": repay_amount,
             "new_balance_minor": new_balance,
             "new_status": new_status
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
 
     get_loan(db, org_id, loan_id).await
 }

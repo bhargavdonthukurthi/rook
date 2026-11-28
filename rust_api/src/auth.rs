@@ -4,13 +4,221 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
+    jwk::JwkSet,
+};
 use libsql::{Connection, TransactionBehavior, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
 
 use crate::{db::row_to_json, error::AppError, state::AppState};
+
+#[derive(Debug, Clone)]
+struct CachedJwks {
+    jwks: JwkSet,
+    fetched_at: Instant,
+    expires_at: Instant,
+}
+
+static FIREBASE_JWKS_CACHE: OnceLock<RwLock<HashMap<String, CachedJwks>>> = OnceLock::new();
+
+fn jwks_cache() -> &'static RwLock<HashMap<String, CachedJwks>> {
+    FIREBASE_JWKS_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn parse_cache_max_age(cache_control: Option<&str>) -> Duration {
+    const DEFAULT_TTL: u64 = 300;
+    const MIN_TTL: u64 = 60;
+    const MAX_TTL: u64 = 86_400;
+
+    let Some(header) = cache_control else {
+        return Duration::from_secs(DEFAULT_TTL);
+    };
+
+    for directive in header.split(',') {
+        let trimmed = directive.trim();
+        if let Some(raw_secs) = trimmed
+            .strip_prefix("max-age=")
+            .or_else(|| trimmed.strip_prefix("MAX-AGE="))
+            && let Ok(secs) = raw_secs.trim().parse::<u64>()
+        {
+            return Duration::from_secs(secs.clamp(MIN_TTL, MAX_TTL));
+        }
+    }
+
+    Duration::from_secs(DEFAULT_TTL)
+}
+
+async fn fetch_firebase_jwks(jwks_url: &str, force_refresh: bool) -> Result<JwkSet, AppError> {
+    let now = Instant::now();
+    {
+        let guard = jwks_cache().read().await;
+        if let Some(entry) = guard.get(jwks_url) {
+            if !force_refresh && now < entry.expires_at {
+                return Ok(entry.jwks.clone());
+            }
+            // Avoid hammering Google JWKS on repeated unknown kid probes.
+            if force_refresh && now.duration_since(entry.fetched_at) < Duration::from_secs(10) {
+                return Ok(entry.jwks.clone());
+            }
+        }
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| AppError::Internal(format!("Failed to build JWKS HTTP client: {}", e)))?;
+
+    let resp = client
+        .get(jwks_url)
+        .send()
+        .await
+        .map_err(|e| AppError::Unauthorized(format!("Failed to fetch Firebase JWKS: {}", e)))?;
+
+    if !resp.status().is_success() {
+        return Err(AppError::Unauthorized(
+            "Unable to verify Firebase signing keys".to_string(),
+        ));
+    }
+
+    let ttl = parse_cache_max_age(
+        resp.headers()
+            .get(reqwest::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| AppError::Unauthorized(format!("Invalid Firebase JWKS response: {}", e)))?;
+    let jwks: JwkSet = serde_json::from_str(&body)
+        .map_err(|_| AppError::Unauthorized("Invalid Firebase JWKS payload".to_string()))?;
+
+    let fetched_at = Instant::now();
+    let mut guard = jwks_cache().write().await;
+    guard.insert(
+        jwks_url.to_string(),
+        CachedJwks {
+            jwks: jwks.clone(),
+            fetched_at,
+            expires_at: fetched_at + ttl,
+        },
+    );
+
+    Ok(jwks)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FirebaseClaims {
+    pub sub: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: Option<bool>,
+    pub exp: u64,
+    pub iat: u64,
+    #[serde(default)]
+    pub auth_time: Option<u64>,
+}
+
+/// Verifies a Firebase ID token's RS256 signature against Google's JWKS and
+/// validates standard Firebase claims (`iss`, `aud`, `exp`, `iat`, `sub`, `email_verified`).
+/// Returns the verified lowercase-ready email address on success.
+pub async fn verify_firebase_id_token(
+    token: &str,
+    project_id: &str,
+    jwks_url: &str,
+) -> Result<String, AppError> {
+    let trimmed_token = token.trim();
+    if trimmed_token.is_empty() || trimmed_token.starts_with('{') || !trimmed_token.contains('.') {
+        return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
+    }
+
+    let header = decode_header(trimmed_token)
+        .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+    if header.alg != Algorithm::RS256 {
+        return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
+    }
+    let kid = header
+        .kid
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+
+    let trimmed_project = project_id.trim();
+    if trimmed_project.is_empty() {
+        return Err(AppError::Internal(
+            "FIREBASE_PROJECT_ID must be configured".to_string(),
+        ));
+    }
+
+    let mut jwks = fetch_firebase_jwks(jwks_url, false).await?;
+    let mut jwk = jwks.find(kid);
+    if jwk.is_none() {
+        jwks = fetch_firebase_jwks(jwks_url, true).await?;
+        jwk = jwks.find(kid);
+    }
+    let jwk = jwk.ok_or_else(|| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+
+    let decoding_key = DecodingKey::from_jwk(jwk)
+        .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
+
+    let expected_issuer = format!("https://securetoken.google.com/{}", trimmed_project);
+    let mut validation = Validation::new(Algorithm::RS256);
+    validation.set_audience(&[trimmed_project]);
+    validation.set_issuer(&[expected_issuer]);
+    validation.set_required_spec_claims(&["exp", "iat", "aud", "iss", "sub"]);
+    validation.validate_exp = true;
+    validation.leeway = 30;
+
+    let token_data = decode::<FirebaseClaims>(trimmed_token, &decoding_key, &validation)
+        .map_err(|_| AppError::Unauthorized("Invalid or expired Firebase token".to_string()))?;
+
+    let claims = token_data.claims;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .as_secs();
+
+    if claims.iat > now + 60 {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired Firebase token".to_string(),
+        ));
+    }
+    if let Some(auth_time) = claims.auth_time
+        && auth_time > now + 60
+    {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired Firebase token".to_string(),
+        ));
+    }
+    let sub = claims.sub.trim();
+    if sub.is_empty() || sub.len() > 128 {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired Firebase token".to_string(),
+        ));
+    }
+    if claims.email_verified != Some(true) {
+        return Err(AppError::Unauthorized(
+            "Firebase email address is not verified".to_string(),
+        ));
+    }
+    let email = claims
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::Unauthorized("Firebase identity has no email address".to_string())
+        })?;
+
+    Ok(email.to_string())
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
@@ -451,7 +659,7 @@ where
                 .into_response());
         }
 
-        if token.starts_with("ro_") {
+        if token.starts_with("rk_") || token.starts_with("ro_") {
             return Err((
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"detail": "API keys not yet supported in Rust sidecar"})),

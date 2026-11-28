@@ -353,6 +353,29 @@ pub async fn stage_return_restock(
     .await
 }
 
+/// Stages a return stock restock directly on an active transaction connection (`&tx`).
+pub async fn stage_return_restock_tx(
+    tx_conn: &Connection,
+    org_id: i64,
+    entry_id: i64,
+    lines: &[Value],
+    movement_date: &str,
+    user_id: Option<i64>,
+) -> Result<(), AppError> {
+    stage_stock_delta_inner(
+        tx_conn,
+        org_id,
+        entry_id,
+        lines,
+        movement_date,
+        user_id,
+        1,
+        "return",
+        "stock.restored",
+    )
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stage_stock_delta(
     db: &Connection,
@@ -491,9 +514,42 @@ pub async fn stage_void_restore(
     movement_date: &str,
     user_id: Option<i64>,
 ) -> Result<(), AppError> {
-    let stmt = db.prepare(
-        "SELECT item_id, quantity_milli FROM stock_movements WHERE org_id = ? AND reference_type = 'account_entry' AND reference_id = ?"
-    ).await?;
+    let tx = db.transaction().await?;
+    match stage_void_restore_inner(&tx, org_id, entry_id, movement_date, user_id).await {
+        Ok(()) => {
+            tx.commit().await?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = tx.rollback().await;
+            Err(e)
+        }
+    }
+}
+
+/// Stages a void stock reversal directly on an active transaction connection (`&tx`).
+pub async fn stage_void_restore_tx(
+    tx_conn: &Connection,
+    org_id: i64,
+    entry_id: i64,
+    movement_date: &str,
+    user_id: Option<i64>,
+) -> Result<(), AppError> {
+    stage_void_restore_inner(tx_conn, org_id, entry_id, movement_date, user_id).await
+}
+
+async fn stage_void_restore_inner(
+    conn: &Connection,
+    org_id: i64,
+    entry_id: i64,
+    movement_date: &str,
+    user_id: Option<i64>,
+) -> Result<(), AppError> {
+    let stmt = conn
+        .prepare(
+            "SELECT item_id, quantity_milli FROM stock_movements WHERE org_id = ? AND reference_type = 'account_entry' AND reference_id = ?",
+        )
+        .await?;
     let mut rows = stmt
         .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(entry_id)])
         .await?;
@@ -520,11 +576,10 @@ pub async fn stage_void_restore(
         ) VALUES (?, ?, ?, 'void_restore', 'account_entry', ?, NULL, '', ?, ?)
     "#;
 
-    let tx = db.transaction().await?;
     let mut event_items = Vec::new();
     for (item_id, net_qty) in &to_reverse {
         let restore_qty = -net_qty;
-        tx.execute(
+        conn.execute(
             ins_sql,
             [
                 LibsqlValue::Integer(org_id),
@@ -544,10 +599,9 @@ pub async fn stage_void_restore(
             "quantity_milli": restore_qty,
         }));
     }
-    tx.commit().await?;
 
     emit_event(
-        db,
+        conn,
         org_id,
         "stock.restored",
         "stock_movements",

@@ -45,6 +45,7 @@ pub async fn get_payroll_capabilities_handler(
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     Ok(Json(json!({ "employee_scope": true })))
 }
@@ -59,6 +60,7 @@ pub async fn list_payroll_runs_handler(
     Query(query): Query<PayrollRunFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let runs = list_payroll_runs(&conn, ctx.org_id, query.status.as_deref()).await?;
     Ok(Json(runs))
@@ -70,7 +72,7 @@ pub async fn create_payroll_run_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let run = save_payroll_run(&conn, ctx.org_id, &payload, None, Some(ctx.user_id)).await?;
     Ok(Json(run))
@@ -82,6 +84,7 @@ pub async fn get_payroll_run_handler(
     Path((_org_id, run_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let run = get_payroll_run(&conn, ctx.org_id, run_id).await?;
     Ok(Json(run))
@@ -94,7 +97,7 @@ pub async fn update_payroll_run_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let run =
         save_payroll_run(&conn, ctx.org_id, &payload, Some(run_id), Some(ctx.user_id)).await?;
@@ -120,7 +123,7 @@ pub async fn calculate_payroll_run_handler(
     payload: Option<Json<Value>>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let p_ref = payload.as_ref().map(|p| &p.0);
     let run = calculate_payroll_run(&conn, ctx.org_id, run_id, p_ref, Some(ctx.user_id)).await?;
@@ -174,6 +177,7 @@ pub async fn list_payslips_handler(
     Query(query): Query<PayslipFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let payslips = list_payslips(&conn, ctx.org_id, query.run_id, query.employee_id).await?;
     Ok(Json(payslips))
@@ -185,6 +189,7 @@ pub async fn get_payslip_handler(
     Path((_org_id, payslip_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let payslip = get_payslip(&conn, ctx.org_id, payslip_id).await?;
     Ok(Json(payslip))
@@ -197,7 +202,7 @@ pub async fn update_payslip_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let payslip =
         update_payslip(&conn, ctx.org_id, payslip_id, &payload, Some(ctx.user_id)).await?;
@@ -213,6 +218,7 @@ pub async fn list_pay_groups_handler(
     ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let groups = list_pay_groups(&conn, ctx.org_id).await?;
     Ok(Json(groups))
@@ -224,7 +230,7 @@ pub async fn create_pay_group_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let group = save_pay_group(&conn, ctx.org_id, &payload, None).await?;
     Ok(Json(group))
@@ -236,6 +242,7 @@ pub async fn get_pay_group_handler(
     Path((_org_id, group_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let group = get_pay_group(&conn, ctx.org_id, group_id).await?;
     Ok(Json(group))
@@ -248,7 +255,7 @@ pub async fn update_pay_group_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let group = save_pay_group(&conn, ctx.org_id, &payload, Some(group_id)).await?;
     Ok(Json(group))
@@ -276,6 +283,7 @@ pub async fn list_pay_rate_rules_handler(
     Query(query): Query<PayRateRuleFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
     let rules = list_pay_rate_rules(
         &conn,
@@ -295,7 +303,7 @@ pub async fn create_pay_rate_rule_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let rule = save_pay_rate_rule(&conn, ctx.org_id, &payload, None).await?;
     Ok(Json(rule))

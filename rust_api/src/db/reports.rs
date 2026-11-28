@@ -419,7 +419,7 @@ pub async fn sales_by(
             .unwrap_or("");
         let is_cash = row_json
             .get("is_cash_sale")
-            .and_then(|b| b.as_bool())
+            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
             .unwrap_or(false);
 
         let lines = row_json
@@ -430,13 +430,21 @@ pub async fn sales_by(
 
         let mut parts = Vec::new();
         for line in &lines {
-            let item_id = line.get("item_id").and_then(|v| v.as_i64());
+            let item_id = line
+                .get("itemId")
+                .or_else(|| line.get("item_id"))
+                .and_then(|v| v.as_i64());
             let qty = line.get("quantity").and_then(|v| v.as_f64()).unwrap_or(1.0);
             let l_amount = line
-                .get("amount_minor")
+                .get("amountMinor")
+                .or_else(|| line.get("amount_minor"))
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let l_tax = line.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+            let l_tax = line
+                .get("taxMinor")
+                .or_else(|| line.get("tax_minor"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
             let l_pre_tax = l_amount - l_tax;
 
             let (item_name, item_cat, item_cost) = if let Some(iid) = item_id {
@@ -978,12 +986,90 @@ pub async fn tax_summary(
         };
         let month_slot = by_month.entry(month.to_string()).or_default();
 
-        let tax_breakdown = row_json
-            .get("meta_json")
-            .and_then(|m| m.get("tax"))
+        let tax_meta = row_json.get("meta_json").and_then(|m| m.get("tax"));
+        let tax_breakdown = tax_meta
             .and_then(|t| t.get("breakdown"))
             .and_then(|b| b.as_array())
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                let inclusive = tax_meta
+                    .and_then(|t| t.get("inclusive"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let lines = row_json
+                    .get("items_json")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let taxed_lines: Vec<JsonValue> = lines
+                    .into_iter()
+                    .filter(|l| l.get("taxMinor").is_some() || l.get("tax_minor").is_some())
+                    .collect();
+                if !taxed_lines.is_empty() {
+                    let mut groups: BTreeMap<i64, (i64, i64)> = BTreeMap::new();
+                    for l in taxed_lines {
+                        let l_amt = l
+                            .get("amountMinor")
+                            .or_else(|| l.get("amount_minor"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0);
+                        let l_taxable = l
+                            .get("taxableMinor")
+                            .or_else(|| l.get("taxable_minor"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(l_amt);
+                        let l_tax = l
+                            .get("taxMinor")
+                            .or_else(|| l.get("tax_minor"))
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(0);
+                        let l_rate = l
+                            .get("taxRate")
+                            .or_else(|| l.get("tax_rate"))
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        let r_key = (l_rate * 1000.0).round() as i64;
+                        let slot = groups.entry(r_key).or_insert((0, 0));
+                        slot.0 += if inclusive {
+                            l_taxable - l_tax
+                        } else {
+                            l_taxable
+                        };
+                        slot.1 += l_tax;
+                    }
+                    Some(
+                        groups
+                            .into_iter()
+                            .map(|(r_key, (taxable, tax_amt))| {
+                                serde_json::json!({
+                                    "rate": (r_key as f64) / 1000.0,
+                                    "taxable_minor": taxable,
+                                    "tax_minor": tax_amt,
+                                })
+                            })
+                            .collect(),
+                    )
+                } else if let Some(rate) = tax_meta
+                    .and_then(|t| t.get("rate"))
+                    .and_then(|v| v.as_f64())
+                {
+                    let amount = row_json
+                        .get("amount_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let tax = row_json
+                        .get("tax_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    Some(vec![serde_json::json!({
+                        "rate": rate,
+                        "taxable_minor": amount - tax,
+                        "tax_minor": tax,
+                    })])
+                } else {
+                    None
+                }
+            });
 
         if let Some(parts) = tax_breakdown {
             for part in parts {

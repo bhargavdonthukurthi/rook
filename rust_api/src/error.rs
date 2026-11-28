@@ -42,6 +42,9 @@ pub enum AppError {
     #[error("Validation error: {0}")]
     UnprocessableEntity(String),
 
+    #[error("Validation error")]
+    UnprocessableDetail(serde_json::Value),
+
     #[error("Authentication is required")]
     Unauthorized(String),
 
@@ -83,6 +86,10 @@ impl IntoResponse for AppError {
             AppError::UnprocessableEntity(msg) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": msg }))
             }
+            AppError::UnprocessableDetail(detail) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "detail": detail }),
+            ),
             AppError::ServiceUnavailable(msg) => {
                 (StatusCode::SERVICE_UNAVAILABLE, json!({ "detail": msg }))
             }

@@ -18,6 +18,7 @@ import { FormPage, FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditNonRetail } from "../../auth/permissions";
 import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
 import { billingApi } from "../../api/billing";
@@ -36,7 +37,7 @@ import {
   paymentApplicationPayload,
   type PaymentApplicationFormValues,
 } from "./schemas";
-import { localCalendarDate } from "../../domain/dates";
+import { today as shopToday } from "../../domain/dates";
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
@@ -55,14 +56,31 @@ export default function PaymentApplicationFormPage() {
   const isEdit = Boolean(currentId && currentId !== "new");
 
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
+  const canModify = canEditNonRetail(role);
 
   const editQuery = useQuery({
     queryKey: queryKey(context, "payment-application", Number(currentId)),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.get(store.api, context, Number(currentId), signal),
-    enabled: Boolean(isEdit && currentId && Number.isSafeInteger(Number(currentId))),
+    enabled: Boolean(
+      canModify && isEdit && currentId && Number.isSafeInteger(Number(currentId)),
+    ),
   });
+
+  if (!canModify) {
+    return (
+      <FormPage
+        title={isEdit ? "Edit Payment Application" : "New Payment Application"}
+        onSubmit={(e) => e.preventDefault()}
+        saveActions={null}
+      >
+        <InlineAlert tone="error">
+          Editing access is required to create or edit payment applications.
+        </InlineAlert>
+      </FormPage>
+    );
+  }
 
   if (isEdit && editQuery.isPending) {
     return (
@@ -90,9 +108,10 @@ function defaultValues(options: {
   orgBankDetails: string;
   orgPaymentTerms: string;
   orgCurrency: string;
+  today: string;
 }): PaymentApplicationFormValues {
-  const { initial, orgBankDetails, orgPaymentTerms, orgCurrency } = options;
-  const today = localCalendarDate(new Date());
+  const { initial, orgBankDetails, orgPaymentTerms, orgCurrency, today } =
+    options;
   return {
     clientId: "",
     projectId: initial?.project_id ? String(initial.project_id) : "",
@@ -113,14 +132,17 @@ function defaultValues(options: {
   };
 }
 
-function baselineValues(baseline: PaymentApplicationBaseline): PaymentApplicationFormValues {
+function baselineValues(
+  baseline: PaymentApplicationBaseline,
+  today: string,
+): PaymentApplicationFormValues {
   return {
     clientId: "",
     projectId: String(baseline.project_id),
     contractId: String(baseline.contract_id),
     reference: baseline.reference,
     applicationNumber: String(baseline.application_number),
-    issueDate: localCalendarDate(new Date()),
+    issueDate: today,
     subject: baseline.subject,
     attention: baseline.attention ?? "",
     clientName: baseline.client_name,
@@ -197,6 +219,7 @@ function PaymentApplicationFormContent({
     return "";
   }, [organization]);
 
+  const formToday = shopToday(organization);
   const form = useForm<PaymentApplicationFormValues>({
     resolver: zodResolver(paymentApplicationFormSchema),
     defaultValues: defaultValues({
@@ -204,6 +227,7 @@ function PaymentApplicationFormContent({
       orgBankDetails,
       orgPaymentTerms,
       orgCurrency: organization.currency ?? "USD",
+      today: formToday,
     }),
   });
 
@@ -228,10 +252,11 @@ function PaymentApplicationFormContent({
     queryFn: ({ signal }) => billingApi.contracts(store.api, context, undefined, signal),
   });
 
-  // Contract baseline applicator: one-shot per contract selection; never re-runs on
-  // query cache changes.
+  // Contract baseline applicator: one-shot per contract selection; latest selection wins if a slower request resolves late.
+  const baselineSeqRef = useRef(0);
   const applyContractBaseline = useCallback(
     async (cId: number) => {
+      const seq = ++baselineSeqRef.current;
       try {
         setError("");
         const baseline = await paymentApplicationsApi.nextBaseline(
@@ -239,14 +264,16 @@ function PaymentApplicationFormContent({
           context,
           cId,
         );
-        form.reset(baselineValues(baseline));
+        if (seq !== baselineSeqRef.current) return;
+        form.reset(baselineValues(baseline, formToday));
         setLines(baseline.lines);
         setLinesDirty(true);
       } catch (err) {
+        if (seq !== baselineSeqRef.current) return;
         setError(safeMessage(err));
       }
     },
-    [store.api, context, form],
+    [store.api, context, form, formToday],
   );
 
   // Initial baseline from ?contractId=, applied exactly once per contract id.

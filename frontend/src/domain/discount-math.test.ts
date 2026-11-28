@@ -27,6 +27,10 @@ describe("discount-math", () => {
       expect(calculateLineDiscount(1000, 1500, false)).toBe(1000);
       // Negative discount treated as 0
       expect(calculateLineDiscount(1000, -50, false)).toBe(0);
+      // Non-finite discount values safely return 0 without throwing RangeError
+      expect(calculateLineDiscount(1000, Number.NaN, true)).toBe(0);
+      expect(calculateLineDiscount(1000, Number.POSITIVE_INFINITY, true)).toBe(0);
+      expect(calculateLineDiscount(1000, Number.NaN, false)).toBe(0);
     });
   });
 

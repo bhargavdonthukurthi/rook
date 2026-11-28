@@ -320,7 +320,11 @@ export function FormDialog({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const pending = pendingProp || submitting;
-  const error = submitError || errorProp;
+  const error = (dialogProps.open === false ? "" : submitError) || errorProp;
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setSubmitError("");
+    dialogProps.onOpenChange?.(nextOpen);
+  };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
@@ -339,6 +343,7 @@ export function FormDialog({
   return (
     <Dialog
       {...dialogProps}
+      onOpenChange={handleOpenChange}
       footer={
         <>
           <DialogClose>

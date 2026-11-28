@@ -713,7 +713,126 @@ pub async fn portfolio_profitability_summary(
             LibsqlValue::Text(s) => s.clone(),
             _ => "Active".to_string(),
         };
-        project_rows.push((id, name, status));
+        let contract_value_minor = r.get_value(3)?.as_integer().copied().unwrap_or(0);
+        project_rows.push((id, name, status, contract_value_minor));
+    }
+
+    // Batch aggregate metrics per project to avoid N+1 per-project queries.
+    let mut contract_map: std::collections::HashMap<i64, (i64, i64)> =
+        std::collections::HashMap::new();
+    let mut c_rows = db
+        .query(
+            "SELECT project_id, COALESCE(SUM(original_value_minor), 0), COALESCE(SUM(revised_value_minor), 0) \
+             FROM contracts \
+             WHERE org_id = ? AND project_id IS NOT NULL AND contract_type = 'CLIENT' AND status != 'TERMINATED' \
+             GROUP BY project_id",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = c_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let orig = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        let rev = r.get_value(2)?.as_integer().copied().unwrap_or(0);
+        contract_map.insert(pid, (orig, rev));
+    }
+
+    let mut co_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut co_rows = db
+        .query(
+            "SELECT k.project_id, COALESCE(SUM(c.amount_minor), 0) \
+             FROM contract_change_orders c \
+             JOIN contracts k ON k.id = c.contract_id \
+             WHERE k.org_id = ? AND k.project_id IS NOT NULL AND c.status = 'APPROVED' \
+             GROUP BY k.project_id",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = co_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let co = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        co_map.insert(pid, co);
+    }
+
+    let mut inv_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut inv_rows = db
+        .query(
+            "SELECT project_id, COALESCE(SUM(total_minor), 0) \
+             FROM documents \
+             WHERE org_id = ? AND project_id IS NOT NULL AND kind = 'invoice' AND currency = ? AND status NOT IN ('draft', 'void') \
+             GROUP BY project_id",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(currency.clone())],
+        )
+        .await?;
+    while let Some(r) = inv_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let rev = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        inv_map.insert(pid, rev);
+    }
+
+    let mut pay_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut pay_rows = db
+        .query(
+            "SELECT d.project_id, COALESCE(SUM(p.amount_minor), 0) \
+             FROM invoice_payments p \
+             JOIN documents d ON d.id = p.invoice_id \
+             WHERE d.org_id = ? AND d.project_id IS NOT NULL AND d.kind = 'invoice' AND d.currency = ? AND d.status NOT IN ('draft', 'void') \
+             GROUP BY d.project_id",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(currency.clone())],
+        )
+        .await?;
+    while let Some(r) = pay_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let cash = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        pay_map.insert(pid, cash);
+    }
+
+    let mut ts_cost_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut ts_rows = db
+        .query(
+            "SELECT project_id, COALESCE(SUM(cost_amount_minor), 0) \
+             FROM timesheets \
+             WHERE org_id = ? AND project_id IS NOT NULL AND status IN ('APPROVED', 'LOCKED') \
+             GROUP BY project_id",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = ts_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let cost = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        ts_cost_map.insert(pid, cost);
+    }
+
+    let mut exp_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut exp_rows = db
+        .query(
+            "SELECT e.project_id, COALESCE(SUM(e.amount_minor), 0) \
+             FROM project_expenses e \
+             JOIN projects p ON p.id = e.project_id \
+             WHERE p.org_id = ? \
+             GROUP BY e.project_id",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = exp_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let exp = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        exp_map.insert(pid, exp);
+    }
+
+    let mut reimb_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    let mut reimb_rows = db
+        .query(
+            "SELECT project_id, COALESCE(SUM(amount_minor), 0) \
+             FROM employee_reimbursements \
+             WHERE org_id = ? AND project_id IS NOT NULL AND status IN ('APPROVED', 'PAID') \
+             GROUP BY project_id",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = reimb_rows.next().await? {
+        let pid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let rmb = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        reimb_map.insert(pid, rmb);
     }
 
     let mut project_summaries = Vec::new();
@@ -726,23 +845,50 @@ pub async fn portfolio_profitability_summary(
     let mut over_budget_count = 0i64;
     let mut active_count = 0i64;
 
-    for (p_id, p_name, p_status) in &project_rows {
-        let p_prof = project_profitability(db, org_id, *p_id).await?;
+    for (p_id, p_name, p_status, project_contract_minor) in &project_rows {
+        let (c_orig, c_rev) = contract_map.get(p_id).copied().unwrap_or((0, 0));
+        let (cv_m, rcv_m) = if c_orig > 0 || c_rev > 0 {
+            (c_orig, c_rev)
+        } else {
+            let co_total = co_map.get(p_id).copied().unwrap_or(0);
+            (*project_contract_minor, *project_contract_minor + co_total)
+        };
+        let rev_m = inv_map.get(p_id).copied().unwrap_or(0);
+        let cash_m = pay_map.get(p_id).copied().unwrap_or(0);
+        let cost_m = ts_cost_map.get(p_id).copied().unwrap_or(0)
+            + exp_map.get(p_id).copied().unwrap_or(0)
+            + reimb_map.get(p_id).copied().unwrap_or(0);
+        let profit_m = rev_m - cost_m;
+        let gross_margin_percent = if rev_m > 0 {
+            ((profit_m as f64 / rev_m as f64) * 10000.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let cost_burn_rate_percent = if rcv_m > 0 {
+            ((cost_m as f64 / rcv_m as f64) * 10000.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let invoiced_progress_percent = if rcv_m > 0 {
+            ((rev_m as f64 / rcv_m as f64) * 10000.0).round() / 100.0
+        } else {
+            0.0
+        };
+        let is_over_budget = rcv_m > 0 && cost_m > rcv_m;
+        let is_at_risk = is_over_budget
+            || (cost_burn_rate_percent > 90.0)
+            || (rev_m > 0 && gross_margin_percent < 10.0)
+            || (rcv_m > 0 && cost_burn_rate_percent > invoiced_progress_percent + 20.0);
+
         if p_status.to_lowercase() == "active" {
             active_count += 1;
         }
-        if p_prof["is_over_budget"].as_bool().unwrap_or(false) {
+        if is_over_budget {
             over_budget_count += 1;
         }
-        if p_prof["is_at_risk"].as_bool().unwrap_or(false) {
+        if is_at_risk {
             at_risk_count += 1;
         }
-
-        let cv_m = p_prof["contract_value_minor"].as_i64().unwrap_or(0);
-        let rcv_m = p_prof["revised_contract_value_minor"].as_i64().unwrap_or(0);
-        let rev_m = p_prof["revenue_minor"].as_i64().unwrap_or(0);
-        let cost_m = p_prof["cost_minor"].as_i64().unwrap_or(0);
-        let cash_m = p_prof["cash_collected_minor"].as_i64().unwrap_or(0);
 
         portfolio_contract_minor += cv_m;
         portfolio_revised_minor += rcv_m;
@@ -755,23 +901,23 @@ pub async fn portfolio_profitability_summary(
             "name": p_name,
             "status": p_status,
             "currency": currency,
-            "contract_value": p_prof["contract_value"],
+            "contract_value": from_minor(cv_m, exponent),
             "contract_value_minor": cv_m,
-            "revised_contract_value": p_prof["revised_contract_value"],
+            "revised_contract_value": from_minor(rcv_m, exponent),
             "revised_contract_value_minor": rcv_m,
-            "revenue": p_prof["revenue"],
+            "revenue": from_minor(rev_m, exponent),
             "revenue_minor": rev_m,
-            "cost": p_prof["cost"],
+            "cost": from_minor(cost_m, exponent),
             "cost_minor": cost_m,
-            "profit": p_prof["profit"],
-            "profit_minor": p_prof["profit_minor"],
-            "gross_margin_percent": p_prof["gross_margin_percent"],
-            "cost_burn_rate_percent": p_prof["cost_burn_rate_percent"],
-            "invoiced_progress_percent": p_prof["invoiced_progress_percent"],
-            "cash_collected": p_prof["cash_collected"],
+            "profit": from_minor(profit_m, exponent),
+            "profit_minor": profit_m,
+            "gross_margin_percent": gross_margin_percent,
+            "cost_burn_rate_percent": cost_burn_rate_percent,
+            "invoiced_progress_percent": invoiced_progress_percent,
+            "cash_collected": from_minor(cash_m, exponent),
             "cash_collected_minor": cash_m,
-            "is_over_budget": p_prof["is_over_budget"],
-            "is_at_risk": p_prof["is_at_risk"],
+            "is_over_budget": is_over_budget,
+            "is_at_risk": is_at_risk,
         }));
     }
 

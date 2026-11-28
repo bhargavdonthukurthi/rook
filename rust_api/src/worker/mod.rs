@@ -816,7 +816,7 @@ pub async fn purge_expired_orgs_with_storage(
 
     let mut rows = conn
         .query(
-            "SELECT id FROM orgs WHERE deletion_requested_at IS NOT NULL AND deletion_requested_at <= ?",
+            "SELECT id FROM orgs WHERE deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
             [LibsqlValue::Text(cutoff)],
         )
         .await?;
@@ -830,8 +830,9 @@ pub async fn purge_expired_orgs_with_storage(
         }
     }
 
-    let count = org_ids.len();
+    let mut purged_count = 0usize;
     for org_id in org_ids {
+        let mut storage_failed = false;
         if let Some(s) = storage {
             if s.configured() {
                 let mut object_keys = Vec::new();
@@ -905,12 +906,39 @@ pub async fn purge_expired_orgs_with_storage(
                 }
 
                 for k in object_keys {
-                    let _ = s.delete(&k).await;
+                    if let Err(err) = s.delete(&k).await {
+                        tracing::warn!(
+                            org_id,
+                            object_key = %k,
+                            error = %err,
+                            "Skipping org purge until object storage cleanup succeeds"
+                        );
+                        storage_failed = true;
+                        break;
+                    }
                 }
             }
         }
 
-        // Hard delete all associated tables
+        if storage_failed {
+            continue;
+        }
+
+        // Delete project-scoped tables lacking org_id before removing projects
+        let _ = conn
+            .execute(
+                "DELETE FROM project_milestones WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await;
+        let _ = conn
+            .execute(
+                "DELETE FROM project_expenses WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await;
+
+        // Hard delete all org-scoped tables
         let tables = [
             "org_modules",
             "clients",
@@ -926,10 +954,13 @@ pub async fn purge_expired_orgs_with_storage(
             "notification_drafts",
             "attachments",
             "api_keys",
+            "idempotency_keys",
             "events",
             "price_lists",
             "price_list_items",
             "day_closes",
+            "document_template_versions",
+            "client_template_defaults",
             "document_templates",
             "employees",
             "employee_compensation",
@@ -958,15 +989,15 @@ pub async fn purge_expired_orgs_with_storage(
             let q = format!("DELETE FROM {} WHERE org_id = ?", t);
             let _ = conn.execute(&q, [LibsqlValue::Integer(org_id)]).await;
         }
-        let _ = conn
-            .execute(
-                "DELETE FROM orgs WHERE id = ?",
-                [LibsqlValue::Integer(org_id)],
-            )
-            .await;
+        conn.execute(
+            "DELETE FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+        purged_count += 1;
     }
 
-    Ok(count)
+    Ok(purged_count)
 }
 
 pub async fn purge_expired_orgs(

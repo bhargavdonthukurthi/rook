@@ -434,7 +434,7 @@ pub fn row_to_entry(row: &Value) -> Value {
         .unwrap_or(0);
     let currency = row.get("currency").and_then(|v| v.as_str()).unwrap_or("");
     let entry_date = row.get("entry_date").and_then(|v| v.as_str()).unwrap_or("");
-    let entry_day = &entry_date[..entry_date.len().min(10)];
+    let entry_day: String = entry_date.chars().take(10).collect();
     let due_date = row.get("due_date").and_then(|v| v.as_str());
     let reference_no = row
         .get("reference_no")
@@ -1103,12 +1103,16 @@ pub async fn next_reference(
     prefix: &str,
 ) -> Result<String, AppError> {
     let low = prefix;
-    let high = format!(
-        "{}{}",
-        &prefix[..prefix.len() - 1],
-        ((prefix.chars().last().unwrap() as u8) + 1) as char
-    );
-    let substr_idx = (prefix.len() + 1) as i64;
+    let mut chars: Vec<char> = prefix.chars().collect();
+    let Some(last_ch) = chars.pop() else {
+        return Err(AppError::UnprocessableEntity(
+            "Reference prefix cannot be empty".to_string(),
+        ));
+    };
+    let head: String = chars.into_iter().collect();
+    let next_ch = char::from_u32((last_ch as u32) + 1).unwrap_or(last_ch);
+    let high = format!("{}{}", head, next_ch);
+    let substr_idx = (prefix.chars().count() + 1) as i64;
 
     let stmt = db.prepare(
         "SELECT MAX(CAST(SUBSTR(reference_no, ?) AS INTEGER)) AS n FROM account_entries WHERE org_id = ? AND reference_no >= ? AND reference_no < ?"
@@ -2132,16 +2136,14 @@ pub async fn get_credit_check(
         (Some(limit), "block") => balance + amount_minor <= limit,
         _ => true,
     };
-    let over_by = limit_minor
-        .map(|l| (balance + amount_minor - l).max(0))
-        .unwrap_or(0);
+    let over_by = limit_minor.map(|l| (balance + amount_minor - l).max(0));
 
     Ok(json!({
-        "credit_limit_minor": limit_minor,
-        "credit_limit_policy": policy,
-        "current_balance_minor": balance,
+        "limit_minor": limit_minor,
+        "balance_minor": balance,
         "balance_after_minor": balance + amount_minor,
         "over_by_minor": over_by,
+        "policy": policy,
         "allowed": allowed,
     }))
 }
@@ -2350,8 +2352,12 @@ pub async fn record_return(
         ));
     }
 
-    let prefix = prefix_for(db, org_id, "RETURN").await?;
-    let return_ref = next_reference(db, org_id, &prefix).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let prefix = prefix_for(&tx, org_id, "RETURN").await?;
+    let return_ref = next_reference(&tx, org_id, &prefix).await?;
 
     let ins_sql = r#"
         INSERT INTO account_entries (
@@ -2360,7 +2366,7 @@ pub async fn record_return(
             tax_minor, meta_json, created_by_user_id
         ) VALUES (?, ?, 'RETURN', 'CREDIT', ?, ?, ?, NULL, ?, '', ?, ?, 0, NULL, ?)
     "#;
-    db.execute(
+    tx.execute(
         ins_sql,
         [
             LibsqlValue::Integer(org_id),
@@ -2378,10 +2384,10 @@ pub async fn record_return(
     )
     .await?;
 
-    let return_id = db.last_insert_rowid();
+    let return_id = tx.last_insert_rowid();
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "account.return_recorded",
         "account_entries",
@@ -2398,8 +2404,8 @@ pub async fn record_return(
     )
     .await?;
 
-    retail_stock::stage_return_restock(
-        db,
+    retail_stock::stage_return_restock_tx(
+        &tx,
         org_id,
         return_id,
         &stored_lines,
@@ -2411,7 +2417,7 @@ pub async fn record_return(
     let mut refund_id: Option<i64> = None;
     if payload.refund_now {
         let ref_prefix = "RF-";
-        let ref_ref = next_reference(db, org_id, ref_prefix).await?;
+        let ref_ref = next_reference(&tx, org_id, ref_prefix).await?;
         let ref_method = payload.refund_method.unwrap_or_else(|| "cash".to_string());
 
         let ins_ref = r#"
@@ -2421,7 +2427,6 @@ pub async fn record_return(
                 related_entry_id, created_by_user_id
             ) VALUES (?, ?, 'REFUND', 'DEBIT', ?, ?, ?, NULL, ?, ?, 'Refund for return', '[]', ?, ?)
         "#;
-        let tx = db.transaction().await?;
         tx.execute(
             ins_ref,
             [
@@ -2452,10 +2457,9 @@ pub async fn record_return(
             ],
         )
         .await?;
-        tx.commit().await?;
 
         emit_event(
-            db,
+            &tx,
             org_id,
             "account.refund_recorded",
             "account_entries",
@@ -2473,6 +2477,8 @@ pub async fn record_return(
         )
         .await?;
     }
+
+    tx.commit().await?;
 
     let all_entries = client_entries(db, org_id, client_id).await?;
     let comp = compute_statement(&all_entries, &today);
@@ -2627,6 +2633,11 @@ pub async fn record_account_adjustment(
     if dir != "DEBIT" && dir != "CREDIT" {
         return Err(AppError::UnprocessableEntity(
             "direction must be DEBIT or CREDIT".to_string(),
+        ));
+    }
+    if payload.amount_minor <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "amount_minor must be greater than 0".to_string(),
         ));
     }
     if payload.note.trim().is_empty() {
@@ -2805,14 +2816,21 @@ pub async fn void_account_entry(
     entry_id: i64,
     payload: AccountVoidPayload,
 ) -> Result<Value, AppError> {
-    let check_sql = "SELECT id, client_id, entry_type, direction, amount_minor, reference_no, status, related_entry_id FROM account_entries WHERE org_id = ? AND id = ?";
-    let stmt = db.prepare(check_sql).await?;
-    let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(entry_id)])
+    let today = org_today(db, org_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let row = match rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => return Err(AppError::ResourceNotFound),
+
+    let check_sql = "SELECT id, client_id, entry_type, direction, amount_minor, reference_no, status, related_entry_id FROM account_entries WHERE org_id = ? AND id = ?";
+    let row = {
+        let stmt = tx.prepare(check_sql).await?;
+        let mut rows = stmt
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(entry_id)])
+            .await?;
+        match rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => return Err(AppError::ResourceNotFound),
+        }
     };
 
     let st = row
@@ -2843,22 +2861,27 @@ pub async fn void_account_entry(
             _ => "",
         };
         if !cascade_type.is_empty() {
-            let rel_check = db.prepare(
-                "SELECT id, status, related_entry_id FROM account_entries WHERE org_id = ? AND id = ? AND entry_type = ?"
-            ).await?;
-            let mut rel_rows = rel_check
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(rel_id),
-                    LibsqlValue::Text(cascade_type.to_string()),
-                ])
-                .await?;
-            if let Some(rel_r) = rel_rows.next().await? {
+            let rel_row = {
+                let rel_check = tx
+                    .prepare(
+                        "SELECT id, status, related_entry_id FROM account_entries WHERE org_id = ? AND id = ? AND entry_type = ?",
+                    )
+                    .await?;
+                let mut rel_rows = rel_check
+                    .query([
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(rel_id),
+                        LibsqlValue::Text(cascade_type.to_string()),
+                    ])
+                    .await?;
+                rel_rows.next().await?
+            };
+            if let Some(rel_r) = rel_row {
                 let rel_st: String = rel_r.get(1)?;
                 let back_link: Option<i64> = rel_r.get(2)?;
                 if rel_st == "active" && back_link == Some(entry_id) {
-                    db.execute(
-                        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                    tx.execute(
+                        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'active'",
                         [
                             LibsqlValue::Text(payload.reason.trim().to_string()),
                             LibsqlValue::Integer(org_id),
@@ -2872,23 +2895,26 @@ pub async fn void_account_entry(
         }
     }
 
-    let today = org_today(db, org_id).await?;
     if entry_type == "SALE" || entry_type == "RETURN" {
-        retail_stock::stage_void_restore(db, org_id, entry_id, &today, user_id).await?;
+        retail_stock::stage_void_restore_tx(&tx, org_id, entry_id, &today, user_id).await?;
     }
 
-    db.execute(
-        "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'active'",
-        [
-            LibsqlValue::Text(payload.reason.trim().to_string()),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(entry_id),
-        ],
-    )
-    .await?;
+    let voided = tx
+        .execute(
+            "UPDATE account_entries SET status = 'void', void_reason = ?, voided_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'active'",
+            [
+                LibsqlValue::Text(payload.reason.trim().to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(entry_id),
+            ],
+        )
+        .await?;
+    if voided != 1 {
+        return Err(AppError::Conflict("This entry is already void".to_string()));
+    }
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "account.entry_voided",
         "account_entries",
@@ -2904,6 +2930,8 @@ pub async fn void_account_entry(
         user_id,
     )
     .await?;
+
+    tx.commit().await?;
 
     let all_entries = client_entries(db, org_id, client_id).await?;
     let comp = compute_statement(&all_entries, &today);
@@ -3153,15 +3181,21 @@ pub async fn list_account_payments(
         "#,
         condition
     );
+    let safe_limit = limit.max(1);
+    let safe_offset = offset.max(0);
     let mut query_params = params;
-    query_params.push(LibsqlValue::Integer(limit));
-    query_params.push(LibsqlValue::Integer(offset));
+    query_params.push(LibsqlValue::Integer(safe_limit));
+    query_params.push(LibsqlValue::Integer(safe_offset));
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(query_params).await?;
     let mut list = Vec::new();
 
     let today = org_today(db, org_id).await?;
+    let mut settles_by_client: std::collections::HashMap<
+        i64,
+        std::collections::HashMap<i64, Value>,
+    > = std::collections::HashMap::new();
     while let Some(r) = rows.next().await? {
         let id: i64 = r.get(0)?;
         let client_id: i64 = r.get(1)?;
@@ -3174,14 +3208,24 @@ pub async fn list_account_payments(
         let note: Option<String> = r.get(8)?;
         let related_id: Option<i64> = r.get(9)?;
 
-        // Settles computation for this client's full active history
-        let c_entries = client_entries(db, org_id, client_id).await?;
-        let comp = compute_statement(&c_entries, &today);
-        let settles = comp
-            .entries
-            .iter()
-            .find(|e| e["id"] == json!(id))
-            .and_then(|e| e.get("settles"))
+        // Compute FIFO settlement once per client on this page rather than per payment row.
+        if let std::collections::hash_map::Entry::Vacant(slot) = settles_by_client.entry(client_id)
+        {
+            let c_entries = client_entries(db, org_id, client_id).await?;
+            let comp = compute_statement(&c_entries, &today);
+            let mut by_id = std::collections::HashMap::new();
+            for e in comp.entries {
+                if let Some(eid) = e.get("id").and_then(|v| v.as_i64())
+                    && let Some(s) = e.get("settles")
+                {
+                    by_id.insert(eid, s.clone());
+                }
+            }
+            slot.insert(by_id);
+        }
+        let settles = settles_by_client
+            .get(&client_id)
+            .and_then(|m| m.get(&id))
             .cloned()
             .unwrap_or(json!([]));
 
@@ -3191,7 +3235,7 @@ pub async fn list_account_payments(
             "client_name": client_name,
             "amount_minor": amount_minor,
             "currency": cur.unwrap_or_else(|| currency.clone()),
-            "entry_date": &entry_date[..entry_date.len().min(10)],
+            "entry_date": entry_date.chars().take(10).collect::<String>(),
             "method": m.unwrap_or_default(),
             "reference_no": ref_no.unwrap_or_default(),
             "note": note.unwrap_or_default(),
@@ -3258,14 +3302,10 @@ pub async fn list_customer_accounts(
             .get("contact_name")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let meta_str = client
-            .get("meta_json")
-            .and_then(|v| v.as_str())
-            .unwrap_or("{}");
-        let meta: Value = serde_json::from_str(meta_str).unwrap_or(json!({}));
+        let meta = parse_json_value(client.get("meta_json"), json!({}));
         let is_walk_in = meta
             .get("walk_in")
-            .and_then(|v| v.as_bool())
+            .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
             .unwrap_or(false);
 
         let entries = by_client.get(&cid).cloned().unwrap_or_default();
@@ -3363,8 +3403,10 @@ pub async fn list_customer_accounts(
     });
 
     let total = filtered.len();
-    let start = (offset as usize).min(total);
-    let end = ((offset + limit) as usize).min(total);
+    let safe_limit = limit.max(1) as usize;
+    let safe_offset = offset.max(0) as usize;
+    let start = safe_offset.min(total);
+    let end = start.saturating_add(safe_limit).min(total);
     let page: Vec<Value> = filtered[start..end]
         .iter()
         .map(|a| {
@@ -3455,8 +3497,10 @@ pub async fn get_customer_accounts_overview(
 
     let today_slot = trend_by_day.get(&as_of).cloned().unwrap_or((0, 0));
 
-    let month_start = format!("{}-01", &as_of[..7]);
-    let next_month_start = format!("{}-01", &add_days(&month_start, 31)[..7]);
+    let as_of_ym: String = as_of.chars().take(7).collect();
+    let month_start = format!("{}-01", as_of_ym);
+    let next_ym: String = add_days(&month_start, 31).chars().take(7).collect();
+    let next_month_start = format!("{}-01", next_ym);
 
     let month_sql = r#"
         SELECT entry_type, SUM(amount_minor) AS total, COUNT(*) AS n
@@ -3546,7 +3590,7 @@ pub async fn get_customer_accounts_overview(
             "entry_type": etype,
             "direction": dir,
             "amount_minor": amt,
-            "entry_date": &edate[..edate.len().min(10)],
+            "entry_date": edate.chars().take(10).collect::<String>(),
             "reference_no": ref_no.unwrap_or_default(),
             "status": st.unwrap_or_else(|| "active".to_string()),
         }));
@@ -3587,6 +3631,11 @@ pub async fn import_customers(
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(AppError::UnprocessableEntity(
+            "Customer import accepts 1 to 500 rows per request".to_string(),
+        ));
+    }
     let duplicates = payload
         .get("duplicates")
         .and_then(|v| v.as_str())
@@ -3600,9 +3649,27 @@ pub async fn import_customers(
     let mut skipped = 0i64;
     let mut balances = 0i64;
     let mut balance_total = 0i64;
-    let mut results = Vec::new();
+    let mut terms_set = 0i64;
+    let mut errors: Vec<Value> = Vec::new();
+    let warnings: Vec<Value> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
 
-    for r in &rows {
+    // Pre-validate every row before opening a write transaction so dry runs & invalid batches never partially mutate.
+    struct ValidatedCustomerRow {
+        idx: usize,
+        name: String,
+        phone: String,
+        email: String,
+        address: String,
+        op_bal: Option<i64>,
+        op_date: String,
+        due_date: Option<String>,
+        credit_days: Option<i64>,
+        credit_limit: Option<i64>,
+    }
+
+    let mut validated: Vec<Option<ValidatedCustomerRow>> = Vec::with_capacity(rows.len());
+    for (idx, r) in rows.iter().enumerate() {
         let name = r
             .get("name")
             .and_then(|v| v.as_str())
@@ -3610,8 +3677,75 @@ pub async fn import_customers(
             .trim()
             .to_string();
         if name.is_empty() {
-            results.push(json!({ "error": "name is required" }));
-            skipped += 1;
+            errors.push(json!({
+                "index": idx,
+                "field": "name",
+                "message": "Customer name is required",
+            }));
+            results.push(json!({
+                "index": idx,
+                "action": "error",
+                "client_id": Value::Null,
+                "balance_added": false,
+            }));
+            validated.push(None);
+            continue;
+        }
+
+        let op_bal = r.get("opening_balance_minor").and_then(|v| v.as_i64());
+        if let Some(b) = op_bal
+            && b < 0
+        {
+            errors.push(json!({
+                "index": idx,
+                "field": "opening_balance_minor",
+                "message": "Opening balance cannot be negative",
+            }));
+            results.push(json!({
+                "index": idx,
+                "action": "error",
+                "client_id": Value::Null,
+                "balance_added": false,
+            }));
+            validated.push(None);
+            continue;
+        }
+
+        let credit_days = r.get("credit_days").and_then(|v| v.as_i64());
+        if let Some(cd) = credit_days
+            && !(0..=3650).contains(&cd)
+        {
+            errors.push(json!({
+                "index": idx,
+                "field": "credit_days",
+                "message": "credit_days must be 0-3650",
+            }));
+            results.push(json!({
+                "index": idx,
+                "action": "error",
+                "client_id": Value::Null,
+                "balance_added": false,
+            }));
+            validated.push(None);
+            continue;
+        }
+
+        let credit_limit = r.get("credit_limit_minor").and_then(|v| v.as_i64());
+        if let Some(cl) = credit_limit
+            && cl < 0
+        {
+            errors.push(json!({
+                "index": idx,
+                "field": "credit_limit_minor",
+                "message": "credit_limit_minor cannot be negative",
+            }));
+            results.push(json!({
+                "index": idx,
+                "action": "error",
+                "client_id": Value::Null,
+                "balance_added": false,
+            }));
+            validated.push(None);
             continue;
         }
 
@@ -3633,7 +3767,6 @@ pub async fn import_customers(
             .unwrap_or("")
             .trim()
             .to_string();
-        let op_bal = r.get("opening_balance_minor").and_then(|v| v.as_i64());
         let op_date = r
             .get("opening_date")
             .and_then(|v| v.as_str())
@@ -3643,36 +3776,89 @@ pub async fn import_customers(
             .get("due_date")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        let credit_days = r.get("credit_days").and_then(|v| v.as_i64());
-        let credit_limit = r.get("credit_limit_minor").and_then(|v| v.as_i64());
 
-        let find_stmt = db
-            .prepare("SELECT id, name FROM clients WHERE org_id = ? AND LOWER(name) = ?")
-            .await?;
-        let mut find_rows = find_stmt
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(name.to_lowercase()),
-            ])
-            .await?;
-        let existing = find_rows.next().await?;
+        validated.push(Some(ValidatedCustomerRow {
+            idx,
+            name,
+            phone,
+            email,
+            address,
+            op_bal,
+            op_date,
+            due_date,
+            credit_days,
+            credit_limit,
+        }));
+    }
+
+    if !dry_run && !errors.is_empty() {
+        return Err(AppError::UnprocessableDetail(json!({
+            "dry_run": false,
+            "created": 0,
+            "updated": 0,
+            "skipped": 0,
+            "balances": 0,
+            "balance_total_minor": 0,
+            "terms_set": 0,
+            "errors": errors,
+            "warnings": warnings,
+            "results": results,
+        })));
+    }
+
+    let mut tx_opt = if !dry_run {
+        Some(
+            db.transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+                .await?,
+        )
+    } else {
+        None
+    };
+
+    for item in validated.into_iter().flatten() {
+        let existing: Option<i64> = {
+            let conn = tx_opt.as_deref().unwrap_or(db);
+            let find_stmt = conn
+                .prepare("SELECT id FROM clients WHERE org_id = ? AND LOWER(name) = ?")
+                .await?;
+            let mut find_rows = find_stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(item.name.to_lowercase()),
+                ])
+                .await?;
+            match find_rows.next().await? {
+                Some(ex) => Some(ex.get(0)?),
+                None => None,
+            }
+        };
+
         let is_existing = existing.is_some();
-
-        let client_id = if let Some(ex) = existing {
-            let cid: i64 = ex.get(0)?;
+        if let Some(cid) = existing {
             if duplicates == "skip" {
                 skipped += 1;
-                results.push(json!({ "action": "skip", "client_id": cid, "name": name }));
+                results.push(json!({
+                    "index": item.idx,
+                    "action": "skip",
+                    "client_id": cid,
+                    "balance_added": false,
+                }));
                 continue;
             }
-            if !dry_run {
-                let up_sql = "UPDATE clients SET phone = CASE WHEN phone = '' THEN ? ELSE phone END, email = CASE WHEN email = '' THEN ? ELSE email END, address = CASE WHEN address = '' THEN ? ELSE address END, updated_at = datetime('now') WHERE org_id = ? AND id = ?";
-                db.execute(
+            if let Some(ref tx) = tx_opt {
+                let up_sql = "UPDATE clients SET phone = CASE WHEN phone = '' THEN ? ELSE phone END, email = CASE WHEN email = '' THEN ? ELSE email END, address = CASE WHEN address = '' THEN ? ELSE address END, credit_days = COALESCE(?, credit_days), credit_limit_minor = COALESCE(?, credit_limit_minor), updated_at = datetime('now') WHERE org_id = ? AND id = ?";
+                tx.execute(
                     up_sql,
                     [
-                        LibsqlValue::Text(phone),
-                        LibsqlValue::Text(email),
-                        LibsqlValue::Text(address),
+                        LibsqlValue::Text(item.phone),
+                        LibsqlValue::Text(item.email),
+                        LibsqlValue::Text(item.address),
+                        item.credit_days
+                            .map(LibsqlValue::Integer)
+                            .unwrap_or(LibsqlValue::Null),
+                        item.credit_limit
+                            .map(LibsqlValue::Integer)
+                            .unwrap_or(LibsqlValue::Null),
                         LibsqlValue::Integer(org_id),
                         LibsqlValue::Integer(cid),
                     ],
@@ -3680,87 +3866,138 @@ pub async fn import_customers(
                 .await?;
             }
             updated += 1;
-            cid
+            if item.credit_days.is_some() || item.credit_limit.is_some() {
+                terms_set += 1;
+            }
+            let mut balance_added = false;
+            if let Some(bal) = item.op_bal
+                && bal > 0
+            {
+                balances += 1;
+                balance_total += bal;
+                balance_added = true;
+                if let Some(ref tx) = tx_opt {
+                    let ref_no = next_reference(tx, org_id, "OB-").await?;
+                    let due = item.due_date.unwrap_or_else(|| {
+                        add_days(&item.op_date, item.credit_days.unwrap_or(default_days))
+                    });
+                    tx.execute(
+                        r#"
+                            INSERT INTO account_entries (
+                                org_id, client_id, entry_type, direction, amount_minor, currency,
+                                entry_date, due_date, reference_no, method, note, items_json,
+                                created_by_user_id
+                            ) VALUES (?, ?, 'OPENING', 'DEBIT', ?, ?, ?, ?, ?, '', '', '[]', ?)
+                        "#,
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Integer(cid),
+                            LibsqlValue::Integer(bal),
+                            LibsqlValue::Text(currency.clone()),
+                            LibsqlValue::Text(item.op_date),
+                            LibsqlValue::Text(due),
+                            LibsqlValue::Text(ref_no),
+                            user_id
+                                .map(LibsqlValue::Integer)
+                                .unwrap_or(LibsqlValue::Null),
+                        ],
+                    )
+                    .await?;
+                }
+            }
+            results.push(json!({
+                "index": item.idx,
+                "action": if is_existing { "update" } else { "create" },
+                "client_id": cid,
+                "balance_added": balance_added,
+            }));
         } else {
-            let cid = if !dry_run {
+            let cid: Option<i64> = if let Some(ref tx) = tx_opt {
                 let ins_sql = "INSERT INTO clients (org_id, name, phone, email, address, status, credit_days, credit_limit_minor, meta_json) VALUES (?, ?, ?, ?, ?, 'Active', ?, ?, '{}')";
-                db.execute(
+                tx.execute(
                     ins_sql,
                     [
                         LibsqlValue::Integer(org_id),
-                        LibsqlValue::Text(name.clone()),
-                        LibsqlValue::Text(phone),
-                        LibsqlValue::Text(email),
-                        LibsqlValue::Text(address),
-                        credit_days
+                        LibsqlValue::Text(item.name.clone()),
+                        LibsqlValue::Text(item.phone),
+                        LibsqlValue::Text(item.email),
+                        LibsqlValue::Text(item.address),
+                        item.credit_days
                             .map(LibsqlValue::Integer)
                             .unwrap_or(LibsqlValue::Null),
-                        credit_limit
+                        item.credit_limit
                             .map(LibsqlValue::Integer)
                             .unwrap_or(LibsqlValue::Null),
                     ],
                 )
                 .await?;
-                db.last_insert_rowid()
+                Some(tx.last_insert_rowid())
             } else {
-                0
+                None
             };
             created += 1;
-            cid
-        };
-
-        if let Some(bal) = op_bal
-            && bal > 0
-        {
-            balances += 1;
-            balance_total += bal;
-            if !dry_run {
-                let ref_no = next_reference(db, org_id, "OB-").await?;
-                let due = due_date
-                    .unwrap_or_else(|| add_days(&op_date, credit_days.unwrap_or(default_days)));
-                let ins_op = r#"
-                        INSERT INTO account_entries (
-                            org_id, client_id, entry_type, direction, amount_minor, currency,
-                            entry_date, due_date, reference_no, method, note, items_json,
-                            created_by_user_id
-                        ) VALUES (?, ?, 'OPENING', 'DEBIT', ?, ?, ?, ?, ?, '', '', '[]', ?)
-                    "#;
-                let op_stmt = db.prepare(ins_op).await?;
-                op_stmt
-                    .query([
-                        LibsqlValue::Integer(org_id),
-                        LibsqlValue::Integer(client_id),
-                        LibsqlValue::Integer(bal),
-                        LibsqlValue::Text(currency.clone()),
-                        LibsqlValue::Text(op_date),
-                        LibsqlValue::Text(due),
-                        LibsqlValue::Text(ref_no),
-                        user_id
-                            .map(LibsqlValue::Integer)
-                            .unwrap_or(LibsqlValue::Null),
-                    ])
-                    .await?;
+            if item.credit_days.is_some() || item.credit_limit.is_some() {
+                terms_set += 1;
             }
+            let mut balance_added = false;
+            if let Some(bal) = item.op_bal
+                && bal > 0
+            {
+                balances += 1;
+                balance_total += bal;
+                balance_added = true;
+                if let (Some(tx), Some(real_cid)) = (&tx_opt, cid) {
+                    let ref_no = next_reference(tx, org_id, "OB-").await?;
+                    let due = item.due_date.unwrap_or_else(|| {
+                        add_days(&item.op_date, item.credit_days.unwrap_or(default_days))
+                    });
+                    tx.execute(
+                        r#"
+                            INSERT INTO account_entries (
+                                org_id, client_id, entry_type, direction, amount_minor, currency,
+                                entry_date, due_date, reference_no, method, note, items_json,
+                                created_by_user_id
+                            ) VALUES (?, ?, 'OPENING', 'DEBIT', ?, ?, ?, ?, ?, '', '', '[]', ?)
+                        "#,
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Integer(real_cid),
+                            LibsqlValue::Integer(bal),
+                            LibsqlValue::Text(currency.clone()),
+                            LibsqlValue::Text(item.op_date),
+                            LibsqlValue::Text(due),
+                            LibsqlValue::Text(ref_no),
+                            user_id
+                                .map(LibsqlValue::Integer)
+                                .unwrap_or(LibsqlValue::Null),
+                        ],
+                    )
+                    .await?;
+                }
+            }
+            results.push(json!({
+                "index": item.idx,
+                "action": "create",
+                "client_id": cid,
+                "balance_added": balance_added,
+            }));
         }
+    }
 
-        results.push(json!({
-            "action": if is_existing { "update" } else { "create" },
-            "client_id": client_id,
-            "name": name,
-        }));
+    if let Some(tx) = tx_opt.take() {
+        tx.commit().await?;
     }
 
     Ok(json!({
         "dry_run": dry_run,
-        "summary": {
-            "created": created,
-            "updated": updated,
-            "skipped": skipped,
-            "balances": balances,
-            "balance_total_minor": balance_total,
-            "rows": rows.len(),
-            "duplicates": duplicates,
-        },
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "balances": balances,
+        "balance_total_minor": balance_total,
+        "terms_set": terms_set,
+        "errors": errors,
+        "warnings": warnings,
         "results": results,
     }))
 }

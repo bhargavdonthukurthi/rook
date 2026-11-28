@@ -173,4 +173,29 @@ test("static search entries follow settings capabilities and point counter quick
   expect(
     serviceEntries.find((entry) => entry.id === "action:new-invoice")?.href,
   ).toBe("/org/21/invoices/new");
+
+  // Quick actions never point at nonexistent /new routes, and viewers do not get create actions
+  const fullEntries = collectStaticSearchEntries(
+    21,
+    ["clients", "projects", "price_book", "invoices", "quotes"],
+    "owner",
+  );
+  expect(fullEntries.find((entry) => entry.id === "action:new-client")?.href).toBe(
+    "/org/21/clients",
+  );
+  expect(fullEntries.find((entry) => entry.id === "action:new-project")?.href).toBe(
+    "/org/21/projects",
+  );
+  expect(fullEntries.find((entry) => entry.id === "action:new-item")?.href).toBe(
+    "/org/21/price_book",
+  );
+
+  const viewerEntries = collectStaticSearchEntries(
+    21,
+    ["clients", "projects", "price_book", "invoices", "quotes"],
+    "viewer",
+  );
+  expect(
+    viewerEntries.filter((entry) => entry.id.startsWith("action:")),
+  ).toHaveLength(0);
 });

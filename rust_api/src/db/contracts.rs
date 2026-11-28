@@ -1750,7 +1750,11 @@ pub async fn generate_contract_invoice(
     let issue_date = payload.issue_date.unwrap_or_else(|| today_iso.clone());
     let due_date = payload.due_date.unwrap_or_else(|| issue_date.clone());
 
-    let ref_code = claim_reference(db, org_id, "invoice", None).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let ref_code = claim_reference(&tx, org_id, "invoice", None).await?;
     let items_json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
 
     let mut recipient = contract
@@ -1762,7 +1766,7 @@ pub async fn generate_contract_invoice(
     let mut client_address = String::new();
 
     if let Some(cid) = client_id {
-        if let Ok(Some(client)) = crate::db::clients::find_by_id(db, org_id, cid).await {
+        if let Ok(Some(client)) = crate::db::clients::find_by_id(&tx, org_id, cid).await {
             if let Some(cname) = client.get("name").and_then(|v| v.as_str()) {
                 if !cname.is_empty() {
                     recipient = cname.to_string();
@@ -1786,7 +1790,7 @@ pub async fn generate_contract_invoice(
             currency, created_by_user_id
         ) VALUES (?, ?, ?, ?, 'invoice', ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?, ?)
     "#;
-    let doc_stmt = db.prepare(insert_doc_sql).await?;
+    let doc_stmt = tx.prepare(insert_doc_sql).await?;
     doc_stmt
         .query([
             LibsqlValue::Integer(org_id),
@@ -1815,14 +1819,7 @@ pub async fn generate_contract_invoice(
         ])
         .await?;
 
-    let last_id_stmt = db.prepare("SELECT last_insert_rowid()").await?;
-    let mut last_id_rows = last_id_stmt.query(()).await?;
-    let invoice_id = match last_id_rows.next().await? {
-        Some(r) => r.get_value(0)?.as_integer().copied().unwrap_or(0),
-        None => 0,
-    };
-
-    let tx = db.transaction().await?;
+    let invoice_id = tx.last_insert_rowid();
 
     // Insert invoice_line_sources
     let ils_sql = "INSERT INTO invoice_line_sources (org_id, invoice_id, line_index, source_type, source_id, amount_minor) VALUES (?, ?, ?, ?, ?, ?)";
@@ -1850,7 +1847,8 @@ pub async fn generate_contract_invoice(
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "UPDATE timesheets SET status = 'LOCKED', invoice_id = ?, billed_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id IN ({})",
+            "UPDATE timesheets SET status = 'LOCKED', invoice_id = ?, billed_at = datetime('now'), updated_at = datetime('now') \
+             WHERE org_id = ? AND invoice_id IS NULL AND id IN ({})",
             placeholders
         );
         let mut args = vec![
@@ -1860,7 +1858,12 @@ pub async fn generate_contract_invoice(
         for id in &payload.timesheet_ids {
             args.push(LibsqlValue::Integer(*id));
         }
-        tx.execute(&sql, args).await?;
+        let affected = tx.execute(&sql, args).await?;
+        if affected != payload.timesheet_ids.len() as u64 {
+            return Err(AppError::Conflict(
+                "One or more timesheets were already invoiced concurrently".to_string(),
+            ));
+        }
     }
 
     // Update milestones
@@ -1872,7 +1875,8 @@ pub async fn generate_contract_invoice(
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "UPDATE project_milestones SET status = 'Billed', invoice_id = ? WHERE project_id = ? AND id IN ({})",
+            "UPDATE project_milestones SET status = 'Billed', invoice_id = ? \
+             WHERE project_id = ? AND invoice_id IS NULL AND id IN ({})",
             placeholders
         );
         let mut args = vec![
@@ -1882,7 +1886,12 @@ pub async fn generate_contract_invoice(
         for id in &payload.milestone_ids {
             args.push(LibsqlValue::Integer(*id));
         }
-        tx.execute(&sql, args).await?;
+        let affected = tx.execute(&sql, args).await?;
+        if affected != payload.milestone_ids.len() as u64 {
+            return Err(AppError::Conflict(
+                "One or more milestones were already invoiced concurrently".to_string(),
+            ));
+        }
     }
 
     // Update contract items
@@ -1935,10 +1944,8 @@ pub async fn generate_contract_invoice(
             .await?;
         }
     }
-    tx.commit().await?;
-
     emit_event(
-        db,
+        &tx,
         org_id,
         "invoice.contract_billed",
         "documents",
@@ -1954,7 +1961,7 @@ pub async fn generate_contract_invoice(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "document.created",
         "documents",
@@ -1967,6 +1974,8 @@ pub async fn generate_contract_invoice(
         Some(user_id),
     )
     .await?;
+
+    tx.commit().await?;
 
     let doc = find_by_id_with_client(db, org_id, invoice_id)
         .await?

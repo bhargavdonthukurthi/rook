@@ -19,6 +19,14 @@ pub const KIND_MISMATCH: &str = "This template is for the other document type";
 pub const NOT_FOUND: &str = "Resource not found";
 pub const CLIENT_KINDS: [&str; 4] = ["quote", "invoice", "letter", "receipt"];
 
+fn deserialize_optional_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentTemplateCreatePayload {
     pub id: Option<String>,
@@ -27,6 +35,8 @@ pub struct DocumentTemplateCreatePayload {
     #[serde(alias = "schema")]
     pub schema_: JsonValue,
     pub pdf_layout: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
     #[serde(default)]
     pub is_default: bool,
 }
@@ -38,6 +48,8 @@ pub struct DocumentTemplateUpdatePayload {
     #[serde(alias = "schema")]
     pub schema_: Option<JsonValue>,
     pub pdf_layout: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable")]
+    pub category: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +97,7 @@ fn shape_template(row: &JsonValue) -> JsonValue {
         "schema": schema.unwrap_or_else(|| json!({})),
         "legacy": legacy,
         "pdf_layout": row.get("pdf_layout"),
+        "category": row.get("category"),
         "is_default": row.get("is_default").and_then(|v| v.as_i64()).unwrap_or(0) != 0,
         "version": row.get("version").and_then(|v| v.as_i64()).unwrap_or(1),
         "created_at": row.get("created_at"),
@@ -201,12 +214,20 @@ pub async fn create_template(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
+    let normalized_category = payload
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
     if payload.is_default {
         conn.execute(
-            "UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1",
+            "UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND COALESCE(category, '') = ? AND is_default = 1",
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Text(payload.kind.clone()),
+                LibsqlValue::Text(normalized_category.clone().unwrap_or_default()),
             ],
         )
         .await?;
@@ -214,8 +235,8 @@ pub async fn create_template(
 
     let size_bytes = schema_str.len() as i64;
     conn.execute(
-        "INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, is_default, version) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+        "INSERT INTO document_templates (org_id, id, kind, name, schema_json, pdf_layout, category, is_default, version) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(template_id.clone()),
@@ -226,6 +247,10 @@ pub async fn create_template(
                 .pdf_layout
                 .as_ref()
                 .map(|p| LibsqlValue::Text(p.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            normalized_category
+                .as_ref()
+                .map(|c| LibsqlValue::Text(c.clone()))
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Integer(if payload.is_default { 1 } else { 0 }),
         ],
@@ -336,6 +361,30 @@ pub async fn update_template(
     if let Some(ref pdf) = payload.pdf_layout {
         sets.push("pdf_layout = ?".to_string());
         args.push(LibsqlValue::Text(pdf.clone()));
+    }
+
+    if let Some(ref cat_opt) = payload.category {
+        let next_cat = cat_opt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let prev_cat = current
+            .get("category")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        sets.push("category = ?".to_string());
+        args.push(
+            next_cat
+                .as_ref()
+                .map(|c| LibsqlValue::Text(c.clone()))
+                .unwrap_or(LibsqlValue::Null),
+        );
+        if next_cat != prev_cat {
+            sets.push("is_default = 0".to_string());
+        }
     }
 
     args.push(LibsqlValue::Integer(org_id));
@@ -488,20 +537,33 @@ pub async fn set_default(
     user_id: Option<i64>,
     kind: &str,
     template_id: Option<&str>,
+    category: Option<&str>,
 ) -> Result<JsonValue, AppError> {
+    let mut target_category = category
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
     if let Some(tid) = template_id {
         let current = get_template(conn, org_id, tid).await?;
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
             return Err(AppError::UnprocessableEntity(KIND_MISMATCH.to_string()));
         }
+        target_category = current
+            .get("category")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
     }
 
     conn.execute(
-        "UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND is_default = 1",
+        "UPDATE document_templates SET is_default = 0 WHERE org_id = ? AND kind = ? AND COALESCE(category, '') = ? AND is_default = 1",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(kind.to_string()),
+            LibsqlValue::Text(target_category.clone().unwrap_or_default()),
         ],
     )
     .await?;
@@ -520,7 +582,8 @@ pub async fn set_default(
 
     let event_payload = json!({
         "kind": kind,
-        "template_id": template_id
+        "template_id": template_id,
+        "category": target_category
     });
 
     emit_event_full(

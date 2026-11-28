@@ -294,15 +294,17 @@ pub async fn list_sales(
     }
 
     let total = items.len();
-    let start = (offset as usize).min(total);
-    let end = ((offset + limit) as usize).min(total);
+    let safe_limit = (limit.clamp(1, 200)) as usize;
+    let safe_offset = (offset.max(0)) as usize;
+    let start = safe_offset.min(total);
+    let end = start.saturating_add(safe_limit).min(total);
     let paged: Vec<Value> = items[start..end].to_vec();
 
     Ok(json!({
         "data": paged,
         "total": total,
-        "limit": limit,
-        "offset": offset,
+        "limit": safe_limit as i64,
+        "offset": safe_offset as i64,
     }))
 }
 
@@ -529,7 +531,8 @@ pub async fn get_sales_summary(
     let today = org_today(db, org_id).await?;
 
     let last = date_to.unwrap_or(&today);
-    let month_prefix = &last[..last.len().min(7)];
+    check_date(last)?;
+    let month_prefix: String = last.chars().take(7).collect();
     let default_first = format!("{}-01", month_prefix);
     let first = date_from.unwrap_or(&default_first);
 
@@ -955,7 +958,8 @@ pub async fn get_sales_summary(
     };
 
     // month to date
-    let month_start = format!("{}-01", &today[..7]);
+    let month_prefix: String = today.chars().take(7).collect();
+    let month_start = format!("{}-01", month_prefix);
     let mtd_sql = "SELECT COUNT(*) AS n, COALESCE(SUM(amount_minor), 0) AS total FROM account_entries WHERE org_id = ? AND entry_type = 'SALE' AND status = 'active' AND currency = ? AND SUBSTR(entry_date, 1, 10) >= ? AND SUBSTR(entry_date, 1, 10) <= ?".to_string();
     let mtd_stmt = db.prepare(&mtd_sql).await?;
     let mut mtd_rows = mtd_stmt

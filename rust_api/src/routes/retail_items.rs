@@ -11,9 +11,10 @@ use crate::{
     auth::OrgContext,
     db::retail_items::{
         ItemImportPayload, ItemPayload, PAGE_DEFAULT, archive_item as db_archive_item,
-        create_item as db_create_item, delete_item as db_delete_item, get_item as db_get_item,
-        import_items as db_import_items, list_item_categories as db_list_categories,
-        list_items as db_list_items, restore_item as db_restore_item,
+        create_item as db_create_item, delete_item as db_delete_item,
+        get_item_with_pricing as db_get_item_with_pricing, import_items as db_import_items,
+        list_item_categories as db_list_categories,
+        list_items_with_pricing as db_list_items_with_pricing, restore_item as db_restore_item,
         suggest_item_sku as db_suggest_sku, update_item as db_update_item,
     },
     error::AppError,
@@ -30,10 +31,18 @@ pub struct ItemListQuery {
     pub archived: bool,
     pub track_stock: Option<bool>,
     pub stock: Option<String>,
+    pub price_list_id: Option<i64>,
+    pub client_id: Option<i64>,
     #[serde(default = "default_page_limit")]
     pub limit: i64,
     #[serde(default)]
     pub offset: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ItemDetailQuery {
+    pub price_list_id: Option<i64>,
+    pub client_id: Option<i64>,
 }
 
 fn default_page_limit() -> i64 {
@@ -54,7 +63,7 @@ pub async fn list_items(
     ctx.require_module(&conn, "price_book").await?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
 
-    let mut res = db_list_items(
+    let mut res = db_list_items_with_pricing(
         &conn,
         ctx.org_id,
         inventory_enabled,
@@ -65,8 +74,10 @@ pub async fn list_items(
         query.archived,
         query.track_stock,
         query.stock.as_deref(),
-        query.limit,
-        query.offset,
+        query.price_list_id,
+        query.client_id,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
 
@@ -108,11 +119,20 @@ pub async fn get_item(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, item_id)): Path<(i64, i64)>,
+    Query(query): Query<ItemDetailQuery>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "price_book").await?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
-    let mut item = db_get_item(&conn, ctx.org_id, item_id, inventory_enabled).await?;
+    let mut item = db_get_item_with_pricing(
+        &conn,
+        ctx.org_id,
+        item_id,
+        inventory_enabled,
+        query.price_list_id,
+        query.client_id,
+    )
+    .await?;
 
     if !ctx.can_see_cost()
         && let Value::Object(ref mut map) = item

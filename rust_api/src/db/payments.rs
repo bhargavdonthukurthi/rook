@@ -146,7 +146,11 @@ pub async fn add_payment(
         ));
     }
 
-    let invoice = match find_by_id(db, org_id, invoice_id).await? {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let invoice = match find_by_id(&tx, org_id, invoice_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -166,7 +170,7 @@ pub async fn add_payment(
     let exp = currency_exponent(Some(&currency));
     let amount_minor = to_minor(payload.amount, exp);
 
-    let paid = get_paid_minor(db, org_id, invoice_id).await?;
+    let paid = get_paid_minor(&tx, org_id, invoice_id).await?;
     let total_minor = invoice
         .get("total_minor")
         .and_then(|v| v.as_i64())
@@ -196,7 +200,7 @@ pub async fn add_payment(
     let balance_due = from_minor(balance_minor, exp);
     let actual_amount = from_minor(amount_minor, exp);
 
-    let columns = get_payment_columns(db).await?;
+    let columns = get_payment_columns(&tx).await?;
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
 
     let (ins_sql, args) = if columns.contains("meta_json") && columns.contains("amount_minor") {
@@ -240,19 +244,11 @@ pub async fn add_payment(
         )
     };
 
-    let stmt = db.prepare(ins_sql).await?;
-    stmt.query(args).await?;
+    tx.execute(ins_sql, args).await?;
+    let payment_id = tx.last_insert_rowid();
 
-    let id_stmt = db.prepare("SELECT last_insert_rowid() AS id").await?;
-    let mut id_rows = id_stmt.query(()).await?;
-    let row = id_rows
-        .next()
-        .await?
-        .ok_or_else(|| AppError::Internal("Failed to retrieve payment insert id".to_string()))?;
-    let payment_id = row.get::<i64>(0)?;
-
-    // Update document balance_due and status
-    db.execute(
+    // Update document balance_due and status atomically
+    tx.execute(
         "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Real(balance_due),
@@ -265,7 +261,7 @@ pub async fn add_payment(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "payment.recorded",
         "documents",
@@ -282,7 +278,7 @@ pub async fn add_payment(
 
     if new_status != current_status {
         emit_event(
-            db,
+            &tx,
             org_id,
             "document.status_changed",
             "documents",
@@ -295,6 +291,8 @@ pub async fn add_payment(
         )
         .await?;
     }
+
+    tx.commit().await?;
 
     let p_stmt = db
         .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND id = ?")
@@ -315,18 +313,24 @@ pub async fn delete_payment(
     user_id: i64,
     payment_id: i64,
 ) -> Result<(), AppError> {
-    let p_stmt = db
-        .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND id = ?")
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let mut p_rows = p_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payment_id),
-        ])
-        .await?;
-    let payment = match p_rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => return Err(AppError::ResourceNotFound),
+
+    let payment = {
+        let p_stmt = tx
+            .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut p_rows = p_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(payment_id),
+            ])
+            .await?;
+        match p_rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => return Err(AppError::ResourceNotFound),
+        }
     };
 
     let invoice_id = payment
@@ -334,7 +338,7 @@ pub async fn delete_payment(
         .and_then(|v| v.as_i64())
         .ok_or(AppError::ResourceNotFound)?;
 
-    let invoice = match find_by_id(db, org_id, invoice_id).await? {
+    let invoice = match find_by_id(&tx, org_id, invoice_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -359,7 +363,7 @@ pub async fn delete_payment(
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
 
-    let curr_paid = get_paid_minor(db, org_id, invoice_id).await?;
+    let curr_paid = get_paid_minor(&tx, org_id, invoice_id).await?;
     let payment_amount_minor = payment
         .get("amount_minor")
         .and_then(|v| v.as_i64())
@@ -376,16 +380,20 @@ pub async fn delete_payment(
         derive_invoice_state(total_minor, retention_minor, paid_after, current_status);
     let balance_due = from_minor(balance_minor, exp);
 
-    db.execute(
-        "DELETE FROM invoice_payments WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payment_id),
-        ],
-    )
-    .await?;
+    let deleted = tx
+        .execute(
+            "DELETE FROM invoice_payments WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(payment_id),
+            ],
+        )
+        .await?;
+    if deleted != 1 {
+        return Err(AppError::ResourceNotFound);
+    }
 
-    db.execute(
+    tx.execute(
         "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Real(balance_due),
@@ -398,7 +406,7 @@ pub async fn delete_payment(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "payment.deleted",
         "documents",
@@ -413,7 +421,7 @@ pub async fn delete_payment(
 
     if new_status != current_status {
         emit_event(
-            db,
+            &tx,
             org_id,
             "document.status_changed",
             "documents",
@@ -427,6 +435,8 @@ pub async fn delete_payment(
         .await?;
     }
 
+    tx.commit().await?;
+
     Ok(())
 }
 
@@ -437,7 +447,17 @@ pub async fn release_retention(
     invoice_id: i64,
     payload: DocumentPayload,
 ) -> Result<Value, AppError> {
-    let original = match find_by_id(db, org_id, invoice_id).await? {
+    if payload.kind != "invoice" || payload.retention_percent != 0.0 {
+        return Err(AppError::UnprocessableEntity(
+            "Retention release must be a zero-retention invoice".to_string(),
+        ));
+    }
+
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let original = match find_by_id(&tx, org_id, invoice_id).await? {
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -447,31 +467,40 @@ pub async fn release_retention(
         .get("retention_amount")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
+    let retention_status = original
+        .get("retention_status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("held");
     if kind != "invoice" || retention_amt <= 0.0 {
         return Err(AppError::UnprocessableEntity(
             "Invoice has no retention to release".to_string(),
         ));
     }
-
-    if payload.kind != "invoice" || payload.retention_percent != 0.0 {
-        return Err(AppError::UnprocessableEntity(
-            "Retention release must be a zero-retention invoice".to_string(),
+    if retention_status == "released" {
+        return Err(AppError::Conflict(
+            "Retention has already been released".to_string(),
         ));
     }
 
-    let saved_invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;
+    let saved_invoice = save_document_with_opts(&tx, org_id, payload, None, user_id, true).await?;
 
-    db.execute(
-        "UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=?",
-        [
-            LibsqlValue::Integer(invoice_id),
-            LibsqlValue::Integer(org_id),
-        ],
-    )
-    .await?;
+    let updated_rows = tx
+        .execute(
+            "UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=? AND COALESCE(retention_status, 'held') != 'released'",
+            [
+                LibsqlValue::Integer(invoice_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
+        .await?;
+    if updated_rows != 1 {
+        return Err(AppError::Conflict(
+            "Retention has already been released".to_string(),
+        ));
+    }
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "retention.released",
         "documents",
@@ -480,6 +509,8 @@ pub async fn release_retention(
         Some(user_id),
     )
     .await?;
+
+    tx.commit().await?;
 
     let updated_orig = find_by_id(db, org_id, invoice_id)
         .await?

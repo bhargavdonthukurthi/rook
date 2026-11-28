@@ -569,4 +569,66 @@ async fn test_letters_crud() {
 
     let resp6 = app6.oneshot(req6).await.unwrap();
     assert_eq!(resp6.status(), StatusCode::NOT_FOUND);
+
+    // Create a composed customer letter with client_id, body_html, and template snapshot
+    let composed_meta = json!({
+        "client_id": 42,
+        "candidate_name": "Acme Corp",
+        "letter_type": "engagement",
+        "issue_date": "2026-11-23",
+        "subject": "Notice to Proceed",
+        "body_html": "<p>Approved scope</p>",
+        "template_id": "tpl-1",
+        "template_version": 2,
+        "template_name": "Notice Letter"
+    });
+    let (ct_c, body_c) = build_multipart_metadata_and_file(
+        &composed_meta.to_string(),
+        "file",
+        "notice.pdf",
+        "application/pdf",
+        b"%PDF-1.4 Notice",
+    );
+    let app7 = create_router(state.clone());
+    let resp7 = app7
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/organizations/{org_id}/letters"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", ct_c)
+                .body(Body::from(body_c))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status7, created7) = read_json(resp7).await;
+    assert_eq!(status7, StatusCode::OK);
+    assert_eq!(created7["client_id"], 42);
+    assert_eq!(created7["body_html"], "<p>Approved scope</p>");
+    assert_eq!(created7["template_id"], "tpl-1");
+    assert_eq!(created7["template_version"], 2);
+    assert_eq!(created7["template_name"], "Notice Letter");
+
+    // List letters filtered by client_id & q -> omits body_html, sets has_body: true
+    let app8 = create_router(state.clone());
+    let resp8 = app8
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/organizations/{org_id}/letters?client_id=42&q=Proceed"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status8, list8) = read_json(resp8).await;
+    assert_eq!(status8, StatusCode::OK);
+    let arr = list8.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["has_body"], true);
+    assert!(arr[0].get("body_html").is_none());
 }

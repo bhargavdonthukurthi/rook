@@ -46,8 +46,8 @@ pub async fn list_stock_movements(
         query.reason.as_deref(),
         query.date_from.as_deref(),
         query.date_to.as_deref(),
-        query.limit,
-        query.offset,
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
     )
     .await?;
     Ok(Json(res))

@@ -498,7 +498,7 @@ export function DayClosePanel() {
                   Total Out: <MoneyText minor={totalDayExpenses} currency={reportCurrency} />
                 </span>
               )}
-              {!locked && (
+              {manager && !locked && (
                 <Button size="sm" variant="secondary" onClick={() => setLoggingExpense(true)}>
                   <Plus aria-hidden="true" />
                   Log Cash Out
@@ -506,6 +506,8 @@ export function DayClosePanel() {
               )}
             </div>
           </div>
+
+          {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
           {dayExpenses.length === 0 ? (
             <p className="daily-expenses-empty">
@@ -531,7 +533,7 @@ export function DayClosePanel() {
                     <span className="font-medium">
                       <MoneyText minor={exp.amount_minor} currency={reportCurrency} />
                     </span>
-                    {!locked && (
+                    {manager && !locked && (
                       <IconButton
                         label={`Remove ${exp.note}`}
                         variant="ghost"

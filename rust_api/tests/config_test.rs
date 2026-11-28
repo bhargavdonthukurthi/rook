@@ -18,6 +18,13 @@ impl EnvGuard {
             env::remove_var("LOCAL_DB_PATH");
             env::remove_var("JWT_ISSUER");
             env::remove_var("JWT_AUDIENCE");
+            env::remove_var("ENVIRONMENT");
+            env::remove_var("APP_ENV");
+            env::remove_var("ROOK_ENV");
+            env::remove_var("FIREBASE_PROJECT_ID");
+            env::remove_var("CORS_ORIGINS");
+            env::remove_var("ALLOWED_ORIGINS");
+            env::set_var("ENVIRONMENT", "test");
             env::set_var("JWT_SECRET", "config_test_secret_at_least_32_bytes");
         }
         Self {
@@ -36,6 +43,12 @@ impl Drop for EnvGuard {
             env::remove_var("JWT_SECRET");
             env::remove_var("JWT_ISSUER");
             env::remove_var("JWT_AUDIENCE");
+            env::remove_var("ENVIRONMENT");
+            env::remove_var("APP_ENV");
+            env::remove_var("ROOK_ENV");
+            env::remove_var("FIREBASE_PROJECT_ID");
+            env::remove_var("CORS_ORIGINS");
+            env::remove_var("ALLOWED_ORIGINS");
         }
     }
 }
@@ -200,4 +213,23 @@ fn test_config_jwt_issuer_and_audience_overrides() {
     let cfg = Config::from_env_vars();
     assert_eq!(cfg.jwt_issuer, "rook-test-issuer");
     assert_eq!(cfg.jwt_audience, "rook-test-audience");
+}
+
+#[test]
+fn test_validate_api_startup_requires_firebase_project_in_production() {
+    let _guard = EnvGuard::new();
+
+    unsafe {
+        env::set_var("ENVIRONMENT", "production");
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_SECRET", "super-strong-production-secret-32chars");
+    }
+    let cfg_no_firebase = Config::from_env_vars();
+    assert!(cfg_no_firebase.validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("FIREBASE_PROJECT_ID", "rook-prod");
+    }
+    let cfg_with_firebase = Config::from_env_vars();
+    assert!(cfg_with_firebase.validate_api_startup().is_ok());
 }

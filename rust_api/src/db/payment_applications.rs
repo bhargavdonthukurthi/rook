@@ -1046,7 +1046,11 @@ pub async fn convert_payment_application_to_invoice(
     app_id: i64,
     mut payload: DocumentPayload,
 ) -> Result<Value, AppError> {
-    let pay_app = match get_payment_application(db, org_id, app_id).await? {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let pay_app = match get_payment_application(&tx, org_id, app_id).await? {
         Some(val) => val,
         None => return Err(AppError::ResourceNotFound),
     };
@@ -1097,23 +1101,22 @@ pub async fn convert_payment_application_to_invoice(
     }
 
     let saved_invoice =
-        save_document_with_opts(db, org_id, payload.clone(), None, user_id, true).await?;
+        save_document_with_opts(&tx, org_id, payload.clone(), None, user_id, true).await?;
     let invoice_id = saved_invoice
         .get("id")
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Invoice missing id".to_string()))?;
 
-    db.execute(
-        "UPDATE payment_applications SET status='invoiced', updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
-        [LibsqlValue::Integer(app_id), LibsqlValue::Integer(org_id)],
-    )
-    .await?;
+    let inv_ref = saved_invoice
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| payload.reference.clone())
+        .unwrap_or_default();
 
-    // Update meta_json with invoice_id and invoice_reference
-    let inv_ref = payload.reference.clone().unwrap_or_default();
-    let _ = db
+    let updated_rows = tx
         .execute(
-            "UPDATE payment_applications SET meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?) WHERE id = ? AND org_id = ?",
+            "UPDATE payment_applications SET status='invoiced', meta_json = json_set(meta_json, '$.invoice_id', ?, '$.invoice_reference', ?), updated_at=datetime('now') WHERE id=? AND org_id=? AND status IN ('submitted', 'certified')",
             [
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Text(inv_ref.clone()),
@@ -1121,11 +1124,16 @@ pub async fn convert_payment_application_to_invoice(
                 LibsqlValue::Integer(org_id),
             ],
         )
-        .await;
+        .await?;
+    if updated_rows != 1 {
+        return Err(AppError::Conflict(
+            "Payment application has already been invoiced or modified".to_string(),
+        ));
+    }
 
     let invoice_total = saved_invoice.get("total").cloned().unwrap_or(json!(0.0));
     emit_event(
-        db,
+        &tx,
         org_id,
         "payment_application.invoiced",
         "payment_applications",
@@ -1137,6 +1145,8 @@ pub async fn convert_payment_application_to_invoice(
         Some(user_id),
     )
     .await?;
+
+    tx.commit().await?;
 
     let updated_app = get_payment_application(db, org_id, app_id)
         .await?

@@ -44,8 +44,9 @@ pub async fn list_employees(
     Query(query): Query<EmployeeListQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
-    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin" | "finance");
+    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin");
     let employees =
         db_list_employees(&conn, ctx.org_id, query.status.as_deref(), can_view_comp).await?;
     Ok(Json(employees))
@@ -57,7 +58,7 @@ pub async fn create_employee(
     Json(payload): Json<EmployeePayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let emp = save_employee(&conn, ctx.org_id, Some(ctx.user_id), payload, None).await?;
     Ok(Json(emp))
@@ -69,8 +70,9 @@ pub async fn get_employee_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
-    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin" | "finance");
+    let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin");
     let emp = get_employee(&conn, ctx.org_id, employee_id, false, can_view_comp).await?;
     Ok(Json(emp))
 }
@@ -82,7 +84,7 @@ pub async fn update_employee(
     Json(payload): Json<EmployeePayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
     let emp = save_employee(
@@ -163,6 +165,7 @@ pub async fn list_departments_handler(
     ctx: OrgContext,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let depts = list_departments(&conn, ctx.org_id).await?;
     Ok(Json(depts))
@@ -174,6 +177,7 @@ pub async fn list_employee_assignments_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let asg = list_employee_assignments(&conn, ctx.org_id, employee_id).await?;
     Ok(Json(asg))
@@ -185,6 +189,7 @@ pub async fn list_employee_documents_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let docs = list_employee_documents(&conn, ctx.org_id, employee_id, 30).await?;
     Ok(Json(docs))
@@ -197,7 +202,7 @@ pub async fn create_employee_document_handler(
     Json(payload): Json<EmployeeDocumentPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let doc =
         save_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, payload).await?;
@@ -309,6 +314,7 @@ pub async fn list_leaves_handler(
     Query(query): Query<LeavesQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let leaves = list_employee_leaves(
         &conn,
@@ -329,7 +335,7 @@ pub async fn create_employee_leave_handler(
     Json(payload): Json<EmployeeLeavePayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let leave = save_employee_leave(
         &conn,
@@ -350,7 +356,7 @@ pub async fn update_leave_status_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
     let status_str = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let res =
@@ -364,6 +370,7 @@ pub async fn get_employee_attachments_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
     let mut rows = conn

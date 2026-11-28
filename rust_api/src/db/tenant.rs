@@ -251,9 +251,16 @@ pub async fn list_pending_deletion(
         let mut row_j = row_to_json(&r)?;
         let del_req = row_j.get("deletion_requested_at").and_then(|s| s.as_str());
         let purge_after = del_req.and_then(|s| {
-            chrono::DateTime::parse_from_rfc3339(s)
+            let trimmed = s.trim();
+            let parsed = chrono::DateTime::parse_from_rfc3339(trimmed)
+                .map(|dt| dt.with_timezone(&Utc))
                 .ok()
-                .map(|dt| (dt + Duration::days(grace_days)).to_rfc3339())
+                .or_else(|| {
+                    chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+                        .ok()
+                        .map(|ndt| ndt.and_utc())
+                });
+            parsed.map(|dt| (dt + Duration::days(grace_days)).to_rfc3339())
         });
         if let Some(obj) = row_j.as_object_mut() {
             obj.insert("purge_after".to_string(), json!(purge_after));

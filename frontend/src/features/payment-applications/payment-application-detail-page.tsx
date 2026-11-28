@@ -16,6 +16,7 @@ import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditNonRetail } from "../../auth/permissions";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import { paymentApplicationSpec } from "./payment-application-spec";
@@ -47,7 +48,7 @@ export function PaymentApplicationDetailPage() {
   const currentId = id || appId;
 
   const { store } = useAuth();
-  const { context, organization } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
   const queryClient = useQueryClient();
   const toast = useOptionalToast();
   const styledSpec = useStyledSpec();
@@ -177,29 +178,34 @@ export function PaymentApplicationDetailPage() {
     (app.meta_json?.invoice_reference as string | undefined) ??
     "INV-...";
 
+  const mayEdit = canEditNonRetail(role);
   const actionButtons = (
     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-      <Link
-        to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
-        className={buttonVariants({ variant: "secondary" })}
-      >
-        <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
-      </Link>
-      <Button
-        variant="secondary"
-        onClick={() => void handleMarkCertified()}
-        disabled={certifying || app.status === "certified" || app.status === "invoiced"}
-        pending={certifying}
-      >
-        <CheckCircle2 size={14} style={{ marginRight: 6 }} /> Mark Certified
-      </Button>
-      <Button
-        variant="primary"
-        onClick={() => setConvertOpen(true)}
-        disabled={app.status === "invoiced"}
-      >
-        <FileText size={14} style={{ marginRight: 6 }} /> Generate Tax Invoice
-      </Button>
+      {mayEdit && (
+        <>
+          <Link
+            to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
+          </Link>
+          <Button
+            variant="secondary"
+            onClick={() => void handleMarkCertified()}
+            disabled={certifying || app.status === "certified" || app.status === "invoiced"}
+            pending={certifying}
+          >
+            <CheckCircle2 size={14} style={{ marginRight: 6 }} /> Mark Certified
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => setConvertOpen(true)}
+            disabled={app.status === "invoiced"}
+          >
+            <FileText size={14} style={{ marginRight: 6 }} /> Generate Tax Invoice
+          </Button>
+        </>
+      )}
       <Button variant="ghost" onClick={handlePreview}>
         <Eye size={14} style={{ marginRight: 6 }} /> Preview PDF
       </Button>

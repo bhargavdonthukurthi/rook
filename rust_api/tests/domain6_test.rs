@@ -114,6 +114,7 @@ async fn setup_domain6_test_db() -> AppState {
         r#"CREATE TABLE document_templates (
             org_id INTEGER NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('quote', 'invoice', 'letter', 'receipt')),
             name TEXT NOT NULL, schema_json TEXT NOT NULL DEFAULT '{}', legacy_json TEXT, pdf_layout TEXT,
+            category TEXT,
             is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1)), version INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             PRIMARY KEY (org_id, id)
@@ -596,6 +597,93 @@ async fn test_document_templates_crud() {
 
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    // 7. Letter category persistence, per-category defaults, and auto-drop on category change
+    let create_cat = |id: &str, name: &str, cat: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/organizations/1/document-templates")
+            .header("authorization", format!("Bearer {}", token))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "id": id,
+                    "kind": "letter",
+                    "name": name,
+                    "category": cat,
+                    "schema": { "version": 2 },
+                    "is_default": true
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+
+    let (st_a, tpl_a) = read_json(
+        app.clone()
+            .oneshot(create_cat("tpl-offer", "Offer Letter", "offer"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_a, StatusCode::OK);
+    assert_eq!(tpl_a["category"], "offer");
+    assert_eq!(tpl_a["is_default"], true);
+
+    let (st_b, tpl_b) = read_json(
+        app.clone()
+            .oneshot(create_cat("tpl-exp", "Exp Letter", "experience"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_b, StatusCode::OK);
+    assert_eq!(tpl_b["category"], "experience");
+    assert_eq!(tpl_b["is_default"], true);
+
+    // Setting default on 'experience' must not unset 'offer' default
+    let (st_get_a, fetched_a) = read_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/organizations/1/document-templates/tpl-offer")
+                    .header("authorization", format!("Bearer {}", token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_get_a, StatusCode::OK);
+    assert_eq!(fetched_a["is_default"], true);
+
+    // Moving category drops is_default automatically
+    let (st_mv, moved_a) = read_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/organizations/1/document-templates/tpl-offer")
+                    .header("authorization", format!("Bearer {}", token))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "version": 1,
+                            "category": "relieving"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st_mv, StatusCode::OK);
+    assert_eq!(moved_a["category"], "relieving");
+    assert_eq!(moved_a["is_default"], false);
 }
 
 // -----------------------------------------------------------------------------

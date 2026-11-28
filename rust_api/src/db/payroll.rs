@@ -206,8 +206,11 @@ pub async fn list_pay_rate_rules(
         params.push(libsql::Value::Text(rt.to_string()));
     }
     if let Some(ia) = is_active {
-        sql.push_str(" AND is_active = ?");
-        params.push(libsql::Value::Integer(if ia { 1 } else { 0 }));
+        if ia {
+            sql.push_str(" AND (effective_to IS NULL OR effective_to >= date('now'))");
+        } else {
+            sql.push_str(" AND effective_to IS NOT NULL AND effective_to < date('now')");
+        }
     }
     sql.push_str(" ORDER BY id DESC");
 
@@ -398,24 +401,23 @@ pub fn shape_payroll_run(row: Value) -> Value {
         Value::Object(m) => m,
         _ => return row,
     };
-    if let Some(Value::String(s)) = map.get("employee_ids_json") {
-        let parsed: Value = serde_json::from_str(s).unwrap_or(Value::Null);
-        map.insert("employee_ids".to_string(), parsed);
-    } else {
-        map.insert("employee_ids".to_string(), Value::Null);
-    }
+    let parsed_emp_ids = match map.get("employee_ids_json") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+        Some(Value::Array(arr)) => Value::Array(arr.clone()),
+        _ => Value::Null,
+    };
+    map.insert("employee_ids".to_string(), parsed_emp_ids);
 
-    if let Some(Value::String(s)) = map.get("meta_json") {
-        let parsed: Value = serde_json::from_str(s).unwrap_or(json!({}));
-        let exceptions = parsed.get("exceptions").cloned().unwrap_or(json!([]));
-        let overrides = parsed.get("overrides").cloned().unwrap_or(json!([]));
-        map.insert("exceptions".to_string(), exceptions);
-        map.insert("overrides".to_string(), overrides);
-        map.insert("meta_json".to_string(), parsed);
-    } else {
-        map.insert("exceptions".to_string(), json!([]));
-        map.insert("overrides".to_string(), json!([]));
-    }
+    let parsed_meta = match map.get("meta_json") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!({})),
+        Some(Value::Object(obj)) => Value::Object(obj.clone()),
+        _ => json!({}),
+    };
+    let exceptions = parsed_meta.get("exceptions").cloned().unwrap_or(json!([]));
+    let overrides = parsed_meta.get("overrides").cloned().unwrap_or(json!([]));
+    map.insert("exceptions".to_string(), exceptions);
+    map.insert("overrides".to_string(), overrides);
+    map.insert("meta_json".to_string(), parsed_meta);
     Value::Object(map)
 }
 
@@ -743,12 +745,10 @@ pub async fn calculate_payroll_run(
         .unwrap_or("");
 
     // Eligible employees
-    let saved_ids: Option<Vec<i64>> = run.get("employee_ids_json").and_then(|v| {
-        if let Some(s) = v.as_str() {
-            serde_json::from_str(s).ok()
-        } else {
-            None
-        }
+    let saved_ids: Option<Vec<i64>> = run.get("employee_ids_json").and_then(|v| match v {
+        Value::String(s) => serde_json::from_str(s).ok(),
+        Value::Array(arr) => Some(arr.iter().filter_map(|x| x.as_i64()).collect()),
+        _ => None,
     });
 
     let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
@@ -1205,13 +1205,15 @@ pub async fn calculate_payroll_run(
                 {
                     continue;
                 }
-                let amt = c
-                    .get("amount_minor")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or_else(|| {
-                        let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        ((basic_pay as f64) * pct / 100.0).round() as i64
-                    });
+                let raw_amt = c.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let amt = if raw_amt > 0 {
+                    raw_amt
+                } else if pct > 0.0 {
+                    ((basic_pay as f64) * pct / 100.0).round() as i64
+                } else {
+                    raw_amt
+                };
                 allowances += amt;
                 line_items.push(json!({
                     "category": "EARNING",
@@ -1244,13 +1246,15 @@ pub async fn calculate_payroll_run(
                 .unwrap_or("");
             let c_name = c.get("name").and_then(|v| v.as_str()).unwrap_or("");
             if c_type == "DEDUCTION" {
-                let amt = c
-                    .get("amount_minor")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or_else(|| {
-                        let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        ((basic_pay as f64) * pct / 100.0).round() as i64
-                    });
+                let raw_amt = c.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let pct = c.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let amt = if raw_amt > 0 {
+                    raw_amt
+                } else if pct > 0.0 {
+                    ((basic_pay as f64) * pct / 100.0).round() as i64
+                } else {
+                    raw_amt
+                };
                 statutory += amt;
                 line_items.push(json!({
                     "category": "DEDUCTION",
@@ -1286,10 +1290,15 @@ pub async fn calculate_payroll_run(
                 total_unpaid_days += dc;
             }
             if total_unpaid_days > 0.0 {
-                let lop_divisor = comp_meta
+                let raw_divisor = comp_meta
                     .get("lop_divisor")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(period_workdays as f64);
+                let lop_divisor = if raw_divisor > 0.0 {
+                    raw_divisor
+                } else {
+                    (period_workdays as f64).max(1.0)
+                };
                 let daily_ded_rate = ((base_rate_minor as f64) / lop_divisor).round() as i64;
                 lop_ded = ((total_unpaid_days * (daily_ded_rate as f64)).round()) as i64;
                 line_items.push(json!({
@@ -1338,9 +1347,15 @@ pub async fn calculate_payroll_run(
             let ded = if method == "NEXT_PAYROLL" {
                 rem
             } else if method == "INSTALLMENTS" {
+                let adv_meta = match adv.get("meta_json") {
+                    Some(Value::Object(m)) => Value::Object(m.clone()),
+                    Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(json!({})),
+                    _ => json!({}),
+                };
                 let inst = adv
                     .get("installments_count")
                     .and_then(|v| v.as_i64())
+                    .or_else(|| adv_meta.get("installments_count").and_then(|v| v.as_i64()))
                     .unwrap_or(1)
                     .max(1);
                 rem.min(((amt_m as f64) / (inst as f64)).ceil() as i64)
@@ -1634,22 +1649,37 @@ pub async fn pay_payroll_run(
         payslips.push(row_to_json(&r)?);
     }
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
-        "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, \
-         updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-        vec![
-            libsql::Value::Text(paid_date.clone()),
-            libsql::Value::Text(payment_ref.to_string()),
-            libsql::Value::Text(notes.to_string()),
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let paid_updated = tx
+        .execute(
+            "UPDATE payroll_runs SET status = 'PAID', paid_date = ?, payment_reference = ?, notes = ?, \
+             updated_at = datetime('now') WHERE id = ? AND org_id = ? AND status = 'APPROVED'",
+            [
+                libsql::Value::Text(paid_date.clone()),
+                libsql::Value::Text(payment_ref.to_string()),
+                libsql::Value::Text(notes.to_string()),
+                libsql::Value::Integer(run_id),
+                libsql::Value::Integer(org_id),
+            ],
+        )
+        .await?;
+    if paid_updated != 1 {
+        return Err(AppError::Conflict(
+            "Payroll run is no longer in 'APPROVED' status".to_string(),
+        ));
+    }
+
+    tx.execute(
+        "UPDATE payslips SET status = 'PAID', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
+        [
             libsql::Value::Integer(run_id),
             libsql::Value::Integer(org_id),
         ],
-    );
-    uow.add(
-        "UPDATE payslips SET status = 'PAID', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
-        vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
-    );
+    )
+    .await?;
 
     for ps in payslips {
         let emp_id = ps.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1679,78 +1709,115 @@ pub async fn pay_payroll_run(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
 
-            if ref_type == "advance" && ref_id > 0 {
-                uow.add(
-                    "UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor + ?, \
-                     status = CASE WHEN (repaid_amount_minor + ?) >= amount_minor THEN 'REPAID' ELSE 'PARTIALLY_REPAID' END, \
-                     updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                    vec![
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(ref_id),
-                        libsql::Value::Integer(org_id),
-                    ],
-                );
-                uow.add(
-                    "INSERT INTO employee_ledger ( \
-                        org_id, employee_id, entry_date, entry_type, amount_minor, \
-                        direction, reference_type, reference_id, notes, currency \
-                     ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)",
-                    vec![
-                        libsql::Value::Integer(org_id),
-                        libsql::Value::Integer(emp_id),
-                        libsql::Value::Text(paid_date.clone()),
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(ref_id),
-                        libsql::Value::Text(format!("Deducted in payroll {}", run_num)),
-                        libsql::Value::Text(run_curr.to_string()),
-                    ],
-                );
-            } else if ref_type == "loan" && ref_id > 0 {
-                uow.add(
-                    "UPDATE employee_loans SET total_repaid_minor = total_repaid_minor + ?, \
-                     balance_minor = MAX(0, balance_minor - ?), \
-                     status = CASE WHEN (balance_minor - ?) <= 0 THEN 'PAID_OFF' ELSE 'ACTIVE' END, \
-                     updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                    vec![
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(ref_id),
-                        libsql::Value::Integer(org_id),
-                    ],
-                );
-                uow.add(
-                    "INSERT INTO employee_ledger ( \
-                        org_id, employee_id, entry_date, entry_type, amount_minor, \
-                        direction, reference_type, reference_id, notes, currency \
-                     ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)",
-                    vec![
-                        libsql::Value::Integer(org_id),
-                        libsql::Value::Integer(emp_id),
-                        libsql::Value::Text(paid_date.clone()),
-                        libsql::Value::Integer(amt),
-                        libsql::Value::Integer(ref_id),
-                        libsql::Value::Text(format!("EMI deducted in payroll {}", run_num)),
-                        libsql::Value::Text(run_curr.to_string()),
-                    ],
-                );
+            if ref_type == "advance" && ref_id > 0 && amt > 0 {
+                let mut adv_rows = tx
+                    .query(
+                        "SELECT amount_minor, repaid_amount_minor FROM employee_advances WHERE id = ? AND org_id = ?",
+                        [libsql::Value::Integer(ref_id), libsql::Value::Integer(org_id)],
+                    )
+                    .await?;
+                let capped_amt = if let Some(r) = adv_rows.next().await? {
+                    let total_m: i64 = r.get(0)?;
+                    let rep_m: i64 = r.get(1)?;
+                    amt.min((total_m - rep_m).max(0))
+                } else {
+                    0
+                };
+                if capped_amt > 0 {
+                    tx.execute(
+                        "UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor + ?, \
+                         status = CASE WHEN (repaid_amount_minor + ?) >= amount_minor THEN 'REPAID' ELSE 'PARTIALLY_REPAID' END, \
+                         updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                        [
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Integer(org_id),
+                        ],
+                    )
+                    .await?;
+                    tx.execute(
+                        "INSERT INTO employee_ledger ( \
+                            org_id, employee_id, entry_date, entry_type, amount_minor, \
+                            direction, reference_type, reference_id, notes, currency \
+                         ) VALUES (?, ?, ?, 'ADVANCE_REPAYMENT', ?, 'CREDIT', 'advance', ?, ?, ?)",
+                        [
+                            libsql::Value::Integer(org_id),
+                            libsql::Value::Integer(emp_id),
+                            libsql::Value::Text(paid_date.clone()),
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Text(format!("Deducted in payroll {}", run_num)),
+                            libsql::Value::Text(run_curr.to_string()),
+                        ],
+                    )
+                    .await?;
+                }
+            } else if ref_type == "loan" && ref_id > 0 && amt > 0 {
+                let mut ln_rows = tx
+                    .query(
+                        "SELECT balance_minor FROM employee_loans WHERE id = ? AND org_id = ?",
+                        [
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Integer(org_id),
+                        ],
+                    )
+                    .await?;
+                let capped_amt = if let Some(r) = ln_rows.next().await? {
+                    let bal_m: i64 = r.get(0)?;
+                    amt.min(bal_m.max(0))
+                } else {
+                    0
+                };
+                if capped_amt > 0 {
+                    tx.execute(
+                        "UPDATE employee_loans SET total_repaid_minor = total_repaid_minor + ?, \
+                         balance_minor = MAX(0, balance_minor - ?), \
+                         status = CASE WHEN (balance_minor - ?) <= 0 THEN 'PAID_OFF' ELSE 'ACTIVE' END, \
+                         updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                        [
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Integer(org_id),
+                        ],
+                    )
+                    .await?;
+                    tx.execute(
+                        "INSERT INTO employee_ledger ( \
+                            org_id, employee_id, entry_date, entry_type, amount_minor, \
+                            direction, reference_type, reference_id, notes, currency \
+                         ) VALUES (?, ?, ?, 'LOAN_REPAYMENT', ?, 'CREDIT', 'loan', ?, ?, ?)",
+                        [
+                            libsql::Value::Integer(org_id),
+                            libsql::Value::Integer(emp_id),
+                            libsql::Value::Text(paid_date.clone()),
+                            libsql::Value::Integer(capped_amt),
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Text(format!("EMI deducted in payroll {}", run_num)),
+                            libsql::Value::Text(run_curr.to_string()),
+                        ],
+                    )
+                    .await?;
+                }
             } else if ref_type == "reimbursement" && ref_id > 0 {
-                uow.add(
+                tx.execute(
                     "UPDATE employee_reimbursements SET status = 'PAID', paid_date = ?, updated_at = datetime('now') \
-                     WHERE id = ? AND org_id = ?",
-                    vec![
+                     WHERE id = ? AND org_id = ? AND status = 'APPROVED'",
+                    [
                         libsql::Value::Text(paid_date.clone()),
                         libsql::Value::Integer(ref_id),
                         libsql::Value::Integer(org_id),
                     ],
-                );
-                uow.add(
+                )
+                .await?;
+                tx.execute(
                     "INSERT INTO employee_ledger ( \
                         org_id, employee_id, entry_date, entry_type, amount_minor, \
                         direction, reference_type, reference_id, notes, currency \
                      ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)",
-                    vec![
+                    [
                         libsql::Value::Integer(org_id),
                         libsql::Value::Integer(emp_id),
                         libsql::Value::Text(paid_date.clone()),
@@ -1759,17 +1826,18 @@ pub async fn pay_payroll_run(
                         libsql::Value::Text(format!("Paid in payroll {}", run_num)),
                         libsql::Value::Text(run_curr.to_string()),
                     ],
-                );
+                )
+                .await?;
             }
         }
 
         if net_pay > 0 {
-            uow.add(
+            tx.execute(
                 "INSERT INTO employee_ledger ( \
                     org_id, employee_id, entry_date, entry_type, amount_minor, \
                     direction, reference_type, reference_id, notes, currency \
                  ) VALUES (?, ?, ?, 'PAYROLL_NET_PAY', ?, 'PAYOUT', 'payroll', ?, ?, ?)",
-                vec![
+                [
                     libsql::Value::Integer(org_id),
                     libsql::Value::Integer(emp_id),
                     libsql::Value::Text(paid_date.clone()),
@@ -1778,20 +1846,25 @@ pub async fn pay_payroll_run(
                     libsql::Value::Text(format!("Net salary payout for {}", title)),
                     libsql::Value::Text(run_curr.to_string()),
                 ],
-            );
+            )
+            .await?;
         }
     }
 
-    uow.event(
+    crate::db::emit_event(
+        &tx,
+        org_id,
         "payroll.run_paid",
         "payroll_runs",
         run_id,
-        json!({
+        Some(&json!({
             "paid_date": paid_date,
             "payment_reference": payment_ref
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
 
     get_payroll_run(db, org_id, run_id).await
 }

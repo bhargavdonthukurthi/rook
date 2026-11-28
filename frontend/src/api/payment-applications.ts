@@ -104,6 +104,11 @@ export type CreatePaymentApplicationPayload = {
   bank_details?: string;
 };
 
+export const convertToInvoiceResponseSchema = z.object({
+  invoice: z.record(z.string(), z.unknown()),
+  payment_application: paymentApplicationSchema,
+});
+
 const basePath = (c: RequestContext) => `${orgPath(c)}/payment-applications`;
 
 export const paymentApplicationsApi = {
@@ -112,17 +117,16 @@ export const paymentApplicationsApi = {
     c: RequestContext,
     params?: { project_id?: number; contract_id?: number },
     signal?: AbortSignal,
-  ): Promise<PaymentApplicationRecord[]> => {
-    const q = new URLSearchParams();
-    if (params?.project_id) q.set("project_id", String(params.project_id));
-    if (params?.contract_id) q.set("contract_id", String(params.contract_id));
-    const qs = q.toString() ? `?${q.toString()}` : "";
-    return a.request(`${basePath(c)}${qs}`, {
+  ): Promise<PaymentApplicationRecord[]> =>
+    a.request(basePath(c), {
       context: c,
       signal,
+      query: {
+        project_id: params?.project_id,
+        contract_id: params?.contract_id,
+      },
       schema: z.array(paymentApplicationSchema),
-    });
-  },
+    }),
 
   get: (
     a: ApiClient,
@@ -193,7 +197,8 @@ export const paymentApplicationsApi = {
       idempotencyKey: crypto.randomUUID(),
       body: payload,
       signal,
-    }) as Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }>,
+      schema: convertToInvoiceResponseSchema,
+    }),
 
   convert: (
     api: ApiClient,
@@ -216,5 +221,6 @@ export const paymentApplicationsApi = {
       method: "POST",
       body: { status },
       signal,
-    }) as Promise<PaymentApplicationRecord>,
+      schema: paymentApplicationSchema,
+    }),
 };

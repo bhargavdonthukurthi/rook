@@ -238,3 +238,32 @@ test("waitForRefresh: false does not turn a failed background refresh into an un
   window.removeEventListener("unhandledrejection", unhandled);
   expect(unhandled).not.toHaveBeenCalled();
 });
+
+test("synchronous double-submit before re-render only invokes action once", async () => {
+  let resolveAction: () => void = () => {};
+  const action = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveAction = resolve;
+      }),
+  );
+  function DoubleHarness() {
+    const resource = useResourceAction();
+    return (
+      <button
+        onClick={() => {
+          void resource.run(action, [], "Done");
+          void resource.run(action, [], "Done");
+        }}
+      >
+        DoubleRun
+      </button>
+    );
+  }
+  const user = userEvent.setup();
+  mount(<DoubleHarness />);
+  await user.click(screen.getByRole("button", { name: "DoubleRun" }));
+  expect(action).toHaveBeenCalledTimes(1);
+  resolveAction();
+  await act(async () => {});
+});

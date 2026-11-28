@@ -58,6 +58,79 @@ impl Config {
             .unwrap_or(30)
     }
 
+    pub fn environment(&self) -> String {
+        Self::environment_from_env()
+    }
+
+    fn environment_from_env() -> String {
+        env::var("ENVIRONMENT")
+            .ok()
+            .or_else(|| env::var("APP_ENV").ok())
+            .or_else(|| env::var("ROOK_ENV").ok())
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "production".to_string())
+    }
+
+    pub fn is_dev_or_test_env(&self) -> bool {
+        Self::is_local_env(&Self::environment_from_env())
+    }
+
+    fn is_local_env(env_name: &str) -> bool {
+        matches!(env_name, "development" | "dev" | "local" | "test")
+    }
+
+    pub fn firebase_project_id(&self) -> Option<String> {
+        env::var("FIREBASE_PROJECT_ID")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn firebase_jwks_url(&self) -> String {
+        env::var("FIREBASE_JWKS_URL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| {
+                "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+                    .to_string()
+            })
+    }
+
+    pub fn cors_origins(&self) -> Vec<String> {
+        env::var("CORS_ORIGINS")
+            .ok()
+            .or_else(|| env::var("ALLOWED_ORIGINS").ok())
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// Validates security-critical settings before starting the HTTP server.
+    pub fn validate_api_startup(&self) -> Result<(), String> {
+        if self.is_dev_or_test_env() {
+            return Ok(());
+        }
+        let secret = self.jwt_secret.trim();
+        if secret.is_empty()
+            || secret == "development_secret"
+            || secret == "development_secret_key_12345"
+            || secret.len() < 16
+        {
+            return Err(
+                "JWT_SECRET must be a strong secret (at least 16 characters, non-default) outside development/test"
+                    .to_string(),
+            );
+        }
+        if self.firebase_project_id().is_none() {
+            return Err("FIREBASE_PROJECT_ID must be set outside development/test".to_string());
+        }
+        Ok(())
+    }
+
     pub fn from_env() -> Self {
         // Load .env file if it exists, ignore errors if it doesn't
         let _ = dotenv();
@@ -65,6 +138,7 @@ impl Config {
     }
 
     pub fn from_env_vars() -> Self {
+        let _is_local = Self::is_local_env(&Self::environment_from_env());
         let database_url = env::var("TURSO_URL")
             .ok()
             .map(|u| u.trim().to_string())

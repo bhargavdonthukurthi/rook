@@ -1,7 +1,7 @@
 use axum::{
     Json,
     body::Body,
-    extract::{Multipart, Path, State},
+    extract::{Multipart, Path, Query, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -17,9 +17,12 @@ use crate::{
     storage::object_key,
 };
 
+const MAX_BODY_HTML_BYTES: usize = 64 * 1024;
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct LetterPayload {
     pub employee_id: Option<i64>,
+    pub client_id: Option<i64>,
     #[serde(default)]
     pub candidate_name: String,
     pub letter_type: String,
@@ -34,11 +37,46 @@ pub struct LetterPayload {
     pub details: String,
     #[serde(default)]
     pub meta_json: Option<JsonValue>,
+    #[serde(default)]
+    pub body_html: Option<String>,
+    #[serde(default)]
+    pub template_id: Option<String>,
+    #[serde(default)]
+    pub template_version: Option<i64>,
+    #[serde(default)]
+    pub template_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct LetterListQuery {
+    pub employee_id: Option<i64>,
+    pub client_id: Option<i64>,
+    pub letter_type: Option<String>,
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+fn validate_letter_payload(payload: &LetterPayload) -> Result<(), AppError> {
+    if payload.employee_id.is_some() && payload.client_id.is_some() {
+        return Err(AppError::UnprocessableEntity(
+            "A letter can belong to an employee or a customer, not both".to_string(),
+        ));
+    }
+    if let Some(ref html) = payload.body_html
+        && html.len() > MAX_BODY_HTML_BYTES
+    {
+        return Err(AppError::UnprocessableEntity(
+            "body_html must be at most 64 KB".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub async fn list_letters(
     State(state): State<AppState>,
     ctx: OrgContext,
+    Query(query): Query<LetterListQuery>,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
     let conn = state.conn()?;
     if !ctx.can_read() {
@@ -46,16 +84,69 @@ pub async fn list_letters(
     }
     ctx.require_module(&conn, "letters").await?;
 
-    let mut rows = conn
-        .query(
-            "SELECT * FROM letters WHERE org_id = ? ORDER BY created_at DESC, id DESC",
-            [LibsqlValue::Integer(ctx.org_id)],
-        )
-        .await?;
+    let mut clauses = vec!["org_id = ?".to_string()];
+    let mut args = vec![LibsqlValue::Integer(ctx.org_id)];
+
+    if let Some(emp_id) = query.employee_id {
+        clauses.push("employee_id = ?".to_string());
+        args.push(LibsqlValue::Integer(emp_id));
+    }
+    if let Some(cid) = query.client_id {
+        clauses.push("client_id = ?".to_string());
+        args.push(LibsqlValue::Integer(cid));
+    }
+    if let Some(ref lt) = query.letter_type {
+        let trimmed = lt.trim();
+        if !trimmed.is_empty() {
+            clauses.push("letter_type = ?".to_string());
+            args.push(LibsqlValue::Text(trimmed.to_string()));
+        }
+    }
+    if let Some(ref search) = query.q {
+        let trimmed = search.trim();
+        if !trimmed.is_empty() {
+            let pattern = format!(
+                "%{}%",
+                trimmed
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            );
+            clauses.push(
+                "(subject LIKE ? ESCAPE '\\' OR candidate_name LIKE ? ESCAPE '\\')".to_string(),
+            );
+            args.push(LibsqlValue::Text(pattern.clone()));
+            args.push(LibsqlValue::Text(pattern));
+        }
+    }
+
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let offset = query.offset.unwrap_or(0).max(0);
+    args.push(LibsqlValue::Integer(limit));
+    args.push(LibsqlValue::Integer(offset));
+
+    let sql = format!(
+        r#"SELECT id, org_id, employee_id, client_id, candidate_name, letter_type, issue_date,
+                  subject, signatory_name, signatory_title, details, meta_json, storage_key,
+                  (length(COALESCE(body_html, '')) > 0) AS has_body,
+                  template_id, template_version, template_name, created_by_user_id, created_at, updated_at
+           FROM letters WHERE {} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"#,
+        clauses.join(" AND ")
+    );
+    let mut rows = conn.query(&sql, args).await?;
 
     let mut letters = Vec::new();
     while let Some(r) = rows.next().await? {
-        letters.push(row_to_json(&r)?);
+        let mut obj = row_to_json(&r)?;
+        if let Some(map) = obj.as_object_mut() {
+            let hb = map
+                .get("has_body")
+                .and_then(|v| v.as_i64())
+                .map(|n| n != 0)
+                .unwrap_or(false);
+            map.insert("has_body".to_string(), json!(hb));
+        }
+        letters.push(obj);
     }
 
     Ok(Json(letters))
@@ -106,6 +197,7 @@ pub async fn create_letter_handler(
         .ok_or_else(|| AppError::UnprocessableEntity("Missing metadata field".to_string()))?;
     let payload: LetterPayload = serde_json::from_str(&meta_raw)
         .map_err(|_| AppError::UnprocessableEntity("Invalid letter metadata".to_string()))?;
+    validate_letter_payload(&payload)?;
 
     let content = match file_data {
         Some(c) if !c.is_empty() => c,
@@ -143,16 +235,37 @@ pub async fn create_letter_handler(
         .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
         .unwrap_or_else(|| "{}".to_string());
 
+    let body_html_str = payload.body_html.clone().unwrap_or_default();
+    let template_id_val = payload
+        .template_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| LibsqlValue::Text(s.to_string()))
+        .unwrap_or(LibsqlValue::Null);
+    let template_name_val = payload
+        .template_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| LibsqlValue::Text(s.to_string()))
+        .unwrap_or(LibsqlValue::Null);
+
     let mut uow = UnitOfWork::new(&conn, ctx.org_id);
     uow.add(
         r#"INSERT INTO letters (
-            org_id, employee_id, candidate_name, letter_type, issue_date, subject,
-            signatory_name, signatory_title, details, meta_json, storage_key, created_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            org_id, employee_id, client_id, candidate_name, letter_type, issue_date, subject,
+            signatory_name, signatory_title, details, meta_json, body_html,
+            template_id, template_version, template_name, storage_key, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         vec![
             LibsqlValue::Integer(ctx.org_id),
             payload
                 .employee_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .client_id
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(payload.candidate_name.clone()),
@@ -163,6 +276,13 @@ pub async fn create_letter_handler(
             LibsqlValue::Text(payload.signatory_title.clone()),
             LibsqlValue::Text(payload.details.clone()),
             LibsqlValue::Text(meta_json_str),
+            LibsqlValue::Text(body_html_str),
+            template_id_val,
+            payload
+                .template_version
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            template_name_val,
             key.as_ref()
                 .map(|k| LibsqlValue::Text(k.clone()))
                 .unwrap_or(LibsqlValue::Null),
@@ -366,6 +486,7 @@ pub async fn update_letter(
         .ok_or_else(|| AppError::UnprocessableEntity("Missing metadata field".to_string()))?;
     let payload: LetterPayload = serde_json::from_str(&meta_raw)
         .map_err(|_| AppError::UnprocessableEntity("Invalid letter metadata".to_string()))?;
+    validate_letter_payload(&payload)?;
 
     let mut new_key: Option<String> = None;
     if let Some(content) = file_data {
@@ -406,15 +527,36 @@ pub async fn update_letter(
         LibsqlValue::Null
     };
 
+    let body_html_str = payload.body_html.clone().unwrap_or_default();
+    let template_id_val = payload
+        .template_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| LibsqlValue::Text(s.to_string()))
+        .unwrap_or(LibsqlValue::Null);
+    let template_name_val = payload
+        .template_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| LibsqlValue::Text(s.to_string()))
+        .unwrap_or(LibsqlValue::Null);
+
     uow.add(
         r#"UPDATE letters SET
-            employee_id = ?, candidate_name = ?, letter_type = ?, issue_date = ?,
+            employee_id = ?, client_id = ?, candidate_name = ?, letter_type = ?, issue_date = ?,
             subject = ?, signatory_name = ?, signatory_title = ?, details = ?,
-            meta_json = ?, storage_key = ?, updated_at = datetime('now')
+            meta_json = ?, body_html = ?, template_id = ?, template_version = ?, template_name = ?,
+            storage_key = ?, updated_at = datetime('now')
         WHERE id = ? AND org_id = ?"#,
         vec![
             payload
                 .employee_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .client_id
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(payload.candidate_name.clone()),
@@ -425,6 +567,13 @@ pub async fn update_letter(
             LibsqlValue::Text(payload.signatory_title.clone()),
             LibsqlValue::Text(payload.details.clone()),
             LibsqlValue::Text(meta_json_str),
+            LibsqlValue::Text(body_html_str),
+            template_id_val,
+            payload
+                .template_version
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            template_name_val,
             key_val,
             LibsqlValue::Integer(letter_id),
             LibsqlValue::Integer(ctx.org_id),

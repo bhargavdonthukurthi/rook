@@ -598,7 +598,7 @@ function CheckoutPanel({
                 const activeMethod =
                   method && (method === "cash" || method === "upi" || method === "card" || method === "bank")
                     ? method
-                    : "cash";
+                    : fallbackInstantMode;
                 if (!method) setValue("method", activeMethod);
                 if (selectedMode === "credit") {
                   setValue("payment_mode", activeMethod, { shouldDirty: true });
@@ -614,7 +614,7 @@ function CheckoutPanel({
                 onClick={() => {
                   setAutoPayFull(true);
                   const target =
-                    selectedMode === "credit" ? "cash" : selectedMode;
+                    selectedMode === "credit" ? fallbackInstantMode : selectedMode;
                   setValue("payment_mode", target, { shouldDirty: true });
                   setValue("method", target, { shouldDirty: true });
                   setValue("paid_now_minor", total, {

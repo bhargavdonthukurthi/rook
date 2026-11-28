@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::{
     auth::{
         CurrentUser, authenticate_password, issue_tokens, organizations_for_user, revoke_session,
-        rotate_refresh_token, serialize_user,
+        rotate_refresh_token, serialize_user, verify_firebase_id_token,
     },
     db::{events::emit_event_full, row_to_json},
     error::AppError,
@@ -204,42 +204,9 @@ pub async fn firebase_exchange(
         return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
     }
 
-    let email = if token.starts_with('{') {
-        let val: Value = serde_json::from_str(token)
-            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
-        val.get("email")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    } else if token.contains('.') {
-        let parts: Vec<&str> = token.split('.').collect();
-        if parts.len() < 2 {
-            return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
-        }
-        use base64::Engine;
-        let decoded = base64::prelude::BASE64_URL_SAFE_NO_PAD
-            .decode(parts[1])
-            .or_else(|_| base64::prelude::BASE64_STANDARD.decode(parts[1]))
-            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
-        let val: Value = serde_json::from_slice(&decoded)
-            .map_err(|_| AppError::Unauthorized("Invalid Firebase token".to_string()))?;
-        val.get("email")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    } else if token.contains('@') {
-        Some(token.to_string())
-    } else {
-        return Err(AppError::Unauthorized("Invalid Firebase token".to_string()));
-    };
-
-    let email = email.ok_or_else(|| {
-        AppError::Unauthorized("Firebase identity has no email address".to_string())
-    })?;
-
-    if email.trim().is_empty() {
-        return Err(AppError::Unauthorized(
-            "Firebase identity has no email address".to_string(),
-        ));
-    }
+    let project_id = state.config.firebase_project_id().unwrap_or_default();
+    let jwks_url = state.config.firebase_jwks_url();
+    let email = verify_firebase_id_token(token, &project_id, &jwks_url).await?;
 
     let user_row = {
         let mut rows = conn

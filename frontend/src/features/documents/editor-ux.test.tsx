@@ -243,6 +243,72 @@ describe("document status and client picker", () => {
     expect(status).toHaveAttribute("aria-describedby", hint.id);
   });
 
+  test("changing status updates version for subsequent save and keeps dialog open on failure", async () => {
+    let savedExpectedVersion: unknown;
+    let failStatusOnce = true;
+    let currentStatus = "draft";
+    server.use(
+      http.get(`${base}/organizations/21/documents/8`, () =>
+        HttpResponse.json({ ...doc, status: currentStatus }),
+      ),
+      http.get(`${base}/organizations/21/documents/8/transitions`, () =>
+        HttpResponse.json({
+          kind: "invoice",
+          status: currentStatus,
+          allowed: currentStatus === "draft" ? ["open"] : ["void"],
+          money_locked: currentStatus !== "draft",
+          can_record_payment: currentStatus !== "draft",
+        }),
+      ),
+      http.get(`${base}/organizations/21/tax-rates`, () =>
+        HttpResponse.json([]),
+      ),
+      http.patch(`${base}/organizations/21/documents/8/status`, () => {
+        if (failStatusOnce) {
+          failStatusOnce = false;
+          return HttpResponse.json(
+            { detail: "Cannot move status" },
+            { status: 422 },
+          );
+        }
+        currentStatus = "open";
+        return HttpResponse.json({
+          ...doc,
+          status: "open",
+          updated_at: "v2",
+        });
+      }),
+      http.put(`${base}/organizations/21/documents/8`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        savedExpectedVersion = body.expected_updated_at;
+        return HttpResponse.json({ ...doc, ...body, status: "open", updated_at: "v3" });
+      }),
+    );
+
+    const { user } = await coreSetup("/org/21/invoices/8/edit");
+    const status = await screen.findByLabelText("Document status");
+    await waitFor(() => expect(status).toBeEnabled());
+
+    // Trigger status change dialog via Select combobox
+    await user.click(status);
+    await user.click(await screen.findByRole("option", { name: "open" }));
+    const dialog = await screen.findByRole("alertdialog");
+
+    // 1. Failing transition keeps dialog open and surfaces error alert inside dialog
+    await user.click(within(dialog).getByRole("button", { name: "Confirm change" }));
+    await waitFor(() =>
+      expect(within(screen.getByRole("alertdialog")).getByRole("alert")).toBeVisible(),
+    );
+
+    // 2. Retry succeeds, closes dialog, and updates optimistic-lock version to v2
+    await user.click(within(dialog).getByRole("button", { name: "Confirm change" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    await user.type(screen.getByLabelText("Notes"), "after status");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(savedExpectedVersion).toBe("v2"));
+  });
+
   test("saved client picker filters by typing and explains an empty result", async () => {
     newDocumentHandlers();
     const { user } = await coreSetup("/org/21/invoices/new");

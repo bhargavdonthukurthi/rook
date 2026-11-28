@@ -138,13 +138,9 @@ pub fn resolve_module_selection(
         )));
     }
 
-    // Trial plan includes all current modules
-    if plan_id != "trial" {
-        return Err(AppError::CustomForbidden(format!(
-            "Your plan does not include module(s): {:?}",
-            requested
-        )));
-    }
+    // Plan tier validation is handled at the billing entitlement layer when enforced;
+    // keep `plan_id` accepted cleanly without locking non-trial workspaces out of modules.
+    let _ = plan_id;
 
     let mut selected: HashSet<String> = normalized.into_iter().collect();
     for base in BASE_MODULE_IDS {

@@ -49,6 +49,7 @@ pub async fn list_advances_handler(
     Query(query): Query<AdvanceFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let advances = list_advances(
         &conn,
@@ -67,7 +68,7 @@ pub async fn create_advance_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let adv = save_advance(
         &conn,
@@ -87,6 +88,7 @@ pub async fn get_advance_handler(
     Path((_org_id, advance_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let adv = get_advance(&conn, ctx.org_id, advance_id).await?;
     Ok(Json(adv))
@@ -177,6 +179,7 @@ pub async fn list_loans_handler(
     Query(query): Query<LoanFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let loans = list_loans(
         &conn,
@@ -215,6 +218,7 @@ pub async fn get_loan_handler(
     Path((_org_id, loan_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let loan = get_loan(&conn, ctx.org_id, loan_id).await?;
     Ok(Json(loan))
@@ -305,6 +309,7 @@ pub async fn list_reimbursements_handler(
     Query(query): Query<ReimbursementFilterQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let reims = list_reimbursements(
         &conn,
@@ -324,7 +329,7 @@ pub async fn create_reimbursement_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let claim = save_reimbursement(&conn, ctx.org_id, employee_id, None, &payload).await?;
     Ok(Json(claim))
@@ -336,6 +341,7 @@ pub async fn get_reimbursement_handler(
     Path((_org_id, claim_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let claim = get_reimbursement(&conn, ctx.org_id, claim_id).await?;
     Ok(Json(claim))
@@ -348,7 +354,7 @@ pub async fn update_reimbursement_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let existing = get_reimbursement(&conn, ctx.org_id, claim_id).await?;
     let employee_id = existing
@@ -366,7 +372,7 @@ pub async fn submit_reimbursement_handler(
     Path((_org_id, claim_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "project_manager"])?;
+    ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
     let claim = submit_reimbursement(&conn, ctx.org_id, claim_id).await?;
     Ok(Json(claim))
@@ -433,6 +439,7 @@ pub async fn get_employee_financial_summary_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let summary = get_employee_financial_summary(&conn, ctx.org_id, employee_id).await?;
     Ok(Json(summary))
@@ -444,6 +451,7 @@ pub async fn get_employee_ledger_handler(
     Path((_org_id, employee_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let ledger = list_employee_ledger(&conn, ctx.org_id, employee_id).await?;
     Ok(Json(ledger))

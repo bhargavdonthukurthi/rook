@@ -1182,7 +1182,10 @@ export function BrandingSection() {
     >
       <UnsavedChangesGuard unsaved={dirty} />
 
-      <div className="settings-section-stack">
+      <fieldset
+        className="settings-section-stack"
+        disabled={!canManage(role) || action.pending}
+      >
         <SettingsCard
           title="Brand Appearance"
           description="Color accents and presentation styling for PDF documents."
@@ -1374,7 +1377,7 @@ export function BrandingSection() {
             )}
           </div>
         </SettingsCard>
-      </div>
+      </fieldset>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 

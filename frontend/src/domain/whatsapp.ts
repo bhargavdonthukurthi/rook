@@ -69,7 +69,12 @@ export function buildStatementWhatsAppMessage(data: StatementShareData): string 
     `⚠️ *Outstanding Balance:* ${data.balanceDue}`,
   ];
 
-  if (data.upiId) {
+  const trimmedBal = data.balanceDue.trim();
+  const hasZeroBal = /^[₹$€£]?\s*0+(?:\.0+)?$/.test(trimmedBal);
+  const isNonInr =
+    (/^[$€£]/.test(trimmedBal) || /[A-Z]{3}/.test(trimmedBal)) &&
+    !/INR|₹/.test(trimmedBal);
+  if (data.upiId && trimmedBal && !hasZeroBal && !isNonInr) {
     lines.push("", `📲 *Pay via UPI ID:* ${data.upiId}`);
   }
 

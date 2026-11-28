@@ -284,17 +284,29 @@ pub async fn prune_backups(
         to_delete.push((id, key));
     }
 
-    let count = to_delete.len();
+    let mut count = 0;
     for (id, key) in to_delete {
         if !key.is_empty() && storage.configured() {
-            let _ = storage.delete(&key).await;
+            if let Err(err) = storage.delete(&key).await {
+                tracing::warn!(
+                    backup_id = id,
+                    object_key = %key,
+                    error = %err,
+                    "Failed to delete expired backup object; deferring deleted_at"
+                );
+                continue;
+            }
         }
-        let _ = conn
+        if conn
             .execute(
                 "UPDATE backup_runs SET deleted_at = datetime('now') WHERE id = ?",
                 [LibsqlValue::Integer(id)],
             )
-            .await;
+            .await
+            .is_ok()
+        {
+            count += 1;
+        }
     }
 
     Ok(count)
