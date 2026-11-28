@@ -92,6 +92,27 @@ export function moduleVisible(
   if (!moduleAllowedFor(canonical, role)) return false;
   if (canonical === "team") return true;
   const normalized = enabled.map(normalizeModuleId);
+  if (canonical === "customer_accounts")
+    return (
+      normalized.includes("customer_accounts") &&
+      normalized.includes("clients")
+    );
+  if (canonical === "sales")
+    return (
+      normalized.includes("sales") &&
+      normalized.includes("customer_accounts") &&
+      normalized.includes("clients")
+    );
+  if (canonical === "inventory")
+    return (
+      normalized.includes("inventory") &&
+      normalized.includes("price_book")
+    );
+  if (canonical === "goods_ledger")
+    return (
+      normalized.includes("goods_ledger") &&
+      normalized.includes("clients")
+    );
   if (canonical === "timesheets")
     return normalized.includes("timesheets") && normalized.includes("employees");
   if (canonical === "payroll")

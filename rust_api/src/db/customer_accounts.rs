@@ -3185,6 +3185,10 @@ pub async fn list_account_payments(
     let mut list = Vec::new();
 
     let today = org_today(db, org_id).await?;
+    let mut settles_by_client: std::collections::HashMap<
+        i64,
+        std::collections::HashMap<i64, Value>,
+    > = std::collections::HashMap::new();
     while let Some(r) = rows.next().await? {
         let id: i64 = r.get(0)?;
         let client_id: i64 = r.get(1)?;
@@ -3197,14 +3201,23 @@ pub async fn list_account_payments(
         let note: Option<String> = r.get(8)?;
         let related_id: Option<i64> = r.get(9)?;
 
-        // Settles computation for this client's full active history
-        let c_entries = client_entries(db, org_id, client_id).await?;
-        let comp = compute_statement(&c_entries, &today);
-        let settles = comp
-            .entries
-            .iter()
-            .find(|e| e["id"] == json!(id))
-            .and_then(|e| e.get("settles"))
+        // Compute FIFO settlement once per client on this page rather than per payment row.
+        if !settles_by_client.contains_key(&client_id) {
+            let c_entries = client_entries(db, org_id, client_id).await?;
+            let comp = compute_statement(&c_entries, &today);
+            let mut by_id = std::collections::HashMap::new();
+            for e in comp.entries {
+                if let Some(eid) = e.get("id").and_then(|v| v.as_i64())
+                    && let Some(s) = e.get("settles")
+                {
+                    by_id.insert(eid, s.clone());
+                }
+            }
+            settles_by_client.insert(client_id, by_id);
+        }
+        let settles = settles_by_client
+            .get(&client_id)
+            .and_then(|m| m.get(&id))
             .cloned()
             .unwrap_or(json!([]));
 
