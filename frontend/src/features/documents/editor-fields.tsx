@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Controller,
   useFieldArray,
   useFormState,
   useWatch,
@@ -498,18 +499,31 @@ export function EditorFields({
 
                         {/* Type */}
                         <td className="py-1 px-1 border border-border/80 align-top">
-                          <Select
-                            {...form.register(`items.${index}.type`)}
-                            disabled={locked}
-                            aria-label={`Item ${number} type`}
-                            aria-invalid={invalid("type")}
-                            aria-describedby={describedBy("type")}
-                            className="document-editor-cell-input"
-                          >
-                            <option value="standard">Qty × Rate</option>
-                            <option value="flatFee">Flat fee</option>
-                            <option value="descriptionOnly">Text only</option>
-                          </Select>
+                          <Controller
+                            control={form.control}
+                            name={`items.${index}.type`}
+                            render={({ field }) => (
+                              <Select
+                                name={field.name}
+                                value={field.value ?? "standard"}
+                                disabled={locked}
+                                aria-label={`Item ${number} type`}
+                                aria-invalid={invalid("type")}
+                                aria-describedby={describedBy("type")}
+                                className="document-editor-cell-input"
+                                onBlur={field.onBlur}
+                                onChange={(event) =>
+                                  field.onChange(event.target.value)
+                                }
+                              >
+                                <option value="standard">Qty × Rate</option>
+                                <option value="flatFee">Flat fee</option>
+                                <option value="descriptionOnly">
+                                  Text only
+                                </option>
+                              </Select>
+                            )}
+                          />
                           <CellError
                             id={errorId("type")}
                             message={rowErrors?.type?.message}

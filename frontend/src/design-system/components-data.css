@@ -103,6 +103,8 @@
 .list-header {
   display: grid;
   gap: var(--space-8);
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-12) var(--space-16);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -114,6 +116,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-12);
+  min-width: 0;
 }
 .list-header-object {
   display: flex;

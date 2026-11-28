@@ -124,17 +124,10 @@ export default function ItemsPage() {
   const priceLists = usePriceLists({ limit: 1 });
   // Units seen on any page so far: the unit list offered in the item form must not shrink when paging.
   const [seenUnits, setSeenUnits] = useState<string[]>([]);
-  useEffect(() => {
-    const newUnits = rows
-      .map((item) => item.unit)
-      .filter((unit) => !seenUnits.includes(unit));
-    if (newUnits.length > 0) {
-      setSeenUnits((prev) => [
-        ...prev,
-        ...new Set(newUnits.filter((unit) => !prev.includes(unit))),
-      ]);
-    }
-  }, [rows, seenUnits]);
+  const newUnits = rows
+    .map((item) => item.unit)
+    .filter((unit) => !seenUnits.includes(unit));
+  if (newUnits.length > 0) setSeenUnits([...seenUnits, ...new Set(newUnits)]);
   const base = `/org/${context.orgId}`;
 
   // "Clear filters" resets the search and our own filters in one click; both write the URL from this render's
