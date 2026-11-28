@@ -339,6 +339,15 @@ export default function DocumentsPage() {
     dueToday: "Due today",
     due30: "Due within 30 days",
   } as const;
+  const metricScopes = {
+    total: "All quotes",
+    approved: "Ready to invoice",
+    pending: "Drafts & pending",
+    outstanding: "Open balance",
+    overdue: "Past due date",
+    dueToday: "Maturing today",
+    due30: "Next 30 days",
+  } as const;
   const metricKeys =
     kind === "quote"
       ? (["total", "approved", "pending"] as const)
@@ -418,7 +427,7 @@ export default function DocumentsPage() {
                     <StatCard
                       key={key}
                       label={metricLabels[key]}
-                      scope={g.currency}
+                      scope={metricScopes[key]}
                       value={
                         <MoneyText
                           currency={g.currency}
@@ -430,7 +439,7 @@ export default function DocumentsPage() {
                   {kind === "invoice" && (
                     <StatCard
                       label="Average days to pay"
-                      scope={`${g.currency} paid invoices`}
+                      scope="Paid invoices"
                       value={
                         g.paidCount
                           ? `${Math.round(g.paidDays / g.paidCount)} days`

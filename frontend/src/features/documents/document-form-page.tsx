@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   useParams,
   useLocation,
@@ -49,11 +49,7 @@ export default function DocumentFormPage() {
   // Only the FIRST answer is waited for: a later refetch (an errored query starts over when the form asks again) must never
   // swap the open form for the loading state.
   const [clientWaitOver, setClientWaitOver] = useState(false);
-  useEffect(() => {
-    if (!clientDefaults.isLoading && !clientWaitOver) {
-      setClientWaitOver(true);
-    }
-  }, [clientDefaults.isLoading, clientWaitOver]);
+  if (!clientDefaults.isLoading && !clientWaitOver) setClientWaitOver(true);
   if (!valid) return <ErrorState description="Invalid document identifier." />;
   if (
     (id !== null && query.isPending) ||

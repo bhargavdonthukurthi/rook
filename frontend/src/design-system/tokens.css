@@ -575,6 +575,8 @@ small {
   max-width: 320px;
 }
 .data-table {
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
@@ -1518,6 +1520,12 @@ object.document-preview > iframe {
   min-height: var(--touch-target);
   font-size: var(--font-body);
   font-weight: 600;
+}
+.sidebar-workspace .combobox-input {
+  padding-inline-end: calc(var(--space-32) + var(--space-4));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .header-workspace {
   min-width: 0;

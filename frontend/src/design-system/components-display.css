@@ -153,21 +153,23 @@
 /* ---- SummaryStrip: one card, a few figures, instead of a row of separate boxes ---- */
 .summary-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   border: 1px solid var(--border);
   border-radius: var(--radius-dialog);
   background: var(--surface);
   box-shadow: var(--shadow-control);
+  overflow: hidden;
 }
 .summary-tile {
+  container-type: inline-size;
   display: flex;
   align-items: flex-start;
   gap: var(--space-12);
   min-width: 0;
-  padding: var(--space-16) var(--space-24);
-}
-.summary-tile + .summary-tile {
-  border-left: 1px solid var(--border);
+  padding: var(--space-16);
+  background: var(--surface);
+  /* Hairline dividers on top & left; outer top/left edges are clipped by .summary-strip overflow: hidden. */
+  box-shadow: -1px -1px 0 0 var(--border);
 }
 /* A tile that is also a filter toggle: one transparent button covers it; hover and pressed tint the tile itself. */
 .summary-tile:has(.summary-tile-filter) {
@@ -221,10 +223,11 @@
 }
 .summary-tile-value {
   color: var(--text-primary);
-  font-size: var(--font-h1);
-  line-height: var(--line-h1);
+  font-size: clamp(var(--font-metric), 10cqw, var(--font-h1));
+  line-height: 1.2;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .summary-tile-empty {
   font-size: var(--font-h3);
@@ -236,25 +239,11 @@
   color: var(--text-muted);
   font-size: var(--font-small);
   line-height: var(--line-small);
-}
-@media (max-width: 1023px) {
-  .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .summary-tile:nth-child(3) {
-    border-left: 0;
-  }
-  .summary-tile:nth-child(n + 3) {
-    border-top: 1px solid var(--border);
-  }
+  overflow-wrap: anywhere;
 }
 @media (max-width: 599px) {
   .summary-strip {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .summary-tile + .summary-tile {
-    border-left: 0;
-    border-top: 1px solid var(--border);
   }
 }
 

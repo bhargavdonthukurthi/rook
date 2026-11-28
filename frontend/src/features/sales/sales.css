@@ -22,21 +22,11 @@
   line-height: var(--line-small);
 }
 
-/* ---- KPI strip: 4 tiles (3 without margin); 2 x 2 on phones ---- */
+/* ---- KPI strip: handled by SummaryStrip auto-fit grid & container queries ---- */
 .sales-kpis {
   display: grid;
   gap: var(--space-8);
   min-width: 0;
-}
-.sales-kpis[data-tiles="3"] .summary-strip {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-/* Margin and tax both shown: five tiles in one row on wide screens. */
-.sales-kpis[data-tiles="5"] .summary-strip {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-.sales-kpis .summary-tile-value {
-  overflow-wrap: anywhere;
 }
 .sales-note {
   margin: 0;
@@ -59,53 +49,12 @@
   height: 100%;
   background: var(--success-fg);
 }
-/* The shared strip drops to two columns below 1024px; three tiles stay in one row down to phones. */
-@media (min-width: 600px) and (max-width: 1023px) {
-  .sales-kpis[data-tiles="5"] .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  /* The odd tile takes the whole last row. */
-  .sales-kpis[data-tiles="5"] .summary-tile:nth-child(5) {
-    grid-column: 1 / -1;
-    border-left: 0;
-  }
-  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(3) {
-    border-left: 1px solid var(--border);
-  }
-  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(n + 3) {
-    border-top: 0;
-  }
-}
 @media (max-width: 599px) {
-  .sales-kpis .summary-strip,
-  .sales-kpis[data-tiles="3"] .summary-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .sales-kpis .summary-tile {
     padding: var(--space-12);
   }
   .sales-kpis .summary-tile-icon {
     display: none;
-  }
-  .sales-kpis .summary-tile-value {
-    font-size: var(--font-metric);
-    line-height: var(--line-metric);
-  }
-  .sales-kpis .summary-tile + .summary-tile {
-    border-left: 0;
-    border-top: 0;
-  }
-  .sales-kpis .summary-tile:nth-child(2n) {
-    border-left: 1px solid var(--border);
-  }
-  .sales-kpis .summary-tile:nth-child(n + 3) {
-    border-top: 1px solid var(--border);
-  }
-  /* With an odd number of tiles the last one takes the whole last row. */
-  .sales-kpis[data-tiles="5"] .summary-tile:nth-child(5),
-  .sales-kpis[data-tiles="3"] .summary-tile:nth-child(3) {
-    grid-column: 1 / -1;
-    border-left: 0;
   }
 }
 

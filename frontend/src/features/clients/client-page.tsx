@@ -200,6 +200,7 @@ function ClientDetail({ id }: { id: number }) {
       );
     return billingPending && !moneyError ? "Loading…" : "Unavailable";
   };
+  const showInvoiceStatement = modules.includes("invoices");
   const fields: HighlightField[] = [
     { label: "Contact", value: client.contact_name },
     {
@@ -210,14 +211,18 @@ function ClientDetail({ id }: { id: number }) {
     },
     { label: "Phone", value: client.phone },
     { label: "Industry", value: client.industry },
-    {
-      label: "Total billed",
-      value: ledgerHighlight("billed", "Nothing billed yet"),
-    },
-    {
-      label: "Outstanding",
-      value: ledgerHighlight("outstanding", "Nothing outstanding"),
-    },
+    ...(showInvoiceStatement
+      ? [
+          {
+            label: "Total billed",
+            value: ledgerHighlight("billed", "Nothing billed yet"),
+          },
+          {
+            label: "Outstanding",
+            value: ledgerHighlight("outstanding", "Nothing outstanding"),
+          },
+        ]
+      : []),
   ];
   async function viewStatement() {
     if (!model || !client) return;
@@ -272,26 +277,47 @@ function ClientDetail({ id }: { id: number }) {
                     New invoice
                   </Link>
                 )}
+                {canEdit && modules.includes("sales") && (
+                  <Link
+                    to={`${base}/sales/new?clientId=${id}`}
+                    className={buttonVariants()}
+                  >
+                    <Plus aria-hidden="true" />
+                    New sale
+                  </Link>
+                )}
+                {modules.includes("customer_accounts") && (
+                  <Link
+                    to={`${base}/customer_accounts/${id}`}
+                    className={buttonVariants({ variant: "secondary" })}
+                  >
+                    Open account
+                  </Link>
+                )}
                 {canEdit && (
                   <Button variant="secondary" onClick={() => setEdit(true)}>
                     Edit client
                   </Button>
                 )}
-                <Button
-                  variant="secondary"
-                  disabled={!model || action.pending}
-                  pending={action.pending}
-                  aria-describedby={!model ? reasonId : undefined}
-                  title={!model ? statementUnavailable : undefined}
-                  onClick={() => void action.run(viewStatement, [], "")}
-                >
-                  <FileDown aria-hidden="true" />
-                  View Statement of Account PDF
-                </Button>
-                {!model && (
-                  <span id={reasonId} className="sr-only">
-                    {statementUnavailable}
-                  </span>
+                {showInvoiceStatement && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      disabled={!model || action.pending}
+                      pending={action.pending}
+                      aria-describedby={!model ? reasonId : undefined}
+                      title={!model ? statementUnavailable : undefined}
+                      onClick={() => void action.run(viewStatement, [], "")}
+                    >
+                      <FileDown aria-hidden="true" />
+                      View Statement of Account PDF
+                    </Button>
+                    {!model && (
+                      <span id={reasonId} className="sr-only">
+                        {statementUnavailable}
+                      </span>
+                    )}
+                  </>
                 )}
               </>
             }
@@ -301,7 +327,9 @@ function ClientDetail({ id }: { id: number }) {
           <TabsList label="Client sections">
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="related">Related</TabsTrigger>
-            <TabsTrigger value="statement">Statement</TabsTrigger>
+            {showInvoiceStatement && (
+              <TabsTrigger value="statement">Statement</TabsTrigger>
+            )}
             {modules.includes("goods_ledger") && (
               <TabsTrigger value="goods">Goods</TabsTrigger>
             )}
