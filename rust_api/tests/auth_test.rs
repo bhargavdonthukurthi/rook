@@ -3,9 +3,11 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt;
-use rust_api::{config::Config, routes::create_router, state::AppState};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use rust_api::{auth::Claims, config::Config, routes::create_router, state::AppState};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
 async fn setup_auth_test_db() -> AppState {
@@ -21,6 +23,7 @@ async fn setup_auth_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -125,7 +128,9 @@ async fn setup_auth_test_db() -> AppState {
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "test_jwt_secret".to_string(),
+        jwt_secret: "test_jwt_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -135,6 +140,79 @@ async fn setup_auth_test_db() -> AppState {
         config: Arc::new(config),
         storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
     }
+}
+
+async fn login_user(app: &axum::Router, email: &str) -> Value {
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "email": email,
+                "password": "correctpassword"
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap()
+}
+
+async fn me_status(app: &axum::Router, token: &str) -> StatusCode {
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/auth/me")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+fn refresh_request(session_id: &str, refresh_token: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/refresh")
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "session_id": session_id,
+                "refresh_token": refresh_token
+            }))
+            .unwrap(),
+        ))
+        .unwrap()
+}
+
+fn test_claims(token_type: &str) -> Claims {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as usize;
+    Claims {
+        sub: "1".to_string(),
+        r#type: token_type.to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        iat: now,
+        exp: now + 3600,
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
+    }
+}
+
+fn decode_claims(config: &Config, token: &str) -> Value {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.set_issuer(&[config.jwt_issuer.as_str()]);
+    validation.set_audience(&[config.jwt_audience.as_str()]);
+    decode::<Value>(
+        token,
+        &DecodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &validation,
+    )
+    .unwrap()
+    .claims
 }
 
 #[tokio::test]
@@ -571,6 +649,174 @@ async fn test_refresh_tampered_token_returns_401() {
         serde_json::from_slice(&refresh_resp.into_body().collect().await.unwrap().to_bytes())
             .unwrap();
     assert_eq!(err_body["detail"], "Invalid refresh token");
+}
+
+#[tokio::test]
+async fn test_issued_tokens_are_identity_only_and_complete() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+    let body = login_user(&app, "owner@example.com").await;
+    let access = decode_claims(
+        &state.config,
+        body["tokens"]["access_token"].as_str().unwrap(),
+    );
+    let refresh = decode_claims(
+        &state.config,
+        body["tokens"]["refresh_token"].as_str().unwrap(),
+    );
+
+    for (claims, token_type) in [(&access, "access"), (&refresh, "refresh")] {
+        let object = claims.as_object().unwrap();
+        assert_eq!(object.len(), 8);
+        assert_eq!(claims["sub"], "1");
+        assert_eq!(claims["type"], token_type);
+        assert_eq!(claims["iss"], "solohq-api");
+        assert_eq!(claims["aud"], "solohq-web");
+        assert_eq!(claims["token_version"], 1);
+        assert!(claims["iat"].as_u64().unwrap() <= claims["exp"].as_u64().unwrap());
+        assert!(uuid::Uuid::parse_str(claims["jti"].as_str().unwrap()).is_ok());
+        assert!(claims.get("role").is_none());
+        assert!(claims.get("modules").is_none());
+    }
+    assert_ne!(access["jti"], refresh["jti"]);
+}
+
+#[tokio::test]
+async fn test_wrong_issuer_audience_and_algorithm_are_rejected() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+    let secret = EncodingKey::from_secret(state.config.jwt_secret.as_bytes());
+
+    let mut wrong_issuer = test_claims("access");
+    wrong_issuer.iss = "wrong-issuer".to_string();
+    let mut wrong_audience = test_claims("access");
+    wrong_audience.aud = "wrong-audience".to_string();
+    let tokens = [
+        encode(&Header::new(Algorithm::HS256), &wrong_issuer, &secret).unwrap(),
+        encode(&Header::new(Algorithm::HS256), &wrong_audience, &secret).unwrap(),
+        encode(
+            &Header::new(Algorithm::HS384),
+            &test_claims("access"),
+            &secret,
+        )
+        .unwrap(),
+    ];
+
+    for token in tokens {
+        assert_eq!(me_status(&app, &token).await, StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn test_access_and_refresh_token_types_are_not_interchangeable() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+    let body = login_user(&app, "owner@example.com").await;
+    let access = body["tokens"]["access_token"].as_str().unwrap();
+    let refresh = body["tokens"]["refresh_token"].as_str().unwrap();
+    let session_id = body["tokens"]["session_id"].as_str().unwrap();
+
+    assert_eq!(me_status(&app, refresh).await, StatusCode::UNAUTHORIZED);
+    let response = app
+        .clone()
+        .oneshot(refresh_request(session_id, access))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn test_token_version_increment_invalidates_access_and_refresh_immediately() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state.clone());
+    let body = login_user(&app, "owner@example.com").await;
+    let access = body["tokens"]["access_token"].as_str().unwrap().to_string();
+    let refresh = body["tokens"]["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let session_id = body["tokens"]["session_id"].as_str().unwrap().to_string();
+    assert_eq!(me_status(&app, &access).await, StatusCode::OK);
+
+    state
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE users SET token_version = token_version + 1 WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(me_status(&app, &access).await, StatusCode::UNAUTHORIZED);
+    let response = app
+        .clone()
+        .oneshot(refresh_request(&session_id, &refresh))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let new_body = login_user(&app, "owner@example.com").await;
+    let new_access = new_body["tokens"]["access_token"].as_str().unwrap();
+    assert_eq!(me_status(&app, new_access).await, StatusCode::OK);
+    assert_eq!(decode_claims(&state.config, new_access)["token_version"], 2);
+}
+
+#[tokio::test]
+async fn test_logout_cannot_revoke_another_users_session() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+    let owner = login_user(&app, "owner@example.com").await;
+    let other = login_user(&app, "admin@example.com").await;
+    let owner_session = owner["tokens"]["session_id"].as_str().unwrap();
+    let owner_refresh = owner["tokens"]["refresh_token"].as_str().unwrap();
+    let other_access = other["tokens"]["access_token"].as_str().unwrap();
+
+    let logout = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/logout")
+        .header("Authorization", format!("Bearer {}", other_access))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "session_id": owner_session })).unwrap(),
+        ))
+        .unwrap();
+    let response = app.clone().oneshot(logout).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = app
+        .oneshot(refresh_request(owner_session, owner_refresh))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_concurrent_refresh_rotation_has_one_winner() {
+    let state = setup_auth_test_db().await;
+    let app = create_router(state);
+    let body = login_user(&app, "owner@example.com").await;
+    let session_id = body["tokens"]["session_id"].as_str().unwrap();
+    let refresh = body["tokens"]["refresh_token"].as_str().unwrap();
+    let first = refresh_request(session_id, refresh);
+    let second = refresh_request(session_id, refresh);
+
+    let (first, second) = tokio::join!(app.clone().oneshot(first), app.clone().oneshot(second));
+    let statuses = [first.unwrap().status(), second.unwrap().status()];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::UNAUTHORIZED)
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

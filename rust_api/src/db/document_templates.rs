@@ -493,9 +493,7 @@ pub async fn set_default(
         let current = get_template(conn, org_id, tid).await?;
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
-            return Err(AppError::UnprocessableEntity(
-                KIND_MISMATCH.to_string(),
-            ));
+            return Err(AppError::UnprocessableEntity(KIND_MISMATCH.to_string()));
         }
     }
 
@@ -629,7 +627,10 @@ pub async fn get_version(
         )
         .await?;
 
-    let row = rows.next().await?.ok_or_else(|| AppError::ResourceNotFound)?;
+    let row = rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::ResourceNotFound)?;
     let mut json_row = crate::db::row::row_to_json(&row)?;
     let current_version = json_row
         .get("current_version")
@@ -685,11 +686,17 @@ pub async fn restore_version(
         )
         .await?;
 
-    let v_row = v_rows.next().await?.ok_or_else(|| AppError::ResourceNotFound)?;
+    let v_row = v_rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::ResourceNotFound)?;
     let v_json = crate::db::row::row_to_json(&v_row)?;
 
     let target_name = v_json.get("name").and_then(|s| s.as_str()).unwrap_or("");
-    let target_schema = v_json.get("schema_json").and_then(|s| s.as_str()).unwrap_or("{}");
+    let target_schema = v_json
+        .get("schema_json")
+        .and_then(|s| s.as_str())
+        .unwrap_or("{}");
     let target_legacy = v_json.get("legacy_json").and_then(|s| s.as_str());
     let target_pdf = v_json.get("pdf_layout").and_then(|s| s.as_str());
     let kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
@@ -792,7 +799,10 @@ pub async fn get_client_defaults(
     let mut check = conn
         .query(
             "SELECT id FROM clients WHERE org_id = ? AND id = ?",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+            ],
         )
         .await?;
     if check.next().await?.is_none() {
@@ -850,7 +860,10 @@ pub async fn set_client_default(
     let mut check = conn
         .query(
             "SELECT id FROM clients WHERE org_id = ? AND id = ?",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(client_id),
+            ],
         )
         .await?;
     if check.next().await?.is_none() {
@@ -861,9 +874,7 @@ pub async fn set_client_default(
         let current = get_template(conn, org_id, tid).await?;
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
-            return Err(AppError::UnprocessableEntity(
-                KIND_MISMATCH.to_string(),
-            ));
+            return Err(AppError::UnprocessableEntity(KIND_MISMATCH.to_string()));
         }
 
         conn.execute(

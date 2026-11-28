@@ -844,8 +844,12 @@ pub async fn reset_member_password(
 
     let mut uow = UnitOfWork::new(db, org_id);
     uow.add(
-        "UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?",
+        "UPDATE users SET password_hash = ?, token_version = token_version + 1, updated_at = datetime('now') WHERE id = ?",
         vec![LibsqlValue::Text(hash), LibsqlValue::Integer(user_id)],
+    );
+    uow.add(
+        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL",
+        vec![LibsqlValue::Integer(user_id)],
     );
     uow.event("org.password_reset", "users", user_id, json!({}));
     uow.commit().await?;
@@ -1141,10 +1145,7 @@ pub async fn update_organization(
     if let Some(rate) = input.account_sales_tax_rate {
         uow.add(
             "UPDATE orgs SET account_sales_tax_rate = ? WHERE id = ?",
-            vec![
-                LibsqlValue::Real(rate),
-                LibsqlValue::Integer(org_id),
-            ],
+            vec![LibsqlValue::Real(rate), LibsqlValue::Integer(org_id)],
         );
     }
     if let Some(ref policy) = input.credit_limit_policy {

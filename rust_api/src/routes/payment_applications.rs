@@ -34,8 +34,7 @@ pub async fn list_payment_applications(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_payment_applications(&conn).await?;
-    let items =
-        db_list_pay_apps(&conn, ctx.org_id, query.project_id, query.contract_id).await?;
+    let items = db_list_pay_apps(&conn, ctx.org_id, query.project_id, query.contract_id).await?;
     Ok(Json(items))
 }
 

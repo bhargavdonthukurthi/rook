@@ -46,13 +46,8 @@ pub async fn list_employees(
     let conn = state.conn()?;
     ctx.require_module(&conn, "employees").await?;
     let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin" | "finance");
-    let employees = db_list_employees(
-        &conn,
-        ctx.org_id,
-        query.status.as_deref(),
-        can_view_comp,
-    )
-    .await?;
+    let employees =
+        db_list_employees(&conn, ctx.org_id, query.status.as_deref(), can_view_comp).await?;
     Ok(Json(employees))
 }
 
@@ -122,14 +117,8 @@ pub async fn terminate_employee_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    let res = terminate_employee(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        employee_id,
-        payload,
-    )
-    .await?;
+    let res =
+        terminate_employee(&conn, ctx.org_id, Some(ctx.user_id), employee_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -210,14 +199,8 @@ pub async fn create_employee_document_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
     ctx.require_module(&conn, "employees").await?;
-    let doc = save_employee_document(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        employee_id,
-        payload,
-    )
-    .await?;
+    let doc =
+        save_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, payload).await?;
     Ok(Json(doc))
 }
 
@@ -229,14 +212,7 @@ pub async fn delete_employee_document_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    delete_employee_document(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        employee_id,
-        doc_id,
-    )
-    .await?;
+    delete_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, doc_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -323,14 +299,7 @@ pub async fn delete_compensation_handler(
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
     crate::db::verify_child(&conn, ctx.org_id, "employee_compensation", comp_id).await?;
-    delete_compensation(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        employee_id,
-        comp_id,
-    )
-    .await?;
+    delete_compensation(&conn, ctx.org_id, Some(ctx.user_id), employee_id, comp_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -384,14 +353,8 @@ pub async fn update_leave_status_handler(
     ctx.require_role(&["owner", "admin", "project_manager"])?;
     ctx.require_module(&conn, "employees").await?;
     let status_str = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    let res = update_leave_status(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        leave_id,
-        status_str,
-    )
-    .await?;
+    let res =
+        update_leave_status(&conn, ctx.org_id, Some(ctx.user_id), leave_id, status_str).await?;
     Ok(Json(res))
 }
 

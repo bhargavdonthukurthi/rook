@@ -404,13 +404,9 @@ pub async fn get_daily_close(
     ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
-    let res = day_close::get_daily_close(
-        &conn,
-        ctx.org_id,
-        params.date.as_deref(),
-        Some(&ctx.role),
-    )
-    .await?;
+    let res =
+        day_close::get_daily_close(&conn, ctx.org_id, params.date.as_deref(), Some(&ctx.role))
+            .await?;
 
     Ok(Json(res))
 }
@@ -440,14 +436,8 @@ pub async fn post_reopen_day(
     ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
-    let res = day_close::reopen_day(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        &close_date,
-        payload,
-    )
-    .await?;
+    let res =
+        day_close::reopen_day(&conn, ctx.org_id, Some(ctx.user_id), &close_date, payload).await?;
 
     Ok(Json(res))
 }

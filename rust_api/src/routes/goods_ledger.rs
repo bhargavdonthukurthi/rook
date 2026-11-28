@@ -85,8 +85,7 @@ pub async fn record_goods_release(
     let conn = state.conn()?;
     ctx.require_module(&conn, "goods_ledger").await?;
     ctx.require_counter()?;
-    let res =
-        db_record_release(&conn, ctx.org_id, ctx.user_id, parent_entry_id, payload).await?;
+    let res = db_record_release(&conn, ctx.org_id, ctx.user_id, parent_entry_id, payload).await?;
     Ok(Json(res))
 }
 

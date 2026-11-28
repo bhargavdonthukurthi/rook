@@ -150,10 +150,15 @@ pub async fn init_db(
         );
 
         let cleanup_stale_replica = |path: &str| {
-            info!("Removing stale replica files at '{}' and all sidecars for clean resync", path);
+            info!(
+                "Removing stale replica files at '{}' and all sidecars for clean resync",
+                path
+            );
             let p = std::path::Path::new(path);
             let _ = std::fs::remove_file(p);
-            if let (Some(parent), Some(file_name)) = (p.parent(), p.file_name().and_then(|f| f.to_str())) {
+            if let (Some(parent), Some(file_name)) =
+                (p.parent(), p.file_name().and_then(|f| f.to_str()))
+            {
                 let prefix = format!("{}-", file_name);
                 if let Ok(entries) = std::fs::read_dir(parent) {
                     for entry in entries.flatten() {
@@ -198,7 +203,10 @@ pub async fn init_db(
                 if let Some(r) = rows.next().await? {
                     let status: String = r.get(0)?;
                     if status != "ok" {
-                        return Err(AppError::Internal(format!("Replica quick_check failed: {}", status)));
+                        return Err(AppError::Internal(format!(
+                            "Replica quick_check failed: {}",
+                            status
+                        )));
                     }
                 }
                 while rows.next().await?.is_some() {}

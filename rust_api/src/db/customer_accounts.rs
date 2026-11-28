@@ -513,7 +513,11 @@ pub fn row_to_entry(row: &Value) -> Value {
                 let l_rate = (l.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1000.0)
                     .round() as i64;
                 let slot = groups.entry(l_rate).or_insert((0, 0));
-                slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
+                slot.0 += if inclusive {
+                    l_taxable - l_tax
+                } else {
+                    l_taxable
+                };
                 slot.1 += l_tax;
             }
         } else if let Some(r) = rate {
@@ -1636,7 +1640,10 @@ pub async fn record_sale_with_idempotency(
             "bill_discount_is_percent".to_string(),
             json!(payload.bill_discount_is_percent.unwrap_or(true)),
         );
-        meta_map.insert("bill_discount_minor".to_string(), json!(bill_discount_minor));
+        meta_map.insert(
+            "bill_discount_minor".to_string(),
+            json!(bill_discount_minor),
+        );
     }
     if let Some(outlet) = normalize_opt_text(payload.outlet.as_deref()) {
         meta_map.insert("outlet".to_string(), json!(outlet));

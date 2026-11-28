@@ -4,21 +4,24 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
-use libsql::{Connection, Value as LibsqlValue};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use libsql::{Connection, TransactionBehavior, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{db::row_to_json, error::AppError, state::AppState};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
     pub sub: String,
-    pub r#type: String, // Python: `type: "access"`
-    pub exp: usize,
-    #[serde(default)]
+    pub r#type: String,
+    pub iss: String,
+    pub aud: String,
     pub iat: usize,
+    pub exp: usize,
+    pub jti: String,
+    pub token_version: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -47,35 +50,122 @@ pub fn generate_token_urlsafe(byte_count: usize) -> String {
     URL_SAFE_NO_PAD.encode(&bytes)
 }
 
-pub fn make_access_token(
-    secret: &str,
+fn make_token(
+    config: &crate::config::Config,
     user_id: i64,
-    access_token_minutes: i64,
+    token_type: &str,
+    lifetime_seconds: i64,
+    token_version: i64,
 ) -> Result<String, AppError> {
-    use jsonwebtoken::{EncodingKey, Header, encode};
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| AppError::Internal(e.to_string()))?
         .as_secs() as usize;
-    let exp = now + (access_token_minutes as usize * 60);
+    let lifetime_seconds = usize::try_from(lifetime_seconds)
+        .map_err(|_| AppError::Internal("Token lifetime must be positive".to_string()))?;
     let claims = Claims {
         sub: user_id.to_string(),
-        r#type: "access".to_string(),
-        exp,
+        r#type: token_type.to_string(),
+        iss: config.jwt_issuer.clone(),
+        aud: config.jwt_audience.clone(),
         iat: now,
+        exp: now.saturating_add(lifetime_seconds),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version,
     };
-    let key = EncodingKey::from_secret(secret.as_bytes());
-    encode(&Header::default(), &claims, &key)
-        .map_err(|e| AppError::Internal(format!("Failed to sign JWT: {}", e)))
+    encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(config.jwt_secret.as_bytes()),
+    )
+    .map_err(|e| AppError::Internal(format!("Failed to sign JWT: {}", e)))
 }
 
-pub async fn issue_tokens(
+pub fn make_access_token(
+    config: &crate::config::Config,
+    user_id: i64,
+    token_version: i64,
+) -> Result<String, AppError> {
+    make_token(
+        config,
+        user_id,
+        "access",
+        config.access_token_minutes() * 60,
+        token_version,
+    )
+}
+
+fn decode_token(
+    config: &crate::config::Config,
+    token: &str,
+    expected_type: &str,
+) -> Result<Claims, AppError> {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.algorithms = vec![Algorithm::HS256];
+    validation.set_required_spec_claims(&[
+        "sub",
+        "type",
+        "iss",
+        "aud",
+        "iat",
+        "exp",
+        "jti",
+        "token_version",
+    ]);
+    validation.set_issuer(&[config.jwt_issuer.as_str()]);
+    validation.set_audience(&[config.jwt_audience.as_str()]);
+    validation.leeway = 60;
+
+    let token_data = decode::<Claims>(
+        token,
+        &DecodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &validation,
+    )
+    .map_err(|_| AppError::Unauthorized("Invalid or expired token".to_string()))?;
+    if token_data.claims.r#type != expected_type {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired token".to_string(),
+        ));
+    }
+    Ok(token_data.claims)
+}
+
+async fn current_token_version(db: &Connection, user_id: i64) -> Result<i64, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT status, token_version FROM users WHERE id = ?",
+            [LibsqlValue::Integer(user_id)],
+        )
+        .await?;
+    let row = rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("User account is unavailable".to_string()))?;
+    let status: String = row.get(0).unwrap_or_default();
+    let token_version: i64 = row.get(1).unwrap_or(0);
+    if status != "active" {
+        return Err(AppError::Unauthorized(
+            "User account is unavailable".to_string(),
+        ));
+    }
+    Ok(token_version)
+}
+
+async fn issue_tokens_for_version(
     config: &crate::config::Config,
     db: &Connection,
     user_id: i64,
+    token_version: i64,
 ) -> Result<TokenResponse, AppError> {
-    let refresh = generate_token_urlsafe(48);
     let session_id = generate_token_urlsafe(18);
+    let refresh_token = make_token(
+        config,
+        user_id,
+        "refresh",
+        config.refresh_token_days() * 24 * 60 * 60,
+        token_version,
+    )?;
+    let access_token = make_access_token(config, user_id, token_version)?;
     let expires = chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
     let expires_iso = expires.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
@@ -84,22 +174,28 @@ pub async fn issue_tokens(
         [
             LibsqlValue::Text(session_id.clone()),
             LibsqlValue::Integer(user_id),
-            LibsqlValue::Text(hash_refresh_token(&refresh)),
+            LibsqlValue::Text(hash_refresh_token(&refresh_token)),
             LibsqlValue::Text(expires_iso),
         ],
     )
     .await?;
 
-    let access_token =
-        make_access_token(&config.jwt_secret, user_id, config.access_token_minutes())?;
-
     Ok(TokenResponse {
         access_token,
-        refresh_token: refresh,
+        refresh_token,
         token_type: "bearer".to_string(),
         expires_in: config.access_token_minutes() * 60,
         session_id,
     })
+}
+
+pub async fn issue_tokens(
+    config: &crate::config::Config,
+    db: &Connection,
+    user_id: i64,
+) -> Result<TokenResponse, AppError> {
+    let token_version = current_token_version(db, user_id).await?;
+    issue_tokens_for_version(config, db, user_id, token_version).await
 }
 
 pub async fn authenticate_password(
@@ -148,80 +244,127 @@ pub async fn rotate_refresh_token(
     session_id: &str,
     refresh_token: &str,
 ) -> Result<(TokenResponse, i64), AppError> {
-    let session = {
-        let mut rows = db
-            .query(
-                "SELECT * FROM auth_sessions WHERE id = ?",
-                [LibsqlValue::Text(session_id.to_string())],
-            )
-            .await?;
-        match rows.next().await? {
-            Some(row) => row_to_json(&row)?,
-            None => return Err(AppError::Unauthorized("Invalid refresh token".to_string())),
-        }
-    };
+    let claims = decode_token(config, refresh_token, "refresh")
+        .map_err(|_| AppError::Unauthorized("Invalid refresh token".to_string()))?;
+    let user_id = claims
+        .sub
+        .parse::<i64>()
+        .map_err(|_| AppError::Unauthorized("Invalid refresh token".to_string()))?;
 
-    if let Some(revoked) = session.get("revoked_at")
-        && !revoked.is_null()
-        && revoked.as_str().map(|s| !s.is_empty()).unwrap_or(false)
-    {
-        return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-    }
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+    let result: Result<(TokenResponse, i64), AppError> = async {
+        let session = {
+            let mut rows = tx
+                .query(
+                    "SELECT * FROM auth_sessions WHERE id = ? AND user_id = ?",
+                    [
+                        LibsqlValue::Text(session_id.to_string()),
+                        LibsqlValue::Integer(user_id),
+                    ],
+                )
+                .await?;
+            match rows.next().await? {
+                Some(row) => row_to_json(&row)?,
+                None => {
+                    return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+                }
+            }
+        };
 
-    let token_hash = session
-        .get("token_hash")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if token_hash != hash_refresh_token(refresh_token) {
-        return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-    }
-
-    let expires_at_str = session
-        .get("expires_at")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let expiry = chrono::DateTime::parse_from_rfc3339(expires_at_str)
-        .map(|dt| dt.with_timezone(&chrono::Utc))
-        .or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(expires_at_str, "%Y-%m-%d %H:%M:%S")
-                .map(|ndt| ndt.and_utc())
-        });
-
-    let now = chrono::Utc::now();
-    match expiry {
-        Ok(exp) if exp <= now => {
-            db.execute(
-                "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
-                [LibsqlValue::Text(session_id.to_string())],
-            )
-            .await?;
-            return Err(AppError::Unauthorized("Refresh token expired".to_string()));
-        }
-        Err(_) => {
+        if let Some(revoked) = session.get("revoked_at")
+            && !revoked.is_null()
+            && revoked.as_str().map(|s| !s.is_empty()).unwrap_or(false)
+        {
             return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
         }
-        _ => {}
+
+        let token_hash = session
+            .get("token_hash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let provided_hash = hash_refresh_token(refresh_token);
+        if token_hash != provided_hash {
+            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        }
+
+        let expires_at_str = session
+            .get("expires_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at_str)
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+            .or_else(|_| {
+                chrono::NaiveDateTime::parse_from_str(expires_at_str, "%Y-%m-%d %H:%M:%S")
+                    .map(|ndt| ndt.and_utc())
+            });
+
+        match expiry {
+            Ok(exp) if exp <= chrono::Utc::now() => {
+                return Err(AppError::Unauthorized("Refresh token expired".to_string()));
+            }
+            Err(_) => {
+                return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+            }
+            _ => {}
+        }
+
+        let live_version = current_token_version(&tx, user_id)
+            .await
+            .map_err(|err| match err {
+                AppError::Unauthorized(_) => {
+                    AppError::Unauthorized("Invalid refresh token".to_string())
+                }
+                other => other,
+            })?;
+        if claims.token_version != live_version {
+            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        }
+
+        let revoked = tx
+            .execute(
+                "UPDATE auth_sessions SET revoked_at = datetime('now') \
+                 WHERE id = ? AND user_id = ? AND token_hash = ? AND revoked_at IS NULL",
+                [
+                    LibsqlValue::Text(session_id.to_string()),
+                    LibsqlValue::Integer(user_id),
+                    LibsqlValue::Text(provided_hash),
+                ],
+            )
+            .await?;
+        if revoked != 1 {
+            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        }
+
+        let tokens = issue_tokens_for_version(config, &tx, user_id, live_version).await?;
+        Ok((tokens, user_id))
     }
+    .await;
 
-    db.execute(
-        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
-        [LibsqlValue::Text(session_id.to_string())],
-    )
-    .await?;
-
-    let user_id = session
-        .get("user_id")
-        .and_then(|v| v.as_i64())
-        .ok_or_else(|| AppError::Internal("Missing user_id on session".to_string()))?;
-
-    let tokens = issue_tokens(config, db, user_id).await?;
-    Ok((tokens, user_id))
+    match result {
+        Ok(tokens) => {
+            tx.commit().await?;
+            Ok(tokens)
+        }
+        Err(err) => {
+            tx.rollback().await?;
+            Err(err)
+        }
+    }
 }
 
-pub async fn revoke_session(db: &Connection, session_id: &str) -> Result<(), AppError> {
+pub async fn revoke_session(
+    db: &Connection,
+    user_id: i64,
+    session_id: &str,
+) -> Result<(), AppError> {
     db.execute(
-        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ?",
-        [LibsqlValue::Text(session_id.to_string())],
+        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ? AND user_id = ?",
+        [
+            LibsqlValue::Text(session_id.to_string()),
+            LibsqlValue::Integer(user_id),
+        ],
     )
     .await?;
     Ok(())
@@ -316,13 +459,7 @@ where
                 .into_response());
         }
 
-        let key = DecodingKey::from_secret(app_state.config.jwt_secret.as_bytes());
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.set_required_spec_claims(&["exp", "sub", "type"]);
-        validation.validate_aud = false;
-        validation.leeway = 60; // 1 minute leeway
-
-        let token_data = decode::<Claims>(token, &key, &validation).map_err(|_| {
+        let claims = decode_token(&app_state.config, token, "access").map_err(|_| {
             (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"detail": "Invalid or expired access token"})),
@@ -330,15 +467,7 @@ where
                 .into_response()
         })?;
 
-        if token_data.claims.r#type != "access" {
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "Invalid or expired access token"})),
-            )
-                .into_response());
-        }
-
-        let user_id = token_data.claims.sub.parse::<i64>().map_err(|_| {
+        let user_id = claims.sub.parse::<i64>().map_err(|_| {
             (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"detail": "Invalid or expired access token"})),
@@ -358,7 +487,7 @@ where
 
         let mut rows = conn
             .query(
-                "SELECT is_super_admin, status FROM users WHERE id = ?1",
+                "SELECT is_super_admin, status, token_version FROM users WHERE id = ?1",
                 [LibsqlValue::Integer(user_id)],
             )
             .await
@@ -371,7 +500,7 @@ where
                     .into_response()
             })?;
 
-        let (is_super_admin, status) = match rows.next().await {
+        let (is_super_admin, status, live_token_version) = match rows.next().await {
             Ok(Some(row)) => {
                 let user_json = row_to_json(&row).map_err(|err| {
                     tracing::error!("Error mapping user row to json: {:?}", err);
@@ -391,7 +520,11 @@ where
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                (is_super_admin, status)
+                let live_token_version = user_json
+                    .get("token_version")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                (is_super_admin, status, live_token_version)
             }
             Ok(None) => {
                 return Err((
@@ -411,7 +544,7 @@ where
         };
         drop(rows);
 
-        if status != "active" {
+        if status != "active" || claims.token_version != live_token_version {
             return Err((
                 StatusCode::UNAUTHORIZED,
                 Json(json!({"detail": "User account is unavailable"})),
@@ -443,6 +576,7 @@ pub struct OrgContext {
     pub role: String,
     pub plan_id: String,
     pub is_super_admin: bool,
+    pub enabled_modules: HashSet<String>,
 }
 
 #[allow(dead_code)]
@@ -453,6 +587,7 @@ impl OrgContext {
         role: String,
         plan_id: String,
         is_super_admin: bool,
+        enabled_modules: HashSet<String>,
     ) -> Self {
         Self {
             org_id,
@@ -460,6 +595,7 @@ impl OrgContext {
             role,
             plan_id,
             is_super_admin,
+            enabled_modules,
         }
     }
 
@@ -566,10 +702,11 @@ impl OrgContext {
     /// Inspects `org_modules` table or `orgs.enabled_modules` / default business type presets.
     pub async fn is_module_enabled(
         &self,
-        db: &Connection,
+        _db: &Connection,
         module_name: &str,
     ) -> Result<bool, AppError> {
-        is_module_enabled_for_org(db, self.org_id, module_name).await
+        let canonical = crate::modules::normalize_module_id(module_name);
+        Ok(self.enabled_modules.contains(canonical))
     }
 
     /// Enforces that a module is enabled. Returns 403 Forbidden with
@@ -615,104 +752,96 @@ impl OrgContext {
 
 /// Checks if a module is enabled for the given organization without requiring an `OrgContext`.
 /// Inspects `org_modules` table first, then `orgs.enabled_modules`, then `business_type` presets.
+pub async fn active_modules_for_org(
+    db: &Connection,
+    org_id: i64,
+) -> Result<HashSet<String>, AppError> {
+    let mut enabled_modules: HashSet<String> = OrgContext::BASE_MODULES
+        .iter()
+        .map(|module| (*module).to_string())
+        .collect();
+    let mut has_explicit_modules = false;
+    match db
+        .query(
+            "SELECT module_id, enabled FROM org_modules WHERE org_id = ?1",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await
+    {
+        Ok(mut rows) => {
+            while let Some(row) = rows.next().await? {
+                has_explicit_modules = true;
+                let module_id: String = row.get(0)?;
+                let enabled: i64 = row.get(1)?;
+                if enabled == 1 {
+                    enabled_modules
+                        .insert(crate::modules::normalize_module_id(&module_id).to_string());
+                }
+            }
+        }
+        Err(err) if err.to_string().contains("no such table") => {}
+        Err(err) => return Err(err.into()),
+    }
+
+    if has_explicit_modules {
+        return Ok(enabled_modules);
+    }
+
+    let org_json = {
+        let mut org_rows = db
+            .query(
+                "SELECT * FROM orgs WHERE id = ?1",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        match org_rows.next().await? {
+            Some(row) => row_to_json(&row)?,
+            None => return Err(AppError::NotFound),
+        }
+    };
+
+    if let Some(value) = org_json.get("enabled_modules") {
+        if let Some(modules) = value.as_array() {
+            enabled_modules.extend(modules.iter().filter_map(|module| {
+                module
+                    .as_str()
+                    .map(|module| crate::modules::normalize_module_id(module).to_string())
+            }));
+            return Ok(enabled_modules);
+        }
+        if let Some(value) = value.as_str()
+            && let Ok(modules) = serde_json::from_str::<Vec<String>>(value)
+        {
+            enabled_modules.extend(
+                modules
+                    .iter()
+                    .map(|module| crate::modules::normalize_module_id(module).to_string()),
+            );
+            return Ok(enabled_modules);
+        }
+    }
+
+    let business_type = org_json
+        .get("business_type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("custom");
+    enabled_modules.extend(
+        OrgContext::preset_modules(business_type)
+            .iter()
+            .map(|module| (*module).to_string()),
+    );
+    Ok(enabled_modules)
+}
+
 pub async fn is_module_enabled_for_org(
     db: &Connection,
     org_id: i64,
     module_name: &str,
 ) -> Result<bool, AppError> {
     let canonical = crate::modules::normalize_module_id(module_name);
-    if OrgContext::BASE_MODULES.contains(&canonical) {
-        return Ok(true);
-    }
-
-    let org_modules_query =
-        "SELECT enabled FROM org_modules WHERE org_id = ?1 AND module_id = ?2";
-    if let Ok(mut rows) = db
-        .query(
-            org_modules_query,
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(canonical.to_string()),
-            ],
-        )
-        .await
-        && let Ok(Some(row)) = rows.next().await
-        && let Ok(json) = row_to_json(&row)
-    {
-        return Ok(json
-            .get("enabled")
-            .and_then(|v| v.as_i64())
-            .map(|i| i == 1)
-            .unwrap_or(false));
-    }
-
-    if canonical == "payment_applications"
-        && let Ok(mut rows) = db
-            .query(
-                org_modules_query,
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text("payment-applications".to_string()),
-                ],
-            )
-            .await
-        && let Ok(Some(row)) = rows.next().await
-        && let Ok(json) = row_to_json(&row)
-    {
-        return Ok(json
-            .get("enabled")
-            .and_then(|v| v.as_i64())
-            .map(|i| i == 1)
-            .unwrap_or(false));
-    }
-
-    let count_query = "SELECT COUNT(*) AS cnt FROM org_modules WHERE org_id = ?1";
-    if let Ok(mut count_rows) = db.query(count_query, [LibsqlValue::Integer(org_id)]).await
-        && let Ok(Some(row)) = count_rows.next().await
-        && let Ok(json) = row_to_json(&row)
-        && let Some(cnt) = json.get("cnt").and_then(|v| v.as_i64())
-        && cnt > 0
-    {
-        return Ok(false);
-    }
-
-    let org_json = {
-        let mut org_rows = db
-            .query("SELECT * FROM orgs WHERE id = ?1", [LibsqlValue::Integer(org_id)])
-            .await?;
-        if let Some(row) = org_rows.next().await? {
-            Some(row_to_json(&row)?)
-        } else {
-            None
-        }
-    };
-
-    if let Some(org_json) = org_json {
-        if let Some(val) = org_json.get("enabled_modules") {
-            if let Some(modules) = val.as_array() {
-                return Ok(modules.iter().any(|m| {
-                    m.as_str()
-                        .map(|s| crate::modules::normalize_module_id(s) == canonical)
-                        .unwrap_or(false)
-                }));
-            } else if let Some(s) = val.as_str()
-                && let Ok(modules) = serde_json::from_str::<Vec<String>>(s)
-            {
-                return Ok(modules
-                    .iter()
-                    .any(|m| crate::modules::normalize_module_id(m) == canonical));
-            }
-        }
-
-        let btype = org_json
-            .get("business_type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("custom");
-
-        return Ok(OrgContext::preset_modules(btype).contains(&canonical));
-    }
-
-    Err(AppError::NotFound)
+    Ok(active_modules_for_org(db, org_id)
+        .await?
+        .contains(canonical))
 }
 
 pub fn extract_org_id(params: &HashMap<String, String>, uri_path: &str) -> Option<i64> {
@@ -813,9 +942,12 @@ pub async fn check_is_super_admin(db: &Connection, user_id: i64) -> bool {
         Err(_) => return false,
     };
     match rows.next().await {
-        Ok(Some(row)) => {
-            row.get_value(0).ok().and_then(|v| v.as_integer().copied()).map(|i| i == 1).unwrap_or(false)
-        }
+        Ok(Some(row)) => row
+            .get_value(0)
+            .ok()
+            .and_then(|v| v.as_integer().copied())
+            .map(|i| i == 1)
+            .unwrap_or(false),
         _ => false,
     }
 }
@@ -858,26 +990,37 @@ where
                 .into_response()
         })?;
 
-        let membership =
-            check_org_membership(&conn, user.user_id, user.is_super_admin, org_id)
-                .await
-                .map_err(|err| {
-                    tracing::error!("Database error checking org membership: {:?}", err);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"detail": "Internal server error"})),
-                    )
-                        .into_response()
-                })?;
+        let membership = check_org_membership(&conn, user.user_id, user.is_super_admin, org_id)
+            .await
+            .map_err(|err| {
+                tracing::error!("Database error checking org membership: {:?}", err);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
 
         match membership {
-            Some(m) => Ok(OrgContext {
-                org_id,
-                user_id: user.user_id,
-                role: m.role,
-                plan_id: m.plan_id,
-                is_super_admin: m.is_super_admin,
-            }),
+            Some(m) => {
+                let enabled_modules =
+                    active_modules_for_org(&conn, org_id).await.map_err(|err| {
+                        tracing::error!("Database error loading org modules: {:?}", err);
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"detail": "Internal server error"})),
+                        )
+                            .into_response()
+                    })?;
+                Ok(OrgContext {
+                    org_id,
+                    user_id: user.user_id,
+                    role: m.role,
+                    plan_id: m.plan_id,
+                    is_super_admin: m.is_super_admin,
+                    enabled_modules,
+                })
+            }
             None => Err((
                 StatusCode::NOT_FOUND,
                 Json(json!({"detail": "Organization not found"})),
@@ -893,7 +1036,14 @@ mod tests {
 
     #[test]
     fn test_org_context_role_helpers_owner() {
-        let ctx = OrgContext::new(1, 42, "owner".to_string(), "pro".to_string(), false);
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "owner".to_string(),
+            "pro".to_string(),
+            false,
+            HashSet::new(),
+        );
         assert!(ctx.is_owner());
         assert!(!ctx.is_admin());
         assert!(!ctx.is_member());
@@ -912,7 +1062,14 @@ mod tests {
 
     #[test]
     fn test_org_context_role_helpers_admin() {
-        let ctx = OrgContext::new(1, 42, "admin".to_string(), "trial".to_string(), false);
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "admin".to_string(),
+            "trial".to_string(),
+            false,
+            HashSet::new(),
+        );
         assert!(!ctx.is_owner());
         assert!(ctx.is_admin());
         assert!(!ctx.is_member());
@@ -927,7 +1084,14 @@ mod tests {
 
     #[test]
     fn test_org_context_role_helpers_member() {
-        let ctx = OrgContext::new(1, 42, "member".to_string(), "trial".to_string(), false);
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "member".to_string(),
+            "trial".to_string(),
+            false,
+            HashSet::new(),
+        );
         assert!(!ctx.is_owner());
         assert!(!ctx.is_admin());
         assert!(ctx.is_member());
@@ -942,7 +1106,14 @@ mod tests {
 
     #[test]
     fn test_org_context_role_helpers_viewer() {
-        let ctx = OrgContext::new(1, 42, "viewer".to_string(), "trial".to_string(), false);
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "viewer".to_string(),
+            "trial".to_string(),
+            false,
+            HashSet::new(),
+        );
         assert!(!ctx.is_owner());
         assert!(!ctx.is_admin());
         assert!(!ctx.is_member());
@@ -1013,7 +1184,14 @@ mod tests {
         .await
         .unwrap();
 
-        let ctx = OrgContext::new(1, 42, "owner".to_string(), "trial".to_string(), false);
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "owner".to_string(),
+            "trial".to_string(),
+            false,
+            active_modules_for_org(&conn, 1).await.unwrap(),
+        );
 
         // Base module "team" always enabled
         assert!(ctx.require_module(&conn, "team").await.is_ok());

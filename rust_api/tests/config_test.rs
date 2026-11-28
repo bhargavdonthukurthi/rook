@@ -16,6 +16,9 @@ impl EnvGuard {
             env::remove_var("TURSO_DATABASE_URL");
             env::remove_var("TURSO_AUTH_TOKEN");
             env::remove_var("LOCAL_DB_PATH");
+            env::remove_var("JWT_ISSUER");
+            env::remove_var("JWT_AUDIENCE");
+            env::set_var("JWT_SECRET", "config_test_secret_at_least_32_bytes");
         }
         Self {
             _mutex_guard: guard,
@@ -30,6 +33,9 @@ impl Drop for EnvGuard {
             env::remove_var("TURSO_DATABASE_URL");
             env::remove_var("TURSO_AUTH_TOKEN");
             env::remove_var("LOCAL_DB_PATH");
+            env::remove_var("JWT_SECRET");
+            env::remove_var("JWT_ISSUER");
+            env::remove_var("JWT_AUDIENCE");
         }
     }
 }
@@ -135,4 +141,63 @@ fn test_config_local_db_path_whitespace_trimmed() {
         cfg.local_db_path,
         Some("/tmp/trimmed_replica.db".to_string())
     );
+}
+
+#[test]
+#[should_panic(expected = "JWT_SECRET must be set")]
+fn test_config_panics_when_jwt_secret_missing() {
+    let _guard = EnvGuard::new();
+    unsafe {
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::remove_var("JWT_SECRET");
+    }
+    let _ = Config::from_env_vars();
+}
+
+#[test]
+#[should_panic(expected = "JWT_SECRET must be at least 32 bytes")]
+fn test_config_panics_when_jwt_secret_empty() {
+    let _guard = EnvGuard::new();
+    unsafe {
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_SECRET", "");
+    }
+    let _ = Config::from_env_vars();
+}
+
+#[test]
+#[should_panic(expected = "JWT_SECRET must be at least 32 bytes")]
+fn test_config_panics_when_jwt_secret_too_short() {
+    let _guard = EnvGuard::new();
+    unsafe {
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_SECRET", "only-31-bytes-1234567890123456");
+    }
+    let _ = Config::from_env_vars();
+}
+
+#[test]
+fn test_config_jwt_defaults_and_exact_32_byte_secret() {
+    let _guard = EnvGuard::new();
+    unsafe {
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_SECRET", "12345678901234567890123456789012");
+    }
+    let cfg = Config::from_env_vars();
+    assert_eq!(cfg.jwt_secret.len(), 32);
+    assert_eq!(cfg.jwt_issuer, "solohq-api");
+    assert_eq!(cfg.jwt_audience, "solohq-web");
+}
+
+#[test]
+fn test_config_jwt_issuer_and_audience_overrides() {
+    let _guard = EnvGuard::new();
+    unsafe {
+        env::set_var("TURSO_URL", "libsql://my-db.turso.io");
+        env::set_var("JWT_ISSUER", "rook-test-issuer");
+        env::set_var("JWT_AUDIENCE", "rook-test-audience");
+    }
+    let cfg = Config::from_env_vars();
+    assert_eq!(cfg.jwt_issuer, "rook-test-issuer");
+    assert_eq!(cfg.jwt_audience, "rook-test-audience");
 }

@@ -1708,8 +1708,14 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
     }
 
     if !versions.contains(&41) {
-        execute_ignore_dup(conn, "ALTER TABLE document_templates ADD COLUMN category TEXT").await?;
-        let _ = conn.execute("DROP INDEX IF EXISTS uq_document_templates_default", ()).await;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE document_templates ADD COLUMN category TEXT",
+        )
+        .await?;
+        let _ = conn
+            .execute("DROP INDEX IF EXISTS uq_document_templates_default", ())
+            .await;
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_default_category ON document_templates(org_id, kind, COALESCE(category, '')) WHERE is_default = 1",
             (),
@@ -1740,7 +1746,11 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
     }
 
     if !versions.contains(&42) {
-        execute_ignore_dup(conn, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''").await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (42)",
             (),
@@ -1888,37 +1898,37 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             }
 
             if !existing.contains_key("payment_applications") {
-                let pa_enabled = if let Some(&legacy_kebab_val) = existing.get("payment-applications")
-                {
-                    if legacy_kebab_val == 1 { 1 } else { 0 }
-                } else if let Some(ref list) = legacy_list {
-                    if list.iter().any(|item| {
-                        crate::modules::normalize_module_id(item) == "payment_applications"
-                    }) || (is_enabled("projects") && is_enabled("invoices"))
-                    {
-                        1
+                let pa_enabled =
+                    if let Some(&legacy_kebab_val) = existing.get("payment-applications") {
+                        if legacy_kebab_val == 1 { 1 } else { 0 }
+                    } else if let Some(ref list) = legacy_list {
+                        if list.iter().any(|item| {
+                            crate::modules::normalize_module_id(item) == "payment_applications"
+                        }) || (is_enabled("projects") && is_enabled("invoices"))
+                        {
+                            1
+                        } else {
+                            0
+                        }
                     } else {
-                        0
-                    }
-                } else {
-                    let has_pa_records = {
-                        let mut pr = conn
-                            .query(
-                                "SELECT 1 FROM payment_applications WHERE org_id = ? LIMIT 1",
-                                [LibsqlValue::Integer(oid)],
-                            )
-                            .await?;
-                        pr.next().await?.is_some()
+                        let has_pa_records = {
+                            let mut pr = conn
+                                .query(
+                                    "SELECT 1 FROM payment_applications WHERE org_id = ? LIMIT 1",
+                                    [LibsqlValue::Integer(oid)],
+                                )
+                                .await?;
+                            pr.next().await?.is_some()
+                        };
+                        let has_projects_and_invoices =
+                            is_enabled("projects") && is_enabled("invoices");
+                        let uninit_subcontractor = existing.is_empty() && btype == "subcontractor";
+                        if has_pa_records || has_projects_and_invoices || uninit_subcontractor {
+                            1
+                        } else {
+                            0
+                        }
                     };
-                    let has_projects_and_invoices =
-                        is_enabled("projects") && is_enabled("invoices");
-                    let uninit_subcontractor = existing.is_empty() && btype == "subcontractor";
-                    if has_pa_records || has_projects_and_invoices || uninit_subcontractor {
-                        1
-                    } else {
-                        0
-                    }
-                };
                 conn.execute(
                     "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) VALUES (?, 'payment_applications', ?)",
                     [LibsqlValue::Integer(oid), LibsqlValue::Integer(pa_enabled)],
@@ -1967,7 +1977,11 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         )
         .await?;
         conn.execute("DROP TABLE document_templates", ()).await?;
-        conn.execute("ALTER TABLE document_templates_v45 RENAME TO document_templates", ()).await?;
+        conn.execute(
+            "ALTER TABLE document_templates_v45 RENAME TO document_templates",
+            (),
+        )
+        .await?;
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_document_templates_org_kind_name ON document_templates(org_id, kind, name COLLATE NOCASE)",
             (),
@@ -2005,8 +2019,13 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        conn.execute("DROP TABLE client_template_defaults", ()).await?;
-        conn.execute("ALTER TABLE client_template_defaults_v45 RENAME TO client_template_defaults", ()).await?;
+        conn.execute("DROP TABLE client_template_defaults", ())
+            .await?;
+        conn.execute(
+            "ALTER TABLE client_template_defaults_v45 RENAME TO client_template_defaults",
+            (),
+        )
+        .await?;
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_client_template_defaults_template ON client_template_defaults(org_id, template_id)",
             (),
@@ -2015,6 +2034,19 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
 
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (45)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&46) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (46)",
             (),
         )
         .await?;

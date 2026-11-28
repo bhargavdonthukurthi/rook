@@ -16,7 +16,10 @@ fn canonical_registry_has_18_unique_modules_and_valid_presets() {
     assert!(set.contains("payroll"));
     assert!(set.contains("payment_applications"));
     assert!(!set.contains("payment-applications"));
-    assert_eq!(normalize_module_id("payment-applications"), "payment_applications");
+    assert_eq!(
+        normalize_module_id("payment-applications"),
+        "payment_applications"
+    );
 
     assert_eq!(
         preset_modules("retail"),
@@ -33,11 +36,23 @@ fn canonical_registry_has_18_unique_modules_and_valid_presets() {
     );
     assert!(preset_modules("subcontractor").contains(&"payment_applications"));
     assert_eq!(preset_modules("custom"), &CANONICAL_MODULE_IDS);
-    assert_eq!(OrgContext::preset_modules("subcontractor"), preset_modules("subcontractor"));
+    assert_eq!(
+        OrgContext::preset_modules("subcontractor"),
+        preset_modules("subcontractor")
+    );
 
     // All preset module sets satisfy dependency rules
-    for btype in ["subcontractor", "agency", "professional", "retail", "custom"] {
-        let req: Vec<String> = preset_modules(btype).iter().map(|s| s.to_string()).collect();
+    for btype in [
+        "subcontractor",
+        "agency",
+        "professional",
+        "retail",
+        "custom",
+    ] {
+        let req: Vec<String> = preset_modules(btype)
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         resolve_module_selection(&req, "trial").expect("preset satisfies dependencies");
     }
 
@@ -51,7 +66,17 @@ fn canonical_registry_has_18_unique_modules_and_valid_presets() {
     assert!(resolve_module_selection(&["payment_applications".into()], "trial").is_err());
     assert!(resolve_module_selection(&["timesheets".into()], "trial").is_err());
     assert!(resolve_module_selection(&["payroll".into()], "trial").is_err());
-    assert!(resolve_module_selection(&["payment-applications".into(), "projects".into(), "invoices".into()], "trial").is_ok());
+    assert!(
+        resolve_module_selection(
+            &[
+                "payment-applications".into(),
+                "projects".into(),
+                "invoices".into()
+            ],
+            "trial"
+        )
+        .is_ok()
+    );
 }
 
 async fn setup_pre_v44_db() -> (libsql::Database, libsql::Connection) {
@@ -113,7 +138,15 @@ async fn test_v44_backfill_matrix_and_idempotency() {
     )
     .await
     .unwrap();
-    for (mid, en) in [("dashboard", 1), ("clients", 1), ("invoices", 1), ("payments", 1), ("sales", 1), ("projects", 0), ("employees", 0)] {
+    for (mid, en) in [
+        ("dashboard", 1),
+        ("clients", 1),
+        ("invoices", 1),
+        ("payments", 1),
+        ("sales", 1),
+        ("projects", 0),
+        ("employees", 0),
+    ] {
         conn.execute(
             "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (2, ?, ?)",
             [libsql::Value::Text(mid.into()), libsql::Value::Integer(en)],
@@ -129,7 +162,13 @@ async fn test_v44_backfill_matrix_and_idempotency() {
     )
     .await
     .unwrap();
-    for (mid, en) in [("dashboard", 1), ("clients", 1), ("invoices", 1), ("quotes", 1), ("letters", 1)] {
+    for (mid, en) in [
+        ("dashboard", 1),
+        ("clients", 1),
+        ("invoices", 1),
+        ("quotes", 1),
+        ("letters", 1),
+    ] {
         conn.execute(
             "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (3, ?, ?)",
             [libsql::Value::Text(mid.into()), libsql::Value::Integer(en)],
@@ -145,7 +184,12 @@ async fn test_v44_backfill_matrix_and_idempotency() {
     )
     .await
     .unwrap();
-    for (mid, en) in [("dashboard", 1), ("projects", 1), ("employees", 1), ("invoices", 1)] {
+    for (mid, en) in [
+        ("dashboard", 1),
+        ("projects", 1),
+        ("employees", 1),
+        ("invoices", 1),
+    ] {
         conn.execute(
             "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (4, ?, ?)",
             [libsql::Value::Text(mid.into()), libsql::Value::Integer(en)],
@@ -161,7 +205,13 @@ async fn test_v44_backfill_matrix_and_idempotency() {
     )
     .await
     .unwrap();
-    for (mid, en) in [("dashboard", 1), ("projects", 1), ("invoices", 1), ("timesheets", 0), ("payment-applications", 0)] {
+    for (mid, en) in [
+        ("dashboard", 1),
+        ("projects", 1),
+        ("invoices", 1),
+        ("timesheets", 0),
+        ("payment-applications", 0),
+    ] {
         conn.execute(
             "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (5, ?, ?)",
             [libsql::Value::Text(mid.into()), libsql::Value::Integer(en)],

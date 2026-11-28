@@ -114,8 +114,7 @@ pub async fn update_price_list(
     let conn = state.conn()?;
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
-    let res =
-        db_update_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
+    let res = db_update_price_list(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
     Ok(Json(res))
 }
 
@@ -187,8 +186,7 @@ pub async fn update_price_list_items(
     let conn = state.conn()?;
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
-    let res =
-        db_update_pl_items(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
+    let res = db_update_pl_items(&conn, ctx.org_id, ctx.user_id, price_list_id, payload).await?;
     Ok(Json(res))
 }
 

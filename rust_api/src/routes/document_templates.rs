@@ -9,14 +9,19 @@ use serde_json::Value as JsonValue;
 use crate::auth::OrgContext;
 use crate::db::document_templates::{
     self, ClientTemplateDefaultPayload, DocumentTemplateCreatePayload,
-    DocumentTemplateDefaultPayload, DocumentTemplateRestorePayload,
-    DocumentTemplateUpdatePayload,
+    DocumentTemplateDefaultPayload, DocumentTemplateRestorePayload, DocumentTemplateUpdatePayload,
 };
 use crate::error::AppError;
 use crate::state::AppState;
 
-const DOC_TEMPLATE_MODULES: &[&str] =
-    &["quotes", "invoices", "letters", "sales", "customer_accounts", "payments"];
+const DOC_TEMPLATE_MODULES: &[&str] = &[
+    "quotes",
+    "invoices",
+    "letters",
+    "sales",
+    "customer_accounts",
+    "payments",
+];
 const RECEIPT_TEMPLATE_MODULES: &[&str] = &["sales", "customer_accounts", "payments"];
 
 async fn require_template_kind_module(
@@ -28,7 +33,10 @@ async fn require_template_kind_module(
         "quote" => ctx.require_module(conn, "quotes").await,
         "invoice" => ctx.require_module(conn, "invoices").await,
         "receipt" => ctx.require_any_module(conn, RECEIPT_TEMPLATE_MODULES).await,
-        "letter" => ctx.require_any_module(conn, &["quotes", "invoices", "letters"]).await,
+        "letter" => {
+            ctx.require_any_module(conn, &["quotes", "invoices", "letters"])
+                .await
+        }
         _ => Err(AppError::UnprocessableEntity(
             "kind must be quote, invoice, letter, or receipt".to_string(),
         )),
@@ -93,7 +101,8 @@ async fn require_schema_capabilities(
         }
         "offer_letter" => ctx.require_module(conn, "employees").await?,
         "sales_receipt" | "payment_receipt" => {
-            ctx.require_any_module(conn, RECEIPT_TEMPLATE_MODULES).await?
+            ctx.require_any_module(conn, RECEIPT_TEMPLATE_MODULES)
+                .await?
         }
         _ => {}
     }
@@ -125,8 +134,7 @@ pub async fn create_document_template(
     require_template_kind_module(&ctx, &conn, &payload.kind).await?;
     require_schema_capabilities(&ctx, &conn, &payload.schema_).await?;
     let template =
-        document_templates::create_template(&conn, ctx.org_id, Some(ctx.user_id), payload)
-            .await?;
+        document_templates::create_template(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
     Ok(Json(template))
 }
 
@@ -214,8 +222,7 @@ pub async fn delete_document_template(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
-    document_templates::delete_template(&conn, ctx.org_id, Some(ctx.user_id), &template_id)
-        .await?;
+    document_templates::delete_template(&conn, ctx.org_id, Some(ctx.user_id), &template_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

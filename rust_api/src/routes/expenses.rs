@@ -43,15 +43,7 @@ pub async fn create_expense(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let expense = save_expense(
-        &conn,
-        ctx.org_id,
-        project_id,
-        payload,
-        None,
-        ctx.user_id,
-    )
-    .await?;
+    let expense = save_expense(&conn, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
     Ok(Json(expense))
 }
 

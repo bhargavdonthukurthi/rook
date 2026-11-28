@@ -96,14 +96,8 @@ pub async fn update_payroll_run_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
     ctx.require_payroll(&conn).await?;
-    let run = save_payroll_run(
-        &conn,
-        ctx.org_id,
-        &payload,
-        Some(run_id),
-        Some(ctx.user_id),
-    )
-    .await?;
+    let run =
+        save_payroll_run(&conn, ctx.org_id, &payload, Some(run_id), Some(ctx.user_id)).await?;
     Ok(Json(run))
 }
 
@@ -129,8 +123,7 @@ pub async fn calculate_payroll_run_handler(
     ctx.require_role(&["owner", "admin", "project_manager"])?;
     ctx.require_payroll(&conn).await?;
     let p_ref = payload.as_ref().map(|p| &p.0);
-    let run =
-        calculate_payroll_run(&conn, ctx.org_id, run_id, p_ref, Some(ctx.user_id)).await?;
+    let run = calculate_payroll_run(&conn, ctx.org_id, run_id, p_ref, Some(ctx.user_id)).await?;
     Ok(Json(run))
 }
 
@@ -206,14 +199,8 @@ pub async fn update_payslip_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "project_manager"])?;
     ctx.require_payroll(&conn).await?;
-    let payslip = update_payslip(
-        &conn,
-        ctx.org_id,
-        payslip_id,
-        &payload,
-        Some(ctx.user_id),
-    )
-    .await?;
+    let payslip =
+        update_payslip(&conn, ctx.org_id, payslip_id, &payload, Some(ctx.user_id)).await?;
     Ok(Json(payslip))
 }
 

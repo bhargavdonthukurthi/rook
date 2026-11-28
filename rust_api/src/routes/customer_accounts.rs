@@ -107,8 +107,8 @@ pub async fn get_customer_accounts_overview(
     let conn = state.conn()?;
     ctx.require_read()?;
     ctx.require_customer_accounts(&conn).await?;
-    let res = customer_accounts::get_customer_accounts_overview(&conn, ctx.org_id, query.days)
-        .await?;
+    let res =
+        customer_accounts::get_customer_accounts_overview(&conn, ctx.org_id, query.days).await?;
     Ok(Json(res).into_response())
 }
 
@@ -154,8 +154,7 @@ pub async fn import_customers(
     ctx.require_edit()?;
     ctx.require_customer_accounts(&conn).await?;
     let res =
-        customer_accounts::import_customers(&conn, ctx.org_id, Some(ctx.user_id), payload)
-            .await?;
+        customer_accounts::import_customers(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
     Ok(Json(res).into_response())
 }
 
@@ -336,9 +335,8 @@ pub async fn get_credit_check(
     let conn = state.conn()?;
     ctx.require_read()?;
     ctx.require_sale_entry(&conn).await?;
-    let res =
-        customer_accounts::get_credit_check(&conn, ctx.org_id, client_id, query.amount_minor)
-            .await?;
+    let res = customer_accounts::get_credit_check(&conn, ctx.org_id, client_id, query.amount_minor)
+        .await?;
     Ok(Json(res).into_response())
 }
 
@@ -351,8 +349,7 @@ pub async fn set_credit_terms(
     let conn = state.conn()?;
     ctx.require_admin()?;
     ctx.require_customer_accounts(&conn).await?;
-    let res =
-        customer_accounts::set_credit_terms(&conn, ctx.org_id, client_id, payload).await?;
+    let res = customer_accounts::set_credit_terms(&conn, ctx.org_id, client_id, payload).await?;
     Ok(Json(res).into_response())
 }
 
@@ -429,14 +426,9 @@ pub async fn record_refund(
     ctx.require_admin()?;
     ctx.require_customer_accounts(&conn).await?;
     crate::db::day_close::ensure_day_open(&conn, ctx.org_id, Some(&payload.entry_date)).await?;
-    let res = customer_accounts::record_refund(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        client_id,
-        payload,
-    )
-    .await?;
+    let res =
+        customer_accounts::record_refund(&conn, ctx.org_id, Some(ctx.user_id), client_id, payload)
+            .await?;
     Ok(Json(res).into_response())
 }
 
