@@ -253,7 +253,7 @@
   min-height: var(--touch-target);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 839px) {
   .document-summary,
   .document-record .detail-panel {
     padding: var(--space-16);

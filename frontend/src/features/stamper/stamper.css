@@ -208,7 +208,7 @@
   gap: var(--space-16);
   align-items: start;
 }
-@media (min-width: 1100px) {
+@media (min-width: 1024px) {
   .stamper-split-layout {
     grid-template-columns: 360px minmax(0, 1fr);
   }

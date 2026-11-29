@@ -77,8 +77,6 @@
 .worker-identity-name a {
   font-weight: 600;
   color: var(--text-primary);
-  /* Keep the name on one line: a table column may not shrink below it and overlap the next one. */
-  white-space: nowrap;
 }
 .worker-identity-code {
   color: var(--text-muted);

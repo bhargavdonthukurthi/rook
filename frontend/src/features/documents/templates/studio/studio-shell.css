@@ -692,7 +692,7 @@
 /* Touch. The sheet is zoomed (--sheet-scale, set on its frame), so a 48px button inside it would be a fraction of that on
    screen. The row tools, the "+" handles and the block chip scale themselves back up so they stay finger-sized, and only
    the selected row shows its tools (there is no hover on a touch screen). */
-@media (pointer: coarse), (max-width: 639px) {
+@media (pointer: coarse), (max-width: 599px) {
   .studio-row-toolbar {
     flex-wrap: wrap;
     width: calc(100% * var(--sheet-scale, 1));
@@ -727,7 +727,7 @@
    only the selected row keeps its tools (a tap leaves "hover" behind on every row it passed), they are ONE compact line
    of 44px targets, and the block name tags stay out of sight until the keyboard reaches them. Nothing is removed from
    the accessibility tree: the row's name button and the block chips are still there for a keyboard or screen reader. */
-@media (max-width: 639px) {
+@media (max-width: 599px) {
   .studio-row:hover:not([data-selected]):not(:focus-within) > .studio-row-toolbar {
     opacity: 0;
     pointer-events: none;

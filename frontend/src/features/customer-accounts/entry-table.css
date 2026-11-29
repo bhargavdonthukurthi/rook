@@ -10,23 +10,6 @@
 .entry-sign {
   display: none;
 }
-@media (min-width: 600px) {
-  .entry-table th,
-  .entry-table td {
-    padding-inline: var(--space-8);
-  }
-  .entry-table th:first-child,
-  .entry-table td:first-child {
-    padding-inline-start: var(--space-12);
-  }
-  .entry-table th:last-child,
-  .entry-table td:last-child {
-    padding-inline-end: var(--space-12);
-  }
-  .entry-table td:nth-child(3) {
-    white-space: normal;
-  }
-}
 @media (max-width: 599px) {
   .entry-table .data-table-cards tbody tr {
     grid-template-columns: auto minmax(0, 1fr) auto;

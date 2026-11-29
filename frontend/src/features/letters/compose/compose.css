@@ -5,7 +5,7 @@
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
 }
-@media (min-width: 769px) {
+@media (min-width: 840px) {
   .compose-grid {
     grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
     gap: var(--space-24);

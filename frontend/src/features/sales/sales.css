@@ -162,11 +162,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sales-table .row-actions,
-.sales-table .row-actions .button {
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
 .sales-void-amount {
   text-decoration: line-through;
   color: var(--text-secondary);

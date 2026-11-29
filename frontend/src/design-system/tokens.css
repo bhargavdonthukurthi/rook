@@ -596,17 +596,22 @@ td {
   padding: var(--space-8) var(--space-12);
   height: var(--row-height);
   border-bottom: 1px solid var(--border);
-  white-space: nowrap;
 }
 th {
   font-weight: 500;
   background: var(--surface-subtle);
+  white-space: nowrap;
+}
+td {
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .data-table th {
   color: var(--text-secondary);
   font-size: var(--font-small);
   line-height: var(--line-small);
   font-weight: 600;
+  white-space: normal;
 }
 .data-table td {
   white-space: normal;

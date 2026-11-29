@@ -78,6 +78,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-4);
+  white-space: nowrap;
 }
 .menu-item-icon {
   display: inline-flex;
