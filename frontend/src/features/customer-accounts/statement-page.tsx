@@ -590,8 +590,12 @@ function Statement({ id }: { id: number }) {
       <EntryTable
         entries={entries}
         currency={currency}
-        taxLabel={statement.tax?.label || pdfOrg.tax?.label || "Tax"}
         canManage={manager}
+        saleHref={
+          modules.includes("sales")
+            ? (entryId) => `/org/${context.orgId}/sales/${entryId}`
+            : undefined
+        }
         onVoid={(entry) => setDialog({ kind: "void", entry })}
         onReceipt={(entry, size) => void printReceipt(entry, size)}
         onChallan={(entry) => void printChallan(entry)}

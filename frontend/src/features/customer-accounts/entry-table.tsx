@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
+import { Link } from "react-router-dom";
 import {
   Ban,
   ChevronDown,
@@ -18,10 +19,8 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import type { AccountEntry, AccountLine } from "../../api/accounts";
-import { formatTaxRate } from "../../domain/sales-tax";
 import {
   coverageText,
-  entryTaxView,
   entryTypeKey,
   isSettleable,
   isVoid,
@@ -85,65 +84,16 @@ function LineRow({
   );
 }
 
-/** The tax of an entry recorded with tax: the subtotal, the tax of each rate, and what was owed. */
-function TaxDetail({
-  entry,
-  currency,
-  label,
-}: {
-  entry: AccountEntry;
-  currency: string;
-  label: string;
-}) {
-  const view = entryTaxView(entry);
-  if (!view) return null;
-  const row = "flex flex-wrap items-baseline justify-between gap-2";
-  return (
-    <ul className="field-stack" aria-label="Tax">
-      <li className={row}>
-        <span>Subtotal</span>
-        <MoneyText minor={view.subtotalMinor} currency={currency} />
-      </li>
-      {view.breakdown.length > 0 ? (
-        view.breakdown.map((rate) => (
-          <li key={rate.rate} className={row}>
-            <span>
-              {label} {formatTaxRate(rate.rate)}
-              {view.inclusive ? " (included)" : ""}{" "}
-              <span className="text-secondary">
-                on <MoneyText minor={rate.taxable_minor} currency={currency} />
-              </span>
-            </span>
-            <MoneyText minor={rate.tax_minor} currency={currency} />
-          </li>
-        ))
-      ) : (
-        <li className={row}>
-          <span>{label}</span>
-          <MoneyText minor={view.taxMinor} currency={currency} />
-        </li>
-      )}
-      <li className={row}>
-        <span>Total</span>
-        <MoneyText minor={entry.amount_minor} currency={currency} />
-      </li>
-    </ul>
-  );
-}
-
 function EntryDetails({
   entry,
   all,
   currency,
-  taxLabel,
 }: {
   entry: AccountEntry;
   all: readonly AccountEntry[];
   currency: string;
-  taxLabel: string;
 }) {
   const [open, setOpen] = useState(false);
-  const taxed = entryTaxView(entry) !== null;
   const voided = isVoid(entry);
   const settles = settlesText(entry, all);
   const showSettlement = isSettleable(entry) && !voided && entry.settlement;
@@ -192,7 +142,7 @@ function EntryDetails({
           Voided{entry.void_reason ? `: ${entry.void_reason}` : ""}
         </p>
       )}
-      {(entry.lines.length > 0 || taxed) && (
+      {entry.lines.length > 0 && (
         <div>
           <Button
             variant="ghost"
@@ -205,18 +155,15 @@ function EntryDetails({
             ) : (
               <ChevronRight aria-hidden="true" />
             )}
-            {entry.lines.length === 0
-              ? "Tax"
-              : entry.lines.length === 1
-                ? "1 line"
-                : `${entry.lines.length} lines`}
+            {entry.lines.length === 1
+              ? "1 line"
+              : `${entry.lines.length} lines`}
             <span className="sr-only">
-              {open ? "Hide" : "Show"}{" "}
-              {entry.lines.length === 0 ? "tax" : "lines"} of{" "}
+              {open ? "Hide" : "Show"} lines of{" "}
               {entry.reference_no || entry.entry_type.toLowerCase()}
             </span>
           </Button>
-          {open && entry.lines.length > 0 && (
+          {open && (
             <ul className="field-stack" aria-label="Lines">
               {entry.lines.map((line, index) => (
                 <LineRow
@@ -227,9 +174,6 @@ function EntryDetails({
                 />
               ))}
             </ul>
-          )}
-          {open && taxed && (
-            <TaxDetail entry={entry} currency={currency} label={taxLabel} />
           )}
         </div>
       )}
@@ -257,7 +201,7 @@ export function EntryTable({
   error,
   onRetry,
   emptyAction,
-  taxLabel = "Tax",
+  saleHref,
 }: {
   entries: readonly AccountEntry[];
   currency: string;
@@ -276,6 +220,7 @@ export function EntryTable({
   error?: string;
   onRetry?: () => void;
   emptyAction?: ReactNode;
+  saleHref?: (entryId: number) => string;
 }) {
   const data = useMemo(() => [...entries], [entries]);
   // Stable between renders (the callbacks are read through a ref): a new cell function each render would remount every
@@ -301,7 +246,14 @@ export function EntryTable({
         header: "Ref",
         enableSorting: false,
         accessorFn: (entry) => entry.reference_no,
-        cell: ({ row }) => row.original.reference_no || <Unset />,
+        cell: ({ row }) => {
+          const ref = row.original.reference_no;
+          if (!ref) return <Unset />;
+          if (saleHref && row.original.entry_type === "SALE") {
+            return <Link to={saleHref(row.original.id)}>{ref}</Link>;
+          }
+          return ref;
+        },
       },
       {
         id: "details",
@@ -313,7 +265,6 @@ export function EntryTable({
             entry={row.original}
             all={entries}
             currency={currency}
-            taxLabel={taxLabel}
           />
         ),
       },
@@ -434,7 +385,7 @@ export function EntryTable({
         },
       },
     ];
-  }, [entries, currency, canManage, taxLabel]);
+  }, [entries, currency, canManage, saleHref]);
   return (
     <div className="entry-table">
       <DataTable
