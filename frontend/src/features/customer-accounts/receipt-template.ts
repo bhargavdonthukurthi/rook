@@ -201,8 +201,8 @@ export function renderSaleReceiptFromTemplate(input: {
     : sale.method
       ? methodLabel(sale.method)
       : balanceDueMinor === 0 && paidMinor > 0
-        ? "Paid"
-        : "Credit";
+        ? ""
+        : "On credit";
   const settlementStatus =
     balanceDueMinor === 0 ? "Paid in full" : paidMinor > 0 ? "Partly paid" : "On credit";
   const billNo = sale.reference_no || `#${sale.id}`;
@@ -358,8 +358,11 @@ export function renderSaleReceiptFromTemplate(input: {
     .flatMap((r) => r.columns)
     .find((c) => c.block.type === "dynamic_table")?.block as DynamicTableBlock | undefined;
 
+  const hasLineDetails = sale.lines.some(
+    (l) => Boolean(l.hsn_code?.trim()) || Boolean(l.discount_value),
+  );
   if (sale.lines.length > 0) {
-    if (isIndianGst || taxView) {
+    if (taxView || hasLineDetails) {
       blocks.push({
         type: "table",
         currency,
@@ -518,15 +521,14 @@ export function renderSaleReceiptFromTemplate(input: {
   });
 
   if (isPaid) {
-    const modeLabel =
-      effectivePayment?.method
-        ? methodLabel(effectivePayment.method).toUpperCase()
-        : sale.method
-          ? methodLabel(sale.method).toUpperCase()
-          : "PAID";
+    const modeLabel = effectivePayment?.method
+      ? methodLabel(effectivePayment.method).toUpperCase()
+      : sale.method
+        ? methodLabel(sale.method).toUpperCase()
+        : "";
     blocks.push({
       type: "money",
-      label: `PAID (${modeLabel})`,
+      label: modeLabel ? `PAID (${modeLabel})` : "PAID",
       minor: paidMinor,
       currency,
       boxed: balanceDueMinor === 0,

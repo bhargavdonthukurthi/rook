@@ -1132,6 +1132,7 @@ function standardSalesReceipt(): TemplateLayoutSchema {
           ["Payment mode", "{{doc.payment_method}}"],
           ["Ref / Transaction ID", "{{doc.payment_ref}}"],
           ["Counter", "{{doc.outlet}}"],
+          ["Served by", "{{doc.salesperson}}"],
           ["Status", "{{doc.settlement_status}}"],
         ),
       ),
@@ -1146,17 +1147,8 @@ function standardSalesReceipt(): TemplateLayoutSchema {
     row(
       "row_totals",
       col(
-        "col_receipt_meta",
-        50,
-        text(
-          "rich_text_receipt_summary",
-          "<p><strong>Amount paid:</strong> {{totals.paid}} {{totals.currency}}</p><p><strong>Served by:</strong> {{doc.salesperson}}</p>",
-          "Confirmation",
-        ),
-      ),
-      col(
         "col_totals",
-        50,
+        100,
         totals(
           "boxed",
           line("subtotal", "Subtotal", "subtotal"),
@@ -1315,7 +1307,6 @@ function paymentReceiptA4(): TemplateLayoutSchema {
           ["Payment date", ISSUE],
           ["Payment mode", "{{doc.payment_method}}"],
           ["Ref / UTR", "{{doc.payment_ref}}"],
-          ["Amount received", "{{totals.paid}} {{totals.currency}}"],
         ),
       ),
     ),

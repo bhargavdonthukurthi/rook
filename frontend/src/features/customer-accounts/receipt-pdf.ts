@@ -708,10 +708,10 @@ export function cashSaleReceiptPdfSpec(
   });
 
   if (isPaid && payment) {
-    const modeName = payment.method ? methodLabel(payment.method).toUpperCase() : "PAID";
+    const modeName = payment.method ? methodLabel(payment.method).toUpperCase() : "";
     blocks.push({
       type: "money",
-      label: isThermal ? `PAID (${modeName})` : `PAID (${modeName})`,
+      label: modeName ? `PAID (${modeName})` : "PAID",
       minor: paidMinor,
       currency,
       boxed: !isThermal,
