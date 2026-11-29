@@ -61,7 +61,6 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
  * retail: it is closed to a cashier like the rest.
  */
 const cashierModules: readonly string[] = [
-  "dashboard",
   "clients",
   "customer_accounts",
   "sales",

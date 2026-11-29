@@ -68,16 +68,26 @@ test.each(["owner", "member"] as const)("the items table shows a Cost column to 
   expect(within(table).getByText(/9[.,]800/)).toBeVisible();
 });
 
-test("for a cashier the null cost never shows as zero or as an empty Cost column, and there is nothing to edit", async () => {
+test("for a cashier the null cost never shows as zero or as an empty Cost column, and they can edit only the sale price", async () => {
   registerItemList([hidden, { ...bag, cost_price_minor: null }]);
-  await coreSetup("/org/21/price_book", "cashier", modules);
+  let patched: Record<string, unknown> | undefined;
+  server.use(
+    http.patch(`${base}/organizations/21/items/1/price`, async ({ request }) => {
+      patched = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ ...hidden, ...patched });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/price_book", "cashier", modules);
   const table = await screen.findByRole("table", { name: /items/i });
   expect(within(table).queryByRole("columnheader", { name: "Cost" })).toBeNull();
   expect(within(table).getByText(rice.name)).toBeVisible();
-  // Read only: no add, import, edit or archive.
   expect(screen.queryByRole("button", { name: "Add item" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: `Edit price ${rice.name}` }));
+  const dialog = await screen.findByRole("dialog", { name: `Edit price · ${rice.name}` });
+  expect(within(dialog).queryByLabelText(/^Cost price/)).toBeNull();
+  await user.click(within(dialog).getByRole("button", { name: "Save price" }));
+  await waitFor(() => expect(patched).toEqual({ price_minor: hidden.price_minor }));
 });
 
 test("a viewer sees the same read-only table without cost", async () => {

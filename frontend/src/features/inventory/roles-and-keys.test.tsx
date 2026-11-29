@@ -38,8 +38,11 @@ test.each(["owner", "admin"] as const)("an %s sees the Adjustment reason", async
   expect(await optionLabels(user, reasonField(dialog))).toContain("Adjustment (count correction)");
 });
 
-test("a cashier and a viewer get no Add stock button and no value column; the value tile is hidden when the server sends null", async () => {
-  for (const role of ["cashier", "viewer"] as const) {
+test("a viewer gets no Add stock button and no value column; a cashier gets Add stock without value", async () => {
+  for (const [role, canAdd] of [
+    ["cashier", true],
+    ["viewer", false],
+  ] as const) {
     const { queryClient } = await openStock(role, [{ ...rice, cost_price_minor: null }]);
     server.use(
       http.get(`${base}/organizations/21/stock/summary`, () =>
@@ -49,7 +52,7 @@ test("a cashier and a viewer get no Add stock button and no value column; the va
     await queryClient.invalidateQueries();
     await screen.findByText("Rice");
     await screen.findByRole("region", { name: "Tracked items" });
-    expect(screen.queryByRole("button", { name: "Add stock" })).toBeNull();
+    expect(Boolean(screen.queryByRole("button", { name: "Add stock" }))).toBe(canAdd);
     expect(screen.queryByRole("region", { name: "Stock value" })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: "Value" })).toBeNull();
     expect(screen.getByRole("columnheader", { name: "On hand" })).toBeVisible();

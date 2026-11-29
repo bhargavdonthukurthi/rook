@@ -1145,6 +1145,50 @@ pub async fn update_item(
     get_item(db, org_id, item_id, inventory_enabled).await
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ItemPricePayload {
+    pub price_minor: i64,
+}
+
+pub async fn update_item_price(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    item_id: i64,
+    payload: ItemPricePayload,
+    inventory_enabled: bool,
+) -> Result<Value, AppError> {
+    if payload.price_minor < 0 || payload.price_minor > 10_000_000_000_000 {
+        return Err(AppError::UnprocessableEntity(
+            "price_minor must be between 0 and 10000000000000".to_string(),
+        ));
+    }
+    let _ = get_item(db, org_id, item_id, false).await?;
+
+    db.execute(
+        "UPDATE items SET price_minor = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        [
+            LibsqlValue::Integer(payload.price_minor),
+            LibsqlValue::Integer(item_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
+    .await?;
+
+    emit_event(
+        db,
+        org_id,
+        "item.price_updated",
+        "items",
+        item_id,
+        Some(&json!({ "price_minor": payload.price_minor })),
+        Some(user_id),
+    )
+    .await?;
+
+    get_item(db, org_id, item_id, inventory_enabled).await
+}
+
 pub async fn archive_item(
     db: &Connection,
     org_id: i64,

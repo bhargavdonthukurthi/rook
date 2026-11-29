@@ -29,7 +29,7 @@ import {
 } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import { canEditRecords } from "../../auth/permissions";
+import { can, canEditRecords } from "../../auth/permissions";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
@@ -71,6 +71,7 @@ function ItemStock({ id }: { id: number }) {
   const [adjusting, setAdjusting] = useState(false);
   const base = `/org/${context.orgId}`;
   const canEdit = canEditRecords(role);
+  const canRecord = can(role, "recordStockMovement");
   const salesPage = modules.includes("sales");
   const tableState = readTableState(params);
   const { pageIndex, pageSize } = tableState.pagination;
@@ -256,7 +257,7 @@ function ItemStock({ id }: { id: number }) {
                   Edit item
                 </Link>
               )}
-              {canEdit && (
+              {canRecord && (
                 <Button onClick={() => setAdjusting(true)}>
                   {tracked ? (
                     <SlidersHorizontal aria-hidden="true" />

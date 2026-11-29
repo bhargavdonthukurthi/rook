@@ -29,6 +29,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { canBackdate, canEditRecords, canSeeCost } from "../../auth/permissions";
 import type { Role } from "../../api/contracts";
 import { useWriteKey } from "../../api/idempotency";
 import { today } from "../../domain/dates";
@@ -119,7 +120,12 @@ export function AdjustStockDialog({
   );
   const settled = useDebounced(searchText.trim(), SEARCH_DELAY_MS);
   const list = useItems(
-    { q: settled || undefined, limit: ITEM_LIMIT, offset: 0 },
+    {
+      q: settled || undefined,
+      trackStock: canEditRecords(role) ? undefined : true,
+      limit: ITEM_LIMIT,
+      offset: 0,
+    },
     !locked,
   );
   const rows = useMemo(() => list.data?.data ?? [], [list.data]);
@@ -378,9 +384,13 @@ export function AdjustStockDialog({
           name="movement_date"
           label={fieldLabels.movement_date}
           required
-          inputProps={{ type: "date" }}
+          hint={!canBackdate(role) ? "Today's date only." : undefined}
+          inputProps={{
+            type: "date",
+            disabled: !canBackdate(role),
+          }}
         />
-        {reason === "purchase" && (
+        {reason === "purchase" && canSeeCost(role) && (
           <RHFMoneyInput
             control={form.control}
             name="unit_cost_minor"

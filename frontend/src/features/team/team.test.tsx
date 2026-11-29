@@ -46,10 +46,14 @@ test("the member list shows a cashier with the Cashier badge and the Role filter
 test("an owner picks Cashier when adding a member, sees what a cashier can do, and the role is sent", async () => {
   const { user } = await openTeam();
   let posted: Record<string, unknown> | undefined;
+  let currentMembers = [...members];
   server.use(
+    http.get(`${base}/organizations/21/members`, () => HttpResponse.json(currentMembers)),
     http.post(`${base}/organizations/21/members`, async ({ request }) => {
       posted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json(person(10, "New Cashier", "cashier"));
+      const created = person(10, "New Cashier", "cashier");
+      currentMembers = [...currentMembers, created];
+      return HttpResponse.json(created);
     }),
   );
   await user.click(await screen.findByRole("button", { name: "Add member" }));
@@ -65,6 +69,7 @@ test("an owner picks Cashier when adding a member, sees what a cashier can do, a
   await user.click(within(dialog).getByRole("button", { name: "Add member" }));
   await waitFor(() => expect(posted).toBeDefined());
   expect(posted).toMatchObject({ role: "cashier", display_name: "New Cashier" });
+  expect(await screen.findByText("New Cashier")).toBeVisible();
 });
 
 test("an admin can grant Cashier, Member and Viewer but not Admin or Owner", async () => {

@@ -40,10 +40,11 @@ const matrix: Record<Action, Record<Role, boolean>> = {
   assignPriceList: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   editCreditTerms: { owner: true, admin: true, member: false, cashier: false, viewer: false },
   editItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  editItemPrice: { owner: true, admin: true, member: true, cashier: true, viewer: false },
   importItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   importCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   editPrices: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  recordStockMovement: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  recordStockMovement: { owner: true, admin: true, member: true, cashier: true, viewer: false },
   editGoods: { owner: true, admin: true, member: true, cashier: false, viewer: false },
   // Cost.
   seeCost: { owner: true, admin: true, member: true, cashier: false, viewer: false },
@@ -95,7 +96,15 @@ describe("role matrix", () => {
     expect(ROLES.filter((role) => can(role, "recordSale"))).toEqual(["owner", "admin", "member", "cashier"]);
     const cashierCan = (Object.keys(matrix) as Action[]).filter((action) => can("cashier", action));
     expect(cashierCan.sort()).toEqual(
-      ["recordSale", "recordPayment", "recordReturnByLines", "receiveGoods", "releaseGoods"].sort(),
+      [
+        "recordSale",
+        "recordPayment",
+        "recordReturnByLines",
+        "receiveGoods",
+        "releaseGoods",
+        "recordStockMovement",
+        "editItemPrice",
+      ].sort(),
     );
     // A viewer changes nothing: it may only read (downloading a list as CSV and viewing reports are reading), never write.
     const viewerCan = (Object.keys(matrix) as Action[]).filter((action) => can("viewer", action));

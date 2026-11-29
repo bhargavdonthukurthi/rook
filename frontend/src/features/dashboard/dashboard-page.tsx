@@ -47,7 +47,7 @@ import {
 import { cn } from "../../design-system/utils";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage, canReadBackOffice } from "../../auth/permissions";
+import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
 import { documentsApi } from "../../api/documents";
@@ -71,10 +71,7 @@ import {
   PERIODS,
   type Period,
 } from "./model";
-import RetailDashboard, {
-  CounterHome,
-  RetailSections,
-} from "./retail-dashboard";
+import RetailDashboard, { RetailSections } from "./retail-dashboard";
 import { dashboardMode } from "./retail-model";
 import { NewModulesNotice } from "./new-modules-notice";
 import "./dashboard.css";
@@ -100,12 +97,9 @@ type Project = Dashboard["projects_profitability"][number];
  * sections above its command center; everything else is unchanged.
  */
 export default function Dashboard() {
-  const { organization, modules, role } = useWorkspace();
+  const { organization, modules } = useWorkspace();
   const mode = dashboardMode(organization.business_type, modules);
   if (mode === "retail") return <RetailDashboard />;
-  // The command center reads `/dashboard` and the documents, which a cashier cannot.
-  if (!canReadBackOffice(role))
-    return <CounterHome retail={mode === "mixed"} />;
   return (
     <CommandCenter
       retail={mode === "mixed" ? <RetailSections mode="mixed" /> : undefined}

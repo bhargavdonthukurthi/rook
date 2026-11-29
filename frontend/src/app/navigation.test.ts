@@ -34,7 +34,6 @@ test("a cashier's navigation is the retail pages only, with no Settings and no T
     (item) => item.label,
   );
   expect(labels).toEqual([
-    "Dashboard",
     "Clients",
     "Price book",
     "Customer accounts",
@@ -65,6 +64,7 @@ test.each(["owner", "admin", "member", "viewer"] as const)(
 );
 
 test("moduleVisible without a role does not filter by role", () => {
+  expect(moduleVisible("dashboard", all, "cashier")).toBe(false);
   expect(moduleVisible("projects", all)).toBe(true);
   expect(moduleVisible("projects", all, "cashier")).toBe(false);
   expect(moduleVisible("payments", all, "cashier")).toBe(false);

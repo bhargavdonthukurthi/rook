@@ -273,6 +273,18 @@ export const itemsApi = {
         schema: itemSchema,
       },
     ),
+  updatePrice: (
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    price_minor: number,
+  ) =>
+    api.request(`${orgPath(context)}/items/${id}/price`, {
+      context,
+      method: "PATCH",
+      body: { price_minor },
+      schema: itemSchema,
+    }),
   archive: (api: ApiClient, context: RequestContext, id: number) =>
     api.request(`${orgPath(context)}/items/${id}/archive`, {
       context,

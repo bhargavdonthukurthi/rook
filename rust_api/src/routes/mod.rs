@@ -547,6 +547,10 @@ pub fn create_router(state: AppState) -> Router {
                 .delete(retail_items::delete_item),
         )
         .route(
+            "/api/v1/organizations/{org_id}/items/{item_id}/price",
+            patch(retail_items::update_item_price),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/items/{item_id}/archive",
             post(retail_items::archive_item),
         )

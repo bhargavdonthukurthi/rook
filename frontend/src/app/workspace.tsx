@@ -299,9 +299,19 @@ export function BackOfficeBoundary() {
 /** Resolve the default only after the captured workspace entitlements have loaded. */
 export function WorkspaceLanding() {
   const { modules, role } = useWorkspace();
+  if (role === "cashier") {
+    for (const id of ["sales", "customer_accounts"]) {
+      if (moduleVisible(id, modules, role)) {
+        return <Navigate replace to={id} />;
+      }
+    }
+  }
   const first = moduleRegistry.find((module) =>
     moduleVisible(module.id, modules, role),
   );
+  if (!first && role === "cashier") {
+    return <PendingFeature reason="forbidden" />;
+  }
   return <Navigate replace to={first?.route ?? first?.id ?? "team"} />;
 }
 /**

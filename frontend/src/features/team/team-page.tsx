@@ -68,7 +68,7 @@ export default function TeamPage() {
   });
   const run: RunAction = async (work, message) => {
     failure.current = null;
-    const ok = await action.run(work, ["members"], message);
+    const ok = await action.run(work, ["members", "employees"], message);
     if (!ok && failure.current) throw failure.current;
     return ok;
   };

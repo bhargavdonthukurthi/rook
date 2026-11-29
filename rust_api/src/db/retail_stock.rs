@@ -1,6 +1,6 @@
+use super::customer_accounts::org_today;
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
-use chrono::Utc;
 use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -170,9 +170,21 @@ pub async fn record_stock_movement(
         ));
     }
 
-    let movement_date = payload
-        .movement_date
-        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
+    let today = org_today(db, org_id).await?;
+    if role == "cashier"
+        && let Some(ref d) = payload.movement_date
+        && d != &today
+    {
+        return Err(AppError::CustomForbidden(
+            "A cashier can only record entries dated today".to_string(),
+        ));
+    }
+    let movement_date = payload.movement_date.unwrap_or(today);
+    let unit_cost_minor = if role == "cashier" || role == "viewer" {
+        None
+    } else {
+        payload.unit_cost_minor
+    };
 
     let ins_sql = r#"
         INSERT INTO stock_movements (
@@ -187,8 +199,7 @@ pub async fn record_stock_movement(
             LibsqlValue::Integer(payload.item_id),
             LibsqlValue::Integer(payload.quantity_milli),
             LibsqlValue::Text(payload.reason.clone()),
-            payload
-                .unit_cost_minor
+            unit_cost_minor
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(payload.note),

@@ -60,8 +60,13 @@ pub async fn record_stock_movement(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "inventory").await?;
-    ctx.require_edit()?;
-    let res = db_record_movement(&conn, ctx.org_id, ctx.user_id, &ctx.role, payload).await?;
+    ctx.require_counter()?;
+    let mut res = db_record_movement(&conn, ctx.org_id, ctx.user_id, &ctx.role, payload).await?;
+    if !ctx.can_see_cost()
+        && let Value::Object(ref mut map) = res
+    {
+        map.insert("unit_cost_minor".to_string(), Value::Null);
+    }
     Ok(Json(res))
 }
 

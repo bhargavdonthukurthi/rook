@@ -144,23 +144,3 @@ export default function RetailDashboard() {
     </DashboardFrame>
   );
 }
-
-/**
- * The home of a cashier in an organization that is not a retail shop. The command center reads `/dashboard` and the
- * documents, which the server refuses a cashier, so they get the till sections (when customer accounts are on) or a
- * plain welcome, with the Record sale / Record payment buttons, instead of error panels.
- */
-export function CounterHome({ retail }: { retail: boolean }) {
-  return (
-    <DashboardFrame>
-      {retail ? (
-        <RetailSections mode="mixed" />
-      ) : (
-        <EmptyState
-          title="Welcome"
-          description="Open Sales or Customer accounts from the menu to record sales, payments and returns."
-        />
-      )}
-    </DashboardFrame>
-  );
-}

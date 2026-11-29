@@ -33,7 +33,7 @@ import { useItemCategories, useItems } from "../../api/items";
 import { useStockSummary, type StockItem } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import { canEditRecords, canSeeCost } from "../../auth/permissions";
+import { can, canEditRecords, canSeeCost } from "../../auth/permissions";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus, stockValueMinor } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
@@ -67,6 +67,7 @@ export default function StockPage() {
   const [dialog, setDialog] = useState<{ item: StockItem | null } | null>(null);
   const base = `/org/${context.orgId}`;
   const canEdit = canEditRecords(role);
+  const canRecord = can(role, "recordStockMovement");
   // A cashier and a viewer get no cost, so no stock value either (the server sends null).
   const seeCost = canSeeCost(role);
   const untrackedView = values.view === UNTRACKED_VIEW;
@@ -208,7 +209,7 @@ export default function StockPage() {
             <RowActions
               subject={item.name}
               primary={
-                canEdit
+                canRecord
                   ? {
                       label: "Adjust stock",
                       icon: <SlidersHorizontal />,
@@ -220,7 +221,7 @@ export default function StockPage() {
                       href,
                     }
               }
-              items={canEdit ? [history] : []}
+              items={canRecord ? [history] : []}
             />
           );
         },
@@ -233,7 +234,7 @@ export default function StockPage() {
           ["name", "sku", "unit", "actions"].includes(column.id ?? ""),
         )
       : shown;
-  }, [base, canEdit, seeCost, organization.currency, untrackedView]);
+  }, [base, canEdit, canRecord, seeCost, organization.currency, untrackedView]);
 
   /** A summary tile toggles its stock level; picking one also leaves the "not tracked yet" view (it has no levels). */
   function toggleStock(level: StockFilter) {
@@ -289,7 +290,7 @@ export default function StockPage() {
   return (
     <ListPage
       title="Inventory"
-      description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canEdit ? "" : " You can view stock but not change it."}`}
+      description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canRecord ? "" : " You can view stock but not change it."}`}
       actions={
         <>
           {!untrackedView && (
@@ -305,7 +306,7 @@ export default function StockPage() {
               }}
             />
           )}
-          {canEdit ? (
+          {canRecord ? (
             <Button onClick={() => setDialog({ item: null })}>
               <Plus aria-hidden="true" />
               Add stock

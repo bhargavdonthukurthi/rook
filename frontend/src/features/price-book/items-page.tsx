@@ -44,12 +44,13 @@ import { usePriceLists } from "../../api/price-lists";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useStockSummary } from "../../api/stock";
 import { useAuth } from "../../auth/provider";
-import { canEditRecords, canManage, canSeeCost } from "../../auth/permissions";
+import { can, canEditRecords, canManage, canSeeCost } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatNumber } from "../../domain/number-format";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus } from "../../domain/stock";
 import { ItemDialog } from "./item-dialog";
+import { EditItemPriceDialog } from "./item-price-dialog";
 import { PriceBookTabs } from "./price-book-tabs";
 import { useDebounced } from "./use-debounced";
 import { ExportButton } from "../exports/public";
@@ -79,12 +80,14 @@ export default function ItemsPage() {
   const { context, organization, role, modules } = useWorkspace();
   const currency = organization.currency;
   const canEdit = canEditRecords(role);
+  const canEditPriceOnly = !canEdit && can(role, "editItemPrice");
   const manager = canManage(role);
   const seeCost = canSeeCost(role);
   const showStock = modules.includes("inventory");
   const toast = useOptionalToast();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Item | "new" | null>(null);
+  const [editingPrice, setEditingPrice] = useState<Item | null>(null);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const failure = useRef("");
@@ -369,7 +372,7 @@ export default function ItemsPage() {
               onSelect: () => window.setTimeout(() => setDeleting(item), 0),
             },
           );
-        if (!canEdit && items.length === 0) return null;
+        if (!canEdit && !canEditPriceOnly && items.length === 0) return null;
         return (
           <RowActions
             subject={item.name}
@@ -380,7 +383,13 @@ export default function ItemsPage() {
                     icon: <Pencil />,
                     onSelect: () => setEditing(item),
                   }
-                : undefined
+                : canEditPriceOnly && !item.archived_at
+                  ? {
+                      label: "Edit price",
+                      icon: <Pencil />,
+                      onSelect: () => setEditingPrice(item),
+                    }
+                  : undefined
             }
             items={items}
           />
@@ -550,6 +559,12 @@ export default function ItemsPage() {
           current={editing === "new" ? undefined : editing}
           knownUnits={seenUnits}
           close={() => setEditing(null)}
+        />
+      )}
+      {editingPrice && (
+        <EditItemPriceDialog
+          item={editingPrice}
+          close={() => setEditingPrice(null)}
         />
       )}
       {importing && (

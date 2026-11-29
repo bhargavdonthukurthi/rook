@@ -44,10 +44,11 @@ const ACTION_LEVEL = {
   assignPriceList: "edit",
   editCreditTerms: "manage",       // the limit is what the `block` policy enforces, so only the roles that may override it can change it
   editItems: "edit",
+  editItemPrice: "counter",
   importItems: "edit",
   importCustomers: "edit",
   editPrices: "edit",
-  recordStockMovement: "edit",
+  recordStockMovement: "counter",
   editGoods: "edit",
   seeCost: "cost",
   export: "read",

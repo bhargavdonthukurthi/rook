@@ -58,7 +58,6 @@ test("a cashier's menu is the retail pages only: no Settings, Team, Projects, do
   await open("/org/21/clients", "cashier");
   await screen.findByRole("heading", { name: "Clients" });
   expect(navLabels()).toEqual([
-    "Dashboard",
     "Clients",
     "Price book",
     "Customer accounts",
@@ -111,6 +110,7 @@ test("the header gear and the notification bell follow the role", async () => {
 });
 
 test.each([
+  "dashboard",
   "projects",
   "projects/5",
   "invoices",
@@ -162,12 +162,12 @@ test("a disabled module is still 'turned off' for a cashier on a retail page, no
   ).toBeVisible();
 });
 
-test("a cashier lands on the dashboard, then the first retail page, never a forbidden one", async () => {
-  const dashboard = await open("/org/21", "cashier");
+test("a cashier lands on Sales when enabled, otherwise Customer accounts or the first retail page, never a forbidden one", async () => {
+  const sales = await open("/org/21", "cashier");
   expect(
-    await screen.findByRole("heading", { name: "Dashboard" }),
+    await screen.findByRole("heading", { name: "Sales" }),
   ).toBeVisible();
-  expect(dashboard.router.state.location.pathname).toBe("/org/21/dashboard");
+  expect(sales.router.state.location.pathname).toBe("/org/21/sales");
   cleanup();
   const clients = await open("/org/21", "cashier", [
     "projects",

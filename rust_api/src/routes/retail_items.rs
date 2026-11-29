@@ -10,12 +10,13 @@ use serde_json::{Value, json};
 use crate::{
     auth::OrgContext,
     db::retail_items::{
-        ItemImportPayload, ItemPayload, PAGE_DEFAULT, archive_item as db_archive_item,
-        create_item as db_create_item, delete_item as db_delete_item,
-        get_item_with_pricing as db_get_item_with_pricing, import_items as db_import_items,
-        list_item_categories as db_list_categories,
+        ItemImportPayload, ItemPayload, ItemPricePayload, PAGE_DEFAULT,
+        archive_item as db_archive_item, create_item as db_create_item,
+        delete_item as db_delete_item, get_item_with_pricing as db_get_item_with_pricing,
+        import_items as db_import_items, list_item_categories as db_list_categories,
         list_items_with_pricing as db_list_items_with_pricing, restore_item as db_restore_item,
         suggest_item_sku as db_suggest_sku, update_item as db_update_item,
+        update_item_price as db_update_item_price,
     },
     error::AppError,
     state::AppState,
@@ -195,6 +196,33 @@ pub async fn update_item(
         inventory_enabled,
     )
     .await?;
+    Ok(Json(item))
+}
+
+pub async fn update_item_price(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, item_id)): Path<(i64, i64)>,
+    Json(payload): Json<ItemPricePayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "price_book").await?;
+    ctx.require_counter()?;
+    let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
+    let mut item = db_update_item_price(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        item_id,
+        payload,
+        inventory_enabled,
+    )
+    .await?;
+    if !ctx.can_see_cost()
+        && let Value::Object(ref mut map) = item
+    {
+        map.insert("cost_price_minor".to_string(), Value::Null);
+    }
     Ok(Json(item))
 }
 
