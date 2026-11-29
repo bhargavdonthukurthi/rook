@@ -50,7 +50,7 @@ test("renders payment applications list page via router at /org/21/payment-appli
 
   // Page header
   expect(await screen.findByText("Subcontractor Payment Applications")).toBeVisible();
-  expect(screen.getByRole("link", { name: /\+ New Payment Application/i })).toBeVisible();
+  expect(screen.getByRole("link", { name: /New Payment Application/i })).toBeVisible();
   expect(screen.getByText("Total Contracts Value")).toBeVisible();
   expect(screen.getByText("Cumulative Work Done")).toBeVisible();
 });

@@ -438,28 +438,15 @@ export function createAppRoutes(): RouteObject[] {
                       children: [
                         ...(module === "invoices"
                           ? [
-                              {
-                                path: "linked/quote/:sourceId",
-                                element: <ModuleBoundary module="quotes" />,
-                                children: [
-                                  {
-                                    index: true,
-                                    lazy: async () => ({
-                                      Component: (
-                                        await import("../features/billing/linked-invoice-page")
-                                      ).default,
-                                    }),
-                                  },
-                                ],
-                              },
-                              {
-                                path: "linked/milestone/:sourceId",
+                              ...["quote", "milestone"].map((workflow) => ({
+                                path: `linked/${workflow}/:sourceId`,
                                 element: (
-                                  <CapabilityBoundary
-                                    capability={{
-                                      allOf: ["projects", "invoices"],
-                                      features: ["milestone_billing"],
-                                    }}
+                                  <ModuleBoundary
+                                    module={
+                                      workflow === "quote"
+                                        ? "quotes"
+                                        : "projects"
+                                    }
                                   />
                                 ),
                                 children: [
@@ -472,7 +459,7 @@ export function createAppRoutes(): RouteObject[] {
                                     }),
                                   },
                                 ],
-                              },
+                              })),
                               {
                                 path: "linked/retention/:sourceId",
                                 element: (

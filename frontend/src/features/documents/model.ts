@@ -488,9 +488,9 @@ export function filterDocuments(
         );
       if (filter === "overdue")
         return (
-          !["paid", "draft", "void"].includes(r.status) &&
+          !["paid", "void"].includes(r.status) &&
           !!r.due_date &&
-          r.due_date.slice(0, 10) < today
+          r.due_date.slice(0, 10) <= today
         );
     }
     return r.status === filter;
