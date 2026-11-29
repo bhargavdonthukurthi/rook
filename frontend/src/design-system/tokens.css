@@ -609,7 +609,12 @@ th {
   font-weight: 600;
 }
 .data-table td {
+  white-space: normal;
+  overflow-wrap: break-word;
   transition: background-color var(--motion-fast) ease-out;
+}
+.data-table td time {
+  white-space: nowrap;
 }
 .data-table-selection-target {
   display: inline-flex;

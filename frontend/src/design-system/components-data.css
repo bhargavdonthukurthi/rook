@@ -19,6 +19,20 @@
 .data-table.data-table-comfortable td {
   height: max(var(--row-height), var(--row-height-comfortable));
 }
+@media (min-width: 600px) and (max-width: 1279px) {
+  .data-table th,
+  .data-table td {
+    padding-inline: var(--space-8);
+  }
+  .data-table th:first-child,
+  .data-table td:first-child {
+    padding-inline-start: var(--space-12);
+  }
+  .data-table th:last-child,
+  .data-table td:last-child {
+    padding-inline-end: var(--space-12);
+  }
+}
 .data-table.data-table-embedded {
   border: 0;
   border-radius: 0;
