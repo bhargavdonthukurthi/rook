@@ -29,10 +29,7 @@ pub async fn ensure_day_open(
     let mut rows = match conn
         .query(
             "SELECT 1 FROM day_closes WHERE org_id = ? AND close_date = ? AND status = 'closed'",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(day_str),
-            ],
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(day_str)],
         )
         .await
     {

@@ -112,7 +112,9 @@ pub async fn list_letters(
                     .replace('%', "\\%")
                     .replace('_', "\\_")
             );
-            clauses.push("(subject LIKE ? ESCAPE '\\' OR candidate_name LIKE ? ESCAPE '\\')".to_string());
+            clauses.push(
+                "(subject LIKE ? ESCAPE '\\' OR candidate_name LIKE ? ESCAPE '\\')".to_string(),
+            );
             args.push(LibsqlValue::Text(pattern.clone()));
             args.push(LibsqlValue::Text(pattern));
         }

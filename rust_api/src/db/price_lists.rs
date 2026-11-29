@@ -544,7 +544,9 @@ pub async fn update_price_list_items(
     let mut by_sku: std::collections::HashMap<String, (i64, bool)> =
         std::collections::HashMap::new();
     let item_stmt = db
-        .prepare("SELECT id, sku, archived_at IS NOT NULL AS is_archived FROM items WHERE org_id = ?")
+        .prepare(
+            "SELECT id, sku, archived_at IS NOT NULL AS is_archived FROM items WHERE org_id = ?",
+        )
         .await?;
     let mut item_rows = item_stmt.query([LibsqlValue::Integer(org_id)]).await?;
     while let Some(r) = item_rows.next().await? {
@@ -586,11 +588,7 @@ pub async fn update_price_list_items(
     let mut ops: Vec<(i64, Option<i64>)> = Vec::new();
 
     for (idx, row) in payload.rows.iter().enumerate() {
-        let trimmed_sku = row
-            .sku
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let trimmed_sku = row.sku.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
         let (resolved_id, archived_flag) = match (row.item_id, trimmed_sku) {
             (Some(_), Some(_)) | (None, None) => {
@@ -884,7 +882,10 @@ pub async fn assign_customer_price_list(
 
     let (price_list_name, price_list_archived) = if let Some(plid) = price_list_id {
         let pl = get_price_list(db, org_id, plid).await?;
-        let name = pl.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let name = pl
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let archived = !pl.get("archived_at").map(|v| v.is_null()).unwrap_or(true);
         (name, archived)
     } else {

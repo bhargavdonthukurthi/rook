@@ -137,7 +137,7 @@ pub async fn logout(
     Json(payload): Json<LogoutRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     let conn = state.conn()?;
-    revoke_session(&conn, &payload.session_id, user.user_id).await?;
+    revoke_session(&conn, user.user_id, &payload.session_id).await?;
     let _ = emit_event_full(
         &conn,
         None,
@@ -181,8 +181,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json
         ));
     }
 
-    let organizations =
-        organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
+    let organizations = organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
 
     Ok(Json(json!({
         "user": serialize_user(&user_row),

@@ -23,6 +23,7 @@ async fn setup_domain4_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -224,7 +225,9 @@ async fn setup_domain4_test_db() -> AppState {
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "test_jwt_secret_retail_domain4".to_string(),
+        jwt_secret: "test_jwt_secret_retail_domain4_32_bytes".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -244,6 +247,10 @@ fn create_auth_token(user_id: i64, _email: &str, secret: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600,
     };
@@ -692,7 +699,10 @@ async fn test_goods_ledger_deposit_and_release() {
     let release_id = release_json["releases"][0]["id"].as_i64().unwrap();
     let del_rel_req = Request::builder()
         .method("DELETE")
-        .uri(format!("/api/v1/organizations/1/goods-ledger/{}", release_id))
+        .uri(format!(
+            "/api/v1/organizations/1/goods-ledger/{}",
+            release_id
+        ))
         .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
@@ -709,7 +719,12 @@ async fn test_goods_ledger_deposit_and_release() {
     let after_del_res = app.clone().oneshot(after_del_req).await.unwrap();
     assert_eq!(after_del_res.status(), StatusCode::OK);
     let after_del_json: Value = serde_json::from_slice(
-        &after_del_res.into_body().collect().await.unwrap().to_bytes(),
+        &after_del_res
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
     )
     .unwrap();
     assert_eq!(
@@ -999,7 +1014,9 @@ async fn test_record_sale_idempotency_key_replay_and_conflict() {
     let res2 = app.clone().oneshot(req2).await.unwrap();
     assert_eq!(res2.status(), StatusCode::OK);
     assert_eq!(
-        res2.headers().get("idempotent-replay").and_then(|v| v.to_str().ok()),
+        res2.headers()
+            .get("idempotent-replay")
+            .and_then(|v| v.to_str().ok()),
         Some("true")
     );
     let body2: Value =
@@ -1009,10 +1026,16 @@ async fn test_record_sale_idempotency_key_replay_and_conflict() {
 
     // Verify no duplicate sales or stock deductions
     let mut rows = conn
-        .query("SELECT COUNT(*) FROM account_entries WHERE org_id = 1 AND entry_type = 'SALE'", ())
+        .query(
+            "SELECT COUNT(*) FROM account_entries WHERE org_id = 1 AND entry_type = 'SALE'",
+            (),
+        )
         .await
         .unwrap();
-    assert_eq!(rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
     let mut mov_rows = conn
         .query("SELECT COUNT(*), COALESCE(SUM(quantity_milli), 0) FROM stock_movements WHERE org_id = 1", ())
         .await
@@ -1085,7 +1108,12 @@ async fn test_record_sale_validation_and_walk_in_and_due_date_rules() {
             .body(Body::from(bad.to_string()))
             .unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "Expected 422 for {}", bad);
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Expected 422 for {}",
+            bad
+        );
     }
 
     // Walk-in unpaid / partial -> 422
@@ -1222,7 +1250,16 @@ async fn test_record_sale_module_gating() {
         .query("SELECT COUNT(*) FROM stock_movements WHERE org_id = 1", ())
         .await
         .unwrap();
-    assert_eq!(mov_rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+    assert_eq!(
+        mov_rows
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -1375,13 +1412,22 @@ async fn test_record_sale_atomic_rollback_on_mid_transaction_failure() {
     assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
     // Every write (SALE, stock_movements, events, idempotency_keys) must be rolled back
-    for table in ["account_entries", "stock_movements", "events", "idempotency_keys"] {
+    for table in [
+        "account_entries",
+        "stock_movements",
+        "events",
+        "idempotency_keys",
+    ] {
         let mut r = conn
             .query(&format!("SELECT COUNT(*) FROM {}", table), ())
             .await
             .unwrap();
         let count = r.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
-        assert_eq!(count, 0, "Expected 0 rows in {} after atomic rollback", table);
+        assert_eq!(
+            count, 0,
+            "Expected 0 rows in {} after atomic rollback",
+            table
+        );
     }
 }
 
@@ -1418,10 +1464,9 @@ async fn test_credit_check_and_customer_import_contract_shapes() {
         .await
         .unwrap();
     assert_eq!(import_res.status(), StatusCode::OK);
-    let import_json: Value = serde_json::from_slice(
-        &import_res.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
+    let import_json: Value =
+        serde_json::from_slice(&import_res.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
     assert_eq!(import_json["dry_run"], false);
     assert_eq!(import_json["created"], 1);
     assert_eq!(import_json["balances"], 1);
@@ -1481,7 +1526,10 @@ async fn test_credit_check_and_customer_import_contract_shapes() {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri(format!("/api/v1/organizations/1/customer-accounts/{}/adjustments", cid))
+                    .uri(format!(
+                        "/api/v1/organizations/1/customer-accounts/{}/adjustments",
+                        cid
+                    ))
                     .header("Authorization", format!("Bearer {}", token))
                     .header("Content-Type", "application/json")
                     .body(Body::from(

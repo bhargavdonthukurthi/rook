@@ -153,14 +153,7 @@ pub async fn repay_advance_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    let adv = repay_advance(
-        &conn,
-        ctx.org_id,
-        advance_id,
-        &payload,
-        Some(ctx.user_id),
-    )
-    .await?;
+    let adv = repay_advance(&conn, ctx.org_id, advance_id, &payload, Some(ctx.user_id)).await?;
     Ok(Json(adv))
 }
 
@@ -420,8 +413,7 @@ pub async fn pay_reimbursement_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    let claim =
-        pay_reimbursement(&conn, ctx.org_id, claim_id, &payload, Some(ctx.user_id)).await?;
+    let claim = pay_reimbursement(&conn, ctx.org_id, claim_id, &payload, Some(ctx.user_id)).await?;
     Ok(Json(claim))
 }
 

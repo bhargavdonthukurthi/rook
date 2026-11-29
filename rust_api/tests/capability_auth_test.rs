@@ -5,7 +5,9 @@ use axum::{
 use http_body_util::BodyExt;
 use jsonwebtoken::{EncodingKey, Header, encode};
 use libsql::Value as LibsqlValue;
-use rust_api::{auth::Claims, config::Config, migrations::migrate, routes::create_router, state::AppState};
+use rust_api::{
+    auth::Claims, config::Config, migrations::migrate, routes::create_router, state::AppState,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -48,6 +50,8 @@ async fn setup_full_db(meta_json: &str) -> (AppState, libsql::Connection) {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "test_secret_key_for_capability_auth".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -70,6 +74,10 @@ fn make_token(user_id: i64, secret: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         exp,
         iat: exp - 3600,
     };
@@ -96,7 +104,10 @@ async fn set_org_caps(conn: &libsql::Connection, modules: &[&str], milestone_bil
         let enabled = if modules.contains(&m) { 1 } else { 0 };
         conn.execute(
             "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, ?1, ?2)",
-            [LibsqlValue::Text(m.to_string()), LibsqlValue::Integer(enabled)],
+            [
+                LibsqlValue::Text(m.to_string()),
+                LibsqlValue::Integer(enabled),
+            ],
         )
         .await
         .unwrap();
@@ -117,7 +128,12 @@ async fn set_org_caps(conn: &libsql::Connection, modules: &[&str], milestone_bil
 #[tokio::test]
 async fn test_payment_applications_and_progressive_billing_gates() {
     let (state, conn) = setup_full_db("{}").await;
-    set_org_caps(&conn, &["dashboard", "clients", "projects", "invoices", "quotes"], false).await;
+    set_org_caps(
+        &conn,
+        &["dashboard", "clients", "projects", "invoices", "quotes"],
+        false,
+    )
+    .await;
     let token = make_token(1, &state.config.jwt_secret);
     let app = create_router(state);
 
@@ -128,7 +144,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
         .header("authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -137,7 +156,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
         .header("content-type", "application/json")
         .body(Body::from(json!({ "kind": "invoice" }).to_string()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // 2. milestone_billing false -> retention, BOQ customTable, retention-release, milestone-invoice all blocked (403)
     let req = Request::builder()
@@ -154,7 +176,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -169,7 +194,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -178,7 +206,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
         .header("content-type", "application/json")
         .body(Body::from(json!({ "kind": "invoice" }).to_string()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -187,7 +218,10 @@ async fn test_payment_applications_and_progressive_billing_gates() {
         .header("content-type", "application/json")
         .body(Body::from(json!({ "kind": "invoice" }).to_string()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // 3. Normal service invoice without retention/BOQ still succeeds (200)
     let req = Request::builder()
@@ -221,7 +255,10 @@ async fn test_invoice_payments_timesheets_and_payroll_gates() {
         .header("authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("GET")
@@ -233,14 +270,21 @@ async fn test_invoice_payments_timesheets_and_payroll_gates() {
     assert_eq!(status, StatusCode::OK, "sale response: {:?}", sale_body);
 
     // employees=1, timesheets=0, payroll=0 -> both 403
-    for path in ["/api/v1/organizations/1/timesheets", "/api/v1/organizations/1/payroll-runs", "/api/v1/organizations/1/payslips"] {
+    for path in [
+        "/api/v1/organizations/1/timesheets",
+        "/api/v1/organizations/1/payroll-runs",
+        "/api/v1/organizations/1/payslips",
+    ] {
         let req = Request::builder()
             .method("GET")
             .uri(path)
             .header("authorization", format!("Bearer {}", token))
             .body(Body::empty())
             .unwrap();
-        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
     }
 
     // Enabling timesheets + employees unlocks /timesheets (200) while /payroll-runs stays 403
@@ -260,7 +304,10 @@ async fn test_invoice_payments_timesheets_and_payroll_gates() {
         .header("authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[tokio::test]
@@ -299,14 +346,20 @@ async fn test_retail_customer_accounts_and_sales_register_gates() {
     assert_eq!(status, StatusCode::OK, "sale response: {:?}", sale_body);
 
     // Sales register requires `sales`
-    for path in ["/api/v1/organizations/1/sales", "/api/v1/organizations/1/sales/summary"] {
+    for path in [
+        "/api/v1/organizations/1/sales",
+        "/api/v1/organizations/1/sales/summary",
+    ] {
         let req = Request::builder()
             .method("GET")
             .uri(path)
             .header("authorization", format!("Bearer {}", token))
             .body(Body::empty())
             .unwrap();
-        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
     }
 
     // Disabling clients blocks customer-accounts endpoints too
@@ -317,7 +370,10 @@ async fn test_retail_customer_accounts_and_sales_register_gates() {
         .header("authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[tokio::test]
@@ -325,7 +381,15 @@ async fn test_document_delta_checks_and_historical_round_trip() {
     let (state, conn) = setup_full_db("{}").await;
     set_org_caps(
         &conn,
-        &["dashboard", "clients", "projects", "invoices", "quotes", "price_book", "payment_applications"],
+        &[
+            "dashboard",
+            "clients",
+            "projects",
+            "invoices",
+            "quotes",
+            "price_book",
+            "payment_applications",
+        ],
         true,
     )
     .await;
@@ -372,7 +436,12 @@ async fn test_document_delta_checks_and_historical_round_trip() {
     let doc_id = doc["id"].as_i64().unwrap();
 
     // Now turn OFF projects, price_book, payment_applications, milestone_billing
-    set_org_caps(&conn, &["dashboard", "clients", "invoices", "quotes"], false).await;
+    set_org_caps(
+        &conn,
+        &["dashboard", "clients", "invoices", "quotes"],
+        false,
+    )
+    .await;
 
     // Historical GET + round-trip update of notes keeping existing fields unchanged -> 200
     let req = Request::builder()
@@ -411,7 +480,10 @@ async fn test_document_delta_checks_and_historical_round_trip() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     let req = Request::builder()
         .method("POST")
@@ -426,7 +498,10 @@ async fn test_document_delta_checks_and_historical_round_trip() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[tokio::test]
@@ -446,7 +521,10 @@ async fn test_document_template_capability_guards() {
             json!({ "kind": "quote", "name": "Q1", "schema": { "version": 2, "kind": "quote", "rows": [] } }).to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // IPC payment app template refused when payment_applications is disabled (403)
     let req = Request::builder()
@@ -458,7 +536,10 @@ async fn test_document_template_capability_guards() {
             json!({ "kind": "invoice", "name": "IPC", "schema": { "version": 2, "kind": "ipc_payment_app", "rows": [] } }).to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // Progressive waterfall template refused without projects + milestone_billing (403)
     let req = Request::builder()
@@ -489,7 +570,10 @@ async fn test_document_template_capability_guards() {
             .to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // Standard tax_invoice template allowed (200)
     let req = Request::builder()
@@ -514,10 +598,18 @@ async fn test_document_template_capability_guards() {
             json!({ "kind": "receipt", "name": "R1", "schema": { "version": 2, "kind": "sales_receipt", "rows": [] } }).to_string(),
         ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // Retail org with sales + customer_accounts enabled can create & list receipt templates (even without quotes/invoices)
-    set_org_caps(&conn, &["dashboard", "clients", "customer_accounts", "sales"], false).await;
+    set_org_caps(
+        &conn,
+        &["dashboard", "clients", "customer_accounts", "sales"],
+        false,
+    )
+    .await;
     let req = Request::builder()
         .method("POST")
         .uri("/api/v1/organizations/1/document-templates")
@@ -534,7 +626,12 @@ async fn test_document_template_capability_guards() {
         ))
         .unwrap();
     let (receipt_status, receipt_body) = read_json(app.clone().oneshot(req).await.unwrap()).await;
-    assert_eq!(receipt_status, StatusCode::OK, "receipt create: {:?}", receipt_body);
+    assert_eq!(
+        receipt_status,
+        StatusCode::OK,
+        "receipt create: {:?}",
+        receipt_body
+    );
     assert_eq!(receipt_body["kind"], "receipt");
     assert_eq!(receipt_body["is_default"], true);
 
@@ -568,12 +665,22 @@ async fn test_document_template_capability_guards() {
         .header("content-type", "application/json")
         .body(Body::from(g702_payload.to_string()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 
     // Subcontractor org with payment_applications + projects + invoices + milestone_billing is allowed (200)
     set_org_caps(
         &conn,
-        &["dashboard", "clients", "projects", "quotes", "invoices", "payment_applications"],
+        &[
+            "dashboard",
+            "clients",
+            "projects",
+            "quotes",
+            "invoices",
+            "payment_applications",
+        ],
         true,
     )
     .await;
@@ -587,4 +694,86 @@ async fn test_document_template_capability_guards() {
     let (g702_status, g702_body) = read_json(app.oneshot(req).await.unwrap()).await;
     assert_eq!(g702_status, StatusCode::OK, "g702 create: {:?}", g702_body);
     assert_eq!(g702_body["kind"], "invoice");
+}
+
+#[tokio::test]
+async fn test_role_module_and_membership_changes_apply_with_same_token() {
+    let (state, conn) = setup_full_db("{}").await;
+    set_org_caps(&conn, &["dashboard", "clients"], false).await;
+    let token = make_token(1, &state.config.jwt_secret);
+    let app = create_router(state);
+
+    let create_client = || {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/organizations/1/clients")
+            .header("authorization", format!("Bearer {}", token))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({ "name": "Live Authorization Client" }).to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(create_client()).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    conn.execute(
+        "UPDATE org_members SET role = 'viewer' WHERE org_id = 1 AND user_id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.clone().oneshot(create_client()).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    conn.execute(
+        "UPDATE org_members SET role = 'owner' WHERE org_id = 1 AND user_id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE org_modules SET enabled = 0 WHERE org_id = 1 AND module_id = 'clients'",
+        (),
+    )
+    .await
+    .unwrap();
+    let list_clients = || {
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/organizations/1/clients")
+            .header("authorization", format!("Bearer {}", token))
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(list_clients()).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    conn.execute(
+        "UPDATE org_modules SET enabled = 1 WHERE org_id = 1 AND module_id = 'clients'",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.clone().oneshot(list_clients()).await.unwrap().status(),
+        StatusCode::OK
+    );
+
+    conn.execute(
+        "DELETE FROM org_members WHERE org_id = 1 AND user_id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.oneshot(list_clients()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 }

@@ -40,19 +40,10 @@ pub fn row_to_json_map(row: &Row) -> Result<Map<String, JsonValue>, AppError> {
                         || col_name == "line_items_json";
 
                     if s.trim().is_empty() {
-                        if is_array_col {
-                            json!([])
-                        } else {
-                            json!({})
-                        }
+                        if is_array_col { json!([]) } else { json!({}) }
                     } else {
-                        serde_json::from_str::<JsonValue>(&s).unwrap_or_else(|_| {
-                            if is_array_col {
-                                json!([])
-                            } else {
-                                json!({})
-                            }
-                        })
+                        serde_json::from_str::<JsonValue>(&s)
+                            .unwrap_or_else(|_| if is_array_col { json!([]) } else { json!({}) })
                     }
                 } else {
                     JsonValue::String(s)

@@ -43,15 +43,8 @@ pub async fn create_milestone(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let milestone = save_milestone(
-        &conn,
-        ctx.org_id,
-        project_id,
-        payload,
-        None,
-        ctx.user_id,
-    )
-    .await?;
+    let milestone =
+        save_milestone(&conn, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
     Ok(Json(milestone))
 }
 

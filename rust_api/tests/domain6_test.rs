@@ -42,6 +42,7 @@ async fn setup_domain6_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -383,6 +384,8 @@ async fn setup_domain6_test_db() -> AppState {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "domain6-test-secret-at-least-32-chars-long!".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -394,8 +397,8 @@ async fn setup_domain6_test_db() -> AppState {
     }
 }
 
-fn generate_test_token(user_id: i64, secret: &str) -> String {
-    rust_api::auth::make_access_token(secret, user_id, 60).unwrap()
+fn generate_test_token(user_id: i64, config: &Config) -> String {
+    rust_api::auth::make_access_token(config, user_id, 1).unwrap()
 }
 
 // -----------------------------------------------------------------------------
@@ -404,7 +407,7 @@ fn generate_test_token(user_id: i64, secret: &str) -> String {
 #[tokio::test]
 async fn test_tax_rates_crud() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. Create Tax Rate (GST 18%)
@@ -481,7 +484,7 @@ async fn test_tax_rates_crud() {
 #[tokio::test]
 async fn test_document_templates_crud() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. Create Quote Template
@@ -616,12 +619,24 @@ async fn test_document_templates_crud() {
             .unwrap()
     };
 
-    let (st_a, tpl_a) = read_json(app.clone().oneshot(create_cat("tpl-offer", "Offer Letter", "offer")).await.unwrap()).await;
+    let (st_a, tpl_a) = read_json(
+        app.clone()
+            .oneshot(create_cat("tpl-offer", "Offer Letter", "offer"))
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(st_a, StatusCode::OK);
     assert_eq!(tpl_a["category"], "offer");
     assert_eq!(tpl_a["is_default"], true);
 
-    let (st_b, tpl_b) = read_json(app.clone().oneshot(create_cat("tpl-exp", "Exp Letter", "experience")).await.unwrap()).await;
+    let (st_b, tpl_b) = read_json(
+        app.clone()
+            .oneshot(create_cat("tpl-exp", "Exp Letter", "experience"))
+            .await
+            .unwrap(),
+    )
+    .await;
     assert_eq!(st_b, StatusCode::OK);
     assert_eq!(tpl_b["category"], "experience");
     assert_eq!(tpl_b["is_default"], true);
@@ -677,7 +692,7 @@ async fn test_document_templates_crud() {
 #[tokio::test]
 async fn test_daily_close_and_reopen() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. Get expected figures for today
@@ -813,7 +828,7 @@ async fn test_daily_close_and_reopen() {
 #[tokio::test]
 async fn test_reports_and_csv_streaming() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // Aging Report JSON
@@ -877,7 +892,7 @@ async fn test_reports_and_csv_streaming() {
 #[tokio::test]
 async fn test_exports_suite() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. Export Customers
@@ -971,7 +986,7 @@ async fn test_exports_suite() {
 #[tokio::test]
 async fn test_analytics_and_events() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. Dashboard
@@ -1015,7 +1030,7 @@ async fn test_analytics_and_events() {
 #[tokio::test]
 async fn test_tenant_lifecycle_and_api_keys() {
     let state = setup_domain6_test_db().await;
-    let token = generate_test_token(1, &state.config.jwt_secret);
+    let token = generate_test_token(1, &state.config);
     let app = create_router(state.clone());
 
     // 1. List API Key Scopes

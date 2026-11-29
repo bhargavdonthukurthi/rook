@@ -27,6 +27,10 @@ fn create_token(user_id: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600,
     };
@@ -34,7 +38,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
     )
     .unwrap()
 }
@@ -54,7 +58,10 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 
 async fn setup_test_app() -> (AppState, String, String) {
     let db_path = std::env::temp_dir().join(format!("test_health_{}.db", uuid::Uuid::new_v4()));
-    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
+    let db = Builder::new_local(db_path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
     let conn = db.connect().unwrap();
 
     migrate(&conn).await.unwrap();
@@ -109,7 +116,9 @@ async fn setup_test_app() -> (AppState, String, String) {
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "test_jwt_secret".to_string(),
+        jwt_secret: "test_jwt_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -195,7 +204,10 @@ async fn test_firebase_exchange() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let expected_iss = format!("https://securetoken.google.com/{}", TEST_FIREBASE_PROJECT_ID);
+    let expected_iss = format!(
+        "https://securetoken.google.com/{}",
+        TEST_FIREBASE_PROJECT_ID
+    );
 
     let (state, _, _) = setup_test_app().await;
     let router = create_router(state);
@@ -252,7 +264,9 @@ async fn test_firebase_exchange() {
     }));
     let req = Request::post("/api/v1/auth/firebase/exchange")
         .header("content-type", "application/json")
-        .body(Body::from(json!({ "id_token": suspended_token }).to_string()))
+        .body(Body::from(
+            json!({ "id_token": suspended_token }).to_string(),
+        ))
         .unwrap();
 
     let resp = router.clone().oneshot(req).await.unwrap();

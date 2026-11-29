@@ -167,7 +167,10 @@ pub async fn create_milestone_invoice(
         ));
     }
 
-    if milestone.get("invoice_id").and_then(|v| v.as_i64()).is_some()
+    if milestone
+        .get("invoice_id")
+        .and_then(|v| v.as_i64())
+        .is_some()
         || matches!(
             milestone.get("status").and_then(|v| v.as_str()),
             Some("Invoiced" | "Billed")
@@ -197,7 +200,10 @@ pub async fn create_milestone_invoice(
         let _ = db
             .execute(
                 "DELETE FROM documents WHERE id = ? AND org_id = ?",
-                [LibsqlValue::Integer(invoice_id), LibsqlValue::Integer(org_id)],
+                [
+                    LibsqlValue::Integer(invoice_id),
+                    LibsqlValue::Integer(org_id),
+                ],
             )
             .await;
         return Err(AppError::Conflict(

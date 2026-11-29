@@ -8,7 +8,9 @@ pub struct Config {
     pub local_db_path: Option<String>,
     pub port: u16,
     pub rust_log: String,
-    pub jwt_secret: String, // Needed for porting JWT verification
+    pub jwt_secret: String,
+    pub jwt_issuer: String,
+    pub jwt_audience: String,
     pub oci_par_url: Option<String>,
     pub backup_encryption_key: Option<String>,
 }
@@ -124,9 +126,7 @@ impl Config {
             );
         }
         if self.firebase_project_id().is_none() {
-            return Err(
-                "FIREBASE_PROJECT_ID must be set outside development/test".to_string(),
-            );
+            return Err("FIREBASE_PROJECT_ID must be set outside development/test".to_string());
         }
         Ok(())
     }
@@ -138,7 +138,7 @@ impl Config {
     }
 
     pub fn from_env_vars() -> Self {
-        let is_local = Self::is_local_env(&Self::environment_from_env());
+        let _is_local = Self::is_local_env(&Self::environment_from_env());
         let database_url = env::var("TURSO_URL")
             .ok()
             .map(|u| u.trim().to_string())
@@ -169,15 +169,15 @@ impl Config {
         let rust_log = env::var("RUST_LOG")
             .unwrap_or_else(|_| "info,rust_api=debug,tower_http=debug".to_string());
 
-        let jwt_secret = match env::var("JWT_SECRET")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
-            Some(secret) => secret,
-            None if is_local => "development_secret".to_string(),
-            None => panic!("JWT_SECRET must be set outside development/test environments"),
-        };
+        let jwt_secret = env::var("JWT_SECRET").expect(
+            "JWT_SECRET must be set to a cryptographically random value of at least 32 bytes",
+        );
+        if jwt_secret.len() < 32 {
+            panic!("JWT_SECRET must be at least 32 bytes (256 bits)");
+        }
+
+        let jwt_issuer = env::var("JWT_ISSUER").unwrap_or_else(|_| "solohq-api".to_string());
+        let jwt_audience = env::var("JWT_AUDIENCE").unwrap_or_else(|_| "solohq-web".to_string());
 
         let oci_par_url = env::var("OCI_PAR_URL")
             .ok()
@@ -202,6 +202,8 @@ impl Config {
             port,
             rust_log,
             jwt_secret,
+            jwt_issuer,
+            jwt_audience,
             oci_par_url,
             backup_encryption_key,
         }

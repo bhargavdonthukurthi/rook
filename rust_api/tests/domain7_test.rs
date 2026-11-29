@@ -40,7 +40,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count, 45, "All 45 schema migrations must be applied");
+    assert_eq!(count, 46, "All 46 schema migrations must be applied");
 
     // Second run must be completely idempotent (no errors, no duplicates)
     migrate(&conn)
@@ -61,7 +61,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, 45, "Migration count remains 45");
+    assert_eq!(count2, 46, "Migration count remains 46");
 
     // Verify key tables exist
     let tables = [
@@ -98,6 +98,7 @@ async fn test_migration_backfill_for_pre_existing_org() {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL,
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -707,11 +708,23 @@ async fn test_purge_expired_orgs() {
     assert_eq!(purged_rfc, 1);
 
     let mut ms_rows = conn
-        .query("SELECT COUNT(*) FROM project_milestones WHERE project_id = 40", ())
+        .query(
+            "SELECT COUNT(*) FROM project_milestones WHERE project_id = 40",
+            (),
+        )
         .await
         .unwrap();
     assert_eq!(
-        ms_rows.next().await.unwrap().unwrap().get_value(0).unwrap().as_integer().copied().unwrap(),
+        ms_rows
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get_value(0)
+            .unwrap()
+            .as_integer()
+            .copied()
+            .unwrap(),
         0
     );
     let mut idem_rows = conn
@@ -719,7 +732,16 @@ async fn test_purge_expired_orgs() {
         .await
         .unwrap();
     assert_eq!(
-        idem_rows.next().await.unwrap().unwrap().get_value(0).unwrap().as_integer().copied().unwrap(),
+        idem_rows
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get_value(0)
+            .unwrap()
+            .as_integer()
+            .copied()
+            .unwrap(),
         0
     );
 }

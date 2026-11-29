@@ -100,9 +100,12 @@ pub async fn import_items(
     // Query existing items
     let mut existing_by_sku: std::collections::HashMap<String, (i64, String, Option<String>)> =
         std::collections::HashMap::new();
-    let mut existing_by_name: std::collections::HashMap<String, (i64, Option<String>, Option<String>)> =
+    let mut existing_by_name: std::collections::HashMap<
+        String,
+        (i64, Option<String>, Option<String>),
+    > = std::collections::HashMap::new();
+    let mut barcode_owner: std::collections::HashMap<String, i64> =
         std::collections::HashMap::new();
-    let mut barcode_owner: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
 
     let mut item_rows = db
         .query(
@@ -137,7 +140,8 @@ pub async fn import_items(
     }
 
     let mut seen_sku: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut seen_barcode: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen_barcode: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
     let mut seen_name: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
 
     // Plan: (action, matched_id)
@@ -367,14 +371,22 @@ pub async fn import_items(
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Text(item.name.trim().to_string()),
                     LibsqlValue::Text(final_sku),
-                    item.barcode.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+                    item.barcode
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
                     LibsqlValue::Text(item.unit),
                     LibsqlValue::Text(item.category),
                     LibsqlValue::Integer(item.price_minor),
-                    item.cost_price_minor.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
-                    item.tax_rate.map(LibsqlValue::Real).unwrap_or(LibsqlValue::Null),
+                    item.cost_price_minor
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    item.tax_rate
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
                     LibsqlValue::Integer(if track { 1 } else { 0 }),
-                    item.reorder_level_milli.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    item.reorder_level_milli
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
                     LibsqlValue::Text(meta_str),
                 ],
             )
@@ -400,7 +412,9 @@ pub async fn import_items(
                         LibsqlValue::Integer(milli),
                         cost_val,
                         LibsqlValue::Text(OPENING_STOCK_NOTE.to_string()),
-                        user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                        user_id
+                            .map(LibsqlValue::Integer)
+                            .unwrap_or(LibsqlValue::Null),
                     ],
                 )
                 .await?;
@@ -423,11 +437,19 @@ pub async fn import_items(
                     LibsqlValue::Integer(item.price_minor),
                     LibsqlValue::Text(item.unit),
                     LibsqlValue::Text(item.category),
-                    item.cost_price_minor.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
-                    item.barcode.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
-                    item.tax_rate.map(LibsqlValue::Real).unwrap_or(LibsqlValue::Null),
+                    item.cost_price_minor
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    item.barcode
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    item.tax_rate
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
                     LibsqlValue::Integer(if track { 1 } else { 0 }),
-                    item.reorder_level_milli.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                    item.reorder_level_milli
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(mid),
                 ],
@@ -451,7 +473,9 @@ pub async fn import_items(
                         LibsqlValue::Integer(milli),
                         cost_val,
                         LibsqlValue::Text(OPENING_STOCK_NOTE.to_string()),
-                        user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                        user_id
+                            .map(LibsqlValue::Integer)
+                            .unwrap_or(LibsqlValue::Null),
                     ],
                 )
                 .await?;
@@ -577,10 +601,7 @@ fn shape_item_with_pricing(
 ) -> Value {
     let mut obj = shape_item(row);
     if include_pricing && let Some(map) = obj.as_object_mut() {
-        let base_price = map
-            .get("price_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
+        let base_price = map.get("price_minor").and_then(|v| v.as_i64()).unwrap_or(0);
         let eff_price = row
             .get("effective_price_minor")
             .and_then(|v| v.as_i64())
@@ -1134,8 +1155,11 @@ pub async fn archive_item(
     let _ = get_item(db, org_id, item_id, false).await?;
 
     let sql = "UPDATE items SET archived_at = COALESCE(archived_at, datetime('now')), updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    db.execute(sql, [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
-        .await?;
+    db.execute(
+        sql,
+        [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)],
+    )
+    .await?;
 
     emit_event(
         db,
@@ -1161,8 +1185,11 @@ pub async fn restore_item(
     let _ = get_item(db, org_id, item_id, false).await?;
 
     let sql = "UPDATE items SET archived_at = NULL, updated_at = datetime('now') WHERE id = ? AND org_id = ?";
-    db.execute(sql, [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)])
-        .await?;
+    db.execute(
+        sql,
+        [LibsqlValue::Integer(item_id), LibsqlValue::Integer(org_id)],
+    )
+    .await?;
 
     emit_event(
         db,

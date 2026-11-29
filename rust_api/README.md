@@ -9,7 +9,8 @@ This is a Rust (Axum) service designed to incrementally migrate endpoints from t
    cp .env.example .env
    ```
 2. Set your `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
-3. Run the service:
+3. Set `JWT_SECRET` to a cryptographically random value of at least 32 bytes. The service refuses to start without it. `JWT_ISSUER` and `JWT_AUDIENCE` default to `solohq-api` and `solohq-web`.
+4. Run the service:
    ```bash
    cargo run
    ```

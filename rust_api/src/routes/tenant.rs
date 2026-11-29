@@ -28,13 +28,8 @@ pub async fn export_organization(
     let conn = state.conn()?;
     ctx.require_role(&["owner"])?;
 
-    let export = tenant::export_org(
-        &conn,
-        ctx.org_id,
-        params.include_files,
-        Some(ctx.user_id),
-    )
-    .await?;
+    let export =
+        tenant::export_org(&conn, ctx.org_id, params.include_files, Some(ctx.user_id)).await?;
     let json_bytes = serde_json::to_vec_pretty(&export).unwrap_or_default();
 
     let filename = format!("rook-org-{}-export.json", ctx.org_id);
@@ -66,8 +61,7 @@ pub async fn delete_organization(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner"])?;
-    let res =
-        tenant::request_deletion(&conn, ctx.org_id, ctx.user_id, &params.confirm, 30).await?;
+    let res = tenant::request_deletion(&conn, ctx.org_id, ctx.user_id, &params.confirm, 30).await?;
     Ok(Json(res))
 }
 
@@ -76,8 +70,7 @@ pub async fn list_deleted_organizations(
     user: CurrentUser,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
     let conn = state.conn()?;
-    let res =
-        tenant::list_pending_deletion(&conn, user.user_id, user.is_super_admin, 30).await?;
+    let res = tenant::list_pending_deletion(&conn, user.user_id, user.is_super_admin, 30).await?;
     Ok(Json(res))
 }
 
@@ -87,8 +80,7 @@ pub async fn restore_deleted_organization(
     Path(deleted_org_id): Path<i64>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
-    let res =
-        tenant::restore_org(&conn, user.user_id, user.is_super_admin, deleted_org_id).await?;
+    let res = tenant::restore_org(&conn, user.user_id, user.is_super_admin, deleted_org_id).await?;
     Ok(Json(res))
 }
 

@@ -35,13 +35,8 @@ pub async fn list_contracts(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
-    let contracts = db_list_contracts(
-        &conn,
-        ctx.org_id,
-        query.project_id,
-        query.status.as_deref(),
-    )
-    .await?;
+    let contracts =
+        db_list_contracts(&conn, ctx.org_id, query.project_id, query.status.as_deref()).await?;
     Ok(Json(contracts))
 }
 
@@ -80,14 +75,8 @@ pub async fn update_contract(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let contract = db_save_contract(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        payload,
-        Some(contract_id),
-    )
-    .await?;
+    let contract =
+        db_save_contract(&conn, ctx.org_id, ctx.user_id, payload, Some(contract_id)).await?;
     Ok(Json(contract))
 }
 
@@ -123,15 +112,8 @@ pub async fn create_contract_item(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let item = db_save_contract_item(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        contract_id,
-        payload,
-        None,
-    )
-    .await?;
+    let item =
+        db_save_contract_item(&conn, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
     Ok(Json(item))
 }
 
@@ -188,15 +170,8 @@ pub async fn create_change_order(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let order = db_save_change_order(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        contract_id,
-        payload,
-        None,
-    )
-    .await?;
+    let order =
+        db_save_change_order(&conn, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
     Ok(Json(order))
 }
 

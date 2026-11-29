@@ -23,6 +23,7 @@ async fn setup_domain3_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -276,7 +277,9 @@ async fn setup_domain3_test_db() -> AppState {
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "test_jwt_secret".to_string(),
+        jwt_secret: "test_jwt_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -297,6 +300,10 @@ fn create_token(user_id: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600,
     };
@@ -304,7 +311,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(b"test_jwt_secret"),
+        &EncodingKey::from_secret(b"test_jwt_secret_at_least_32_bytes_long"),
     )
     .unwrap()
 }

@@ -59,8 +59,7 @@ pub async fn create_project(
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
     let project =
-        crate::db::projects::save_project(&conn, ctx.org_id, payload, None, ctx.user_id)
-            .await?;
+        crate::db::projects::save_project(&conn, ctx.org_id, payload, None, ctx.user_id).await?;
     Ok(Json(project))
 }
 
@@ -102,8 +101,7 @@ pub async fn get_portfolio_profitability_summary(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
-    let summary =
-        crate::db::projects::portfolio_profitability_summary(&conn, ctx.org_id).await?;
+    let summary = crate::db::projects::portfolio_profitability_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
 }
 

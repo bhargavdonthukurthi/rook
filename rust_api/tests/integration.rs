@@ -13,7 +13,8 @@ use tower::ServiceExt;
 
 // Helper to set up a local in-memory libsql for testing
 async fn setup_test_db() -> AppState {
-    let db_path = std::env::temp_dir().join(format!("test_integration_{}.db", uuid::Uuid::new_v4()));
+    let db_path =
+        std::env::temp_dir().join(format!("test_integration_{}.db", uuid::Uuid::new_v4()));
     let db = libsql::Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
@@ -26,6 +27,7 @@ async fn setup_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -447,7 +449,9 @@ async fn setup_test_db() -> AppState {
         local_db_path: None,
         port: 8081,
         rust_log: "".to_string(),
-        jwt_secret: "test_secret".to_string(),
+        jwt_secret: "test_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -468,6 +472,10 @@ fn create_valid_token(user_id: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600, // 1 hour
     };
@@ -475,7 +483,7 @@ fn create_valid_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_secret".as_bytes()),
+        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()),
     )
     .unwrap()
 }
@@ -489,6 +497,10 @@ fn create_expired_token(user_id: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now - 7200,
         exp: now - 3600, // expired 1 hour ago
     };
@@ -496,7 +508,7 @@ fn create_expired_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_secret".as_bytes()),
+        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()),
     )
     .unwrap()
 }
@@ -1593,7 +1605,16 @@ async fn test_org_modules_table_entitlement_enforcement() {
 async fn test_ctx_require_module_direct_checks() {
     let state = setup_test_db().await;
     let conn = state.conn().unwrap();
-    let ctx = rust_api::auth::OrgContext::new(1, 1, "owner".to_string(), "pro".to_string(), false);
+    let ctx = rust_api::auth::OrgContext::new(
+        1,
+        1,
+        "owner".to_string(),
+        "pro".to_string(),
+        false,
+        rust_api::auth::active_modules_for_org(&conn, 1)
+            .await
+            .unwrap(),
+    );
 
     // 1. Base module always enabled
     assert!(ctx.require_module(&conn, "team").await.is_ok());
@@ -1603,10 +1624,7 @@ async fn test_ctx_require_module_direct_checks() {
     assert!(ctx.require_module(&conn, "clients").await.is_ok());
 
     // 3. Unsubscribed module
-    let err = ctx
-        .require_module(&conn, "timesheets")
-        .await
-        .unwrap_err();
+    let err = ctx.require_module(&conn, "timesheets").await.unwrap_err();
     match err {
         rust_api::error::AppError::ModuleNotEnabled(mod_name) => {
             assert_eq!(mod_name, "timesheets");
@@ -1615,8 +1633,16 @@ async fn test_ctx_require_module_direct_checks() {
     }
 
     // 4. Org 4 directly: projects disabled
-    let ctx_org4 =
-        rust_api::auth::OrgContext::new(4, 1, "owner".to_string(), "trial".to_string(), false);
+    let ctx_org4 = rust_api::auth::OrgContext::new(
+        4,
+        1,
+        "owner".to_string(),
+        "trial".to_string(),
+        false,
+        rust_api::auth::active_modules_for_org(&conn, 4)
+            .await
+            .unwrap(),
+    );
     assert!(ctx_org4.require_module(&conn, "clients").await.is_ok());
     assert!(ctx_org4.require_module(&conn, "team").await.is_ok());
     let err4 = ctx_org4
@@ -1710,8 +1736,16 @@ async fn test_empty_enabled_modules_disables_all_optional_modules() {
         .await
         .unwrap();
 
-    let ctx =
-        rust_api::auth::OrgContext::new(6, 1, "owner".to_string(), "trial".to_string(), false);
+    let ctx = rust_api::auth::OrgContext::new(
+        6,
+        1,
+        "owner".to_string(),
+        "trial".to_string(),
+        false,
+        rust_api::auth::active_modules_for_org(&conn, 6)
+            .await
+            .unwrap(),
+    );
 
     // Base module 'team' is always enabled
     assert!(ctx.require_module(&conn, "team").await.is_ok());
@@ -1761,8 +1795,16 @@ async fn test_org_table_without_enabled_modules_column() {
     .await
     .unwrap();
 
-    let ctx =
-        rust_api::auth::OrgContext::new(7, 1, "owner".to_string(), "trial".to_string(), false);
+    let ctx = rust_api::auth::OrgContext::new(
+        7,
+        1,
+        "owner".to_string(),
+        "trial".to_string(),
+        false,
+        rust_api::auth::active_modules_for_org(&conn, 7)
+            .await
+            .unwrap(),
+    );
 
     // Must not panic with 'no such column: enabled_modules' and should use preset
     assert!(ctx.require_module(&conn, "projects").await.is_ok());

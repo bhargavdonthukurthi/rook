@@ -28,6 +28,10 @@ fn create_token(user_id: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600,
     };
@@ -35,7 +39,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
     )
     .unwrap()
 }
@@ -63,7 +67,10 @@ async fn read_json(resp: axum::response::Response) -> (StatusCode, Value) {
 
 async fn setup_storage_test_db(oci_url: Option<String>) -> (AppState, i64, i64, String) {
     let db_path = std::env::temp_dir().join(format!("test_storage_{}.db", uuid::Uuid::new_v4()));
-    let db = Builder::new_local(db_path.to_str().unwrap()).build().await.unwrap();
+    let db = Builder::new_local(db_path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
     let conn = db.connect().unwrap();
 
     // Run all schema migrations
@@ -109,7 +116,9 @@ async fn setup_storage_test_db(oci_url: Option<String>) -> (AppState, i64, i64, 
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "test_jwt_secret".to_string(),
+        jwt_secret: "test_jwt_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: oci_url.clone(),
         backup_encryption_key: None,
     };
@@ -277,7 +286,9 @@ async fn test_backup_due_and_prune() {
     let interval_hours = 24;
 
     // Never backed up -> due
-    let due = backup_due(&state.conn().unwrap(), now, interval_hours).await.unwrap();
+    let due = backup_due(&state.conn().unwrap(), now, interval_hours)
+        .await
+        .unwrap();
     assert!(due);
 
     // Record a recent successful backup
@@ -289,7 +300,9 @@ async fn test_backup_due_and_prune() {
         .await
         .unwrap();
 
-    let due_recent = backup_due(&state.conn().unwrap(), now, interval_hours).await.unwrap();
+    let due_recent = backup_due(&state.conn().unwrap(), now, interval_hours)
+        .await
+        .unwrap();
     assert!(!due_recent);
 
     // Prune backups with unconfigured storage

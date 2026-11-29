@@ -40,7 +40,9 @@ async fn test_init_db_creates_parent_directory_for_replica() {
         local_db_path: Some(test_db_path),
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "secret".to_string(),
+        jwt_secret: "test_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -68,7 +70,9 @@ async fn test_init_db_remote_mode_when_local_path_none() {
         local_db_path: None,
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "secret".to_string(),
+        jwt_secret: "test_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -90,7 +94,9 @@ async fn test_init_db_local_path_without_parent_does_not_panic() {
         local_db_path: Some("temp_test_no_parent_replica.db".to_string()),
         port: 8081,
         rust_log: "info".to_string(),
-        jwt_secret: "secret".to_string(),
+        jwt_secret: "test_secret_at_least_32_bytes_long".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };

@@ -814,7 +814,11 @@ pub async fn get_sales_summary(
 
             if l_tax > 0 || l_rate > 0 {
                 let slot = tax_groups.entry(l_rate).or_insert((0, 0));
-                slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
+                slot.0 += if inclusive {
+                    l_taxable - l_tax
+                } else {
+                    l_taxable
+                };
                 slot.1 += l_tax;
             }
 

@@ -1224,8 +1224,8 @@ pub async fn save_document_with_opts(
         .and_then(|p| p.get("retention_percent"))
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
-    let retention_added_or_changed =
-        retention_percent > 0.0 && (previous.is_none() || (retention_percent - prev_retention).abs() > 1e-9);
+    let retention_added_or_changed = retention_percent > 0.0
+        && (previous.is_none() || (retention_percent - prev_retention).abs() > 1e-9);
     let next_is_boq = items_json_val
         .as_object()
         .and_then(|o| o.get("isCustomTable"))

@@ -152,14 +152,7 @@ pub async fn create_item(
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
-    let item = db_create_item(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        payload,
-        inventory_enabled,
-    )
-    .await?;
+    let item = db_create_item(&conn, ctx.org_id, ctx.user_id, payload, inventory_enabled).await?;
     Ok(Json(item))
 }
 
@@ -214,14 +207,7 @@ pub async fn archive_item(
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
-    let item = db_archive_item(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        item_id,
-        inventory_enabled,
-    )
-    .await?;
+    let item = db_archive_item(&conn, ctx.org_id, ctx.user_id, item_id, inventory_enabled).await?;
     Ok(Json(item))
 }
 
@@ -234,14 +220,7 @@ pub async fn restore_item(
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_manage()?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
-    let item = db_restore_item(
-        &conn,
-        ctx.org_id,
-        ctx.user_id,
-        item_id,
-        inventory_enabled,
-    )
-    .await?;
+    let item = db_restore_item(&conn, ctx.org_id, ctx.user_id, item_id, inventory_enabled).await?;
     Ok(Json(item))
 }
 

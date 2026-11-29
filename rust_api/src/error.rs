@@ -86,9 +86,10 @@ impl IntoResponse for AppError {
             AppError::UnprocessableEntity(msg) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": msg }))
             }
-            AppError::UnprocessableDetail(detail) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, json!({ "detail": detail }))
-            }
+            AppError::UnprocessableDetail(detail) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "detail": detail }),
+            ),
             AppError::ServiceUnavailable(msg) => {
                 (StatusCode::SERVICE_UNAVAILABLE, json!({ "detail": msg }))
             }

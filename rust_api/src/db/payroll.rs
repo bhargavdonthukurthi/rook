@@ -413,14 +413,8 @@ pub fn shape_payroll_run(row: Value) -> Value {
         Some(Value::Object(obj)) => Value::Object(obj.clone()),
         _ => json!({}),
     };
-    let exceptions = parsed_meta
-        .get("exceptions")
-        .cloned()
-        .unwrap_or(json!([]));
-    let overrides = parsed_meta
-        .get("overrides")
-        .cloned()
-        .unwrap_or(json!([]));
+    let exceptions = parsed_meta.get("exceptions").cloned().unwrap_or(json!([]));
+    let overrides = parsed_meta.get("overrides").cloned().unwrap_or(json!([]));
     map.insert("exceptions".to_string(), exceptions);
     map.insert("overrides".to_string(), overrides);
     map.insert("meta_json".to_string(), parsed_meta);
@@ -1763,7 +1757,10 @@ pub async fn pay_payroll_run(
                 let mut ln_rows = tx
                     .query(
                         "SELECT balance_minor FROM employee_loans WHERE id = ? AND org_id = ?",
-                        [libsql::Value::Integer(ref_id), libsql::Value::Integer(org_id)],
+                        [
+                            libsql::Value::Integer(ref_id),
+                            libsql::Value::Integer(org_id),
+                        ],
                     )
                     .await?;
                 let capped_amt = if let Some(r) = ln_rows.next().await? {

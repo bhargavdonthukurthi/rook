@@ -513,7 +513,11 @@ pub fn row_to_entry(row: &Value) -> Value {
                 let l_rate = (l.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1000.0)
                     .round() as i64;
                 let slot = groups.entry(l_rate).or_insert((0, 0));
-                slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
+                slot.0 += if inclusive {
+                    l_taxable - l_tax
+                } else {
+                    l_taxable
+                };
                 slot.1 += l_tax;
             }
         } else if let Some(r) = rate {
@@ -1640,7 +1644,10 @@ pub async fn record_sale_with_idempotency(
             "bill_discount_is_percent".to_string(),
             json!(payload.bill_discount_is_percent.unwrap_or(true)),
         );
-        meta_map.insert("bill_discount_minor".to_string(), json!(bill_discount_minor));
+        meta_map.insert(
+            "bill_discount_minor".to_string(),
+            json!(bill_discount_minor),
+        );
     }
     if let Some(outlet) = normalize_opt_text(payload.outlet.as_deref()) {
         meta_map.insert("outlet".to_string(), json!(outlet));
@@ -3202,7 +3209,8 @@ pub async fn list_account_payments(
         let related_id: Option<i64> = r.get(9)?;
 
         // Compute FIFO settlement once per client on this page rather than per payment row.
-        if !settles_by_client.contains_key(&client_id) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = settles_by_client.entry(client_id)
+        {
             let c_entries = client_entries(db, org_id, client_id).await?;
             let comp = compute_statement(&c_entries, &today);
             let mut by_id = std::collections::HashMap::new();
@@ -3213,7 +3221,7 @@ pub async fn list_account_payments(
                     by_id.insert(eid, s.clone());
                 }
             }
-            settles_by_client.insert(client_id, by_id);
+            slot.insert(by_id);
         }
         let settles = settles_by_client
             .get(&client_id)
@@ -3870,9 +3878,9 @@ pub async fn import_customers(
                 balance_added = true;
                 if let Some(ref tx) = tx_opt {
                     let ref_no = next_reference(tx, org_id, "OB-").await?;
-                    let due = item
-                        .due_date
-                        .unwrap_or_else(|| add_days(&item.op_date, item.credit_days.unwrap_or(default_days)));
+                    let due = item.due_date.unwrap_or_else(|| {
+                        add_days(&item.op_date, item.credit_days.unwrap_or(default_days))
+                    });
                     tx.execute(
                         r#"
                             INSERT INTO account_entries (
@@ -3940,9 +3948,9 @@ pub async fn import_customers(
                 balance_added = true;
                 if let (Some(tx), Some(real_cid)) = (&tx_opt, cid) {
                     let ref_no = next_reference(tx, org_id, "OB-").await?;
-                    let due = item
-                        .due_date
-                        .unwrap_or_else(|| add_days(&item.op_date, item.credit_days.unwrap_or(default_days)));
+                    let due = item.due_date.unwrap_or_else(|| {
+                        add_days(&item.op_date, item.credit_days.unwrap_or(default_days))
+                    });
                     tx.execute(
                         r#"
                             INSERT INTO account_entries (

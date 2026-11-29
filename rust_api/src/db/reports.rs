@@ -1030,7 +1030,11 @@ pub async fn tax_summary(
                             .unwrap_or(0.0);
                         let r_key = (l_rate * 1000.0).round() as i64;
                         let slot = groups.entry(r_key).or_insert((0, 0));
-                        slot.0 += if inclusive { l_taxable - l_tax } else { l_taxable };
+                        slot.0 += if inclusive {
+                            l_taxable - l_tax
+                        } else {
+                            l_taxable
+                        };
                         slot.1 += l_tax;
                     }
                     Some(
@@ -1045,7 +1049,10 @@ pub async fn tax_summary(
                             })
                             .collect(),
                     )
-                } else if let Some(rate) = tax_meta.and_then(|t| t.get("rate")).and_then(|v| v.as_f64()) {
+                } else if let Some(rate) = tax_meta
+                    .and_then(|t| t.get("rate"))
+                    .and_then(|v| v.as_f64())
+                {
                     let amount = row_json
                         .get("amount_minor")
                         .and_then(|v| v.as_i64())

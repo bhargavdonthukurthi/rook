@@ -23,6 +23,7 @@ async fn setup_domain5_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
             email TEXT COLLATE NOCASE, display_name TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
             is_super_admin INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
+            token_version INTEGER NOT NULL DEFAULT 1,
             default_org_id INTEGER, last_login_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -462,6 +463,8 @@ async fn setup_domain5_test_db() -> AppState {
         port: 8081,
         rust_log: "info".to_string(),
         jwt_secret: "test_jwt_secret_workforce_domain5".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
         oci_par_url: None,
         backup_encryption_key: None,
     };
@@ -481,6 +484,10 @@ fn create_auth_token(user_id: i64, secret: &str) -> String {
     let claims = Claims {
         sub: user_id.to_string(),
         r#type: "access".to_string(),
+        iss: "solohq-api".to_string(),
+        aud: "solohq-web".to_string(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        token_version: 1,
         iat: now,
         exp: now + 3600,
     };
@@ -1461,12 +1468,18 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
     });
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/employees/{}/compensations", emp_id))
+        .uri(format!(
+            "/api/v1/organizations/1/employees/{}/compensations",
+            emp_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .header("Content-Type", "application/json")
         .body(Body::from(serde_json::to_vec(&comp_payload).unwrap()))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Pay rate rules with is_active=true filter must not reference non-existent SQL column
     let req = Request::builder()
@@ -1475,7 +1488,10 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
         .header("Authorization", format!("Bearer {}", owner_token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Advance 20000 with installments_count=2 in meta_json
     let req = Request::builder()
@@ -1488,7 +1504,15 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
         ))
         .unwrap();
     let adv: Value = serde_json::from_slice(
-        &app.clone().oneshot(req).await.unwrap().into_body().collect().await.unwrap().to_bytes(),
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
     )
     .unwrap();
     let adv_id = adv["id"].as_i64().unwrap();
@@ -1496,12 +1520,20 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
     // Disburse advance
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/advances/{}/disburse", adv_id))
+        .uri(format!(
+            "/api/v1/organizations/1/advances/{}/disburse",
+            adv_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .header("Content-Type", "application/json")
-        .body(Body::from(serde_json::to_vec(&json!({"disbursed_date": "2026-04-01"})).unwrap()))
+        .body(Body::from(
+            serde_json::to_vec(&json!({"disbursed_date": "2026-04-01"})).unwrap(),
+        ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Reject zero/negative repayment
     let req = Request::builder()
@@ -1509,7 +1541,9 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
         .uri(format!("/api/v1/organizations/1/advances/{}/repay", adv_id))
         .header("Authorization", format!("Bearer {}", owner_token))
         .header("Content-Type", "application/json")
-        .body(Body::from(serde_json::to_vec(&json!({"amount_minor": -500})).unwrap()))
+        .body(Body::from(
+            serde_json::to_vec(&json!({"amount_minor": -500})).unwrap(),
+        ))
         .unwrap();
     assert_eq!(
         app.clone().oneshot(req).await.unwrap().status(),
@@ -1534,20 +1568,32 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
         ))
         .unwrap();
     let run: Value = serde_json::from_slice(
-        &app.clone().oneshot(req).await.unwrap().into_body().collect().await.unwrap().to_bytes(),
+        &app.clone()
+            .oneshot(req)
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
     )
     .unwrap();
     let run_id = run["id"].as_i64().unwrap();
 
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/payroll-runs/{}/calculate", run_id))
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/calculate",
+            run_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .body(Body::empty())
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let calc: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let calc: Value =
+        serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     // Base 100000 + 10% HRA (10000) = 110000 gross; 5% TDS (5000) + half advance (10000) = 15000 deductions -> 95000 net
     assert_eq!(calc["total_gross_minor"], 110000);
     assert_eq!(calc["total_deductions_minor"], 15000);
@@ -1555,31 +1601,53 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
 
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/payroll-runs/{}/approve", run_id))
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/approve",
+            run_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/payroll-runs/{}/pay", run_id))
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/pay",
+            run_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .header("Content-Type", "application/json")
-        .body(Body::from(serde_json::to_vec(&json!({"payment_reference": "ACH-1"})).unwrap()))
+        .body(Body::from(
+            serde_json::to_vec(&json!({"payment_reference": "ACH-1"})).unwrap(),
+        ))
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Paying again must return error (non-200)
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/payroll-runs/{}/pay", run_id))
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/pay",
+            run_id
+        ))
         .header("Authorization", format!("Bearer {}", owner_token))
         .header("Content-Type", "application/json")
-        .body(Body::from(serde_json::to_vec(&json!({"payment_reference": "ACH-2"})).unwrap()))
+        .body(Body::from(
+            serde_json::to_vec(&json!({"payment_reference": "ACH-2"})).unwrap(),
+        ))
         .unwrap();
     let second_pay = app.clone().oneshot(req).await.unwrap();
-    assert!(second_pay.status() == StatusCode::BAD_REQUEST || second_pay.status() == StatusCode::CONFLICT);
+    assert!(
+        second_pay.status() == StatusCode::BAD_REQUEST
+            || second_pay.status() == StatusCode::CONFLICT
+    );
 
     // RBAC: cashier cannot read any workforce/payroll/financial routes; member cannot approve payroll or repay advances
     for uri in [
@@ -1596,13 +1664,22 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
             .header("Authorization", format!("Bearer {}", cashier_token))
             .body(Body::empty())
             .unwrap();
-        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
     }
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/organizations/1/payroll-runs/{}/approve", run_id))
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{}/approve",
+            run_id
+        ))
         .header("Authorization", format!("Bearer {}", member_token))
         .body(Body::empty())
         .unwrap();
-    assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
 }
