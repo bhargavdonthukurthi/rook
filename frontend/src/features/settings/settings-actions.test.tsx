@@ -100,7 +100,7 @@ test("notification approval records decision and handoff stays explicit; member 
     },
   ];
   let approved = 0;
-  const { user } = await coreSetup("/org/21/settings/notifications");
+  const { user } = await coreSetup("/org/21/notifications");
   server.use(
     http.get(`${base}/organizations/21/notification-drafts`, () =>
       HttpResponse.json(drafts),

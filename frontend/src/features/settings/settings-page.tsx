@@ -30,7 +30,7 @@ import { OutletsStaffSection } from "./outlets-staff-section";
 import { PaymentModesSection } from "./payment-modes-section";
 import { AccountingSection } from "./accounting-section";
 import { ApiKeysSection } from "./api-keys";
-import { NotificationsSection, SecuritySection } from "./activity-sections";
+import { SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
 import {
   SETTINGS_REGISTRY,
@@ -346,8 +346,6 @@ export default function SettingsPage() {
               <AccountingSection />
             ) : section === "api" ? (
               <ApiKeysSection />
-            ) : section === "notifications" ? (
-              <NotificationsSection />
             ) : section === "security" ? (
               <SecuritySection />
             ) : section === "data" ? (

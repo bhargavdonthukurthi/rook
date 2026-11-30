@@ -9,9 +9,9 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 test.each([
-  ["notifications", "notification-drafts", "No pending notification drafts."],
-  ["security", "events", "No audit events in the selected date range."],
-  ["api", "api-keys", "No API keys yet."],
+  ["/org/21/notifications", "notification-drafts", "No pending notification drafts."],
+  ["/org/21/settings/security", "events", "No audit events in the selected date range."],
+  ["/org/21/settings/api", "api-keys", "No API keys yet."],
 ])(
   "%s shows a compact loaded empty state without pagination",
   async (route, endpoint, message) => {
@@ -23,7 +23,7 @@ test.each([
         HttpResponse.json([]),
       ),
     );
-    await coreSetup(`/org/21/settings/${route}`);
+    await coreSetup(route);
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByRole("table")).toBeNull();
   },
@@ -35,7 +35,7 @@ test("notification query failures retain the table error and retry instead of an
       HttpResponse.json({ detail: "Queue unavailable" }, { status: 403 }),
     ),
   );
-  await coreSetup("/org/21/settings/notifications");
+  await coreSetup("/org/21/notifications");
   expect(
     await screen.findByText(
       "You do not have permission to perform this action.",

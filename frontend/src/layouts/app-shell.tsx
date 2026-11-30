@@ -134,7 +134,6 @@ const SETTINGS_SECTION_NAMES: Record<string, string> = {
   modules: "Modules & Features",
   accounting: "Accounting & Tally",
   security: "Security & Access",
-  notifications: "Notifications",
   api: "API & Webhooks",
   data: "Data & Storage",
 };
@@ -300,10 +299,17 @@ export function AppHeader({
         )}
         {notificationsHref ? (
           <Link
-            className="header-utility-link"
+            className={cn(
+              "header-utility-link",
+              location.pathname.endsWith("/notifications") &&
+                "header-utility-active",
+            )}
             to={notificationsHref}
             aria-label="Notifications"
             title="Client notification drafts & queue"
+            aria-current={
+              location.pathname.endsWith("/notifications") ? "page" : undefined
+            }
           >
             <Bell aria-hidden="true" />
           </Link>

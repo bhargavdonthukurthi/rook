@@ -34,6 +34,7 @@ import {
 } from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
 import { matchesCapability, type CapabilitySpec } from "./capabilities";
+import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
 const noModules: readonly string[] = [];
 /**
@@ -169,6 +170,16 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
         returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
         search={search}
+        headerActions={
+          !isSettings && profile.data && modules.data ? (
+            <QuickCreateMenu
+              orgId={context.orgId!}
+              organization={profile.data}
+              modules={modules.data}
+              role={role}
+            />
+          ) : undefined
+        }
         workspace={
           <OrganizationSwitcher
             currentId={context.orgId!}
@@ -196,7 +207,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
         }
         notificationsHref={
           canEditNonRetail(role)
-            ? `/org/${context.orgId}/settings/notifications`
+            ? `/org/${context.orgId}/notifications`
             : undefined
         }
         notificationsDisabledReason={

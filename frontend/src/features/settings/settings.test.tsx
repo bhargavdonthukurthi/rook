@@ -105,7 +105,7 @@ test("viewer cannot mutate settings, request keys/events/notifications, or owner
   const { router } = await coreSetup("/org/21/settings/profile", "viewer");
   await screen.findByLabelText(/^Legal company name/);
   expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
-  for (const section of ["api", "security", "notifications", "data"]) {
+  for (const section of ["api", "security", "data"]) {
     await act(() => router.navigate(`/org/21/settings/${section}`));
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull(),

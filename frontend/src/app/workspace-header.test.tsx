@@ -27,7 +27,7 @@ test("owner header links real settings routes without prefetching notifications 
   ).toHaveAttribute("href", "/org/21/settings/profile");
   expect(
     within(header).getByRole("link", { name: "Notifications" }),
-  ).toHaveAttribute("href", "/org/21/settings/notifications");
+  ).toHaveAttribute("href", "/org/21/notifications");
   expect(
     screen.getAllByRole("combobox", { name: "Organization" }),
   ).toHaveLength(1);
@@ -76,4 +76,31 @@ test("settings workspace preserves organization switcher and displays settings b
   const header = await screen.findByRole("banner");
   expect(within(header).getByRole("combobox", { name: "Organization" })).toBeVisible();
   expect(within(header).getByText("Settings")).toBeVisible();
+});
+
+test("global + quick-create menu shows retail and subcontracting actions by preset and role", async () => {
+  const { user } = await coreSetup("/org/21/clients", "owner", [
+    "clients",
+    "projects",
+    "sales",
+    "customer_accounts",
+    "price_book",
+    "suppliers",
+    "quotes",
+    "invoices",
+    "payment_applications",
+  ]);
+  const header = await screen.findByRole("banner");
+  const trigger = await within(header).findByRole("button", {
+    name: "Quick create",
+  });
+  expect(trigger).toBeVisible();
+  await user.click(trigger);
+
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: /New POS Sale/i })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: /Purchase Bill/i })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: /New Quote/i })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: /New Invoice/i })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: /Payment Application/i })).toBeVisible();
 });

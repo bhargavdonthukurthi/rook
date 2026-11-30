@@ -8,7 +8,6 @@
 
 import type { LucideIcon } from "lucide-react";
 import {
-  Bell,
   Building2,
   CreditCard,
   Database,
@@ -23,7 +22,7 @@ import {
 } from "lucide-react";
 import type { Organization, Role } from "../../api/contracts";
 import { matchesCapability, type CapabilitySpec } from "../../app/capabilities";
-import { canEditRecords, canManage } from "../../auth/permissions";
+import { canManage } from "../../auth/permissions";
 import { orgTaxJurisdiction } from "../../domain/sales-tax";
 
 export type SettingsScope = "common" | "module";
@@ -229,29 +228,6 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     allowed: canManage,
     keywords:
       "security access audit log sessions activity tamper-evident compliance trace logs actors",
-  },
-  {
-    id: "notifications",
-    label: "Notifications",
-    subtitle: "Client email & SMS drafts, customer receipts & automated outbox",
-    icon: Bell,
-    scope: "module",
-    group: "administration",
-    groupTitle: "Administration",
-    allowed: canEditRecords,
-    requiredModules: [
-      "invoices",
-      "quotes",
-      "sales",
-      "customer_accounts",
-      "clients",
-    ],
-    requiredCapabilities: {
-      anyOf: ["invoices", "quotes", "sales", "customer_accounts", "clients"],
-      allowed: canEditRecords,
-    },
-    keywords:
-      "notifications email sms drafts receipts outbox automation delivery alerts customer messages",
   },
 
   // Group: Developer tools

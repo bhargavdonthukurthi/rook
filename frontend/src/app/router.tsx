@@ -206,6 +206,10 @@ export function createAppRoutes(): RouteObject[] {
                             ).default,
                           }),
                         },
+                        {
+                          path: "settings/notifications",
+                          element: <Navigate replace to="../notifications" />,
+                        },
                         ...["settings/:section", "settings"].map((path) => ({
                           path,
                           lazy: async () => ({
@@ -215,6 +219,16 @@ export function createAppRoutes(): RouteObject[] {
                           }),
                         })),
                       ],
+                    },
+                    {
+                      path: "notifications",
+                      lazy: async () => ({
+                        Component: (
+                          await import(
+                            "../features/notifications/notifications-page"
+                          )
+                        ).default,
+                      }),
                     },
                     {
                       path: "clients",
