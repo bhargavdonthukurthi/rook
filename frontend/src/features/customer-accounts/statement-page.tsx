@@ -455,7 +455,11 @@ function Statement({ id }: { id: number }) {
       highlights={
         <HighlightsPanel
           icon={<HandCoins />}
-          objectLabel="Customer account"
+          objectLabel={
+            statement.client.account_code
+              ? `Customer account · ${statement.client.account_code}`
+              : "Customer account"
+          }
           title={name}
           status={
             summary.overdue_minor > 0 || overLimit ? (

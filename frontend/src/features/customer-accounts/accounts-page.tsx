@@ -184,8 +184,12 @@ export default function AccountsPage() {
             <Link to={`${base}/${row.original.client_id}`}>
               {row.original.name}
             </Link>
-            {row.original.phone && (
-              <span className="text-secondary block">{row.original.phone}</span>
+            {(row.original.account_code || row.original.phone) && (
+              <span className="text-secondary block">
+                {[row.original.account_code, row.original.phone]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
             )}
           </div>
         ),

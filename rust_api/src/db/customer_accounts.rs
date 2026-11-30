@@ -2943,6 +2943,10 @@ pub async fn void_account_entry(
     view.ok_or(AppError::ResourceNotFound)
 }
 
+pub fn format_account_code(client_id: i64) -> String {
+    (100_000 + client_id).to_string()
+}
+
 pub async fn get_customer_statement(
     db: &Connection,
     org_id: i64,
@@ -3077,6 +3081,7 @@ pub async fn get_customer_statement(
 
     let client_obj = json!({
         "id": client["id"],
+        "account_code": format_account_code(client_id),
         "name": client["name"],
         "phone": client.get("phone").unwrap_or(&Value::Null),
         "email": client.get("email").unwrap_or(&Value::Null),
@@ -3342,9 +3347,11 @@ pub async fn list_customer_accounts(
             customers_over_limit += 1;
         }
 
-        let search_text = format!("{} {} {}", name, phone, contact).to_lowercase();
+        let account_code = format_account_code(cid);
+        let search_text = format!("{} {} {} {}", account_code, name, phone, contact).to_lowercase();
         accounts.push(json!({
             "client_id": cid,
+            "account_code": account_code,
             "name": name,
             "phone": phone,
             "balance_minor": balance,

@@ -237,6 +237,7 @@ const pagedSchema = <T extends z.ZodType>(row: T) =>
 
 export const accountRowSchema = z.object({
   client_id: z.number().int(),
+  account_code: z.string().nullish(),
   name: text,
   phone: text,
   balance_minor: minor,
@@ -341,6 +342,7 @@ export const OVERVIEW_DEFAULT_DAYS = 30;
 export const statementSchema = z.object({
   client: z.object({
     id: z.number().int(),
+    account_code: z.string().nullish(),
     name: text,
     phone: text,
     email: text,

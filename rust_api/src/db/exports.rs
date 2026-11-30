@@ -143,7 +143,7 @@ pub async fn export_customers(
             .unwrap_or("");
 
         rows.push(vec![
-            sanitize_cell(&cid.to_string(), true),
+            sanitize_cell(&customer_accounts::format_account_code(cid), true),
             sanitize_cell(name, false),
             phone_cell(phone),
             sanitize_cell(email.as_deref().unwrap_or(""), false),
