@@ -16,6 +16,7 @@ const taxText = z
 const minor = z.number().int().safe().nullable();
 
 export const itemFormSchema = z.object({
+  item_type: z.enum(["product", "service"]),
   name: z
     .string()
     .trim()
@@ -47,6 +48,7 @@ export const itemFormSchema = z.object({
 export type ItemForm = z.infer<typeof itemFormSchema>;
 
 export const itemFormFields = [
+  "item_type",
   "name",
   "sku",
   "barcode",
@@ -61,6 +63,7 @@ export const itemFormFields = [
 ] as const satisfies readonly (keyof ItemForm)[];
 
 export const itemFieldLabels: Record<keyof ItemForm, string> = {
+  item_type: "Type",
   name: "Name",
   sku: "SKU",
   barcode: "Barcode",
@@ -76,7 +79,9 @@ export const itemFieldLabels: Record<keyof ItemForm, string> = {
 
 export function itemFormDefaults(current?: Item): ItemForm {
   const meta = (current?.meta_json ?? {}) as Record<string, unknown>;
+  const itemType = meta.item_type === "service" ? "service" : "product";
   return {
+    item_type: itemType,
     name: current?.name ?? "",
     sku: current?.sku ?? "",
     barcode: current?.barcode ?? "",
@@ -111,6 +116,8 @@ export function itemPayload(
     ? values.cost_price_minor
     : (current?.cost_price_minor ?? undefined);
   const meta: Record<string, unknown> = { ...(current?.meta_json ?? {}) };
+  meta.item_type = values.item_type;
+  const isService = values.item_type === "service";
   if (values.hsn_code && values.hsn_code.trim()) {
     meta.hsn_code = values.hsn_code.trim();
   } else {
@@ -119,14 +126,15 @@ export function itemPayload(
   return {
     name: values.name.trim(),
     sku: values.sku.trim() || null,
-    barcode: values.barcode.trim() || null,
+    barcode: isService ? null : values.barcode.trim() || null,
     unit: values.unit.trim(),
     category: values.category.trim(),
     price_minor: values.price_minor ?? 0,
     ...(cost === undefined ? {} : { cost_price_minor: cost }),
     tax_rate: tax ? Number(tax) : null,
-    track_stock: values.track_stock,
-    reorder_level_milli: values.track_stock ? values.reorder_level_milli : null,
+    track_stock: isService ? false : values.track_stock,
+    reorder_level_milli:
+      !isService && values.track_stock ? values.reorder_level_milli : null,
     meta_json: meta,
   };
 }

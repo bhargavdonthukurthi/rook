@@ -690,6 +690,7 @@ pub async fn list_items(
         stock,
         None,
         None,
+        None,
         limit,
         offset,
     )
@@ -708,6 +709,7 @@ pub async fn list_items_with_pricing(
     archived: bool,
     track_stock: Option<bool>,
     stock: Option<&str>,
+    item_type: Option<&str>,
     price_list_id: Option<i64>,
     client_id: Option<i64>,
     limit: i64,
@@ -755,6 +757,19 @@ pub async fn list_items_with_pricing(
     if let Some(ts) = track_stock {
         where_clauses.push("i.track_stock = ?".to_string());
         params.push(LibsqlValue::Integer(if ts { 1 } else { 0 }));
+    }
+
+    match item_type.map(str::trim) {
+        Some("service") => {
+            where_clauses.push("json_extract(i.meta_json, '$.item_type') = 'service'".to_string());
+        }
+        Some("product") => {
+            where_clauses.push(
+                "COALESCE(json_extract(i.meta_json, '$.item_type'), 'product') != 'service'"
+                    .to_string(),
+            );
+        }
+        _ => {}
     }
 
     if let Some(search) = q {
@@ -973,6 +988,17 @@ pub async fn create_item(
         }
     }
 
+    let is_service = payload
+        .meta_json
+        .get("item_type")
+        .and_then(|v| v.as_str())
+        == Some("service");
+    let eff_track_stock = if is_service { false } else { payload.track_stock };
+    let eff_reorder = if is_service {
+        None
+    } else {
+        payload.reorder_level_milli
+    };
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
     let ins_sql = r#"
         INSERT INTO items (
@@ -1005,9 +1031,8 @@ pub async fn create_item(
                 .tax_rate
                 .map(LibsqlValue::Real)
                 .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
-            payload
-                .reorder_level_milli
+            LibsqlValue::Integer(if eff_track_stock { 1 } else { 0 }),
+            eff_reorder
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(meta_str),
@@ -1083,6 +1108,17 @@ pub async fn update_item(
         }
     }
 
+    let is_service = payload
+        .meta_json
+        .get("item_type")
+        .and_then(|v| v.as_str())
+        == Some("service");
+    let eff_track_stock = if is_service { false } else { payload.track_stock };
+    let eff_reorder = if is_service {
+        None
+    } else {
+        payload.reorder_level_milli
+    };
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
     let upd_sql = r#"
         UPDATE items SET
@@ -1115,9 +1151,8 @@ pub async fn update_item(
                 .tax_rate
                 .map(LibsqlValue::Real)
                 .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(if payload.track_stock { 1 } else { 0 }),
-            payload
-                .reorder_level_milli
+            LibsqlValue::Integer(if eff_track_stock { 1 } else { 0 }),
+            eff_reorder
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(meta_str),

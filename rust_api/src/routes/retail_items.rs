@@ -32,6 +32,7 @@ pub struct ItemListQuery {
     pub archived: bool,
     pub track_stock: Option<bool>,
     pub stock: Option<String>,
+    pub item_type: Option<String>,
     pub price_list_id: Option<i64>,
     pub client_id: Option<i64>,
     #[serde(default = "default_page_limit")]
@@ -75,6 +76,7 @@ pub async fn list_items(
         query.archived,
         query.track_stock,
         query.stock.as_deref(),
+        query.item_type.as_deref(),
         query.price_list_id,
         query.client_id,
         query.limit.clamp(1, 200),

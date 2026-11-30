@@ -63,6 +63,7 @@ const ItemImportDialog = lazy(() =>
 
 const CATEGORY_PARAM = "category";
 const ARCHIVED_PARAM = "archived";
+const TYPE_PARAM = "type";
 /** How long typing must pause before the search request is sent. */
 const SEARCH_DELAY_MS = 300;
 
@@ -105,12 +106,16 @@ export default function ItemsPage() {
   const table = readTableState(params);
   const category = params.get(CATEGORY_PARAM) ?? "";
   const archived = params.get(ARCHIVED_PARAM) === "true";
+  const rawType = params.get(TYPE_PARAM);
+  const itemType: "" | "product" | "service" =
+    rawType === "product" || rawType === "service" ? rawType : "";
   const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
   const { pageSize, pageIndex } = table.pagination;
   const query = useItems({
     q: search,
     category,
     archived,
+    itemType: itemType || undefined,
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
@@ -135,29 +140,48 @@ export default function ItemsPage() {
 
   // "Clear filters" resets the search and our own filters in one click; both write the URL from this render's
   // params, so the newest filter values are kept here and re-applied to every table-state write.
-  const latest = useRef({ category, archived });
+  const latest = useRef({ category, archived, itemType });
   useEffect(() => {
-    latest.current = { category, archived };
-  }, [category, archived]);
+    latest.current = { category, archived, itemType };
+  }, [category, archived, itemType]);
   function withFilters(
     updated: URLSearchParams,
-    next: { category: string; archived: boolean },
+    next: {
+      category: string;
+      archived: boolean;
+      itemType: "" | "product" | "service";
+    },
   ) {
     if (next.category) updated.set(CATEGORY_PARAM, next.category);
     else updated.delete(CATEGORY_PARAM);
     if (next.archived) updated.set(ARCHIVED_PARAM, "true");
     else updated.delete(ARCHIVED_PARAM);
+    if (next.itemType) updated.set(TYPE_PARAM, next.itemType);
+    else updated.delete(TYPE_PARAM);
     return updated;
   }
-  function changeFilters(next: { category?: string; archived?: boolean }) {
+  function changeFilters(next: {
+    category?: string;
+    archived?: boolean;
+    itemType?: "" | "product" | "service";
+  }) {
     latest.current = { ...latest.current, ...next };
     const updated = withFilters(new URLSearchParams(params), latest.current);
     // A different filter starts on the first page.
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
-  const filtered = category !== "" || archived;
+  const filtered = category !== "" || archived || itemType !== "";
   const chips: FilterChip[] = [
+    ...(itemType
+      ? [
+          {
+            id: TYPE_PARAM,
+            label: `Type: ${itemType === "service" ? "Services" : "Products"}`,
+            onRemove: () => changeFilters({ itemType: "" }),
+          },
+        ]
+      : []),
     ...(category
       ? [
           {
@@ -212,18 +236,24 @@ export default function ItemsPage() {
         cell: ({ row }) => {
           const item = row.original;
           const codes = [item.sku, item.barcode].filter(Boolean).join(" · ");
+          const isService =
+            (item.meta_json as Record<string, unknown> | null)?.item_type ===
+            "service";
           return (
             <div>
-              {showStock && item.track_stock ? (
-                <Link
-                  className="font-medium"
-                  to={`${base}/inventory/${item.id}`}
-                >
-                  {item.name}
-                </Link>
-              ) : (
-                <span className="font-medium">{item.name}</span>
-              )}
+              <span className="inline-flex items-center gap-2">
+                {showStock && item.track_stock ? (
+                  <Link
+                    className="font-medium"
+                    to={`${base}/inventory/${item.id}`}
+                  >
+                    {item.name}
+                  </Link>
+                ) : (
+                  <span className="font-medium">{item.name}</span>
+                )}
+                {isService && <Badge tone="info">Service</Badge>}
+              </span>
               {codes && <span className="text-secondary block">{codes}</span>}
             </div>
           );
@@ -480,7 +510,9 @@ export default function ItemsPage() {
             </>
           }
           chips={chips}
-          onClearChips={() => changeFilters({ category: "", archived: false })}
+          onClearChips={() =>
+            changeFilters({ category: "", archived: false, itemType: "" })
+          }
         />
       }
     >
@@ -503,6 +535,20 @@ export default function ItemsPage() {
         }
         filters={
           <>
+            <FilterField label="Type">
+              <Select
+                value={itemType}
+                onChange={(event) =>
+                  changeFilters({
+                    itemType: event.target.value as "" | "product" | "service",
+                  })
+                }
+              >
+                <option value="">All types</option>
+                <option value="product">Products</option>
+                <option value="service">Services</option>
+              </Select>
+            </FilterField>
             <FilterField label="Category">
               <Select
                 value={category}

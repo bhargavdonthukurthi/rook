@@ -150,6 +150,7 @@ export type ItemFilters = {
   archived?: boolean;
   trackStock?: boolean;
   stock?: "low" | "negative";
+  itemType?: "product" | "service";
   /** Resolve prices through this list, or through this customer's default list (the list wins when both are set). */
   priceListId?: number | null;
   clientId?: number | null;
@@ -175,6 +176,7 @@ function listQuery(filters: ItemFilters) {
     archived: filters.archived ? true : undefined,
     track_stock: filters.trackStock,
     stock: filters.stock,
+    item_type: filters.itemType,
     ...resolutionQuery(filters),
     limit: filters.limit,
     offset: filters.offset,

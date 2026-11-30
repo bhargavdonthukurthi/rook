@@ -91,6 +91,8 @@ export function ItemDialog({
     failure.current = error;
     mapFormError(error, form.setError, formFields);
   });
+  const itemType = form.watch("item_type");
+  const isService = itemType === "service";
   const trackStock = form.watch("track_stock");
   const unit = form.watch("unit");
   const category = form.watch("category");
@@ -105,6 +107,7 @@ export function ItemDialog({
   // Only while it makes sense: stock tracking is on, Inventory is on, and the item has no stock recorded yet (an opening
   // movement adds to what is on hand, so it is not offered for an item that already has some).
   const showOpening =
+    !isService &&
     trackStock &&
     modules.includes("inventory") &&
     (!current?.track_stock || (current.stock_on_hand_milli ?? 0) === 0);
@@ -253,6 +256,38 @@ export function ItemDialog({
         onKeyDown={onFieldKeyDown}
       >
         <div className="sm:col-span-2">
+          <FormField label={itemFieldLabels.item_type}>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Item type">
+              <Button
+                type="button"
+                size="sm"
+                variant={!isService ? "primary" : "secondary"}
+                aria-pressed={!isService}
+                onClick={() =>
+                  form.setValue("item_type", "product", { shouldDirty: true })
+                }
+              >
+                Product
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={isService ? "primary" : "secondary"}
+                aria-pressed={isService}
+                onClick={() => {
+                  form.setValue("item_type", "service", { shouldDirty: true });
+                  form.setValue("track_stock", false, { shouldDirty: true });
+                  form.setValue("reorder_level_milli", null, {
+                    shouldDirty: true,
+                  });
+                }}
+              >
+                Service
+              </Button>
+            </div>
+          </FormField>
+        </div>
+        <div className="sm:col-span-2">
           <RHFField
             control={form.control}
             name="name"
@@ -281,13 +316,15 @@ export function ItemDialog({
             </FormField>
           )}
         />
-        <RHFField
-          control={form.control}
-          name="barcode"
-          label={itemFieldLabels.barcode}
-          hint="Scan or type the code printed on the product."
-          inputProps={{ inputMode: "numeric" }}
-        />
+        {!isService && (
+          <RHFField
+            control={form.control}
+            name="barcode"
+            label={itemFieldLabels.barcode}
+            hint="Scan or type the code printed on the product."
+            inputProps={{ inputMode: "numeric" }}
+          />
+        )}
         <RHFCombobox
           control={form.control}
           name="unit"
@@ -364,19 +401,25 @@ export function ItemDialog({
         <RHFField
           control={form.control}
           name="hsn_code"
-          label={itemFieldLabels.hsn_code}
-          hint="HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
-          inputProps={{ placeholder: "e.g. 8471" }}
+          label={isService ? "SAC Code" : itemFieldLabels.hsn_code}
+          hint={
+            isService
+              ? "Service Accounting Code for GST invoice lines (e.g. 9983)."
+              : "HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
+          }
+          inputProps={{ placeholder: isService ? "e.g. 9983" : "e.g. 8471" }}
         />
-        <div className="sm:col-span-2">
-          <RHFCheckbox
-            control={form.control}
-            name="track_stock"
-            label={itemFieldLabels.track_stock}
-            hint="Count how many you have. Needs the Inventory module to show stock levels."
-          />
-        </div>
-        {trackStock && (
+        {!isService && (
+          <div className="sm:col-span-2">
+            <RHFCheckbox
+              control={form.control}
+              name="track_stock"
+              label={itemFieldLabels.track_stock}
+              hint="Count how many you have. Needs the Inventory module to show stock levels."
+            />
+          </div>
+        )}
+        {!isService && trackStock && (
           <Controller
             control={form.control}
             name="reorder_level_milli"
