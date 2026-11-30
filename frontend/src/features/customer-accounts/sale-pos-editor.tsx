@@ -81,6 +81,7 @@ import {
 import { parsePaymentConfig } from "../../domain/payment-modes";
 import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import { CreditNotice, NO_CREDIT_BLOCK, type CreditState } from "./credit-notice";
+import { PosShiftDialog } from "./pos-shift-dialog";
 import { creditPolicyOf } from "./credit-model";
 import { CustomerCombobox } from "./customer-search";
 import { EntryDateField, ModeToggle, NoteField } from "./entry-parts";
@@ -1186,6 +1187,7 @@ export function SalePosEditor({
     readHeldCarts(heldCartsKey),
   );
   const [heldOpen, setHeldOpen] = useState(false);
+  const [shiftOpen, setShiftOpen] = useState(false);
 
   const initialOutlet = useMemo(
     () => resolveActiveOutlet(staffConfig, readStoredPref(storedOutletKey)),
@@ -2089,6 +2091,17 @@ export function SalePosEditor({
               <span>Hold</span>
             </Button>
 
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="pos-meta-pill"
+              onClick={() => setShiftOpen(true)}
+            >
+              <Lock size={13} aria-hidden="true" />
+              <span>Shift</span>
+            </Button>
+
             {heldCarts.length > 0 && (
               <Popover
                 open={heldOpen}
@@ -2258,6 +2271,11 @@ export function SalePosEditor({
           </section>
         </div>
       </div>
+      <PosShiftDialog
+        open={shiftOpen}
+        onOpenChange={setShiftOpen}
+        outlet={currentOutlet}
+      />
     </form>
   );
 }

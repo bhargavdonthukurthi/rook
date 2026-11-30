@@ -26,7 +26,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
 import { useItems } from "../../api/items";
-import { useResourceAction } from "../../api/resource-hooks";
+import { useProjects, useResourceAction } from "../../api/resource-hooks";
 import {
   supplierResources,
   suppliersApi,
@@ -46,21 +46,27 @@ export default function SupplierDetailPage() {
   const { supplierId } = useParams();
   const id = Number(supplierId);
   const { store } = useAuth();
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   const toast = useOptionalToast();
   const currency = organization.currency;
   const canEdit = canManage(role) || role === "member";
 
-  const query = useSupplierStatement(id);
-  const itemsQuery = useItems({ limit: 200, offset: 0 });
-  const action = useResourceAction();
-
   const [billOpen, setBillOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+
+  const query = useSupplierStatement(id);
+  const itemsQuery = useItems({ limit: 200, offset: 0 });
+  const lowStockQuery = useItems(
+    { stock: "low", limit: 50, offset: 0 },
+    billOpen && modules.includes("inventory"),
+  );
+  const projectsQuery = useProjects(billOpen && modules.includes("projects"));
+  const action = useResourceAction();
 
   const defaultDate = String(today(organization));
   const [billDate, setBillDate] = useState<string>(defaultDate);
   const [billRef, setBillRef] = useState("");
+  const [billProjectId, setBillProjectId] = useState("");
   const [billNote, setBillNote] = useState("");
   const [billPaidNow, setBillPaidNow] = useState<number | null>(null);
   const [billMethod, setBillMethod] = useState("bank");
@@ -154,6 +160,7 @@ export default function SupplierDetailPage() {
           lines: validLines,
           paid_now_minor: billPaidNow ?? 0,
           method: (billPaidNow ?? 0) > 0 ? billMethod : undefined,
+          project_id: billProjectId ? Number(billProjectId) : undefined,
         });
       },
       supplierResources,
@@ -170,6 +177,7 @@ export default function SupplierDetailPage() {
       title: "Purchase bill recorded & stock updated",
     });
     setBillRef("");
+    setBillProjectId("");
     setBillNote("");
     setBillPaidNow(null);
     setBillLines([
@@ -471,25 +479,56 @@ export default function SupplierDetailPage() {
                 </div>
               </div>
             ))}
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() =>
-                setBillLines((prev) => [
-                  ...prev,
-                  {
-                    item_id: "",
-                    description: "",
-                    quantity: "1",
-                    unit_cost_minor: null,
-                  },
-                ])
-              }
-            >
-              <Plus size={14} aria-hidden="true" />
-              Add line
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  setBillLines((prev) => [
+                    ...prev,
+                    {
+                      item_id: "",
+                      description: "",
+                      quantity: "1",
+                      unit_cost_minor: null,
+                    },
+                  ])
+                }
+              >
+                <Plus size={14} aria-hidden="true" />
+                Add line
+              </Button>
+              {(lowStockQuery.data?.data?.length ?? 0) > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    const lowItems = lowStockQuery.data?.data ?? [];
+                    setBillLines(
+                      lowItems.map((it) => {
+                        const deficitMilli =
+                          (it.reorder_level_milli ?? 0) -
+                          (it.stock_on_hand_milli ?? 0);
+                        const qty =
+                          deficitMilli > 0
+                            ? Math.ceil(deficitMilli / 1000)
+                            : 1;
+                        return {
+                          item_id: String(it.id),
+                          description: it.name,
+                          quantity: String(qty),
+                          unit_cost_minor: it.cost_price_minor ?? null,
+                        };
+                      }),
+                    );
+                  }}
+                >
+                  Load low-stock items ({lowStockQuery.data?.data?.length})
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -522,6 +561,22 @@ export default function SupplierDetailPage() {
               placeholder="Optional note"
             />
           </FormField>
+          {modules.includes("projects") && (
+            <FormField label="Link to project (job costing, optional)">
+              <Select
+                id="bill-project"
+                value={billProjectId}
+                onChange={(e) => setBillProjectId(e.target.value)}
+              >
+                <option value="">No project</option>
+                {(projectsQuery.data ?? []).map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
         </div>
       </Dialog>
 

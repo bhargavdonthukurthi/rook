@@ -52,6 +52,14 @@ export default function ClientsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
+  useEffect(() => {
+    if (params.get("new") === "1") {
+      setEditing("new");
+      const next = new URLSearchParams(params);
+      next.delete("new");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
   const clients = useMemo(() => query.data ?? [], [query.data]);

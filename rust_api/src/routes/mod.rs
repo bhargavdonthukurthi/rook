@@ -22,10 +22,12 @@ pub mod payments;
 pub mod payroll;
 pub mod price_lists;
 pub mod projects;
+pub mod recurring;
 pub mod reports;
 pub mod retail_items;
 pub mod retail_stock;
 pub mod sales;
+pub mod shifts;
 pub mod suppliers;
 pub mod tax_rates;
 pub mod tenant;
@@ -790,6 +792,32 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/payments",
             post(suppliers::create_payment),
+        )
+        // POS Shifts & Cash Drawer Reconciliation
+        .route(
+            "/api/v1/organizations/{org_id}/shifts",
+            get(shifts::list),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/shifts/open",
+            post(shifts::open),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/shifts/{shift_id}/close",
+            post(shifts::close),
+        )
+        // Recurring Invoices & Retainers
+        .route(
+            "/api/v1/organizations/{org_id}/recurring-invoices",
+            get(recurring::list).post(recurring::create),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/recurring-invoices/{id}",
+            patch(recurring::toggle).delete(recurring::remove),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/recurring-invoices/{id}/generate",
+            post(recurring::generate),
         )
         // Exports
         .route(

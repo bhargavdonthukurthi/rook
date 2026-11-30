@@ -45,11 +45,12 @@ export function receiptFor(input: {
   templateSchema?: TemplateLayoutSchema | null;
 }): { spec: PdfDocumentSpec; meta: PdfPreviewMeta } {
   const { org, organizationName, currency, customer, entry } = input;
+  const size: ReceiptSize = input.size ?? "a4";
   const isSale = entry.entry_type === "SALE";
   const paid = input.linkedPayment ?? null;
   const paidTotalMinor = paid ? paid.amount_minor : (entry.settled_minor ?? 0);
   const spec = isSale
-    ? cashSaleReceiptPdfSpec(org, customer, entry, paid, currency, "a4", {
+    ? cashSaleReceiptPdfSpec(org, customer, entry, paid, currency, size, {
         templateSchema: input.templateSchema,
       })
     : paymentReceiptPdfSpec(
@@ -58,7 +59,7 @@ export function receiptFor(input: {
         entry,
         input.entries,
         currency,
-        "a4",
+        size,
         { templateSchema: input.templateSchema },
       );
   return {
@@ -101,6 +102,7 @@ export function useReceiptOffer() {
       linkedPayment: AccountEntry | undefined,
       customer: Customer,
       entries: readonly AccountEntry[],
+      size: ReceiptSize = "a4",
     ) => {
       const templateSchema = activeReceiptTemplateSchema(
         library,
@@ -114,10 +116,17 @@ export function useReceiptOffer() {
         entry,
         linkedPayment,
         entries,
-        size: "a4",
+        size,
         templateSchema,
       });
-      return pdf.show(spec, meta);
+      return pdf.show(spec, {
+        ...meta,
+        size,
+        sizes: ["a4", "thermal_80mm", "thermal_58mm"],
+        onSizeChange: (nextSize) => {
+          void open(entry, linkedPayment, customer, entries, nextSize);
+        },
+      });
     },
     [library, org, organization.name, currency, pdf],
   );
@@ -129,7 +138,13 @@ export function useReceiptOffer() {
       options?: { size?: ReceiptSize; onClose?: () => void },
     ) => {
       onCloseRef.current = options?.onClose;
-      return open(result.sale, result.payment ?? undefined, customer, []);
+      return open(
+        result.sale,
+        result.payment ?? undefined,
+        customer,
+        [],
+        options?.size ?? "a4",
+      );
     },
     [open],
   );

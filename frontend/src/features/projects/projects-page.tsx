@@ -49,6 +49,14 @@ export default function ProjectsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
+  useEffect(() => {
+    if (params.get("new") === "1") {
+      setEditing("new");
+      const next = new URLSearchParams(params);
+      next.delete("new");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
   const currency = normalizeCurrency(organization.currency);
   const status = params.get(STATUS_PARAM) ?? "";
   // DataTable clears its search and our status filter in the same event; the ref keeps the second

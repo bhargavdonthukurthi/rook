@@ -69,6 +69,8 @@ pub struct PurchaseBillPayload {
     pub paid_now_minor: Option<i64>,
     #[serde(default)]
     pub method: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -404,6 +406,22 @@ pub async fn record_purchase_bill(
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let _ = get_supplier_row(db, org_id, supplier_id).await?;
+    if let Some(pid) = payload.project_id {
+        let p_stmt = db
+            .prepare("SELECT id FROM projects WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut p_rows = p_stmt
+            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(pid)])
+            .await?;
+        let found = p_rows.next().await?.is_some();
+        while p_rows.next().await?.is_some() {}
+        if !found {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Project {} not found",
+                pid
+            )));
+        }
+    }
     let entry_date = payload.entry_date.trim().to_string();
     if entry_date.is_empty() {
         return Err(AppError::UnprocessableEntity(
@@ -507,8 +525,8 @@ pub async fn record_purchase_bill(
     tx.execute(
         r#"INSERT INTO purchase_entries (
             org_id, supplier_id, entry_type, direction, amount_minor, currency,
-            entry_date, due_date, reference_no, method, note, items_json, created_by_user_id
-        ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, NULL, ?, ?, ?)"#,
+            entry_date, due_date, reference_no, method, note, items_json, project_id, created_by_user_id
+        ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)"#,
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(supplier_id),
@@ -519,6 +537,10 @@ pub async fn record_purchase_bill(
             LibsqlValue::Text(bill_ref.clone()),
             LibsqlValue::Text(payload.note.trim().to_string()),
             LibsqlValue::Text(Value::Array(stored_lines).to_string()),
+            payload
+                .project_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
             user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
         ],
     )

@@ -60,7 +60,7 @@ function Unset() {
 }
 
 export default function StockPage() {
-  const { context, role, organization } = useWorkspace();
+  const { context, role, organization, modules } = useWorkspace();
   const filters = useUrlFilters(FILTER_KEYS);
   const { params, values } = filters;
   // `item: null` is the header "Add stock" (the person picks the item inside the dialog).
@@ -380,6 +380,14 @@ export default function StockPage() {
           icon={<Boxes />}
           objectLabel="Inventory"
           title={untrackedView ? "Items not tracked yet" : "Tracked items"}
+          primaryAction={
+            modules.includes("suppliers") &&
+            (summaryData?.low_stock_count ?? 0) > 0 ? (
+              <Link className={buttonVariants({ variant: "secondary" })} to={`${base}/suppliers`}>
+                Reorder low stock
+              </Link>
+            ) : undefined
+          }
           actions={
             untrackedCount === undefined ||
             (untrackedCount === 0 && !untrackedView) ? undefined : (

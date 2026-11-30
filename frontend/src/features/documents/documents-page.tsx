@@ -325,10 +325,20 @@ export default function DocumentsPage() {
   ];
 
   const newDocument = canEdit ? (
-    <Link to={`${path}/new`} className={buttonVariants()}>
-      <Plus aria-hidden="true" />
-      New {noun}
-    </Link>
+    <div className="flex flex-wrap items-center gap-2">
+      {kind === "invoice" && (
+        <Link
+          to={`${path}/recurring`}
+          className={buttonVariants({ variant: "secondary" })}
+        >
+          Recurring
+        </Link>
+      )}
+      <Link to={`${path}/new`} className={buttonVariants()}>
+        <Plus aria-hidden="true" />
+        New {noun}
+      </Link>
+    </div>
   ) : undefined;
   const metricLabels = {
     total: "Total quoted",

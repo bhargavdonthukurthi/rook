@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
   Outlet,
@@ -153,6 +153,13 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (location.pathname === `/org/${context.orgId}/settings` ||
       location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
     settingsAllowedFor(role);
+  const queryClient = useQueryClient();
+  const cachedPendingNotifications = queryClient.getQueryData<unknown[]>(
+    queryKey(context, "notifications", "pending"),
+  );
+  const notificationsCount = Array.isArray(cachedPendingNotifications)
+    ? cachedPendingNotifications.length
+    : undefined;
   const isPos = Boolean(
     matchPath("/org/:orgId/sales/new", location.pathname),
   );
@@ -210,6 +217,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
             ? `/org/${context.orgId}/notifications`
             : undefined
         }
+        notificationsCount={notificationsCount}
         notificationsDisabledReason={
           role === "viewer"
             ? "Draft review notifications are unavailable for viewer accounts."

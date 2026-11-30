@@ -516,6 +516,32 @@ pub async fn project_profitability(
         (0, 0)
     };
 
+    // C2. Project-linked supplier purchase bills
+    let purchase_bills_minor = match db
+        .prepare(
+            "SELECT COALESCE(SUM(amount_minor), 0) FROM purchase_entries \
+             WHERE org_id = ? AND project_id = ? AND entry_type = 'BILL'",
+        )
+        .await
+    {
+        Ok(pb_stmt) => {
+            let mut pb_rows = pb_stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(project_id),
+                ])
+                .await?;
+            let val = if let Some(r) = pb_rows.next().await? {
+                r.get_value(0)?.as_integer().copied().unwrap_or(0)
+            } else {
+                0
+            };
+            while pb_rows.next().await?.is_some() {}
+            val
+        }
+        Err(_) => 0,
+    };
+
     // D. Subcontractor commitments
     let subcon_stmt = db
         .prepare(
@@ -565,8 +591,10 @@ pub async fn project_profitability(
         + travel_minor
         + overhead_minor
         + other_minor;
-    let total_cost_minor =
-        timesheet_labor_minor + total_direct_expenses_minor + reimbursements_minor;
+    let total_cost_minor = timesheet_labor_minor
+        + total_direct_expenses_minor
+        + reimbursements_minor
+        + purchase_bills_minor;
 
     let gross_profit_minor = revenue_minor - total_cost_minor;
     let gross_margin_percent = if revenue_minor > 0 {
@@ -625,6 +653,8 @@ pub async fn project_profitability(
         "subcontractor": from_minor(subcontractor_expense_minor, exponent),
         "reimbursements_minor": reimbursements_minor,
         "reimbursements": from_minor(reimbursements_minor, exponent),
+        "purchase_bills_minor": purchase_bills_minor,
+        "purchase_bills": from_minor(purchase_bills_minor, exponent),
         "travel_minor": travel_minor,
         "travel": from_minor(travel_minor, exponent),
         "overhead_minor": overhead_minor,

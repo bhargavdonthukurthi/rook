@@ -21,6 +21,8 @@ import { downloadBlob, sharePdf, type ShareOutcome } from "./share";
 
 export const RECEIPT_SIZE_OPTIONS: readonly { id: ReceiptSize; label: string }[] = [
   { id: "a4", label: "A4" },
+  { id: "thermal_80mm", label: "80mm Thermal" },
+  { id: "thermal_58mm", label: "58mm Thermal" },
 ];
 
 export type PdfPreview = {

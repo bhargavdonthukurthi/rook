@@ -2122,5 +2122,67 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    if !versions.contains(&48) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS pos_shifts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                outlet TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'closed')),
+                opening_float_minor INTEGER NOT NULL DEFAULT 0,
+                closing_cash_minor INTEGER,
+                expected_cash_minor INTEGER,
+                variance_minor INTEGER,
+                note TEXT NOT NULL DEFAULT '',
+                opened_at TEXT NOT NULL DEFAULT (datetime('now')),
+                closed_at TEXT
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_pos_shifts_org_status ON pos_shifts(org_id, status, opened_at)",
+            (),
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE purchase_entries ADD COLUMN project_id INTEGER",
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS recurring_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                client_id INTEGER NOT NULL,
+                project_id INTEGER,
+                title TEXT NOT NULL,
+                frequency TEXT NOT NULL DEFAULT 'monthly' CHECK(frequency IN ('weekly', 'monthly', 'quarterly')),
+                next_run_date TEXT NOT NULL,
+                due_days INTEGER NOT NULL DEFAULT 30,
+                tax_rate REAL NOT NULL DEFAULT 0,
+                lines_json TEXT NOT NULL DEFAULT '[]',
+                note TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                last_run_at TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_recurring_schedules_org ON recurring_schedules(org_id, active, next_run_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (48)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

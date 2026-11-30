@@ -117,6 +117,7 @@ export type AppHeaderProps = {
   settingsHref?: string;
   notificationsHref?: string;
   notificationsDisabledReason?: string;
+  notificationsCount?: number;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   settingsMode?: boolean;
@@ -146,6 +147,7 @@ export function AppHeader({
   settingsHref,
   notificationsHref,
   notificationsDisabledReason,
+  notificationsCount,
   collapsed = false,
   onToggleCollapse,
   settingsMode = false,
@@ -300,18 +302,30 @@ export function AppHeader({
         {notificationsHref ? (
           <Link
             className={cn(
-              "header-utility-link",
+              "header-utility-link relative",
               location.pathname.endsWith("/notifications") &&
                 "header-utility-active",
             )}
             to={notificationsHref}
-            aria-label="Notifications"
+            aria-label={
+              notificationsCount && notificationsCount > 0
+                ? `Notifications (${notificationsCount} pending)`
+                : "Notifications"
+            }
             title="Client notification drafts & queue"
             aria-current={
               location.pathname.endsWith("/notifications") ? "page" : undefined
             }
           >
             <Bell aria-hidden="true" />
+            {notificationsCount !== undefined && notificationsCount > 0 && (
+              <span
+                className="absolute -top-0.5 -right-0.5 inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+                aria-hidden="true"
+              >
+                {notificationsCount > 99 ? "99+" : notificationsCount}
+              </span>
+            )}
           </Link>
         ) : notificationsDisabledReason ? (
           <span
@@ -365,6 +379,7 @@ export type AppShellProps = {
   | "settingsHref"
   | "notificationsHref"
   | "notificationsDisabledReason"
+  | "notificationsCount"
   | "search"
 >;
 export function AppShell({
@@ -380,6 +395,7 @@ export function AppShell({
   settingsHref,
   notificationsHref,
   notificationsDisabledReason,
+  notificationsCount,
   search,
 }: AppShellProps) {
   const [savedCollapsed, setSavedCollapsed] = useState(() => {
@@ -454,6 +470,7 @@ export function AppShell({
             settingsHref={settingsHref}
             notificationsHref={notificationsHref}
             notificationsDisabledReason={notificationsDisabledReason}
+            notificationsCount={notificationsCount}
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
             settingsMode={settingsMode}

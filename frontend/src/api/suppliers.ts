@@ -52,6 +52,7 @@ export const purchaseEntrySchema = z.object({
   reference_no: text,
   method: z.string().nullish(),
   note: text,
+  project_id: z.number().int().nullish(),
   items_json: z.unknown().optional(),
 });
 export type PurchaseEntry = z.infer<typeof purchaseEntrySchema>;
@@ -91,6 +92,7 @@ export type PurchaseBillPayload = {
   amount_minor?: number;
   paid_now_minor?: number;
   method?: string;
+  project_id?: number;
 };
 
 export type SupplierPaymentPayload = {

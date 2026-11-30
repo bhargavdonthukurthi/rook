@@ -99,7 +99,7 @@ test("global + quick-create menu shows retail and subcontracting actions by pres
 
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByRole("menuitem", { name: /New POS Sale/i })).toBeVisible();
-  expect(within(menu).getByRole("menuitem", { name: /Purchase Bill/i })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: /New Supplier/i })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: /New Quote/i })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: /New Invoice/i })).toBeVisible();
   expect(within(menu).getByRole("menuitem", { name: /Payment Application/i })).toBeVisible();

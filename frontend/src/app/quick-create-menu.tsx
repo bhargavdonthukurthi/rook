@@ -83,7 +83,7 @@ export function QuickCreateMenu({
         id: "price-book",
         label: "Price Book Item",
         description: "Add product or service",
-        to: `${base}/price_book`,
+        to: `${base}/price_book?new=1`,
         icon: Tags,
         group: "retail",
       });
@@ -91,9 +91,9 @@ export function QuickCreateMenu({
     if (canRetail && has("suppliers")) {
       retailItems.push({
         id: "supplier-bill",
-        label: "Purchase Bill",
-        description: "Restock & record payable",
-        to: `${base}/suppliers`,
+        label: "New Supplier",
+        description: "Add vendor & record bills",
+        to: `${base}/suppliers?new=1`,
         icon: Truck,
         group: "retail",
       });
@@ -143,9 +143,9 @@ export function QuickCreateMenu({
     if (canBackOffice && has("projects")) {
       subItems.push({
         id: "project",
-        label: "Projects",
+        label: "New Project",
         description: "Create or manage jobs",
-        to: `${base}/projects`,
+        to: `${base}/projects?new=1`,
         icon: FolderKanban,
         group: "subcontracting",
       });
@@ -153,9 +153,9 @@ export function QuickCreateMenu({
     if (canBackOffice && has("clients")) {
       subItems.push({
         id: "client",
-        label: "Clients",
+        label: "New Client",
         description: "Add a client record",
-        to: `${base}/clients`,
+        to: `${base}/clients?new=1`,
         icon: Building2,
         group: "subcontracting",
       });

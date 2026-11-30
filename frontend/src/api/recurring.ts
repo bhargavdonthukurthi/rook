@@ -1,0 +1,119 @@
+import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
+import { ApiClient, type RequestContext } from "./client";
+import { orgPath } from "./organizations";
+import { useAuth } from "../auth/provider";
+import { useWorkspace } from "../app/workspace-context";
+import { queryKey } from "../auth/session";
+
+const text = z
+  .string()
+  .nullish()
+  .transform((v) => v ?? "");
+
+export const recurringLineSchema = z.object({
+  description: z.string(),
+  quantity: z.number(),
+  unit_price_minor: z.number().int(),
+});
+
+export const recurringScheduleSchema = z.object({
+  id: z.number().int(),
+  org_id: z.number().int(),
+  client_id: z.number().int(),
+  client_name: text,
+  project_id: z.number().int().nullish(),
+  title: text,
+  frequency: z.enum(["weekly", "monthly", "quarterly"]),
+  next_run_date: text,
+  due_days: z.number().int(),
+  tax_rate: z.number().default(0),
+  lines_json: z.array(recurringLineSchema).default([]),
+  note: text,
+  active: z
+    .union([z.boolean(), z.number()])
+    .transform((v) => v === true || v === 1),
+  last_run_at: z.string().nullish(),
+});
+export type RecurringSchedule = z.infer<typeof recurringScheduleSchema>;
+
+export const recurringListSchema = z.object({
+  data: z.array(recurringScheduleSchema),
+});
+
+export const generatedInvoiceSchema = z.object({
+  document_id: z.number().int(),
+  reference_no: z.string(),
+});
+
+export type CreateRecurringPayload = {
+  client_id: number;
+  project_id?: number;
+  title: string;
+  frequency: "weekly" | "monthly" | "quarterly";
+  next_run_date: string;
+  due_days?: number;
+  tax_rate?: number;
+  lines: { description: string; quantity: number; unit_price_minor: number }[];
+  note?: string;
+};
+
+export const recurringApi = {
+  list(api: ApiClient, context: RequestContext) {
+    return api.request(`${orgPath(context)}/recurring-invoices`, {
+      context,
+      schema: recurringListSchema,
+    });
+  },
+  create(
+    api: ApiClient,
+    context: RequestContext,
+    body: CreateRecurringPayload,
+  ) {
+    return api.request(`${orgPath(context)}/recurring-invoices`, {
+      method: "POST",
+      body,
+      context,
+      schema: recurringListSchema,
+    });
+  },
+  toggle(
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    active: boolean,
+  ) {
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
+      method: "PATCH",
+      body: { active },
+      context,
+      schema: recurringListSchema,
+    });
+  },
+  remove(api: ApiClient, context: RequestContext, id: number) {
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
+      method: "DELETE",
+      context,
+      response: "void",
+    });
+  },
+  generateNow(api: ApiClient, context: RequestContext, id: number) {
+    return api.request(
+      `${orgPath(context)}/recurring-invoices/${id}/generate`,
+      {
+        method: "POST",
+        context,
+        schema: generatedInvoiceSchema,
+      },
+    );
+  },
+};
+
+export function useRecurringSchedules() {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "recurring-invoices"),
+    queryFn: () => recurringApi.list(store.api, context),
+  });
+}

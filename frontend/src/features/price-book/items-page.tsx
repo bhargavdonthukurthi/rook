@@ -8,6 +8,7 @@ import {
   ListOrdered,
   Pencil,
   Plus,
+  Printer,
   Tags,
   TriangleAlert,
   Trash2,
@@ -49,6 +50,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { formatNumber } from "../../domain/number-format";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus } from "../../domain/stock";
+import { BarcodeLabelsDialog } from "./barcode-labels-dialog";
 import { ItemDialog } from "./item-dialog";
 import { EditItemPriceDialog } from "./item-price-dialog";
 import { PriceBookTabs } from "./price-book-tabs";
@@ -88,8 +90,17 @@ export default function ItemsPage() {
   const toast = useOptionalToast();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Item | "new" | null>(null);
+  useEffect(() => {
+    if (params.get("new") === "1") {
+      setEditing("new");
+      const next = new URLSearchParams(params);
+      next.delete("new");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
   const [editingPrice, setEditingPrice] = useState<Item | null>(null);
   const [importing, setImporting] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const failure = useRef("");
   const action = useResourceAction((error) => {
@@ -499,6 +510,16 @@ export default function ItemsPage() {
           primaryAction={addItem}
           actions={
             <>
+              {rows.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setLabelsOpen(true)}
+                >
+                  <Printer size={16} aria-hidden="true" />
+                  Labels
+                </Button>
+              )}
               {importItems}
               <ExportButton
                 spec={{
@@ -619,6 +640,12 @@ export default function ItemsPage() {
         <Suspense fallback={null}>
           <ItemImportDialog close={() => setImporting(false)} />
         </Suspense>
+      )}
+      {labelsOpen && (
+        <BarcodeLabelsDialog
+          items={rows}
+          close={() => setLabelsOpen(false)}
+        />
       )}
       {deleting && (
         <ConfirmDialog

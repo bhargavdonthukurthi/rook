@@ -1668,6 +1668,7 @@ async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
             method TEXT,
             note TEXT NOT NULL DEFAULT '',
             items_json TEXT NOT NULL DEFAULT '[]',
+            project_id INTEGER,
             created_by_user_id INTEGER,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,

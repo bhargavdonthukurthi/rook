@@ -536,6 +536,14 @@ export function createAppRoutes(): RouteObject[] {
                           }),
                         },
                         {
+                          path: "recurring",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/recurring-page")
+                            ).default,
+                          }),
+                        },
+                        {
                           path: ":documentId",
                           lazy: async () => ({
                             Component: (

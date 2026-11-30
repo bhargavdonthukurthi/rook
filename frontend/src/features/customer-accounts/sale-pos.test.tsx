@@ -627,8 +627,8 @@ test("Save & Receipt opens standard A4 receipt preview, resets cleanly, and retu
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("link", { name: "Download PDF" })).toBeVisible();
-  expect(within(dialog).queryByRole("button", { name: "80mm Thermal" })).toBeNull();
-  expect(within(dialog).queryByRole("button", { name: "58mm Thermal" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "80mm Thermal" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "58mm Thermal" })).toBeVisible();
   expect(within(dialog).queryByRole("button", { name: "A5" })).toBeNull();
   expect((pdf.render.mock.calls.at(-1)![0] as { page: { width: number } }).page).toMatchObject({
     width: 595.28,
