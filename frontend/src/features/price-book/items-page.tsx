@@ -602,9 +602,11 @@ export default function ItemsPage() {
       />
       {editing && (
         <ItemDialog
+          key={editing === "new" ? "new" : editing.id}
           current={editing === "new" ? undefined : editing}
           knownUnits={seenUnits}
           close={() => setEditing(null)}
+          onSelectExisting={(item) => setEditing(item)}
         />
       )}
       {editingPrice && (

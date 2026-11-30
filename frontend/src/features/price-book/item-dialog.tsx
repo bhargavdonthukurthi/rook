@@ -12,7 +12,9 @@ import {
   FormDialog,
   FormErrorSummary,
   FormField,
+  InlineAlert,
   Input,
+  MoneyText,
   QuantityInput,
   useOptionalToast,
   RHFCheckbox,
@@ -24,8 +26,10 @@ import {
   findItemConflicts,
   itemsApi,
   useItemCategories,
+  useItems,
   type Item,
 } from "../../api/items";
+import { useDebounced } from "./use-debounced";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
 import { useResourceAction } from "../../api/resource-hooks";
 import { stockApi, stockResources } from "../../api/stock";
@@ -71,11 +75,13 @@ export function ItemDialog({
   current,
   knownUnits = [],
   close,
+  onSelectExisting,
 }: {
   current?: Item;
   /** Units the loaded items already use, offered next to the standard ones. */
   knownUnits?: readonly string[];
   close: () => void;
+  onSelectExisting?: (item: Item) => void;
 }) {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
@@ -93,6 +99,17 @@ export function ItemDialog({
   });
   const itemType = form.watch("item_type");
   const isService = itemType === "service";
+  const watchedName = form.watch("name");
+  const debouncedName = useDebounced(watchedName.trim(), 250);
+  const similarQuery = useItems(
+    { q: debouncedName, limit: 5, offset: 0 },
+    debouncedName.length >= 2 &&
+      (!current ||
+        debouncedName.toLowerCase() !== current.name.trim().toLowerCase()),
+  );
+  const similarItems = (similarQuery.data?.data ?? []).filter(
+    (item) => item.id !== current?.id,
+  );
   const trackStock = form.watch("track_stock");
   const unit = form.watch("unit");
   const category = form.watch("category");
@@ -287,13 +304,41 @@ export function ItemDialog({
             </div>
           </FormField>
         </div>
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2 space-y-2">
           <RHFField
             control={form.control}
             name="name"
             label={itemFieldLabels.name}
             required
           />
+          {similarItems.length > 0 && (
+            <InlineAlert tone="warning" title="Existing items with a similar name">
+              <ul className="mt-1 space-y-1">
+                {similarItems.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <span>
+                      <strong>{item.name}</strong>
+                      {item.sku ? ` · ${item.sku}` : ""} ·{" "}
+                      <MoneyText minor={item.price_minor} currency={currency} />
+                    </span>
+                    {onSelectExisting && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => onSelectExisting(item)}
+                      >
+                        Edit existing
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </InlineAlert>
+          )}
         </div>
         <Controller
           control={form.control}
