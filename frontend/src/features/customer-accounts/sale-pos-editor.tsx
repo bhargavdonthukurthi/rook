@@ -26,13 +26,19 @@ import {
   Hash,
   Landmark,
   Lock,
+  PauseCircle,
+  PlayCircle,
+  Plus,
   QrCode,
+  Split,
   Store,
+  Trash2,
   Truck,
   User,
   UserRound,
 } from "lucide-react";
 import {
+  Badge,
   Button,
   FormErrorSummary,
   InlineAlert,
@@ -44,11 +50,13 @@ import {
   RHFField,
   RHFMoneyInput,
   RHFSelect,
+  Select,
   useOptionalToast,
 } from "../../design-system";
 import {
   accountResources,
   accountsApi,
+  type PaymentMethod,
   type SaleResult,
 } from "../../api/accounts";
 import { useClient } from "../../api/clients";
@@ -112,6 +120,40 @@ export type SaleSavedEvent = {
   action: SaleSaveAction;
   wasWalkIn: boolean;
 };
+
+export type SplitTenderRow = {
+  method: PaymentMethod;
+  amount_minor: number | null;
+  payment_reference: string;
+};
+
+type HeldCart = {
+  id: string;
+  heldAt: string;
+  clientName: string;
+  totalMinor: number;
+  itemCount: number;
+  form: SaleForm;
+};
+
+function readHeldCarts(key: string): HeldCart[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as HeldCart[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeHeldCarts(key: string, carts: HeldCart[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(carts));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
 
 /** Quick due dates next to the field: days after the sale date. */
 const DUE_CHIPS = [
@@ -252,6 +294,8 @@ function CheckoutPanel({
   isWalkIn,
   dueDateSlot,
   creditNoticeSlot,
+  splitTenders,
+  onSplitTendersChange,
   pending,
   submitDisabled,
   onSaveReceipt,
@@ -264,6 +308,8 @@ function CheckoutPanel({
   isWalkIn: boolean;
   dueDateSlot: ReactNode;
   creditNoticeSlot?: ReactNode;
+  splitTenders: SplitTenderRow[] | null;
+  onSplitTendersChange: (next: SplitTenderRow[] | null) => void;
   pending: boolean;
   submitDisabled: boolean;
   onSaveReceipt: () => void;
@@ -300,6 +346,10 @@ function CheckoutPanel({
   );
   const discountInputId = useId();
   const [autoPayFull, setAutoPayFull] = useState(false);
+  const [cashTenderedMinor, setCashTenderedMinor] = useState<number | null>(
+    null,
+  );
+  const cashTenderInputId = useId();
   const { organization } = useWorkspace();
   const jurisdiction = orgTaxJurisdiction(organization);
   const isUae = jurisdiction === "uae";
@@ -647,7 +697,7 @@ function CheckoutPanel({
           )}
         </div>
 
-        {paid > 0 && method !== "cash" && (
+        {paid > 0 && !splitTenders && method !== "cash" && (
           <RHFField
             control={control}
             name="payment_reference"
@@ -659,6 +709,242 @@ function CheckoutPanel({
             }}
           />
         )}
+
+        <div className="pos-split-bar">
+          <Button
+            type="button"
+            variant={splitTenders ? "secondary" : "ghost"}
+            size="xs"
+            aria-pressed={Boolean(splitTenders)}
+            onClick={() => {
+              if (splitTenders) {
+                onSplitTendersChange(null);
+                return;
+              }
+              const firstMethod: PaymentMethod =
+                method === "cash" ||
+                method === "upi" ||
+                method === "card" ||
+                method === "bank"
+                  ? method
+                  : fallbackInstantMode;
+              const secondMethod: PaymentMethod =
+                firstMethod === "cash"
+                  ? isUae
+                    ? "card"
+                    : "upi"
+                  : "cash";
+              const initialFirst = paid > 0 ? paid : (total ?? 0);
+              onSplitTendersChange([
+                {
+                  method: firstMethod,
+                  amount_minor: initialFirst > 0 ? initialFirst : null,
+                  payment_reference: "",
+                },
+                {
+                  method: secondMethod,
+                  amount_minor: null,
+                  payment_reference: "",
+                },
+              ]);
+              if (initialFirst > 0) {
+                setValue("payment_mode", firstMethod, { shouldDirty: true });
+                setValue("method", firstMethod, { shouldDirty: true });
+                setValue("paid_now_minor", initialFirst, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                });
+              }
+            }}
+          >
+            <Split size={13} aria-hidden="true" />
+            {splitTenders ? "Single payment" : "Split payment"}
+          </Button>
+        </div>
+
+        {splitTenders && (
+          <div className="pos-split-list" role="group" aria-label="Split tenders">
+            {splitTenders.map((row, idx) => (
+              <div key={idx} className="pos-split-row">
+                <div className="pos-split-row-top">
+                  <Select
+                    aria-label={`Tender ${idx + 1} method`}
+                    value={row.method}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value as PaymentMethod;
+                      const next = splitTenders.map((item, i) =>
+                        i === idx ? { ...item, method: nextMethod } : item,
+                      );
+                      onSplitTendersChange(next);
+                    }}
+                  >
+                    {availableMethods.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <MoneyInput
+                    aria-label={`Tender ${idx + 1} amount`}
+                    currency={currency}
+                    currencyPosition="prefix"
+                    currencyLabel={prefix}
+                    placeholder={placeholder}
+                    value={row.amount_minor}
+                    onChange={(val) => {
+                      const next = splitTenders.map((item, i) =>
+                        i === idx ? { ...item, amount_minor: val } : item,
+                      );
+                      onSplitTendersChange(next);
+                      const sum = next.reduce(
+                        (acc, t) => acc + (t.amount_minor ?? 0),
+                        0,
+                      );
+                      const firstActive =
+                        next.find((t) => (t.amount_minor ?? 0) > 0)?.method ??
+                        next[0]?.method ??
+                        fallbackInstantMode;
+                      if (
+                        firstActive === "cash" ||
+                        firstActive === "upi" ||
+                        firstActive === "card" ||
+                        firstActive === "bank"
+                      ) {
+                        setValue("payment_mode", firstActive, {
+                          shouldDirty: true,
+                        });
+                        setValue("method", firstActive, { shouldDirty: true });
+                      }
+                      setValue("paid_now_minor", sum > 0 ? sum : null, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      });
+                    }}
+                  />
+                  {splitTenders.length > 2 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`Remove tender ${idx + 1}`}
+                      onClick={() => {
+                        const next = splitTenders.filter((_, i) => i !== idx);
+                        onSplitTendersChange(next);
+                        const sum = next.reduce(
+                          (acc, t) => acc + (t.amount_minor ?? 0),
+                          0,
+                        );
+                        setValue("paid_now_minor", sum > 0 ? sum : null, {
+                          shouldDirty: true,
+                          shouldValidate: true,
+                        });
+                      }}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+                {row.method !== "cash" && (
+                  <Input
+                    aria-label={`Tender ${idx + 1} reference`}
+                    placeholder="Ref / UTR # (optional)"
+                    value={row.payment_reference}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onSplitTendersChange(
+                        splitTenders.map((item, i) =>
+                          i === idx ? { ...item, payment_reference: val } : item,
+                        ),
+                      );
+                    }}
+                  />
+                )}
+              </div>
+            ))}
+            <div className="pos-split-footer">
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  onSplitTendersChange([
+                    ...splitTenders,
+                    {
+                      method: fallbackInstantMode,
+                      amount_minor:
+                        total !== null && total > paid ? total - paid : null,
+                      payment_reference: "",
+                    },
+                  ])
+                }
+              >
+                <Plus size={13} aria-hidden="true" />
+                Add tender
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {(() => {
+          const cashDue = splitTenders
+            ? splitTenders
+                .filter((t) => t.method === "cash")
+                .reduce((acc, t) => acc + (t.amount_minor ?? 0), 0)
+            : paid > 0 && method === "cash"
+              ? paid
+              : 0;
+          if (cashDue <= 0) return null;
+          const tendered = cashTenderedMinor ?? 0;
+          const changeDue = tendered > cashDue ? tendered - cashDue : 0;
+          const cashShort = tendered > 0 && tendered < cashDue ? cashDue - tendered : 0;
+          return (
+            <div className="pos-cash-tender-box">
+              <div className="form-field">
+                <div className="field-label-row flex items-center justify-between">
+                  <label htmlFor={cashTenderInputId} className="field-label">
+                    Cash tendered
+                  </label>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setCashTenderedMinor(cashDue)}
+                  >
+                    Exact
+                  </Button>
+                </div>
+                <MoneyInput
+                  id={cashTenderInputId}
+                  currency={currency}
+                  currencyPosition="prefix"
+                  currencyLabel={prefix}
+                  placeholder={placeholder}
+                  value={cashTenderedMinor}
+                  onChange={setCashTenderedMinor}
+                />
+              </div>
+              {tendered > 0 && (
+                <div className="pos-change-row" aria-live="polite">
+                  <span className="pos-change-label">
+                    {cashShort > 0 ? "Cash short" : "Change due"}
+                  </span>
+                  <span
+                    className={
+                      cashShort > 0
+                        ? "pos-change-value is-short"
+                        : "pos-change-value"
+                    }
+                  >
+                    <MoneyText
+                      minor={cashShort > 0 ? cashShort : changeDue}
+                      currency={currency}
+                    />
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {!showDiscount ? (
           <div className="pos-quick-links">
@@ -891,6 +1177,15 @@ export function SalePosEditor({
   const storedOutletKey = `rook:active_outlet:${organization.id}`;
   const storedSalespersonKey = `rook:active_salesperson:${organization.id}`;
   const storedVehicleKey = `rook:active_vehicle:${organization.id}`;
+  const heldCartsKey = `rook:pos_held:${organization.id}:${session?.user?.id ?? "anon"}`;
+
+  const [splitTenders, setSplitTenders] = useState<SplitTenderRow[] | null>(
+    null,
+  );
+  const [heldCarts, setHeldCarts] = useState<HeldCart[]>(() =>
+    readHeldCarts(heldCartsKey),
+  );
+  const [heldOpen, setHeldOpen] = useState(false);
 
   const initialOutlet = useMemo(
     () => resolveActiveOutlet(staffConfig, readStoredPref(storedOutletKey)),
@@ -1222,6 +1517,7 @@ export function SalePosEditor({
         method: initialInstantMethod,
       });
       setResetSeq((n) => n + 1);
+      setSplitTenders(null);
       onClearClientParam?.();
     },
     [
@@ -1285,6 +1581,25 @@ export function SalePosEditor({
                 if (!dueChosen || isWalkIn) delete body.due_date;
                 if (credit.blocked && credit.override)
                   body.override_credit_limit = true;
+                if (splitTenders) {
+                  const activeTenders = splitTenders
+                    .filter((t) => (t.amount_minor ?? 0) > 0)
+                    .map((t) => ({
+                      method: t.method,
+                      amount_minor: t.amount_minor as number,
+                      ...(t.payment_reference.trim()
+                        ? { payment_reference: t.payment_reference.trim() }
+                        : {}),
+                    }));
+                  if (activeTenders.length > 0) {
+                    body.tenders = activeTenders;
+                    body.paid_now_minor = activeTenders.reduce(
+                      (acc, t) => acc + t.amount_minor,
+                      0,
+                    );
+                    body.method = activeTenders[0]!.method;
+                  }
+                }
                 result = await accountsApi.recordSale(
                   store.api,
                   context,
@@ -1712,6 +2027,150 @@ export function SalePosEditor({
                 inputProps={{ placeholder: "Automatic" }}
               />
             </Popover>
+
+            <span className="pos-meta-dot" aria-hidden="true">
+              •
+            </span>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              className="pos-meta-pill"
+              disabled={!hasLineItem && selectedId === null}
+              onClick={() => {
+                const values = form.getValues();
+                const totalsNow = entryTotals(
+                  {
+                    mode: values.mode ?? "lines",
+                    lines: values.lines ?? [],
+                    amount_minor: values.amount_minor ?? null,
+                    tax_rate_milli: values.tax_rate_milli ?? null,
+                    bill_discount_value: values.bill_discount_value ?? null,
+                    bill_discount_is_percent:
+                      values.bill_discount_is_percent !== false,
+                  },
+                  tax,
+                );
+                const itemCount =
+                  values.mode === "total"
+                    ? 1
+                    : (values.lines ?? []).filter(
+                        (l) =>
+                          l.description.trim() !== "" ||
+                          l.item_id !== null ||
+                          l.unit_price_minor !== null,
+                      ).length;
+                const nextHeld: HeldCart = {
+                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  heldAt: new Date().toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
+                  clientName:
+                    effectivePickedName ||
+                    (values.is_walk_in ? "Walk-in customer" : "Draft cart"),
+                  totalMinor: totalsNow?.total_minor ?? 0,
+                  itemCount,
+                  form: values,
+                };
+                const updated = [nextHeld, ...heldCarts].slice(0, 12);
+                setHeldCarts(updated);
+                writeHeldCarts(heldCartsKey, updated);
+                resetAfterSave(values);
+                toast?.notify({
+                  tone: "info",
+                  title: "Cart parked",
+                  description: `${nextHeld.clientName} (${itemCount} item${itemCount === 1 ? "" : "s"})`,
+                });
+              }}
+            >
+              <PauseCircle size={13} aria-hidden="true" />
+              <span>Hold</span>
+            </Button>
+
+            {heldCarts.length > 0 && (
+              <Popover
+                open={heldOpen}
+                onOpenChange={setHeldOpen}
+                label="Parked carts"
+                trigger={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    className="pos-meta-pill"
+                    aria-expanded={heldOpen}
+                    aria-label="Open parked carts"
+                    onClick={() => {
+                      setHeldOpen((prev) => !prev);
+                      setDateOpen(false);
+                      setStaffOpen(false);
+                      setBillOpen(false);
+                    }}
+                  >
+                    <PlayCircle size={13} aria-hidden="true" />
+                    <span>Parked</span>
+                    <Badge tone="neutral">{heldCarts.length}</Badge>
+                  </Button>
+                }
+              >
+                <div className="pos-held-list">
+                  {heldCarts.map((cart) => (
+                    <div key={cart.id} className="pos-held-row">
+                      <div className="pos-held-info">
+                        <div className="pos-held-name">{cart.clientName}</div>
+                        <div className="pos-held-meta">
+                          {cart.heldAt} · {cart.itemCount} item
+                          {cart.itemCount === 1 ? "" : "s"} ·{" "}
+                          <MoneyText
+                            minor={cart.totalMinor}
+                            currency={currency}
+                          />
+                        </div>
+                      </div>
+                      <div className="pos-held-actions">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="xs"
+                          onClick={() => {
+                            form.reset(cart.form);
+                            setPickedName(cart.clientName);
+                            setSplitTenders(null);
+                            setResetSeq((n) => n + 1);
+                            const remaining = heldCarts.filter(
+                              (c) => c.id !== cart.id,
+                            );
+                            setHeldCarts(remaining);
+                            writeHeldCarts(heldCartsKey, remaining);
+                            setHeldOpen(false);
+                          }}
+                        >
+                          Resume
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          aria-label={`Discard parked cart ${cart.clientName}`}
+                          onClick={() => {
+                            const remaining = heldCarts.filter(
+                              (c) => c.id !== cart.id,
+                            );
+                            setHeldCarts(remaining);
+                            writeHeldCarts(heldCartsKey, remaining);
+                            if (remaining.length === 0) setHeldOpen(false);
+                          }}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Popover>
+            )}
           </div>
         </div>
 
@@ -1789,6 +2248,8 @@ export function SalePosEditor({
               isWalkIn={isWalkIn}
               dueDateSlot={dueDateControl}
               creditNoticeSlot={creditNoticeControl}
+              splitTenders={splitTenders}
+              onSplitTendersChange={setSplitTenders}
               pending={action.pending}
               submitDisabled={submitDisabled}
               onSaveReceipt={() => submitSale("receipt")}

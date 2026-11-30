@@ -52,6 +52,14 @@ pub struct AccountSaleLine {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SaleTender {
+    pub method: String,
+    pub amount_minor: i64,
+    #[serde(default)]
+    pub payment_reference: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AccountSalePayload {
     pub entry_date: String,
     #[serde(default)]
@@ -86,6 +94,8 @@ pub struct AccountSalePayload {
     pub payment_reference: Option<String>,
     #[serde(default)]
     pub is_interstate: Option<bool>,
+    #[serde(default)]
+    pub tenders: Option<Vec<SaleTender>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1321,8 +1331,39 @@ pub async fn record_sale_with_idempotency(
     }
     validate_rate_opt(payload.tax_rate)?;
 
-    let paid_now = payload.paid_now_minor.unwrap_or(0);
-    let payment_method = normalize_sale_method(payload.method.as_deref(), paid_now)?;
+    let (paid_now, _payment_method, tender_specs) = match payload.tenders.as_ref() {
+        Some(ts) if !ts.is_empty() => {
+            let mut sum: i64 = 0;
+            let mut specs: Vec<(String, i64, Option<String>)> = Vec::with_capacity(ts.len());
+            for t in ts {
+                if t.amount_minor <= 0 || t.amount_minor > MAX_MINOR {
+                    return Err(AppError::UnprocessableEntity(
+                        "Each tender amount_minor must be greater than 0 and within allowed bounds"
+                            .to_string(),
+                    ));
+                }
+                let m = normalize_sale_method(Some(&t.method), t.amount_minor)?;
+                let pref = normalize_opt_text(t.payment_reference.as_deref());
+                sum = sum.checked_add(t.amount_minor).ok_or_else(|| {
+                    AppError::UnprocessableEntity("Tender total overflow".to_string())
+                })?;
+                specs.push((m, t.amount_minor, pref));
+            }
+            let primary_method = specs[0].0.clone();
+            (sum, primary_method, specs)
+        }
+        _ => {
+            let p = payload.paid_now_minor.unwrap_or(0);
+            let m = normalize_sale_method(payload.method.as_deref(), p)?;
+            let pref = normalize_opt_text(payload.payment_reference.as_deref());
+            let specs = if p > 0 {
+                vec![(m.clone(), p, pref)]
+            } else {
+                Vec::new()
+            };
+            (p, m, specs)
+        }
+    };
     let (currency, default_days) = org_settings(db, org_id).await?;
 
     let mut stored_lines = Vec::new();
@@ -1667,12 +1708,6 @@ pub async fn record_sale_with_idempotency(
     }
 
     let meta_json_val = Some(Value::Object(meta_map).to_string());
-    let payment_meta_val = Some(
-        payment_reference
-            .as_ref()
-            .map(|pr| json!({ "payment_reference": pr }).to_string())
-            .unwrap_or_else(|| "{}".to_string()),
-    );
 
     let explicit_ref = normalize_opt_text(payload.reference_no.as_deref());
     if let Some(ref r) = explicit_ref {
@@ -1781,8 +1816,6 @@ pub async fn record_sale_with_idempotency(
         let mut payment_id: Option<i64> = None;
         if paid_now > 0 {
             let pay_prefix = prefix_for(&tx, org_id, "PAYMENT").await?;
-            let pay_ref = next_reference(&tx, org_id, &pay_prefix).await?;
-
             let ins_pay = r#"
                 INSERT INTO account_entries (
                     org_id, client_id, entry_type, direction, amount_minor, currency,
@@ -1790,58 +1823,67 @@ pub async fn record_sale_with_idempotency(
                     related_entry_id, meta_json, created_by_user_id
                 ) VALUES (?, ?, 'PAYMENT', 'CREDIT', ?, ?, ?, NULL, ?, ?, 'Cash sale', '[]', ?, ?, ?)
             "#;
-            tx.execute(
-                ins_pay,
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(client_id),
-                    LibsqlValue::Integer(paid_now),
-                    LibsqlValue::Text(currency.clone()),
-                    LibsqlValue::Text(entry_date.clone()),
-                    LibsqlValue::Text(pay_ref.clone()),
-                    LibsqlValue::Text(payment_method.clone()),
-                    LibsqlValue::Integer(sale_id),
-                    payment_meta_val
-                        .map(LibsqlValue::Text)
-                        .unwrap_or(LibsqlValue::Null),
-                    user_id
-                        .map(LibsqlValue::Integer)
-                        .unwrap_or(LibsqlValue::Null),
-                ],
-            )
-            .await?;
 
-            let pid = tx.last_insert_rowid();
-            payment_id = Some(pid);
+            for (t_method, t_amount, t_pref) in &tender_specs {
+                let pay_ref = next_reference(&tx, org_id, &pay_prefix).await?;
+                let t_meta = t_pref
+                    .as_ref()
+                    .or(payment_reference.as_ref())
+                    .map(|pr| json!({ "payment_reference": pr }).to_string())
+                    .unwrap_or_else(|| "{}".to_string());
 
-            tx.execute(
-                "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
-                [
-                    LibsqlValue::Integer(pid),
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(sale_id),
-                ],
-            )
-            .await?;
+                tx.execute(
+                    ins_pay,
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(client_id),
+                        LibsqlValue::Integer(*t_amount),
+                        LibsqlValue::Text(currency.clone()),
+                        LibsqlValue::Text(entry_date.clone()),
+                        LibsqlValue::Text(pay_ref.clone()),
+                        LibsqlValue::Text(t_method.clone()),
+                        LibsqlValue::Integer(sale_id),
+                        LibsqlValue::Text(t_meta),
+                        user_id
+                            .map(LibsqlValue::Integer)
+                            .unwrap_or(LibsqlValue::Null),
+                    ],
+                )
+                .await?;
 
-            emit_event(
-                &tx,
-                org_id,
-                "account.payment_recorded",
-                "account_entries",
-                pid,
-                Some(&json!({
-                    "client_id": client_id,
-                    "entry_type": "PAYMENT",
-                    "amount_minor": paid_now,
-                    "reference_no": pay_ref,
-                    "currency": currency,
-                    "method": payment_method,
-                    "sale_reference_no": sale_ref,
-                })),
-                user_id,
-            )
-            .await?;
+                let pid = tx.last_insert_rowid();
+                if payment_id.is_none() {
+                    payment_id = Some(pid);
+                    tx.execute(
+                        "UPDATE account_entries SET related_entry_id = ? WHERE org_id = ? AND id = ?",
+                        [
+                            LibsqlValue::Integer(pid),
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Integer(sale_id),
+                        ],
+                    )
+                    .await?;
+                }
+
+                emit_event(
+                    &tx,
+                    org_id,
+                    "account.payment_recorded",
+                    "account_entries",
+                    pid,
+                    Some(&json!({
+                        "client_id": client_id,
+                        "entry_type": "PAYMENT",
+                        "amount_minor": t_amount,
+                        "reference_no": pay_ref,
+                        "currency": currency,
+                        "method": t_method,
+                        "sale_reference_no": sale_ref,
+                    })),
+                    user_id,
+                )
+                .await?;
+            }
         }
 
         let all_entries = client_entries(&tx, org_id, client_id).await?;

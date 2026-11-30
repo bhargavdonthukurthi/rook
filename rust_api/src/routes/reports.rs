@@ -211,6 +211,53 @@ pub struct StockValuationQuery {
     pub format: Option<String>,
 }
 
+pub async fn report_profit_margin(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<SalesByQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    ctx.require_modules(&conn, &["sales", "customer_accounts"])
+        .await?;
+
+    let is_csv = params.format.as_deref() == Some("csv");
+    let res = reports::profit_margin(
+        &conn,
+        ctx.org_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+        if is_csv {
+            None
+        } else {
+            Some(params.limit.unwrap_or(50))
+        },
+        params.offset.unwrap_or(0),
+    )
+    .await?;
+
+    if is_csv {
+        let csv_bytes = sales_by_csv(&res, true);
+        let filename = safe_filename(&format!(
+            "profit-margin-{}.csv",
+            res.get("to").and_then(|s| s.as_str()).unwrap_or("period")
+        ));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename))
+                .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+        );
+        return Ok((headers, csv_bytes).into_response());
+    }
+
+    Ok(Json(res).into_response())
+}
+
 pub async fn report_stock_valuation(
     State(state): State<AppState>,
     ctx: OrgContext,

@@ -622,6 +622,8 @@ pub struct CurrentUser {
     pub user_id: i64,
     pub is_super_admin: bool,
     pub _user_id: i64,
+    pub api_key_org_id: Option<i64>,
+    pub api_key_scopes: Option<HashSet<String>>,
 }
 
 impl<S> FromRequestParts<S> for CurrentUser
@@ -659,10 +661,111 @@ where
                 .into_response());
         }
 
+        if token.starts_with("rk_live_") {
+            let conn = app_state.conn().map_err(|_| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
+            let key_hash = crate::db::apikeys::hash_key(token);
+            let mut rows = match conn
+                .query(
+                    "SELECT ak.id, ak.org_id, ak.scopes_json, ak.created_by_user_id, ak.expires_at, ak.revoked_at, o.status AS org_status \
+                     FROM api_keys ak JOIN orgs o ON o.id = ak.org_id WHERE ak.key_hash = ?1 LIMIT 1",
+                    [LibsqlValue::Text(key_hash)],
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(e) if e.to_string().contains("no such table") => {
+                    return Err((
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"detail": "Invalid or expired API key"})),
+                    )
+                        .into_response());
+                }
+                Err(_) => {
+                    return Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"detail": "Internal server error"})),
+                    )
+                        .into_response());
+                }
+            };
+            let row = match rows.next().await {
+                Ok(Some(r)) => row_to_json(&r).map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"detail": "Internal server error"})),
+                    )
+                        .into_response()
+                })?,
+                _ => {
+                    return Err((
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"detail": "Invalid or expired API key"})),
+                    )
+                        .into_response());
+                }
+            };
+            drop(rows);
+            let revoked = row.get("revoked_at").is_some_and(|v| !v.is_null());
+            let org_active = row
+                .get("org_status")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s == "active");
+            let expired = row
+                .get("expires_at")
+                .and_then(|v| v.as_str())
+                .is_some_and(|exp| {
+                    let now_str = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                    exp <= now_str.as_str()
+                });
+            if revoked || !org_active || expired {
+                return Err((
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"detail": "Invalid or expired API key"})),
+                )
+                    .into_response());
+            }
+            let key_id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let key_org_id = row.get("org_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let created_by = row
+                .get("created_by_user_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let scopes: HashSet<String> = match row.get("scopes_json") {
+                Some(serde_json::Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect(),
+                Some(serde_json::Value::String(s)) => serde_json::from_str::<Vec<String>>(s)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+                _ => HashSet::new(),
+            };
+            let _ = conn
+                .execute(
+                    "UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?1",
+                    [LibsqlValue::Integer(key_id)],
+                )
+                .await;
+            return Ok(CurrentUser {
+                user_id: created_by,
+                is_super_admin: false,
+                _user_id: created_by,
+                api_key_org_id: Some(key_org_id),
+                api_key_scopes: Some(scopes),
+            });
+        }
+
         if token.starts_with("rk_") || token.starts_with("ro_") {
             return Err((
                 StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "API keys not yet supported in Rust sidecar"})),
+                Json(json!({"detail": "Invalid or expired API key"})),
             )
                 .into_response());
         }
@@ -764,6 +867,8 @@ where
             user_id,
             is_super_admin,
             _user_id: user_id,
+            api_key_org_id: None,
+            api_key_scopes: None,
         })
     }
 }
@@ -785,6 +890,7 @@ pub struct OrgContext {
     pub plan_id: String,
     pub is_super_admin: bool,
     pub enabled_modules: HashSet<String>,
+    pub api_key_scopes: Option<HashSet<String>>,
 }
 
 #[allow(dead_code)]
@@ -804,6 +910,7 @@ impl OrgContext {
             plan_id,
             is_super_admin,
             enabled_modules,
+            api_key_scopes: None,
         }
     }
 
@@ -920,11 +1027,24 @@ impl OrgContext {
     /// Enforces that a module is enabled. Returns 403 Forbidden with
     /// `{"detail": "Module '<module>' is not enabled"}` if not enabled.
     pub async fn require_module(&self, db: &Connection, module_name: &str) -> Result<(), AppError> {
-        if self.is_module_enabled(db, module_name).await? {
-            Ok(())
-        } else {
-            Err(AppError::ModuleNotEnabled(module_name.to_string()))
+        if !self.is_module_enabled(db, module_name).await? {
+            return Err(AppError::ModuleNotEnabled(module_name.to_string()));
         }
+        if let Some(ref scopes) = self.api_key_scopes {
+            let canonical = crate::modules::normalize_module_id(module_name);
+            let scope_prefix = match canonical {
+                "quotes" | "invoices" => "documents",
+                other => other,
+            };
+            let prefix = format!("{}:", scope_prefix);
+            if !scopes.iter().any(|s| s.starts_with(&prefix)) {
+                return Err(AppError::CustomForbidden(format!(
+                    "API key is missing '{}' scope",
+                    scope_prefix
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Enforces that all given modules are enabled.
@@ -1198,6 +1318,54 @@ where
                 .into_response()
         })?;
 
+        if let Some(key_org_id) = user.api_key_org_id {
+            if key_org_id != org_id {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({"detail": "API key does not belong to this organization"})),
+                )
+                    .into_response());
+            }
+            let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| {
+                tracing::error!("Database error loading org modules: {:?}", err);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
+            let scopes = user.api_key_scopes.unwrap_or_default();
+            let derived_role = if scopes.iter().any(|s| {
+                matches!(
+                    s.as_str(),
+                    "documents:manage"
+                        | "customer_accounts:manage"
+                        | "inventory:adjust"
+                        | "settings:write"
+                )
+            }) {
+                "admin"
+            } else if scopes.iter().any(|s| {
+                s.ends_with(":write")
+                    || s.ends_with(":draft")
+                    || s.ends_with(":record")
+                    || s.ends_with(":price")
+            }) {
+                "member"
+            } else {
+                "viewer"
+            };
+            return Ok(OrgContext {
+                org_id,
+                user_id: user.user_id,
+                role: derived_role.to_string(),
+                plan_id: "starter".to_string(),
+                is_super_admin: false,
+                enabled_modules,
+                api_key_scopes: Some(scopes),
+            });
+        }
+
         let membership = check_org_membership(&conn, user.user_id, user.is_super_admin, org_id)
             .await
             .map_err(|err| {
@@ -1227,6 +1395,7 @@ where
                     plan_id: m.plan_id,
                     is_super_admin: m.is_super_admin,
                     enabled_modules,
+                    api_key_scopes: None,
                 })
             }
             None => Err((

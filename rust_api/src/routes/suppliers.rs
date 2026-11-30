@@ -1,0 +1,122 @@
+use crate::auth::OrgContext;
+use crate::db::suppliers::{
+    PurchaseBillPayload, SupplierPayload, SupplierPaymentPayload, SupplierUpdatePayload,
+    create_supplier, delete_supplier, get_supplier_statement, list_suppliers,
+    record_purchase_bill, record_supplier_payment, update_supplier,
+};
+use crate::error::AppError;
+use crate::state::AppState;
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+};
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Debug, Deserialize)]
+pub struct SupplierListQuery {
+    #[serde(default)]
+    pub search: Option<String>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Query(query): Query<SupplierListQuery>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let data = list_suppliers(&conn, org_ctx.org_id, query.search.as_deref()).await?;
+    Ok(Json(data))
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Json(payload): Json<SupplierPayload>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let created = create_supplier(&conn, org_ctx.org_id, payload, Some(org_ctx.user_id)).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+pub async fn detail(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let data = get_supplier_statement(&conn, org_ctx.org_id, supplier_id).await?;
+    Ok(Json(data))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+    Json(payload): Json<SupplierUpdatePayload>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let updated = update_supplier(&conn, org_ctx.org_id, supplier_id, payload).await?;
+    Ok(Json(updated))
+}
+
+pub async fn remove(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    org_ctx.require_role(&["owner", "admin"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    delete_supplier(&conn, org_ctx.org_id, supplier_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn create_bill(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+    Json(payload): Json<PurchaseBillPayload>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let stmt = record_purchase_bill(
+        &conn,
+        org_ctx.org_id,
+        supplier_id,
+        payload,
+        Some(org_ctx.user_id),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(stmt)))
+}
+
+pub async fn create_payment(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+    Json(payload): Json<SupplierPaymentPayload>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let stmt = record_supplier_payment(
+        &conn,
+        org_ctx.org_id,
+        supplier_id,
+        payload,
+        Some(org_ctx.user_id),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(stmt)))
+}

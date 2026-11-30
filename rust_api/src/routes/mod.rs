@@ -26,6 +26,7 @@ pub mod reports;
 pub mod retail_items;
 pub mod retail_stock;
 pub mod sales;
+pub mod suppliers;
 pub mod tax_rates;
 pub mod tenant;
 pub mod timesheets;
@@ -748,6 +749,10 @@ pub fn create_router(state: AppState) -> Router {
             get(reports::report_sales_by),
         )
         .route(
+            "/api/v1/organizations/{org_id}/reports/profit-margin",
+            get(reports::report_profit_margin),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/reports/stock-valuation",
             get(reports::report_stock_valuation),
         )
@@ -766,6 +771,25 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/reports/daily-close/{close_date}/reopen",
             post(reports::post_reopen_day),
+        )
+        // Suppliers & Accounts Payable
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers",
+            get(suppliers::list).post(suppliers::create),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}",
+            get(suppliers::detail)
+                .patch(suppliers::update)
+                .delete(suppliers::remove),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/bills",
+            post(suppliers::create_bill),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/payments",
+            post(suppliers::create_payment),
         )
         // Exports
         .route(

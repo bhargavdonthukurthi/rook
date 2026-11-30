@@ -1066,6 +1066,27 @@ async fn test_tenant_lifecycle_and_api_keys() {
             .starts_with("rk_live_")
     );
     let key_id = key_resp["id"].as_i64().unwrap();
+    let full_key = key_resp["api_key"].as_str().unwrap().to_string();
+
+    // 2b. Authenticate using the generated rk_live_ API key
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/clients")
+        .header("authorization", format!("Bearer {}", full_key))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _headers, _body) = read_response(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // 2c. API key without projects scope is rejected with 403
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/projects")
+        .header("authorization", format!("Bearer {}", full_key))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _headers, _body) = read_response(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // 3. List API Keys
     let req = Request::builder()

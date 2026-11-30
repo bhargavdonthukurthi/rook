@@ -8,10 +8,10 @@ use rust_api::modules::{
 use std::collections::{HashMap, HashSet};
 
 #[test]
-fn canonical_registry_has_18_unique_modules_and_valid_presets() {
-    assert_eq!(CANONICAL_MODULE_IDS.len(), 18);
+fn canonical_registry_has_19_unique_modules_and_valid_presets() {
+    assert_eq!(CANONICAL_MODULE_IDS.len(), 19);
     let set: HashSet<&str> = CANONICAL_MODULE_IDS.iter().copied().collect();
-    assert_eq!(set.len(), 18);
+    assert_eq!(set.len(), 19);
     assert!(set.contains("timesheets"));
     assert!(set.contains("payroll"));
     assert!(set.contains("payment_applications"));
@@ -32,6 +32,7 @@ fn canonical_registry_has_18_unique_modules_and_valid_presets() {
             "price_book",
             "customer_accounts",
             "sales",
+            "suppliers",
         ]
     );
     assert!(preset_modules("subcontractor").contains(&"payment_applications"));

@@ -5,6 +5,7 @@ import { AgingPanel } from "./aging-panel";
 import { DayClosePanel } from "./day-close-panel";
 import { readView, reportViews, viewPath, viewsFor, type ReportView } from "./model";
 import { ReportsTabs } from "./reports-tabs";
+import { ProfitPanel } from "./profit-panel";
 import { SalesByPanel } from "./sales-by-panel";
 import { StockPanel } from "./stock-panel";
 import { TaxPanel } from "./tax-panel";
@@ -13,6 +14,7 @@ import "./reports.css";
 const descriptions: Record<ReportView, string> = {
   aging: "Who owes you money, and how late it is.",
   "sales-by": "What sold, to whom and when, for any period.",
+  profit: "Net sales, cost of goods sold, gross profit and margin by item.",
   stock: "What the stock on your shelves is worth at cost.",
   tax: "Tax charged on sales, less tax given back on returns.",
   "day-close": "Count the till, compare it with the books and close the day.",
@@ -40,6 +42,7 @@ export default function ReportsPage() {
     >
       {view === "aging" && <AgingPanel />}
       {view === "sales-by" && <SalesByPanel />}
+      {view === "profit" && <ProfitPanel />}
       {view === "stock" && <StockPanel />}
       {view === "tax" && <TaxPanel />}
       {view === "day-close" && <DayClosePanel />}

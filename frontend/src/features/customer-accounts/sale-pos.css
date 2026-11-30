@@ -564,3 +564,116 @@
     min-height: var(--touch-target);
   }
 }
+
+/* ─── Split-tender, cash tendered & parked carts ─── */
+.pos-split-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pos-split-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--surface));
+}
+
+.pos-split-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.pos-split-row-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+.pos-split-footer {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.pos-cash-tender-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--surface));
+}
+
+.pos-change-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--font-body);
+}
+
+.pos-change-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.pos-change-value {
+  font-weight: 700;
+  color: var(--positive, var(--text-primary));
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-change-value.is-short {
+  color: var(--danger);
+}
+
+.pos-held-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 260px;
+  max-width: 340px;
+}
+
+.pos-held-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-block-end: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+
+.pos-held-row:last-child {
+  padding-block-end: 0;
+  border-bottom: 0;
+}
+
+.pos-held-info {
+  min-width: 0;
+}
+
+.pos-held-name {
+  font-size: var(--font-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pos-held-meta {
+  font-size: var(--font-caption);
+  color: var(--text-secondary);
+}
+
+.pos-held-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-shrink: 0;
+}

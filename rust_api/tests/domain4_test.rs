@@ -1547,3 +1547,233 @@ async fn test_credit_check_and_customer_import_contract_shapes() {
         assert_eq!(adj_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
+
+#[tokio::test]
+async fn test_sale_split_tender_creates_multiple_payments() {
+    let state = setup_domain4_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    let c_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/clients")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({ "name": "Split Buyer" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(c_res.status(), StatusCode::OK);
+    let c_json: Value =
+        serde_json::from_slice(&c_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let cid = c_json["id"].as_i64().unwrap();
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/organizations/1/customer-accounts/{}/sales", cid))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "entry_date": "2026-11-26",
+                        "amount_minor": 10000,
+                        "tenders": [
+                            { "method": "cash", "amount_minor": 6000 },
+                            { "method": "upi", "amount_minor": 4000, "payment_reference": "UTR-SPLIT-1" }
+                        ]
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let stmt_res = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/organizations/1/customer-accounts/{}/statement", cid))
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stmt_res.status(), StatusCode::OK);
+    let body: Value =
+        serde_json::from_slice(&stmt_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["summary"]["balance_minor"], 0);
+    let entries = body["entries"].as_array().unwrap();
+    let payments: Vec<_> = entries
+        .iter()
+        .filter(|e| e["entry_type"] == "PAYMENT")
+        .collect();
+    assert_eq!(payments.len(), 2);
+}
+
+#[tokio::test]
+async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
+    let state = setup_domain4_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, "owner@retail.com", &state.config.jwt_secret);
+
+    // Enable suppliers module & ensure tables exist in minimal test DB
+    let conn = state.db.connect().unwrap();
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = '[\"dashboard\", \"price_book\", \"inventory\", \"suppliers\"]' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS suppliers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT,
+            email TEXT,
+            tax_id TEXT,
+            payment_terms_days INTEGER NOT NULL DEFAULT 30,
+            address TEXT,
+            notes TEXT,
+            status TEXT NOT NULL DEFAULT 'Active',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS purchase_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            supplier_id INTEGER NOT NULL,
+            entry_type TEXT NOT NULL CHECK(entry_type IN ('BILL', 'PAYMENT')),
+            direction TEXT NOT NULL CHECK(direction IN ('CREDIT', 'DEBIT')),
+            amount_minor INTEGER NOT NULL,
+            currency TEXT NOT NULL,
+            entry_date TEXT NOT NULL,
+            due_date TEXT,
+            reference_no TEXT NOT NULL,
+            method TEXT,
+            note TEXT NOT NULL DEFAULT '',
+            items_json TEXT NOT NULL DEFAULT '[]',
+            created_by_user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Create tracked item
+    let item_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/items")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "name": "Copper Cable",
+                        "sku": "CC-100",
+                        "unit": "mtr",
+                        "price_minor": 15000,
+                        "cost_price_minor": 10000,
+                        "track_stock": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(item_res.status(), StatusCode::OK);
+    let item_json: Value =
+        serde_json::from_slice(&item_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let item_id = item_json["id"].as_i64().unwrap();
+
+    // Create supplier
+    let sup_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/suppliers")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({ "name": "Apex Electricals", "phone": "9876543210" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sup_res.status(), StatusCode::CREATED);
+    let sup_json: Value =
+        serde_json::from_slice(&sup_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sup_id = sup_json["id"].as_i64().unwrap();
+
+    // Record purchase bill for 5 units @ 11000 minor, with 20000 paid now
+    let bill_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/organizations/1/suppliers/{}/bills", sup_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "entry_date": "2026-11-26",
+                        "lines": [{
+                            "item_id": item_id,
+                            "description": "Copper Cable",
+                            "quantity": 5.0,
+                            "unit_cost_minor": 11000
+                        }],
+                        "paid_now_minor": 20000,
+                        "method": "bank"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bill_status = bill_res.status();
+    let bill_bytes = bill_res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        bill_status,
+        StatusCode::CREATED,
+        "bill failed: {}",
+        String::from_utf8_lossy(&bill_bytes)
+    );
+    let stmt_json: Value = serde_json::from_slice(&bill_bytes).unwrap();
+    assert_eq!(stmt_json["summary"]["total_billed_minor"], 55000);
+    assert_eq!(stmt_json["summary"]["total_paid_minor"], 20000);
+    assert_eq!(stmt_json["summary"]["balance_minor"], 35000);
+
+    // Verify stock_movements received +5000 milli (5.0 units)
+    let mut rows = conn
+        .query(
+            "SELECT COALESCE(SUM(quantity_milli), 0) FROM stock_movements WHERE org_id = 1 AND item_id = ?",
+            [item_id],
+        )
+        .await
+        .unwrap();
+    let stock_milli = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+    assert_eq!(stock_milli, 5000);
+}

@@ -17,14 +17,15 @@ pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppE
     Ok(())
 }
 
-pub const CURRENT_MODULE_IDS: [&str; 18] = crate::modules::CANONICAL_MODULE_IDS;
+pub const CURRENT_MODULE_IDS: [&str; 19] = crate::modules::CANONICAL_MODULE_IDS;
 
-pub const RETAIL_MODULE_IDS: [&str; 5] = [
+pub const RETAIL_MODULE_IDS: [&str; 6] = [
     "price_book",
     "customer_accounts",
     "inventory",
     "goods_ledger",
     "sales",
+    "suppliers",
 ];
 
 pub const LEGACY_MODULE_IDS: [&str; 10] = [
@@ -2054,6 +2055,68 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (46)",
+            (),
+        )
+        .await?;
+    }
+
+    if !versions.contains(&47) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS suppliers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                phone TEXT,
+                email TEXT,
+                tax_id TEXT,
+                payment_terms_days INTEGER NOT NULL DEFAULT 30,
+                address TEXT,
+                notes TEXT,
+                status TEXT NOT NULL DEFAULT 'Active',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_suppliers_org ON suppliers(org_id, name)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS purchase_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                supplier_id INTEGER NOT NULL,
+                entry_type TEXT NOT NULL CHECK(entry_type IN ('BILL', 'PAYMENT')),
+                direction TEXT NOT NULL CHECK(direction IN ('CREDIT', 'DEBIT')),
+                amount_minor INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                entry_date TEXT NOT NULL,
+                due_date TEXT,
+                reference_no TEXT NOT NULL,
+                method TEXT,
+                note TEXT NOT NULL DEFAULT '',
+                items_json TEXT NOT NULL DEFAULT '[]',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_purchase_entries_org_supplier ON purchase_entries(org_id, supplier_id, entry_date, id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO org_modules (org_id, module_id, enabled) SELECT id, 'suppliers', 0 FROM orgs",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (47)",
             (),
         )
         .await?;

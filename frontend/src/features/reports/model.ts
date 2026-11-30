@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Role } from "../../api/contracts";
+import { canSeeCost } from "../../auth/permissions";
 import type {
   AgingBucket,
   CloseMethod,
@@ -18,6 +19,7 @@ import { methodLabel } from "../customer-accounts/public";
 export const reportViews = [
   "aging",
   "sales-by",
+  "profit",
   "stock",
   "tax",
   "day-close",
@@ -27,6 +29,7 @@ export const DEFAULT_VIEW: ReportView = "aging";
 export const viewLabels: Record<ReportView, string> = {
   aging: "Aging",
   "sales-by": "Sales by",
+  profit: "Profit & margin",
   stock: "Stock value",
   tax: "Tax",
   "day-close": "Day close",
@@ -46,9 +49,11 @@ export function viewsFor(
   enabledModules: readonly string[],
 ): ReportView[] {
   if (role === "cashier") return ["day-close"];
-  return reportViews.filter(
-    (view) => view !== "stock" || enabledModules.includes("inventory"),
-  );
+  return reportViews.filter((view) => {
+    if (view === "stock") return enabledModules.includes("inventory");
+    if (view === "profit") return canSeeCost(role);
+    return true;
+  });
 }
 
 export const reportsBase = (orgId: number | null) =>

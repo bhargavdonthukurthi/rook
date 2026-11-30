@@ -89,6 +89,7 @@ test("the hub shows the five views as links, Aging first, and the current one is
   expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
     "Aging",
     "Sales by",
+    "Profit & margin",
     "Stock value",
     "Tax",
     "Day close",

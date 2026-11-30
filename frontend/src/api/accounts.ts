@@ -441,6 +441,11 @@ export type SalePayload = {
   vehicle?: string;
   payment_reference?: string;
   is_interstate?: boolean;
+  tenders?: {
+    method: PaymentMethod;
+    amount_minor: number;
+    payment_reference?: string;
+  }[];
 };
 export type PaymentPayload = {
   entry_date: string;

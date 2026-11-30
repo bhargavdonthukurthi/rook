@@ -16,6 +16,7 @@ import {
   Settings,
   ShoppingCart,
   Tags,
+  Truck,
   Users,
   Wallet,
 } from "lucide-react";
@@ -42,6 +43,7 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   { id: "sales", label: "Sales", icon: ShoppingCart },
   { id: "inventory", label: "Inventory", icon: Boxes },
   { id: "goods_ledger", label: "Goods held", icon: PackageOpen },
+  { id: "suppliers", label: "Suppliers", icon: Truck },
   { id: "employees", label: "Employees", icon: Contact },
   { id: "timesheets", label: "Timesheets", icon: Clock },
   { id: "payroll", label: "Payroll", icon: Banknote },

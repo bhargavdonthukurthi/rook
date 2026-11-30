@@ -1222,6 +1222,27 @@ pub fn aging_csv(result: &JsonValue) -> Vec<u8> {
     build_csv(&header, &rows)
 }
 
+pub async fn profit_margin(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+    limit: Option<usize>,
+    offset: usize,
+) -> Result<JsonValue, AppError> {
+    let mut res = sales_by(conn, org_id, "item", date_from, date_to, limit, offset, true).await?;
+    if let JsonValue::Object(ref mut map) = res
+        && let Some(JsonValue::Object(totals)) = map.get_mut("totals")
+    {
+        let profit = totals
+            .get("margin_minor")
+            .cloned()
+            .unwrap_or(JsonValue::Null);
+        totals.insert("profit_minor".to_string(), profit);
+    }
+    Ok(res)
+}
+
 pub fn sales_by_csv(result: &JsonValue, see_cost: bool) -> Vec<u8> {
     let cur = result.get("currency").and_then(|s| s.as_str());
     let grp = result

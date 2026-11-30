@@ -26,6 +26,7 @@ pub mod retail_items;
 pub mod retail_stock;
 pub mod row;
 pub mod sales;
+pub mod suppliers;
 pub mod tax_rates;
 pub mod tenant;
 pub mod timesheets;

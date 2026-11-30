@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-pub const CURRENT_MODULE_IDS: [&str; 18] = CANONICAL_MODULE_IDS;
+pub const CURRENT_MODULE_IDS: [&str; 19] = CANONICAL_MODULE_IDS;
 pub const DEFAULT_PLAN_ID: &str = "trial";
 
 pub fn role_rank(role: &str) -> i32 {

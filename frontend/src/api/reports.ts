@@ -320,6 +320,18 @@ export const reportsApi = {
       query: { ...params },
       schema: salesBySchema,
     }),
+  profitMargin: (
+    api: ApiClient,
+    context: RequestContext,
+    params: Omit<SalesByParams, "group_by">,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${root(context)}/profit-margin`, {
+      context,
+      signal,
+      query: { ...params },
+      schema: salesBySchema,
+    }),
   stockItems: (
     api: ApiClient,
     context: RequestContext,
@@ -455,6 +467,18 @@ export function useSalesByReport(params: SalesByParams, enabled = true) {
   return useReportQuery(
     ["sales-by", params.group_by, params],
     (api, context, signal) => reportsApi.salesBy(api, context, params, signal),
+    enabled,
+    2,
+  );
+}
+export function useProfitMarginReport(
+  params: Omit<SalesByParams, "group_by">,
+  enabled = true,
+) {
+  return useReportQuery(
+    ["profit-margin", params],
+    (api, context, signal) =>
+      reportsApi.profitMargin(api, context, params, signal),
     enabled,
     2,
   );

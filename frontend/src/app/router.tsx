@@ -388,6 +388,28 @@ export function createAppRoutes(): RouteObject[] {
                       ],
                     },
                     {
+                      path: "suppliers",
+                      element: <ModuleBoundary module="suppliers" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/suppliers/suppliers-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":supplierId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/suppliers/supplier-detail-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
+                    {
                       path: "projects",
                       element: <ModuleBoundary module="projects" />,
                       children: [

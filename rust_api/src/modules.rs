@@ -1,7 +1,7 @@
 //! Canonical module registry, dependency graph, and business-type presets.
 //! Shared across `db::organizations`, `auth`, `capabilities`, and `migrations`.
 
-pub const CANONICAL_MODULE_IDS: [&str; 18] = [
+pub const CANONICAL_MODULE_IDS: [&str; 19] = [
     "dashboard",
     "projects",
     "clients",
@@ -13,6 +13,7 @@ pub const CANONICAL_MODULE_IDS: [&str; 18] = [
     "sales",
     "inventory",
     "goods_ledger",
+    "suppliers",
     "employees",
     "timesheets",
     "payroll",
@@ -81,7 +82,7 @@ pub const PROFESSIONAL_PRESET_MODULES: [&str; 8] = [
     "team",
 ];
 
-pub const RETAIL_PRESET_MODULES: [&str; 8] = [
+pub const RETAIL_PRESET_MODULES: [&str; 9] = [
     "dashboard",
     "clients",
     "invoices",
@@ -90,6 +91,7 @@ pub const RETAIL_PRESET_MODULES: [&str; 8] = [
     "price_book",
     "customer_accounts",
     "sales",
+    "suppliers",
 ];
 
 /// Canonical default modules for a business type preset.
