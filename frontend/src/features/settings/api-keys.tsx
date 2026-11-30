@@ -27,8 +27,54 @@ import { queryKey } from "../../auth/session";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { safeMessage, isAbort } from "../../api/errors";
+import type { Role } from "../../api/contracts";
 import type { ApiKeyInfo } from "../../api/resource-schemas";
+import { ROLES } from "../../auth/permissions";
 import { apiKeyFormSchema, type ApiKeyForm } from "./schemas";
+
+const ROLE_LABELS: Record<Role, string> = {
+  owner: "Owner",
+  admin: "Admin",
+  member: "Member",
+  cashier: "Cashier",
+  viewer: "Viewer",
+};
+
+function scopesForRole(
+  role: Role,
+  available: readonly { scope: string }[],
+): string[] {
+  const all = available.map((s) => s.scope);
+  if (role === "owner" || role === "admin") return all;
+  if (role === "viewer") {
+    return all.filter((s) => s.endsWith(":read"));
+  }
+  if (role === "cashier") {
+    const allowed = new Set([
+      "org:read",
+      "clients:read",
+      "price_book:read",
+      "price_book:price",
+      "customer_accounts:read",
+      "customer_accounts:write",
+      "sales:read",
+      "sales:write",
+      "inventory:read",
+      "inventory:write",
+      "goods_ledger:read",
+      "goods_ledger:write",
+    ]);
+    return all.filter((s) => allowed.has(s));
+  }
+  // Member: read + standard write/draft/record/price, excluding admin-only manage/settings/adjust.
+  const restricted = new Set([
+    "documents:manage",
+    "customer_accounts:manage",
+    "inventory:adjust",
+    "settings:write",
+  ]);
+  return all.filter((s) => !restricted.has(s));
+}
 
 function CreateKeyDialog({
   scopes,
@@ -112,6 +158,34 @@ function CreateKeyDialog({
           name="scopes"
           render={({ field, fieldState }) => (
             <>
+              <div
+                className="flex flex-wrap items-center gap-2 mb-2"
+                role="group"
+                aria-label="Role presets"
+              >
+                <span className="settings-muted">Role preset:</span>
+                {ROLES.map((r) => (
+                  <Button
+                    key={r}
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => field.onChange(scopesForRole(r, scopes))}
+                  >
+                    {ROLE_LABELS[r]}
+                  </Button>
+                ))}
+                {field.value.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => field.onChange([])}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
               <div className="settings-scope-list">
                 {scopes.map((s) => {
                   const checked = field.value.includes(s.scope);

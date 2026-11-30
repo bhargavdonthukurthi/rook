@@ -11,7 +11,7 @@ use crate::error::AppError;
 pub const KEY_PREFIX: &str = "rk_live_";
 pub const MAX_ACTIVE_KEYS_PER_ORG: usize = 20;
 
-pub const SCOPES: [(&str, &str); 10] = [
+pub const SCOPES: [(&str, &str); 32] = [
     (
         "org:read",
         "Read the organization profile, its enabled modules and the tools available to this key",
@@ -35,11 +35,42 @@ pub const SCOPES: [(&str, &str); 10] = [
         "documents:draft",
         "Create and edit quotes and invoices while they are drafts (never issue, void or delete)",
     ),
+    (
+        "documents:manage",
+        "Issue, send, void or delete quotes and invoices",
+    ),
     ("payments:read", "Read recorded payments"),
     (
         "payments:record",
         "Record a payment against an issued invoice",
     ),
+    ("price_book:read", "Read price book items and price lists"),
+    ("price_book:price", "Update item sale prices"),
+    ("price_book:write", "Create, edit, import and archive items and price lists"),
+    ("customer_accounts:read", "Read customer accounts and statements"),
+    (
+        "customer_accounts:write",
+        "Record counter sales, payments and line-item returns",
+    ),
+    (
+        "customer_accounts:manage",
+        "Void entries, issue refunds, and adjust customer balances or credit terms",
+    ),
+    ("sales:read", "Read the sales register and daily totals"),
+    ("sales:write", "Record sales at the counter"),
+    ("inventory:read", "Read stock levels and stock movements"),
+    ("inventory:write", "Record stock receipts, purchases and returns"),
+    ("inventory:adjust", "Record stock adjustments"),
+    ("goods_ledger:read", "Read goods held entries"),
+    ("goods_ledger:write", "Record goods receipts and releases"),
+    ("reports:read", "Read retail aging, valuation, tax and sales reports"),
+    ("employees:read", "Read employee directory and records"),
+    ("employees:write", "Create and update employee records"),
+    ("timesheets:read", "Read timesheets"),
+    ("timesheets:write", "Create and submit timesheets"),
+    ("payroll:read", "Read payroll runs and pay groups"),
+    ("team:read", "Read organization members and roles"),
+    ("settings:write", "Manage organization settings, modules and team"),
 ];
 
 pub fn scope_catalogue() -> Vec<JsonValue> {

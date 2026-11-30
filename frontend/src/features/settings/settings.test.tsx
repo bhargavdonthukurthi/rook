@@ -69,6 +69,9 @@ test("API key is shown once and never retained in caches/storage; close and iden
   );
   await user.click(await screen.findByRole("button", { name: "Create key" }));
   const dialog = screen.getByRole("dialog");
+  for (const roleLabel of ["Owner", "Admin", "Member", "Cashier", "Viewer"]) {
+    expect(within(dialog).getByRole("button", { name: roleLabel })).toBeVisible();
+  }
   await user.type(within(dialog).getByLabelText(/^Name/), "Bot");
   await user.click(within(dialog).getByLabelText("clients:read"));
   await user.click(within(dialog).getByRole("button", { name: "Create" }));
