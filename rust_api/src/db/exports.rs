@@ -90,6 +90,7 @@ pub async fn export_customers(
     }
 
     let header = [
+        "Account ID",
         "Customer",
         "Phone",
         "Email",
@@ -142,6 +143,7 @@ pub async fn export_customers(
             .unwrap_or("");
 
         rows.push(vec![
+            sanitize_cell(&cid.to_string(), true),
             sanitize_cell(name, false),
             phone_cell(phone),
             sanitize_cell(email.as_deref().unwrap_or(""), false),
@@ -316,6 +318,7 @@ pub async fn export_customer_statement(
         "Reference",
         "Type",
         "Description",
+        "Item codes",
         "Method",
         "Due date",
         "Currency",
@@ -339,16 +342,38 @@ pub async fn export_customer_statement(
         let ed = e.get("entry_date").and_then(|s| s.as_str()).unwrap_or("");
         let ref_no = e.get("reference_no").and_then(|s| s.as_str()).unwrap_or("");
         let etype = e.get("entry_type").and_then(|s| s.as_str()).unwrap_or("");
-        let lines_str = e
+        let lines_arr = e
             .get("lines")
             .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|l| l.get("description").and_then(|d| d.as_str()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
+            .cloned()
             .unwrap_or_default();
+        let lines_str = lines_arr
+            .iter()
+            .filter_map(|l| {
+                let desc = l.get("description").and_then(|d| d.as_str()).unwrap_or("").trim();
+                let sku = l.get("sku").and_then(|s| s.as_str()).unwrap_or("").trim();
+                if desc.is_empty() && sku.is_empty() {
+                    None
+                } else if !sku.is_empty() && !desc.contains(sku) && !desc.is_empty() {
+                    Some(format!("{desc} ({sku})"))
+                } else if desc.is_empty() {
+                    Some(sku.to_string())
+                } else {
+                    Some(desc.to_string())
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let codes_str = lines_arr
+            .iter()
+            .filter_map(|l| {
+                l.get("sku")
+                    .and_then(|s| s.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
 
         let meth = e.get("method").and_then(|s| s.as_str()).unwrap_or("");
         let due = e.get("due_date").and_then(|s| s.as_str()).unwrap_or("");
@@ -395,6 +420,7 @@ pub async fn export_customer_statement(
             sanitize_cell(ref_no, false),
             sanitize_cell(etype, false),
             sanitize_cell(&lines_str, false),
+            sanitize_cell(&codes_str, false),
             sanitize_cell(meth, false),
             sanitize_cell(due, false),
             sanitize_cell(cur, false),
