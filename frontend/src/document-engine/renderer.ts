@@ -1028,8 +1028,10 @@ export async function renderPdfBytes(
     currency: string,
     columnAlign: PdfTable["columnAlign"] = undefined,
     reserveAfter = 0,
+    colX = margin,
+    colWidth = available,
   ) => {
-    const layout = resolveTableLayout(table, available, measure, scale),
+    const layout = resolveTableLayout(table, colWidth, measure, scale),
       { widths, fontSize, hPadding } = layout;
     // Density changes the row padding only; the heading keeps the table's own padding.
     const headerPadding = layout.vPadding,
@@ -1120,7 +1122,7 @@ export async function renderPdfBytes(
       if (table.hideHeaders) return;
       ensure(headerHeight);
       for (let c = 0; c < widths.length; c++) {
-        const x = margin + prefix(widths, c),
+        const x = colX + prefix(widths, c),
           w = widths[c]!;
         page.drawRectangle({
           x,
@@ -1195,7 +1197,7 @@ export async function renderPdfBytes(
       for (const cell of prepared.filter(
         (c) => c.row >= start && c.row <= end,
       )) {
-        const x = margin + prefix(widths, cell.column),
+        const x = colX + prefix(widths, cell.column),
           cellTop = y - prefix(heights.slice(start), cell.row - start),
           cellHeight = heights
             .slice(cell.row, cell.row + cell.rowSpan)
@@ -1322,6 +1324,75 @@ export async function renderPdfBytes(
           );
     return plan;
   };
+  const measureTableCellHeight = (
+    block: Extract<PdfBlock, { type: "table" }>,
+    cellWidth: number,
+  ): number => {
+    const layout = resolveTableLayout(block.table, cellWidth, measure, scale);
+    const { widths, fontSize, hPadding } = layout;
+    const headerPadding = layout.vPadding;
+    const vPadding =
+      layout.vPadding * densityFactor[spec.tableStyle?.density ?? "standard"];
+    const lineHeight = fontSize * 1.2;
+    const cells = mergedCells(block.table);
+    const heights = block.table.rows.map((_, i) =>
+      block.table.rowHeights?.length === block.table.rows.length &&
+      Number.isFinite(block.table.rowHeights[i]) &&
+      block.table.rowHeights[i]! > 0
+        ? block.table.rowHeights[i]!
+        : lineHeight + 2 * vPadding,
+    );
+    for (const cell of cells) {
+      const cellW = widths
+        .slice(cell.column, cell.column + cell.columnSpan)
+        .reduce((a, b) => a + b, 0);
+      const lines = wrapText(
+        text(cell.text),
+        cellW - 2 * hPadding,
+        fontSize,
+        measure,
+        false,
+        true,
+      );
+      if (
+        lines.some(
+          (line) => measure(line, fontSize) > cellW - 2 * hPadding + 0.01,
+        )
+      ) {
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "A table word cannot fit at the minimum font size. Widen the column or use landscape.",
+        );
+      }
+      const required = lines.length * lineHeight + 2 * vPadding;
+      const existing = heights
+        .slice(cell.row, cell.row + cell.rowSpan)
+        .reduce((a, b) => a + b, 0);
+      const extra = Math.max(0, required - existing) / cell.rowSpan;
+      for (let r = cell.row; r < cell.row + cell.rowSpan; r++)
+        heights[r] = heights[r]! + extra;
+    }
+    const headerHeight = block.table.hideHeaders
+      ? 0
+      : Math.max(...layout.headerLines.map((lines) => lines.length)) *
+          lineHeight +
+        2 * headerPadding;
+    return headerHeight + heights.reduce((a, b) => a + b, 0) + 8;
+  };
+  const measureImageCellHeight = (
+    block: Extract<PdfBlock, { type: "image" }>,
+    cellWidth: number,
+  ): number => {
+    const picture = pictures[block.source];
+    if (!picture) return 0;
+    const box = {
+      small: { w: 60, h: 30 },
+      medium: { w: 110, h: 55 },
+      large: { w: 180, h: 90 },
+    }[block.size ?? "medium"];
+    const dims = picture.scaleToFit(Math.min(box.w, cellWidth), box.h);
+    return dims.height + 8;
+  };
   const cellBlockHeight = (
     b: PdfCellBlock,
     next: PdfCellBlock | undefined,
@@ -1329,6 +1400,8 @@ export async function renderPdfBytes(
   ) => {
     if (b.type === "money") return moneyRowHeight;
     if (b.type === "text") return cellText(b, cellWidth).height;
+    if (b.type === "table") return measureTableCellHeight(b, cellWidth);
+    if (b.type === "image") return measureImageCellHeight(b, cellWidth);
     const plan = richCell(b, cellWidth);
     return plan
       ? plan.lines.length * plan.lineHeight + richGapAfter(b, next)
@@ -1362,6 +1435,9 @@ export async function renderPdfBytes(
           if (inner.type === "text") paragraph(inner);
           else if (inner.type === "rich")
             richParagraph(inner, cell.blocks[at + 1]);
+          else if (inner.type === "table")
+            renderTable(inner.table, inner.currency, inner.columnAlign);
+          else if (inner.type === "image") renderImage(inner);
           else {
             ensure(30);
             drawMoney(inner, margin, available);
@@ -1381,6 +1457,18 @@ export async function renderPdfBytes(
           y = cy;
           drawMoney(inner, x, w);
           cy -= moneyRowHeight;
+          continue;
+        }
+        if (inner.type === "table") {
+          y = cy;
+          renderTable(inner.table, inner.currency, inner.columnAlign, 0, x, w);
+          cy = y;
+          continue;
+        }
+        if (inner.type === "image") {
+          y = cy;
+          renderImage(inner, x, w);
+          cy = y;
           continue;
         }
         if (inner.type === "rich") {
@@ -1418,7 +1506,11 @@ export async function renderPdfBytes(
     });
     y = top - tallest;
   };
-  const renderImage = (block: Extract<PdfBlock, { type: "image" }>) => {
+  const renderImage = (
+    block: Extract<PdfBlock, { type: "image" }>,
+    colX = margin,
+    colWidth = available,
+  ) => {
     const picture = pictures[block.source];
     if (!picture) return;
     const box = {
@@ -1428,16 +1520,16 @@ export async function renderPdfBytes(
     }[block.size ?? "medium"];
     const room = Math.max(10, capacity() - 8);
     const dims = picture.scaleToFit(
-      Math.min(box.w, available),
+      Math.min(box.w, colWidth),
       Math.min(box.h, room),
     );
     ensure(dims.height + 8);
     const x =
       block.align === "right"
-        ? width - margin - dims.width
+        ? colX + colWidth - dims.width
         : block.align === "center"
-          ? (width - dims.width) / 2
-          : margin;
+          ? colX + (colWidth - dims.width) / 2
+          : colX;
     page.drawImage(picture, {
       x,
       y: y - dims.height,

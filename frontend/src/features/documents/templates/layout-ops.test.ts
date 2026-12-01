@@ -211,4 +211,20 @@ describe("layout-ops", () => {
       expect(e.group).toBeTruthy();
     }
   });
+
+  it("caps rows containing custom_table at 2 columns in both directions", () => {
+    let s = createDefaultTemplateSchema("quote");
+    const rowId = s.rows[0]!.id;
+    s = addColumn(s, rowId, newBlock("custom_table"));
+    expect(s.rows[0]!.columns.length).toBe(2);
+    // Adding a 3rd column to a row with custom_table is blocked
+    expect(addColumn(s, rowId, newBlock("text"))).toBe(s);
+
+    // Adding a custom_table to a row that already has 2 columns is blocked
+    let s2 = createDefaultTemplateSchema("quote");
+    const row2Id = s2.rows[0]!.id;
+    s2 = addColumn(s2, row2Id, newBlock("text"));
+    expect(s2.rows[0]!.columns.length).toBe(2);
+    expect(addColumn(s2, row2Id, newBlock("custom_table"))).toBe(s2);
+  });
 });

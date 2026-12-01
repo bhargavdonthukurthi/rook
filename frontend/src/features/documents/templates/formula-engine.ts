@@ -406,3 +406,45 @@ export function numberToWords(amount: number, currency: string = "AED"): string 
 
   return `${integerWords} ${curName} Only`;
 }
+
+/**
+ * Parses a numeric table cell (after variable interpolation), stripping currency prefixes/symbols
+ * and thousand separators while preserving a leading minus sign. Returns `null` for non-numeric text.
+ */
+export function parseNumericCellValue(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(
+    /^(-?)\s*(?:[A-Za-z]{1,4}\s*)?([$€£₹¥]?)\s*(-?)\s*([\d,]+(?:\.\d+)?)$/,
+  );
+  if (!match) return null;
+  const isNeg = match[1] === "-" || match[3] === "-";
+  const num = Number((match[4] ?? "").replace(/,/g, ""));
+  if (!Number.isFinite(num)) return null;
+  return isNeg ? -num : num;
+}
+
+/**
+ * Sums a `custom_table` column in integer minor units after interpolating `{{variables}}`.
+ */
+export function computeCustomTableSubtotalMinor(
+  rows: ReadonlyArray<{ cells: Record<string, string> }>,
+  amountColumnId: string | undefined,
+  exponent: number,
+  resolveText?: (raw: string) => string,
+): { totalMinor: number; count: number } {
+  if (!amountColumnId) return { totalMinor: 0, count: 0 };
+  const scale = 10 ** exponent;
+  let totalMinor = 0;
+  let count = 0;
+  for (const row of rows) {
+    const raw = row.cells[amountColumnId] ?? "";
+    const resolved = resolveText ? resolveText(raw) : raw;
+    const parsed = parseNumericCellValue(resolved);
+    if (parsed !== null) {
+      totalMinor += Math.round(parsed * scale);
+      count += 1;
+    }
+  }
+  return { totalMinor, count };
+}

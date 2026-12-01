@@ -1,7 +1,7 @@
-import type { CustomTable } from "../../../domain/custom-table";
+import { customTable, type CustomTable } from "../../../domain/custom-table";
 import type { DocumentDraft } from "../../../domain/document";
 import { splitGstTax } from "../../../domain/discount-math";
-import { exponentForCurrency, toMinor } from "../../../domain/money";
+import { exponentForCurrency, formatMoney, toMinor } from "../../../domain/money";
 import { isRatesOnly } from "../../../domain/quote-pricing";
 import { formatTaxRate } from "../../../domain/sales-tax";
 import type {
@@ -25,7 +25,11 @@ import {
   hasHeaderStyle,
   headerDetailLines,
   resolveHeader,
+  resolveHeaderSlots,
+  type HeaderSlotKey,
+  type ResolvedHeaderSlotItem,
 } from "./header-model";
+import { computeCustomTableSubtotalMinor } from "./formula-engine";
 import { amountInWords } from "./amount-in-words";
 import { htmlToRichBlocks } from "./html-text";
 import { fixedText, fixedTexts, labelLanguageOf } from "./label-dictionary";
@@ -76,6 +80,8 @@ const CELL_TYPES = new Set<TemplateBlock["type"]>([
   "key_value_grid",
   "rich_text_section",
   "text",
+  "image",
+  "custom_table",
   "payment_terms",
   "bank_details",
   "signature_matrix",
@@ -83,7 +89,11 @@ const CELL_TYPES = new Set<TemplateBlock["type"]>([
 ]);
 
 const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
-  block.type === "text" || block.type === "money" || block.type === "rich";
+  block.type === "text" ||
+  block.type === "money" ||
+  block.type === "rich" ||
+  block.type === "table" ||
+  block.type === "image";
 
 export interface SchemaPdfInput {
   schema: TemplateLayoutSchema;
@@ -550,8 +560,78 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             : printed,
         );
       }
-      case "waterfall_totals":
-        return totalsBlocks(block);
+      case "custom_table": {
+        const cols = block.columns;
+        if (cols.length === 0) return [];
+        const curr = block.currency || currency;
+        const exponent = exponentForCurrency(curr);
+        const headers = cols.map((c) => resolveVariables(c.label, ctx));
+        const rows = block.rows.map((r) =>
+          cols.map((c) => resolveVariables(r.cells[c.id] ?? "", ctx)),
+        );
+        const amountCol = block.amountColumnId
+          ? cols.find((c) => c.id === block.amountColumnId)
+          : undefined;
+        if (block.showSubtotal && amountCol) {
+          const { totalMinor } = computeCustomTableSubtotalMinor(
+            block.rows,
+            amountCol.id,
+            exponent,
+            (raw) => resolveVariables(raw, ctx),
+          );
+          const formatted = formatMoney(totalMinor, curr);
+          const labelIdx = cols.findIndex((c) => c.id !== amountCol.id);
+          rows.push(
+            cols.map((c, idx) =>
+              c.id === amountCol.id
+                ? formatted
+                : idx === labelIdx
+                  ? block.subtotalLabel?.trim() || "Subtotal"
+                  : "",
+            ),
+          );
+        }
+        const totalW = cols.reduce((s, c) => s + (c.widthPct || 1), 0) || 1;
+        const columnWidths = cols.map((c) => (c.widthPct || 1) / totalW);
+        const columnAlign = cols.map((c) => c.align ?? "left") as PdfColumnAlign[];
+        return [
+          ...heading(block.title, ctx),
+          {
+            type: "table",
+            table: customTable({
+              headers,
+              rows,
+              columnWidths,
+              showSubtotal: false,
+              showTotal: false,
+            }),
+            currency: curr,
+            columnAlign,
+          },
+        ];
+      }
+      case "waterfall_totals": {
+        const totals = totalsBlocks(block);
+        if (
+          solo &&
+          (block.totalsAlign ?? "right_compact") === "right_compact" &&
+          totals.length > 0
+        ) {
+          const cellBlocks = totals.filter(isCellBlock);
+          if (cellBlocks.length > 0) {
+            return [
+              {
+                type: "columns",
+                cells: [
+                  { widthPct: 55, blocks: [{ type: "text", text: " " }] },
+                  { widthPct: 45, blocks: cellBlocks },
+                ],
+              },
+            ];
+          }
+        }
+        return totals;
+      }
       case "text":
         return textBlocks(block);
       case "image":
@@ -680,13 +760,97 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   // The document's own notes and payment terms print only where the design has a notes or terms block (see the
   // `rich_text_section` and `payment_terms` cases above): a design without one prints neither, whatever the document holds.
   const headerBlock = header as CompanyHeaderBlock | null;
+  const isSlotsHeader =
+    headerBlock?.settings?.layoutMode === "slots" && headerOnPage;
   const resolved = resolveHeader({
     organization: org,
     settings: headerBlock?.settings,
     brand,
   });
   const brandDetails =
-    headerBlock && headerOnPage ? headerDetailLines(resolved) : [];
+    headerBlock && headerOnPage && !isSlotsHeader
+      ? headerDetailLines(resolved)
+      : [];
+
+  if (isSlotsHeader && headerBlock) {
+    const resolvedSlots = resolveHeaderSlots({
+      organization: org,
+      settings: headerBlock.settings,
+      brand,
+      resolveText: (raw) => resolveVariables(raw, ctx),
+    });
+    const slotDefs: Array<{
+      key: HeaderSlotKey;
+      align: PdfColumnAlign;
+      items: ResolvedHeaderSlotItem[];
+      width: number;
+    }> = [
+      {
+        key: "start",
+        align: "left",
+        items: resolvedSlots.start,
+        width: resolvedSlots.widthsPct[0],
+      },
+      {
+        key: "middle",
+        align: "center",
+        items: resolvedSlots.middle,
+        width: resolvedSlots.widthsPct[1],
+      },
+      {
+        key: "end",
+        align: "right",
+        items: resolvedSlots.end,
+        width: resolvedSlots.widthsPct[2],
+      },
+    ];
+    const slotCells: { widthPct: number; blocks: PdfCellBlock[] }[] = [];
+    for (const slot of slotDefs) {
+      if (slot.width <= 0) continue;
+      const cellBlocks: PdfCellBlock[] = [];
+      for (const item of slot.items) {
+        if (item.kind === "logo") {
+          if (item.logoUrl) {
+            if (!imageSources.includes("logo")) imageSources.push("logo");
+            cellBlocks.push({
+              type: "image",
+              source: "logo",
+              size: headerBlock.settings?.logoSize ?? "medium",
+              align: slot.align,
+            });
+          }
+          continue;
+        }
+        for (const line of item.lines) {
+          cellBlocks.push({
+            type: "text",
+            text: line,
+            align: slot.align,
+            ...(item.kind === "name"
+              ? {
+                  bold: true,
+                  size: resolvedSlots.style.nameSizePt,
+                  color:
+                    resolvedSlots.style.color === "dark"
+                      ? undefined
+                      : resolvedSlots.style.color,
+                }
+              : {
+                  size: resolvedSlots.style.detailSizePt,
+                  color:
+                    resolvedSlots.style.color === "muted" ? "muted" : undefined,
+                }),
+          });
+        }
+      }
+      if (cellBlocks.length > 0) {
+        slotCells.push({ widthPct: slot.width, blocks: cellBlocks });
+      }
+    }
+    if (slotCells.length > 0) {
+      leading.unshift({ type: "columns", cells: slotCells });
+    }
+  }
 
   const titleBlock = title as DocumentTitleBlock | null;
   const titleText = titleBlock
@@ -726,7 +890,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     reference,
     brandColor: orgBrandHex({ brand_color: brand.accentColor }),
     brandDetails,
-    showLogo: preprinted ? false : resolved.showLogo,
+    showLogo: preprinted || isSlotsHeader ? false : resolved.showLogo,
     tableStyle: (tableStyle as PdfTableStyle | null) ?? {
       header: tmpl.tableHeaderStyle,
       grid: tmpl.tableGridStyle,

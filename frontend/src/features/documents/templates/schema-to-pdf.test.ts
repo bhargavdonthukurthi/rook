@@ -20,6 +20,7 @@ import {
   layoutSnapshot,
   readLayoutSnapshot,
 } from "./document-design";
+import { newBlock } from "./layout-ops";
 import { schemaToPdfBlocks } from "./schema-to-pdf";
 import { migrateLegacyTemplateToV2 } from "./template-migration";
 import { designSchema } from "./template-model";
@@ -285,7 +286,14 @@ describe("schemaToPdfBlocks", () => {
     ]);
     const d = draft(schema);
     d.taxPercent = 7.5;
-    const money = run(schema, d).blocks.filter((b) => b.type === "money");
+    const allBlocks = run(schema, d).blocks;
+    const money = allBlocks.flatMap((b) =>
+      b.type === "money"
+        ? [b]
+        : b.type === "columns"
+          ? b.cells.flatMap((c) => c.blocks.filter((cb) => cb.type === "money"))
+          : [],
+    );
     expect(money.map((m) => m.type === "money" && m.label)).toEqual([
       "Subtotal",
       "7.5% UAE VAT",
@@ -652,5 +660,125 @@ describe("payment terms and notes print only where the design has a terms or not
     for (const held of ["Net 30", "Commercial & Payment Terms", "Valuation notes", "Note one"])
       expect(lines.some((l) => l.includes(held)), held).toBe(false);
     expect(JSON.stringify(spec.blocks)).not.toMatch(/Net 30|Payment Terms|Valuation notes/);
+  });
+
+  it("solo waterfall_totals defaults to right_compact (55/45 columns) and supports full_width", () => {
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    schema.rows = [
+      {
+        id: "t",
+        visible: true,
+        columns: [
+          {
+            id: "c1",
+            widthPct: 100,
+            block: newBlock("waterfall_totals"),
+          },
+        ],
+      },
+    ];
+    const compact = documentPdfSpec(org, draft(schema));
+    const totalsCol = compact.blocks.find(
+      (b) =>
+        b.type === "columns" &&
+        b.cells.some((c) => c.blocks.some((cb) => cb.type === "money")),
+    );
+    expect(totalsCol?.type).toBe("columns");
+    if (totalsCol?.type === "columns") {
+      expect(totalsCol.cells[0]?.widthPct).toBe(55);
+      expect(totalsCol.cells[1]?.widthPct).toBe(45);
+    }
+
+    const wt = newBlock("waterfall_totals");
+    if (wt.type !== "waterfall_totals") throw new Error("expected waterfall_totals");
+    wt.totalsAlign = "full_width";
+    const fullSchema = createDefaultTemplateSchema("tax_invoice");
+    fullSchema.rows = [
+      {
+        id: "t",
+        visible: true,
+        columns: [
+          {
+            id: "c1",
+            widthPct: 100,
+            block: wt,
+          },
+        ],
+      },
+    ];
+    const full = documentPdfSpec(org, draft(fullSchema));
+    expect(full.blocks.some((b) => b.type === "money")).toBe(true);
+    expect(full.blocks.some((b) => b.type === "columns")).toBe(false);
+  });
+
+  it("custom_table interpolates variables and sums subtotals with negative credits", () => {
+    const tbl = newBlock("custom_table");
+    if (tbl.type !== "custom_table") throw new Error("expected custom_table");
+    tbl.showSubtotal = true;
+    tbl.amountColumnId = "c3";
+    tbl.subtotalLabel = "Section Total";
+    tbl.rows = [
+      { id: "r1", cells: { c1: "1", c2: "Work {{doc.reference}}", c3: "AED 1,250.50" } },
+      { id: "r2", cells: { c1: "2", c2: "Credit note", c3: "-250.00" } },
+      { id: "r3", cells: { c1: "3", c2: "Pending", c3: "TBD" } },
+    ];
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    schema.rows = [{ id: "ct", visible: true, columns: [{ id: "col1", widthPct: 100, block: tbl }] }];
+    const out = documentPdfSpec(org, draft(schema));
+    const pdfTbl = out.blocks.find((b) => b.type === "table");
+    expect(pdfTbl?.type).toBe("table");
+    if (pdfTbl?.type === "table") {
+      expect(pdfTbl.table.rows[0]?.[1]).toBe("Work DOC-1");
+      const lastRow = pdfTbl.table.rows.at(-1);
+      expect(lastRow?.[0]).toBe("Section Total");
+      expect(lastRow?.[2]).toContain("1,000.50");
+    }
+  });
+
+  it("3-slot company_header emits columns and suppresses automatic brandDetails", () => {
+    const hdr = newBlock("company_header");
+    if (hdr.type !== "company_header") throw new Error("expected company_header");
+    hdr.settings = {
+      layoutMode: "slots",
+      slots: {
+        start: [{ kind: "name" }],
+        middle: [],
+        end: [{ kind: "trn" }],
+      },
+    };
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    schema.rows = [{ id: "h", visible: true, columns: [{ id: "col1", widthPct: 100, block: hdr }] }];
+    const out = documentPdfSpec(org, draft(schema));
+    expect(out.branding.details).toEqual([]);
+    expect(out.blocks[0]?.type).toBe("columns");
+  });
+
+  it("renders a multi-row custom_table inside PdfColumns near a page boundary without throwing", async () => {
+    const tbl = newBlock("custom_table");
+    if (tbl.type !== "custom_table") throw new Error("expected custom_table");
+    tbl.rows = Array.from({ length: 18 }, (_, i) => ({
+      id: `r-${i}`,
+      cells: { c1: `${i + 1}`, c2: `Milestone item ${i + 1}`, c3: "100.00" },
+    }));
+    const filler: LayoutGridRow[] = Array.from({ length: 24 }, (_, i) => ({
+      id: `f-${i}`,
+      visible: true,
+      columns: [{ id: `fc-${i}`, widthPct: 100, block: newBlock("text") }],
+    }));
+    const schema = createDefaultTemplateSchema("tax_invoice");
+    schema.rows = [
+      ...filler,
+      {
+        id: "side",
+        visible: true,
+        columns: [
+          { id: "col-l", widthPct: 40, block: newBlock("text") },
+          { id: "col-r", widthPct: 60, block: tbl },
+        ],
+      },
+    ];
+    const spec = documentPdfSpec(org, draft(schema));
+    const bytes = await renderPdfBytes(spec);
+    expect(bytes.byteLength).toBeGreaterThan(500);
   });
 });

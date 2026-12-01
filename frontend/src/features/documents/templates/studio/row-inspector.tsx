@@ -39,6 +39,8 @@ const SIDE_BY_SIDE = new Set<string>([
   "key_value_grid",
   "rich_text_section",
   "text",
+  "image",
+  "custom_table",
   "payment_terms",
   "bank_details",
   "signature_matrix",
@@ -78,7 +80,11 @@ export function RowInspector({
   const widths = row.columns.map((column) => column.widthPct);
   const labels = row.columns.map((column) => blockLabel(column.block.type));
   const otherRows = schema.rows.filter((candidate) => candidate.id !== row.id);
-  const full = row.columns.length >= MAX_COLUMNS;
+  const hasCustomTable = row.columns.some(
+    (column) => column.block.type === "custom_table",
+  );
+  const maxColsForRow = hasCustomTable ? 2 : MAX_COLUMNS;
+  const full = row.columns.length >= maxColsForRow;
   const flattens =
     row.columns.length > 1 &&
     !row.columns.every((column) => SIDE_BY_SIDE.has(column.block.type));
@@ -265,11 +271,16 @@ export function RowInspector({
                   setNewType(event.target.value as TemplateBlock["type"])
                 }
               >
-                {availableCatalogEntries(schema.kind).map((entry) => (
-                  <option key={entry.type} value={entry.type}>
-                    {entry.label}
-                  </option>
-                ))}
+                {availableCatalogEntries(schema.kind)
+                  .filter(
+                    (entry) =>
+                      !(entry.type === "custom_table" && row.columns.length >= 2),
+                  )
+                  .map((entry) => (
+                    <option key={entry.type} value={entry.type}>
+                      {entry.label}
+                    </option>
+                  ))}
               </Select>
             </FormField>
             <Button
@@ -287,7 +298,11 @@ export function RowInspector({
             </Button>
           </div>
           {full && (
-            <p className="field-hint">{`A row holds at most ${MAX_COLUMNS} columns.`}</p>
+            <p className="field-hint">
+              {hasCustomTable
+                ? "Rows with a custom table hold at most 2 columns."
+                : `A row holds at most ${MAX_COLUMNS} columns.`}
+            </p>
           )}
         </section>
       </fieldset>

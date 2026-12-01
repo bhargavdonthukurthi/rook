@@ -357,4 +357,41 @@ describe("merge fields", () => {
     expect(rt.container.textContent).toContain("For Sample Client");
     expect(rt.container.textContent).toContain("Total 7,140.00");
   });
+
+  it("CustomTableInspector prunes deleted column keys from row.cells and clears matching amountColumnId", () => {
+    const schema = createDefaultTemplateSchema("quote");
+    const ct = {
+      type: "custom_table" as const,
+      id: "ct_1",
+      columns: [
+        { id: "c1", label: "Item", widthPct: 50, align: "left" as const },
+        { id: "c2", label: "Amount", widthPct: 50, align: "right" as const },
+      ],
+      rows: [{ id: "r1", cells: { c1: "Work", c2: "500" } }],
+      showSubtotal: true,
+      amountColumnId: "c2",
+      density: "standard" as const,
+      gridStyle: "bordered" as const,
+      headerStyle: "solid" as const,
+    };
+    schema.rows[0]!.columns[0]!.block = ct;
+    let updated = schema;
+    render(
+      <BlockInspector
+        schema={schema}
+        selectedBlockId="ct_1"
+        onChange={(next) => {
+          updated = next;
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove column 2" }));
+    const nextBlock = updated.rows[0]!.columns[0]!.block;
+    expect(nextBlock.type).toBe("custom_table");
+    if (nextBlock.type === "custom_table") {
+      expect(nextBlock.columns.map((c) => c.id)).toEqual(["c1"]);
+      expect(nextBlock.rows[0]!.cells).toEqual({ c1: "Work" });
+      expect(nextBlock.amountColumnId).toBeUndefined();
+    }
+  });
 });

@@ -1,7 +1,9 @@
-import { useContext, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   Button,
+  Dialog,
+  DialogClose,
   FormField,
   IconButton,
   Input,
@@ -21,7 +23,9 @@ import {
 import {
   HEADER_FIELD_SOURCES,
   resolveHeader,
+  seedHeaderSlots,
   type HeaderElement,
+  type HeaderSlotKey,
 } from "./header-model";
 import { NumberField } from "./studio/number-field";
 import {
@@ -39,13 +43,20 @@ import {
   HEADER_LOGO_POSITIONS,
   HEADER_OFFSET_MAX_MM,
   HEADER_SIZE_NAMES,
+  HEADER_SLOT_KINDS,
   IMAGE_BLOCK_SOURCES,
   type BankDetailsBlock,
   type BlockColor,
   type CompanyHeaderBlock,
+  type CustomTableBlock,
+  type CustomTableColumn,
+  type CustomTableRow,
   type DividerBlock,
   type DocumentTitleBlock,
   type DynamicTableBlock,
+  type HeaderSlotEntry,
+  type HeaderSlotKind,
+  type HeaderSlots,
   type ImageBlock,
   type KeyValueGridBlock,
   type PartyCardBlock,
@@ -58,6 +69,7 @@ import {
   type TemplateBlock,
   type TemplateLayoutSchema,
   type TextBlock,
+  type TotalsAlign,
   type WaterfallItem,
   type WaterfallTotalsBlock,
 } from "./types/template-schema";
@@ -98,6 +110,7 @@ const BLOCK_LABELS: Record<TemplateBlock["type"], string> = {
   key_value_grid: "Key-value grid",
   rich_text_section: "Rich text section",
   dynamic_table: "Table",
+  custom_table: "Custom table",
   waterfall_totals: "Totals",
   signature_matrix: "Signatures",
   bank_details: "Bank details",
@@ -412,6 +425,295 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
   );
 }
 
+function CustomTableInspector({
+  block,
+  set,
+}: {
+  block: CustomTableBlock;
+  set: Patch<CustomTableBlock>;
+}) {
+  const [rowsOpen, setRowsOpen] = useState(false);
+  const cols = block.columns;
+  const rows = block.rows;
+
+  const updateCol = (i: number, patch: Partial<CustomTableColumn>) =>
+    set({ columns: cols.map((c, idx) => (idx === i ? { ...c, ...patch } : c)) });
+
+  const addCol = () => {
+    const nextId = `c${Date.now().toString(36)}_${cols.length + 1}`;
+    const newCol: CustomTableColumn = {
+      id: nextId,
+      label: `Column ${cols.length + 1}`,
+      widthPct: 20,
+      align: "left",
+    };
+    set({
+      columns: [...cols, newCol],
+      rows: rows.map((r) => ({ ...r, cells: { ...r.cells, [nextId]: "" } })),
+    });
+  };
+
+  const removeCol = (colId: string) => {
+    if (cols.length <= 1) return;
+    const prunedRows = rows.map((r) => {
+      const nextCells = { ...r.cells };
+      delete nextCells[colId];
+      return { ...r, cells: nextCells };
+    });
+    set({
+      columns: cols.filter((c) => c.id !== colId),
+      rows: prunedRows,
+      amountColumnId:
+        block.amountColumnId === colId ? undefined : block.amountColumnId,
+    });
+  };
+
+  const updateRowCell = (rowIndex: number, colId: string, value: string) => {
+    set({
+      rows: rows.map((r, idx) =>
+        idx === rowIndex ? { ...r, cells: { ...r.cells, [colId]: value } } : r,
+      ),
+    });
+  };
+
+  const addRow = () => {
+    const emptyCells: Record<string, string> = {};
+    for (const col of cols) emptyCells[col.id] = "";
+    const nextRow: CustomTableRow = {
+      id: `r${Date.now().toString(36)}_${rows.length + 1}`,
+      cells: emptyCells,
+    };
+    set({ rows: [...rows, nextRow] });
+  };
+
+  return (
+    <>
+      <TextField
+        label="Table title"
+        value={block.title ?? ""}
+        onChange={(title) => set({ title })}
+      />
+      <FormField label="Density">
+        <Select
+          value={block.density ?? "standard"}
+          onChange={(e) =>
+            set({ density: e.target.value as CustomTableBlock["density"] })
+          }
+        >
+          {DENSITY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Grid style">
+        <Select
+          value={block.gridStyle ?? "bordered"}
+          onChange={(e) =>
+            set({ gridStyle: e.target.value as CustomTableBlock["gridStyle"] })
+          }
+        >
+          {GRID_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Header style">
+        <Select
+          value={block.headerStyle ?? "solid"}
+          onChange={(e) =>
+            set({
+              headerStyle: e.target.value as CustomTableBlock["headerStyle"],
+            })
+          }
+        >
+          {HEADER_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+
+      <Group title="Subtotal">
+        <Toggle
+          label="Show table subtotal"
+          checked={block.showSubtotal === true}
+          onChange={(showSubtotal) => set({ showSubtotal })}
+        />
+        {block.showSubtotal && (
+          <>
+            <FormField label="Amount column">
+              <Select
+                value={block.amountColumnId ?? ""}
+                onChange={(e) =>
+                  set({ amountColumnId: e.target.value || undefined })
+                }
+              >
+                <option value="">Select column…</option>
+                {cols.map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <TextField
+              label="Subtotal label"
+              value={block.subtotalLabel ?? "Subtotal"}
+              onChange={(subtotalLabel) => set({ subtotalLabel })}
+            />
+            <TextField
+              label="Currency"
+              value={block.currency ?? "AED"}
+              onChange={(currency) => set({ currency })}
+            />
+          </>
+        )}
+      </Group>
+
+      <Group title="Columns">
+        {cols.map((col, i) => (
+          <div key={col.id} className="tpl-col-row">
+            <TextField
+              label={`Column ${i + 1} label`}
+              value={col.label}
+              onChange={(label) => updateCol(i, { label })}
+            />
+            <FormField label={`Column ${i + 1} align`}>
+              <Select
+                value={col.align}
+                onChange={(e) =>
+                  updateCol(i, {
+                    align: e.target.value as CustomTableColumn["align"],
+                  })
+                }
+              >
+                {ALIGNMENTS.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <NumberField
+              label={`Column ${i + 1} width`}
+              unit="%"
+              min={5}
+              max={100}
+              value={col.widthPct}
+              onChange={(widthPct) => updateCol(i, { widthPct })}
+            />
+            <RowTools
+              noun={`column ${i + 1}`}
+              index={i}
+              count={cols.length}
+              canRemove={cols.length > 1}
+              onMove={(to) => set({ columns: move(cols, i, to) })}
+              onRemove={() => removeCol(col.id)}
+            />
+          </div>
+        ))}
+        <Button variant="outline" size="sm" onClick={addCol}>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add column
+        </Button>
+      </Group>
+
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setRowsOpen(true)}
+        data-testid="edit-custom-table-rows"
+      >
+        Edit rows &amp; cells ({rows.length})
+      </Button>
+
+      <Dialog
+        open={rowsOpen}
+        onOpenChange={setRowsOpen}
+        size="lg"
+        title={block.title?.trim() ? `Edit "${block.title}"` : "Edit table rows"}
+        description="Edit cell values or insert {{variables}}. Numeric values in the chosen amount column are summed into the subtotal."
+        footer={
+          <DialogClose>
+            <Button variant="primary" size="sm">
+              Done
+            </Button>
+          </DialogClose>
+        }
+      >
+        <div className="space-y-3 overflow-x-auto">
+          <div
+            className="grid gap-2 border-b border-border pb-2 text-xs font-medium text-muted-foreground"
+            style={{
+              gridTemplateColumns: `repeat(${cols.length}, minmax(140px, 1fr)) 96px`,
+            }}
+          >
+            {cols.map((col) => (
+              <div key={col.id} className="px-1">
+                {col.label}
+              </div>
+            ))}
+            <div className="px-1 text-right">Actions</div>
+          </div>
+          {rows.map((row, rIdx) => (
+            <div
+              key={row.id}
+              className="grid items-start gap-2 border-b border-border pb-2"
+              style={{
+                gridTemplateColumns: `repeat(${cols.length}, minmax(140px, 1fr)) 96px`,
+              }}
+            >
+              {cols.map((col) => (
+                <div key={col.id}>
+                  <VariableField
+                    label={`${col.label} row ${rIdx + 1}`}
+                    value={row.cells[col.id] ?? ""}
+                    onChange={(val) => updateRowCell(rIdx, col.id, val)}
+                  />
+                </div>
+              ))}
+              <div className="flex items-center justify-end gap-1 pt-5">
+                <IconButton
+                  label={`Move row ${rIdx + 1} up`}
+                  size="sm"
+                  disabled={rIdx === 0}
+                  onClick={() => set({ rows: move(rows, rIdx, rIdx - 1) })}
+                >
+                  <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  label={`Move row ${rIdx + 1} down`}
+                  size="sm"
+                  disabled={rIdx === rows.length - 1}
+                  onClick={() => set({ rows: move(rows, rIdx, rIdx + 1) })}
+                >
+                  <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                </IconButton>
+                <IconButton
+                  label={`Remove row ${rIdx + 1}`}
+                  size="sm"
+                  onClick={() =>
+                    set({ rows: rows.filter((_, idx) => idx !== rIdx) })
+                  }
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </IconButton>
+              </div>
+            </div>
+          ))}
+          <Button variant="outline" size="sm" onClick={addRow}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add row
+          </Button>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
 function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: Patch<WaterfallTotalsBlock> }) {
   const items = block.items;
   const update = (i: number, patch: Partial<WaterfallItem>) =>
@@ -422,6 +724,15 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
         <Select value={block.layoutStyle ?? "boxed"} onChange={(e) => set({ layoutStyle: e.target.value as "boxed" | "clean_ruled" })}>
           <option value="boxed">Boxed</option>
           <option value="clean_ruled">Clean ruled</option>
+        </Select>
+      </FormField>
+      <FormField label="Totals alignment">
+        <Select
+          value={block.totalsAlign ?? "right_compact"}
+          onChange={(e) => set({ totalsAlign: e.target.value as TotalsAlign })}
+        >
+          <option value="right_compact">Right compact (summary card)</option>
+          <option value="full_width">Full width</option>
         </Select>
       </FormField>
       <Toggle label="Show amount in words" checked={block.showAmountInWords === true} onChange={(showAmountInWords) => set({ showAmountInWords })} />
@@ -849,6 +1160,23 @@ function HeaderSources({
   );
 }
 
+const SLOT_KIND_LABELS: Record<HeaderSlotKind, string> = {
+  logo: "Logo",
+  name: "Company name",
+  arabic_name: "Arabic name",
+  tagline: "Tagline",
+  contact: "Address, email & phone",
+  trn: "Tax registration (TRN)",
+  crn: "Company registration (CRN)",
+  text: "Custom text",
+};
+
+const SLOT_TITLES: Record<HeaderSlotKey, string> = {
+  start: "Start (Left)",
+  middle: "Middle (Center)",
+  end: "End (Right)",
+};
+
 function HeaderInspector({
   block,
   brand,
@@ -862,24 +1190,130 @@ function HeaderInspector({
 }) {
   const brandFlags = brand as unknown as Record<string, boolean | undefined>;
   const settings = block.settings ?? {};
+  const layoutMode = settings.layoutMode ?? "standard";
   const change = (patch: Partial<NonNullable<CompanyHeaderBlock["settings"]>>) =>
     set({ settings: { ...block.settings, ...patch } });
+
+  const currentSlots: HeaderSlots = settings.slots ?? seedHeaderSlots(settings, brand);
+  const setSlotList = (slotKey: HeaderSlotKey, entries: HeaderSlotEntry[]) =>
+    change({ slots: { ...currentSlots, [slotKey]: entries } });
+
   return (
     <>
-      {HEADER_TOGGLES.map(([key, label]) => (
-        <Toggle
-          key={key}
-          label={label}
-          checked={block.settings?.[key] ?? brandFlags[key] ?? true}
-          onChange={(checked) => change({ [key]: checked })}
-        />
-      ))}
-      <ChoiceSelect
-        label="Alignment"
-        value={settings.align ?? "left"}
-        options={HEADER_ALIGN_OPTIONS}
-        onChange={(align) => change({ align })}
-      />
+      <FormField label="Header layout">
+        <Select
+          value={layoutMode}
+          onChange={(e) => {
+            const nextMode = e.target.value as "standard" | "slots";
+            if (nextMode === "slots" && !settings.slots) {
+              change({
+                layoutMode: nextMode,
+                slots: seedHeaderSlots(settings, brand),
+              });
+            } else {
+              change({ layoutMode: nextMode });
+            }
+          }}
+        >
+          <option value="standard">Standard</option>
+          <option value="slots">3-Slot (Start / Middle / End)</option>
+        </Select>
+      </FormField>
+      {layoutMode === "slots" ? (
+        (["start", "middle", "end"] as const).map((slotKey) => {
+          const entries = currentSlots[slotKey] ?? [];
+          return (
+            <Group key={slotKey} title={SLOT_TITLES[slotKey]}>
+              {entries.length === 0 && (
+                <p className="field-hint">Empty (collapses when unused)</p>
+              )}
+              {entries.map((entry, idx) => (
+                <div key={`${slotKey}-${idx}`} className="tpl-slot-entry">
+                  <FormField label={`Item ${idx + 1}`}>
+                    <Select
+                      value={entry.kind}
+                      onChange={(e) => {
+                        const kind = e.target.value as HeaderSlotKind;
+                        setSlotList(
+                          slotKey,
+                          entries.map((it, j) =>
+                            j === idx
+                              ? { kind, text: kind === "text" ? it.text ?? "" : undefined }
+                              : it,
+                          ),
+                        );
+                      }}
+                    >
+                      {HEADER_SLOT_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {SLOT_KIND_LABELS[k]}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  {entry.kind === "text" && (
+                    <TextField
+                      label="Custom text"
+                      value={entry.text ?? ""}
+                      onChange={(text) =>
+                        setSlotList(
+                          slotKey,
+                          entries.map((it, j) => (j === idx ? { ...it, text } : it)),
+                        )
+                      }
+                    />
+                  )}
+                  <RowTools
+                    noun={`${SLOT_TITLES[slotKey]} item ${idx + 1}`}
+                    index={idx}
+                    count={entries.length}
+                    onMove={(to) => setSlotList(slotKey, move(entries, idx, to))}
+                    onRemove={() =>
+                      setSlotList(
+                        slotKey,
+                        entries.filter((_, j) => j !== idx),
+                      )
+                    }
+                  />
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setSlotList(slotKey, [...entries, { kind: "text", text: "" }])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add to{" "}
+                {slotKey}
+              </Button>
+            </Group>
+          );
+        })
+      ) : (
+        <>
+          {HEADER_TOGGLES.map(([key, label]) => (
+            <Toggle
+              key={key}
+              label={label}
+              checked={block.settings?.[key] ?? brandFlags[key] ?? true}
+              onChange={(checked) => change({ [key]: checked })}
+            />
+          ))}
+          <ChoiceSelect
+            label="Alignment"
+            value={settings.align ?? "left"}
+            options={HEADER_ALIGN_OPTIONS}
+            onChange={(align) => change({ align })}
+          />
+          <ChoiceSelect
+            label="Logo position"
+            value={settings.logoPosition ?? "above"}
+            options={HEADER_LOGO_OPTIONS}
+            onChange={(logoPosition) => change({ logoPosition })}
+          />
+        </>
+      )}
       <ChoiceSelect
         label="Company name size"
         value={settings.nameSize ?? "medium"}
@@ -897,12 +1331,6 @@ function HeaderInspector({
         value={settings.color ?? "accent"}
         options={HEADER_COLOR_OPTIONS}
         onChange={(color) => change({ color })}
-      />
-      <ChoiceSelect
-        label="Logo position"
-        value={settings.logoPosition ?? "above"}
-        options={HEADER_LOGO_OPTIONS}
-        onChange={(logoPosition) => change({ logoPosition })}
       />
       <ChoiceSelect
         label="Logo size"
@@ -963,6 +1391,9 @@ export function BlockInspector({
       break;
     case "dynamic_table":
       body = <TableInspector block={block} set={set} />;
+      break;
+    case "custom_table":
+      body = <CustomTableInspector block={block} set={set} />;
       break;
     case "waterfall_totals":
       body = <WaterfallInspector block={block} set={set} />;

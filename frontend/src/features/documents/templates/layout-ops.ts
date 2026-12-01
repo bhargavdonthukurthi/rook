@@ -212,7 +212,11 @@ function appendColumn(
   columnId?: string,
   at?: number,
 ): LayoutGridRow | null {
-  if (row.columns.length >= MAX_COLUMNS) return null;
+  const hasCustomTable =
+    block.type === "custom_table" ||
+    row.columns.some((c) => c.block.type === "custom_table");
+  const maxCols = hasCustomTable ? 2 : MAX_COLUMNS;
+  if (row.columns.length >= maxCols) return null;
   const share = round1(
     Math.min(
       100 - MIN_COLUMN_PCT * row.columns.length,
@@ -374,6 +378,7 @@ export const BLOCK_CATALOG: readonly BlockCatalogEntry[] = [
   { type: "rich_text_section", label: "Rich text section", description: "A titled section of formatted notes or terms", group: "Content" },
   { type: "image", label: "Image", description: "Your logo, letterhead, stamp or signature", group: "Content" },
   { type: "dynamic_table", label: "Item table", description: "The document's line items with chosen columns", group: "Tables and totals" },
+  { type: "custom_table", label: "Custom table", description: "Any table with custom columns, rows and subtotal", group: "Tables and totals" },
   { type: "waterfall_totals", label: "Totals", description: "Subtotal, discount, tax and grand total", group: "Tables and totals" },
   { type: "payment_terms", label: "Payment terms", description: "A list of payment conditions", group: "Payment and sign-off" },
   { type: "bank_details", label: "Bank details", description: "Account name, number, IBAN and SWIFT", group: "Payment and sign-off" },
@@ -405,6 +410,27 @@ export function newBlock(type: TemplateBlock["type"]): TemplateBlock {
           { id: "c2", label: "Description", key: "description", widthPct: 60, align: "left", visible: true },
           { id: "c3", label: "Amount", key: "amount", widthPct: 30, align: "right", visible: true },
         ],
+        density: "standard",
+        gridStyle: "bordered",
+        headerStyle: "solid",
+      };
+    case "custom_table":
+      return {
+        type,
+        id,
+        showHeader: true,
+        columns: [
+          { id: "c1", label: "Item", widthPct: 45, align: "left" },
+          { id: "c2", label: "Details", widthPct: 30, align: "left" },
+          { id: "c3", label: "Amount", widthPct: 25, align: "right" },
+        ],
+        rows: [
+          { id: "r1", cells: { c1: "Phase 1", c2: "Initial deliverable", c3: "0.00" } },
+          { id: "r2", cells: { c1: "Phase 2", c2: "Final sign-off", c3: "0.00" } },
+        ],
+        showSubtotal: false,
+        subtotalLabel: "Subtotal",
+        amountColumnId: "c3",
         density: "standard",
         gridStyle: "bordered",
         headerStyle: "solid",

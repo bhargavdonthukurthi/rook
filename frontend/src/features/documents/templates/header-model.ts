@@ -5,6 +5,8 @@ import type {
   HeaderColor,
   HeaderLogoPosition,
   HeaderSize,
+  HeaderSlotEntry,
+  HeaderSlots,
 } from "./types/template-schema";
 
 /**
@@ -219,4 +221,173 @@ export function headerDetailLines(header: ResolvedHeader): string[] {
     header.taxLine,
     header.regLine,
   ].filter(Boolean);
+}
+
+/* ------------------------------------------------------------------ 3-slot */
+
+export type HeaderSlotKey = "start" | "middle" | "end";
+
+export interface ResolvedHeaderSlotItem {
+  kind: HeaderSlotEntry["kind"];
+  /** Non-empty lines for text/field items; empty for `logo`. */
+  lines: string[];
+  logoUrl: string | null;
+  /** True when the logo item is enabled even if `logoUrl` is null (for canvas placeholder). */
+  showLogoPlaceholder?: boolean;
+  isArabic?: boolean;
+}
+
+export interface ResolvedHeaderSlots {
+  start: ResolvedHeaderSlotItem[];
+  middle: ResolvedHeaderSlotItem[];
+  end: ResolvedHeaderSlotItem[];
+  /** Column widths in percent `[start, middle, end]`. `0` means the slot is collapsed. */
+  widthsPct: [number, number, number];
+  style: ResolvedHeaderStyle;
+}
+
+/**
+ * Seeds a 3-slot layout from existing Standard header switches when switching to `"slots"` mode for the first time.
+ */
+export function seedHeaderSlots(
+  settings: HeaderSettings | null | undefined,
+  brand: HeaderBrand,
+): HeaderSlots {
+  const flags = settings ?? {};
+  const showLogo = flags.showLogo ?? brand.showLogo;
+  const showArabic = flags.showArabicName ?? brand.showArabicName;
+  const showTagline = flags.showTagline ?? brand.showTagline;
+  const showContact = flags.showContactDetails ?? brand.showContactDetails;
+  const showTrn = flags.showTrn ?? brand.showTrn;
+  const showCrn = flags.showCrn ?? brand.showCrn;
+
+  const start: HeaderSlotEntry[] = showLogo ? [{ kind: "logo" }] : [];
+  const end: HeaderSlotEntry[] = [{ kind: "name" }];
+  if (showArabic) end.push({ kind: "arabic_name" });
+  if (showTagline) end.push({ kind: "tagline" });
+  if (showContact) end.push({ kind: "contact" });
+  if (showTrn) end.push({ kind: "trn" });
+  if (showCrn) end.push({ kind: "crn" });
+
+  return { start, middle: [], end };
+}
+
+function resolveSlotList(
+  entries: HeaderSlotEntry[],
+  org: Record<string, unknown>,
+  brand: HeaderBrand,
+  resolveText?: (raw: string) => string,
+): ResolvedHeaderSlotItem[] {
+  const out: ResolvedHeaderSlotItem[] = [];
+  for (const entry of entries) {
+    switch (entry.kind) {
+      case "logo": {
+        const logoUrl = str(org.logo_url) || null;
+        out.push({
+          kind: "logo",
+          lines: [],
+          logoUrl,
+          showLogoPlaceholder: true,
+        });
+        break;
+      }
+      case "name": {
+        const name = typeof org.name === "string" ? org.name : "";
+        if (name) out.push({ kind: "name", lines: [name], logoUrl: null });
+        break;
+      }
+      case "arabic_name": {
+        const arabic = str(org.name_arabic);
+        if (arabic) {
+          out.push({
+            kind: "arabic_name",
+            lines: [arabic],
+            logoUrl: null,
+            isArabic: true,
+          });
+        }
+        break;
+      }
+      case "tagline": {
+        const tagline = str(org.tagline);
+        if (tagline) out.push({ kind: "tagline", lines: [tagline], logoUrl: null });
+        break;
+      }
+      case "contact": {
+        const lines = [str(org.address), str(org.email), str(org.phone)].filter(
+          Boolean,
+        );
+        if (lines.length > 0) {
+          out.push({ kind: "contact", lines, logoUrl: null });
+        }
+        break;
+      }
+      case "trn": {
+        const taxLine = labelled(brand.trnLabel, str(org.tax_id));
+        if (taxLine) out.push({ kind: "trn", lines: [taxLine], logoUrl: null });
+        break;
+      }
+      case "crn": {
+        const regLine = labelled(brand.crnLabel, str(org.registration_number));
+        if (regLine) out.push({ kind: "crn", lines: [regLine], logoUrl: null });
+        break;
+      }
+      case "text": {
+        const raw = entry.text ?? "";
+        const resolved = resolveText ? resolveText(raw) : raw;
+        const lines = resolved
+          .split(/\r?\n/)
+          .map((l) => l.trimEnd())
+          .filter((l) => l.trim().length > 0);
+        if (lines.length > 0) {
+          out.push({ kind: "text", lines, logoUrl: null });
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Resolves a 3-slot (`start` / `middle` / `end`) company header and computes dynamic slot widths:
+ * - Whenever `middle` is non-empty, keep symmetric outer tracks `[25, 50, 25]` so `middle` stays truly centered.
+ * - When `middle` is empty and both `start` & `end` are non-empty, collapse `middle` (`[50, 0, 50]`).
+ * - When only one slot is populated, give it `100%`.
+ */
+export function resolveHeaderSlots(input: {
+  organization: OrganizationRecord;
+  settings?: HeaderSettings | null;
+  brand: HeaderBrand;
+  resolveText?: (raw: string) => string;
+}): ResolvedHeaderSlots {
+  const { brand, resolveText } = input;
+  const org = (input.organization ?? {}) as Record<string, unknown>;
+  const settings = input.settings ?? {};
+  const slots = settings.slots ?? seedHeaderSlots(settings, brand);
+
+  const start = resolveSlotList(slots.start ?? [], org, brand, resolveText);
+  const middle = resolveSlotList(slots.middle ?? [], org, brand, resolveText);
+  const end = resolveSlotList(slots.end ?? [], org, brand, resolveText);
+
+  let widthsPct: [number, number, number];
+  if (middle.length > 0) {
+    widthsPct = [25, 50, 25];
+  } else if (start.length > 0 && end.length > 0) {
+    widthsPct = [50, 0, 50];
+  } else if (start.length > 0) {
+    widthsPct = [100, 0, 0];
+  } else if (end.length > 0) {
+    widthsPct = [0, 0, 100];
+  } else {
+    widthsPct = [0, 0, 0];
+  }
+
+  return {
+    start,
+    middle,
+    end,
+    widthsPct,
+    style: resolveHeaderStyle(settings),
+  };
 }

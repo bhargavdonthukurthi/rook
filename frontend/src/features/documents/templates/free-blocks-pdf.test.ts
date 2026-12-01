@@ -163,10 +163,9 @@ describe("columns print side by side", () => {
     expect(columns.cells[1]!.blocks.map((b) => b.type)).toEqual(["money", "money"]);
   });
 
-  it("a row with a table, a picture, a divider or a spacer flattens and is reported", () => {
+  it("a row with a dynamic table, a divider or a spacer flattens and is reported", () => {
     for (const other of [
       newBlock("dynamic_table"),
-      newBlock("image"),
       newBlock("divider"),
       newBlock("spacer"),
     ]) {
@@ -176,6 +175,16 @@ describe("columns print side by side", () => {
       expect(printed.blocks[0]).toMatchObject({ type: "text", text: "Left text" });
     }
     expect(COLUMN_PRINT_NOTE).toMatch(/side by side/);
+  });
+
+  it("an image or custom_table prints side by side with text", () => {
+    const imgPrinted = run(make([row("r", text("t", "Left text"), newBlock("image"))]));
+    expect(imgPrinted.blocks.some((b) => b.type === "columns")).toBe(true);
+    expect(imgPrinted.flattenedRowIds).toEqual([]);
+
+    const tblPrinted = run(make([row("r", text("t", "Left text"), newBlock("custom_table"))]));
+    expect(tblPrinted.blocks.some((b) => b.type === "columns")).toBe(true);
+    expect(tblPrinted.flattenedRowIds).toEqual([]);
   });
 
   it("a columns row with one column producing output prints as before", () => {

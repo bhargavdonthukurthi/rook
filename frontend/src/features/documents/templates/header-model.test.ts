@@ -6,7 +6,9 @@ import {
   hasHeaderStyle,
   headerDetailLines,
   resolveHeader,
+  resolveHeaderSlots,
   resolveHeaderStyle,
+  seedHeaderSlots,
   type HeaderBrand,
   type HeaderSettings,
 } from "./header-model";
@@ -230,5 +232,73 @@ describe("HEADER_FIELD_SOURCES", () => {
         label: "Registration number",
       },
     });
+  });
+});
+
+describe("resolveHeaderSlots & seedHeaderSlots", () => {
+  const org = {
+    name: "Acme Builders",
+    name_arabic: "أكمي للبناء",
+    tagline: "We build",
+    email: "hi@acme.test",
+    tax_id: "100200",
+  };
+
+  it("seeds start with logo, empty middle, and end with enabled fields", () => {
+    const slots = seedHeaderSlots({ showCrn: false }, brand);
+    expect(slots.start).toEqual([{ kind: "logo" }]);
+    expect(slots.middle).toEqual([]);
+    expect(slots.end.map((e) => e.kind)).toEqual([
+      "name",
+      "arabic_name",
+      "tagline",
+      "contact",
+      "trn",
+    ]);
+  });
+
+  it("collapses empty middle to [50, 0, 50] when start and end are populated", () => {
+    const res = resolveHeaderSlots({
+      organization: org,
+      brand,
+      settings: {
+        layoutMode: "slots",
+        slots: {
+          start: [{ kind: "logo" }],
+          middle: [],
+          end: [{ kind: "name" }, { kind: "arabic_name" }],
+        },
+      },
+    });
+    expect(res.widthsPct).toEqual([50, 0, 50]);
+    expect(res.end.find((i) => i.kind === "arabic_name")?.isArabic).toBe(true);
+  });
+
+  it("keeps [25, 50, 25] whenever middle is non-empty even if end is empty", () => {
+    const res = resolveHeaderSlots({
+      organization: org,
+      brand,
+      settings: {
+        layoutMode: "slots",
+        slots: {
+          start: [{ kind: "logo" }],
+          middle: [{ kind: "name" }],
+          end: [],
+        },
+      },
+    });
+    expect(res.widthsPct).toEqual([25, 50, 25]);
+  });
+
+  it("gives 100% when only one slot is populated", () => {
+    const res = resolveHeaderSlots({
+      organization: org,
+      brand,
+      settings: {
+        layoutMode: "slots",
+        slots: { start: [], middle: [], end: [{ kind: "name" }] },
+      },
+    });
+    expect(res.widthsPct).toEqual([0, 0, 100]);
   });
 });

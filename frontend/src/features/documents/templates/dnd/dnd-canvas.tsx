@@ -16,8 +16,16 @@ import {
   Scissors,
   Trash2,
 } from "lucide-react";
-import { Button, IconButton } from "../../../../design-system";
 import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  IconButton,
+} from "../../../../design-system";
+import {
+  MAX_COLUMNS,
   addColumn,
   deleteRow,
   duplicateRow,
@@ -212,6 +220,55 @@ const SortableRow: FC<{
               <Columns2 aria-hidden="true" />
             </IconButton>
           )}
+          {(() => {
+            const hasCustomTable = row.columns.some(
+              (c) => c.block.type === "custom_table",
+            );
+            const maxColsForRow = hasCustomTable ? 2 : MAX_COLUMNS;
+            if (row.columns.length >= maxColsForRow) return null;
+            const addColType = (
+              type: "text" | "rich_text_section" | "custom_table" | "image",
+              label: string,
+            ) =>
+              onEdit(
+                (current) => addColumn(current, row.id, newBlock(type)),
+                { announce: `${label} added to row ${number}.` },
+              );
+            return (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    aria-label={`Add column to row ${number}`}
+                    data-testid={`add-col-row-${row.id}`}
+                  >
+                    + Col
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => addColType("text", "Text box")}>
+                    Text box
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => addColType("rich_text_section", "Rich text")}
+                  >
+                    Rich text
+                  </DropdownMenuItem>
+                  {row.columns.length < 2 && !hasCustomTable && (
+                    <DropdownMenuItem
+                      onSelect={() => addColType("custom_table", "Custom table")}
+                    >
+                      Custom table
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => addColType("image", "Image")}>
+                    Image
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            );
+          })()}
           <IconButton
             label={row.pageBreakBefore ? "Remove page break" : "Add page break"}
             variant="secondary"

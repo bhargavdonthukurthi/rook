@@ -15,6 +15,7 @@ import type {
   CompanyHeaderBlock,
   DocumentTitleBlock,
   BlockColor,
+  CustomTableBlock,
   DividerBlock,
   DynamicTableBlock,
   ImageBlock,
@@ -33,11 +34,17 @@ import type {
 } from "../types/template-schema";
 import { Badge } from "../../../../design-system";
 import { amountInWords } from "../amount-in-words";
-import { resolveHeader } from "../header-model";
+import {
+  resolveHeader,
+  resolveHeaderSlots,
+  type HeaderSlotKey,
+  type ResolvedHeaderSlotItem,
+} from "../header-model";
 import { sanitizeRichText } from "./sanitize-html";
 import { resolveVariables, sampleVariableContext } from "../variables";
 import {
   calculateWaterfallTotals,
+  computeCustomTableSubtotalMinor,
   evaluateTableFormula,
 } from "../formula-engine";
 
@@ -78,6 +85,8 @@ export const AtomicBlockRenderer: FC<{
       return <RichTextSectionBlockView block={block} context={context} />;
     case "dynamic_table":
       return <DynamicTableBlockView block={block} context={context} />;
+    case "custom_table":
+      return <CustomTableBlockView block={block} context={context} />;
     case "waterfall_totals":
       return <WaterfallTotalsBlockView block={block} context={context} />;
     case "signature_matrix":
@@ -119,14 +128,144 @@ export const CompanyHeaderBlockView: FC<{
   block: CompanyHeaderBlock;
   context: BlockRenderContext;
 }> = ({ block, context }) => {
+  const resolveText = useResolver(context);
+  const notPrinted = context.headerNotPrinted === true;
+  const offsetMm = block.settings?.offsetTopMm ?? 0;
+
+  if (block.settings?.layoutMode === "slots") {
+    const resolved = resolveHeaderSlots({
+      organization: context.organization,
+      settings: block.settings,
+      brand: context.brand,
+      resolveText,
+    });
+    const { style, widthsPct } = resolved;
+    const nameInk = style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
+    const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
+    const slotOrder: Array<{ key: HeaderSlotKey; items: ResolvedHeaderSlotItem[]; width: number }> = [
+      { key: "start", items: resolved.start, width: widthsPct[0] },
+      { key: "middle", items: resolved.middle, width: widthsPct[1] },
+      { key: "end", items: resolved.end, width: widthsPct[2] },
+    ];
+    const activeSlots = slotOrder.filter((s) => s.width > 0);
+
+    const renderSlotItem = (item: ResolvedHeaderSlotItem, slotKey: HeaderSlotKey, idx: number) => {
+      if (item.kind === "logo") {
+        const marginLeft = slotKey === "end" ? "auto" : slotKey === "middle" ? "auto" : undefined;
+        const marginRight = slotKey === "middle" ? "auto" : undefined;
+        return item.logoUrl ? (
+          <img
+            key={`logo-${idx}`}
+            src={item.logoUrl}
+            alt="Company logo"
+            className="doc-header-logo-img"
+            style={{
+              maxWidth: `${style.logoMaxWidthPt}pt`,
+              maxHeight: `${style.logoMaxHeightPt}pt`,
+              display: "block",
+              marginLeft,
+              marginRight,
+            }}
+          />
+        ) : (
+          <div
+            key={`logo-${idx}`}
+            className="doc-header-logo-placeholder"
+            title="Upload a logo in Settings > Branding & Assets"
+            data-editor-only="true"
+            style={{ marginLeft, marginRight }}
+          >
+            <span>LOGO</span>
+          </div>
+        );
+      }
+      if (item.kind === "name") {
+        return item.lines.map((line, li) => (
+          <div
+            key={`name-${idx}-${li}`}
+            className="doc-header-name"
+            style={{
+              fontSize: `${style.nameSizePt / 10}em`,
+              lineHeight: 18 / 14,
+              fontWeight: 700,
+              color: nameInk,
+            }}
+          >
+            {line}
+          </div>
+        ));
+      }
+      return item.lines.map((line, li) => (
+        <div
+          key={`${item.kind}-${idx}-${li}`}
+          className={item.isArabic ? "doc-header-detail doc-header-ar-line" : "doc-header-detail"}
+          dir={item.isArabic ? "rtl" : undefined}
+          style={{
+            fontSize: `${style.detailSizePt / 10}em`,
+            lineHeight: 12 / 9,
+            color: detailInk,
+            fontFamily: item.isArabic ? "var(--doc-font-ar)" : undefined,
+          }}
+        >
+          {line}
+        </div>
+      ));
+    };
+
+    return (
+      <div
+        className="doc-header"
+        data-testid="company-header"
+        data-layout-mode="slots"
+        data-not-printed={notPrinted ? "true" : undefined}
+        style={{
+          paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined,
+          opacity: notPrinted ? 0.45 : undefined,
+        }}
+      >
+        {notPrinted && (
+          <div className="doc-header-notice" data-editor-only="true">
+            <Badge tone="neutral">Not printed: your letterhead provides these</Badge>
+          </div>
+        )}
+        {activeSlots.length === 0 ? (
+          <p className="doc-header-empty" data-editor-only="true">
+            Header slots are empty
+          </p>
+        ) : (
+          <div
+            className="doc-header-slots-grid"
+            style={{
+              display: "grid",
+              gridTemplateColumns: activeSlots.map((s) => `${s.width}%`).join(" "),
+              gap: "8pt",
+              alignItems: "start",
+            }}
+          >
+            {activeSlots.map((slot) => (
+              <div
+                key={slot.key}
+                data-header-slot={slot.key}
+                style={{
+                  minWidth: 0,
+                  textAlign: slot.key === "start" ? "left" : slot.key === "middle" ? "center" : "right",
+                }}
+              >
+                {slot.items.map((item, idx) => renderSlotItem(item, slot.key, idx))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const header = resolveHeader({
     organization: context.organization,
     settings: block.settings,
     brand: context.brand,
   });
   const { style } = header;
-  const notPrinted = context.headerNotPrinted === true;
-  const offsetMm = block.settings?.offsetTopMm ?? 0;
   const nameInk = style.color === "dark" ? HEADER_INK.dark : style.color === "muted" ? HEADER_INK.muted : HEADER_INK.accent;
   const detailInk = style.color === "muted" ? HEADER_INK.muted : HEADER_INK.dark;
   // Details in the order the PDF prints them: Arabic name, address, email, phone, tagline, tax line, registration line.
@@ -721,10 +860,11 @@ export const WaterfallTotalsBlockView: FC<{
   };
 
   const isCleanRuled = block.layoutStyle === "clean_ruled" || hasInvoiceItems;
+  const isFullWidth = block.totalsAlign === "full_width";
 
   return (
     <div
-      className={`waterfall-totals-container ${isCleanRuled ? "clean-ruled" : ""}`}
+      className={`waterfall-totals-container ${isCleanRuled ? "clean-ruled" : ""} ${isFullWidth ? "is-full-width" : ""}`}
     >
       {visibleItems.map((item) => {
         const { val, isNegative } = getAmount(item);
@@ -1128,3 +1268,93 @@ export const SpacerBlockView: FC<{ block: SpacerBlock }> = ({ block }) => (
     style={{ height: `${block.heightMm}mm` }}
   />
 );
+
+/* 15. CustomTableBlockView */
+export const CustomTableBlockView: FC<{
+  block: CustomTableBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const resolveText = useResolver(context);
+  const curr = block.currency || "AED";
+  const exponent = exponentForCurrency(curr);
+  const densityClass = `density-${block.density ?? "standard"}`;
+  const gridClass = `grid-${block.gridStyle ?? "bordered"}`;
+  const headerClass = `header-${block.headerStyle ?? "solid"}`;
+  const cols = block.columns;
+  const totalWeight = cols.reduce((sum, c) => sum + (c.widthPct || 1), 0) || 1;
+  const amountCol = block.amountColumnId
+    ? cols.find((c) => c.id === block.amountColumnId)
+    : undefined;
+  const showSub = Boolean(block.showSubtotal && amountCol);
+  const { totalMinor } = showSub
+    ? computeCustomTableSubtotalMinor(block.rows, amountCol?.id, exponent, resolveText)
+    : { totalMinor: 0 };
+
+  return (
+    <div className="doc-custom-table-block" data-testid={`custom-table-${block.id}`}>
+      {block.title && (
+        <div
+          className="doc-section-title"
+          style={{ marginBottom: "4pt", fontWeight: 600 }}
+        >
+          {resolveText(block.title)}
+        </div>
+      )}
+      <table className={`doc-table ${densityClass} ${gridClass} ${headerClass}`}>
+        <thead>
+          <tr>
+            {cols.map((col) => (
+              <th
+                key={col.id}
+                style={{
+                  width: `${((col.widthPct || 1) / totalWeight) * 100}%`,
+                  textAlign: col.align ?? "left",
+                }}
+              >
+                {resolveText(col.label)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row) => (
+            <tr key={row.id}>
+              {cols.map((col) => (
+                <td key={col.id} style={{ textAlign: col.align ?? "left" }}>
+                  {resolveText(row.cells[col.id] ?? "")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+        {showSub && amountCol && (
+          <tfoot>
+            <tr className="doc-custom-table-subtotal">
+              {cols.map((col, idx) => {
+                if (col.id === amountCol.id) {
+                  return (
+                    <td
+                      key={col.id}
+                      style={{ textAlign: col.align ?? "right", fontWeight: 700 }}
+                    >
+                      {sampleMoneyMinor(totalMinor, curr)}
+                    </td>
+                  );
+                }
+                const labelIdx = cols.findIndex((c) => c.id !== amountCol.id);
+                return (
+                  <td
+                    key={col.id}
+                    style={{ textAlign: col.align ?? "left", fontWeight: 700 }}
+                  >
+                    {idx === labelIdx ? (block.subtotalLabel?.trim() || "Subtotal") : ""}
+                  </td>
+                );
+              })}
+            </tr>
+          </tfoot>
+        )}
+      </table>
+    </div>
+  );
+};

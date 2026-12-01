@@ -134,6 +134,28 @@ export const HEADER_COLORS = ["accent", "dark", "muted"] as const;
 export type HeaderColor = (typeof HEADER_COLORS)[number];
 export const HEADER_LOGO_POSITIONS = ["above", "left", "right"] as const;
 export type HeaderLogoPosition = (typeof HEADER_LOGO_POSITIONS)[number];
+export const HEADER_LAYOUT_MODES = ["standard", "slots"] as const;
+export type HeaderLayoutMode = (typeof HEADER_LAYOUT_MODES)[number];
+export const HEADER_SLOT_KINDS = [
+  "logo",
+  "name",
+  "arabic_name",
+  "tagline",
+  "contact",
+  "trn",
+  "crn",
+  "text",
+] as const;
+export type HeaderSlotKind = (typeof HEADER_SLOT_KINDS)[number];
+export interface HeaderSlotEntry {
+  kind: HeaderSlotKind;
+  text?: string;
+}
+export interface HeaderSlots {
+  start: HeaderSlotEntry[];
+  middle: HeaderSlotEntry[];
+  end: HeaderSlotEntry[];
+}
 /** The header can move down by up to this many millimetres. */
 export const HEADER_OFFSET_MAX_MM = 60;
 
@@ -155,8 +177,15 @@ export interface CompanyHeaderBlock {
     logoPosition?: HeaderLogoPosition;
     logoSize?: HeaderSize;
     offsetTopMm?: number;
+    layoutMode?: HeaderLayoutMode;
+    slots?: HeaderSlots;
   };
 }
+
+const headerSlotEntrySchema = z.object({
+  kind: z.enum(HEADER_SLOT_KINDS),
+  text: z.string().optional(),
+});
 
 const companyHeaderBlockSchema = z.object({
   type: z.literal("company_header"),
@@ -176,6 +205,14 @@ const companyHeaderBlockSchema = z.object({
       logoPosition: z.enum(HEADER_LOGO_POSITIONS).optional(),
       logoSize: z.enum(HEADER_SIZE_NAMES).optional(),
       offsetTopMm: z.number().min(0).max(HEADER_OFFSET_MAX_MM).optional(),
+      layoutMode: z.enum(HEADER_LAYOUT_MODES).optional(),
+      slots: z
+        .object({
+          start: z.array(headerSlotEntrySchema).default([]),
+          middle: z.array(headerSlotEntrySchema).default([]),
+          end: z.array(headerSlotEntrySchema).default([]),
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -363,6 +400,7 @@ export interface WaterfallItem {
 }
 
 export type TaxDisplay = "single" | "cgst_sgst";
+export type TotalsAlign = "right_compact" | "full_width";
 
 export interface WaterfallTotalsBlock {
   type: "waterfall_totals";
@@ -373,6 +411,7 @@ export interface WaterfallTotalsBlock {
   taxDisplay?: TaxDisplay;
   currency?: string;
   layoutStyle?: "boxed" | "clean_ruled";
+  totalsAlign?: TotalsAlign;
 }
 
 const waterfallTotalsBlockSchema = z.object({
@@ -408,6 +447,7 @@ const waterfallTotalsBlockSchema = z.object({
   taxDisplay: z.enum(["single", "cgst_sgst"]).optional(),
   currency: z.string().optional(),
   layoutStyle: z.enum(["boxed", "clean_ruled"]).optional(),
+  totalsAlign: z.enum(["right_compact", "full_width"]).optional(),
 });
 
 // 8. SignatureMatrixBlock
@@ -597,6 +637,65 @@ const spacerBlockSchema = z.object({
   heightMm: z.number().min(1).max(100),
 });
 
+// 15. CustomTableBlock: freeform table with column-ID-keyed cells and optional subtotal row.
+export interface CustomTableColumn {
+  id: string;
+  label: string;
+  widthPct: number;
+  align: "left" | "center" | "right";
+}
+
+export interface CustomTableRow {
+  id: string;
+  cells: Record<string, string>;
+}
+
+export interface CustomTableBlock {
+  type: "custom_table";
+  id: string;
+  title?: string;
+  showHeader?: boolean;
+  columns: CustomTableColumn[];
+  rows: CustomTableRow[];
+  showSubtotal?: boolean;
+  subtotalLabel?: string;
+  amountColumnId?: string;
+  currency?: string;
+  density: "compact" | "standard" | "relaxed";
+  gridStyle: "bordered" | "horizontal" | "minimal";
+  headerStyle: "solid" | "charcoal" | "subtle" | "clean";
+}
+
+const customTableBlockSchema = z.object({
+  type: z.literal("custom_table"),
+  id: z.string(),
+  title: z.string().optional(),
+  showHeader: z.boolean().optional(),
+  columns: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        widthPct: z.number().min(5).max(100),
+        align: z.enum(["left", "center", "right"]).default("left"),
+      }),
+    )
+    .min(1),
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      cells: z.record(z.string(), z.string()),
+    }),
+  ),
+  showSubtotal: z.boolean().optional(),
+  subtotalLabel: z.string().optional(),
+  amountColumnId: z.string().optional(),
+  currency: z.string().optional(),
+  density: z.enum(["compact", "standard", "relaxed"]).default("standard"),
+  gridStyle: z.enum(["bordered", "horizontal", "minimal"]).default("bordered"),
+  headerStyle: z.enum(["solid", "charcoal", "subtle", "clean"]).default("solid"),
+});
+
 /* ------------------------------------------------------------- TemplateBlock */
 
 export type TemplateBlock =
@@ -606,6 +705,7 @@ export type TemplateBlock =
   | KeyValueGridBlock
   | RichTextSectionBlock
   | DynamicTableBlock
+  | CustomTableBlock
   | WaterfallTotalsBlock
   | SignatureMatrixBlock
   | BankDetailsBlock
@@ -622,6 +722,7 @@ export const templateBlockSchema = z.discriminatedUnion("type", [
   keyValueGridBlockSchema,
   richTextSectionBlockSchema,
   dynamicTableBlockSchema,
+  customTableBlockSchema,
   waterfallTotalsBlockSchema,
   signatureMatrixBlockSchema,
   bankDetailsBlockSchema,

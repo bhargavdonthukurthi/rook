@@ -116,7 +116,12 @@ export type PdfRule = {
 };
 export type PdfSpacer = { type: "spacer"; height: number };
 /** Content that can sit in a side-by-side cell. */
-export type PdfCellBlock = PdfText | PdfMoney | PdfRichText;
+export type PdfCellBlock =
+  | PdfText
+  | PdfMoney
+  | PdfRichText
+  | PdfTable
+  | PdfImageBlock;
 /**
  * Cells laid out left to right (widths are percentages of the page width, a gap between them); the row is as tall as
  * the tallest cell and moves to the next page as a unit when it fits on one, else the cells print one under the other.
