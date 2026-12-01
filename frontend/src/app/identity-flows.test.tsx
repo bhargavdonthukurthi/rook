@@ -227,6 +227,7 @@ test("onboarding posts selected modules and preset details, then revalidates new
       "price_book",
       "customer_accounts",
       "sales",
+      "suppliers",
       "team",
     ],
   });
