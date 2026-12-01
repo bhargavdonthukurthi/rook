@@ -48,8 +48,15 @@ import {
 } from "./geometry";
 import type { PageImage } from "./pdf-pages";
 import { RegionActions } from "./region-actions";
-import { BlockChips, WalkButton, type BlockChip } from "./touch-bar";
-import { findSaveBar, useObservedHeight } from "./use-observed-height";
+import { ColumnResizeHandles } from "./column-resize-handles";
+import { isResizableTable, tableSpan, withColumnWidths } from "./column-resize-geometry";
+import type { EditSchema } from "../studio/row-inspector";
+import { BlockChips, WalkButton, chipNames, type BlockChip } from "./touch-bar";
+import {
+  findSaveBar,
+  useObservedHeight,
+  useRestGapAboveViewport,
+} from "./use-observed-height";
 import { useRememberedLabels } from "./use-remembered-labels";
 import { usePaletteDrop } from "./use-palette-drop";
 import { useRowDrag } from "./use-row-drag";
@@ -111,6 +118,8 @@ export interface PageViewProps {
   focusToken?: number;
   /** Receives the row position a palette block would drop at, read from the last pointer position. */
   paletteDropRef?: MutableRefObject<number | null>;
+  /** The editor's design edit: lets the handles on a selected table's column boundaries change its column widths. */
+  onEditSchema?: EditSchema;
 }
 
 /** Whether a region is of a row or block that has been removed from the design while the pages still show it. */
@@ -237,6 +246,7 @@ export function PageView({
   onVisiblePageChange,
   focusToken,
   paletteDropRef,
+  onEditSchema,
 }: PageViewProps) {
   const uid = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -251,6 +261,11 @@ export function PageView({
   const sizes = pageSizesOf(model);
   const editable = !readOnly;
   const coarse = useMediaQuery(COARSE_QUERY);
+  // The selected table gets drag handles on its column boundaries (editable designs, with a pointer: a phone has the
+  // inspector's width fields instead).
+  const selectedBlock = selection.blockId ? findBlock(schema, selection.blockId) : undefined;
+  const resizableTable =
+    editable && !coarse && onEditSchema && isResizableTable(selectedBlock) ? selectedBlock : null;
   const { pendingIds = NO_IDS, stale = false } = model as PageViewModel &
     PendingFields;
 
@@ -631,9 +646,11 @@ export function PageView({
   const chips = useMemo<BlockChip[]>(() => {
     if (!dockActions) return [];
     const row = schema.rows.find((candidate) => candidate.id === actionsRowId);
-    return (row?.columns ?? []).map((column) => ({
+    const columns = row?.columns ?? [];
+    const names = chipNames(columns.map((column) => blockLabel(column.block.type)));
+    return columns.map((column, index) => ({
       blockId: column.block.id,
-      name: blockLabel(column.block.type),
+      name: names[index]!,
       selected: selection.blockId === column.block.id,
     }));
   }, [dockActions, schema, actionsRowId, selection.blockId]);
@@ -646,9 +663,11 @@ export function PageView({
     setRootElement(node);
   }, []);
   const [dock, setDock] = useState<HTMLElement | null>(null);
-  const saveBarHeight = useObservedHeight(
-    dockActions ? findSaveBar(rootElement) : null,
-  );
+  const saveBar = dockActions ? findSaveBar(rootElement) : null;
+  const saveBarHeight = useObservedHeight(saveBar);
+  // Scrolled to the very end the save bar rests above the form's own bottom space instead of at the screen's edge: the
+  // dock rides on the bar's actual top edge.
+  const saveBarRest = useRestGapAboveViewport(saveBar);
   const dockHeight = useObservedHeight(dock);
 
   return (
@@ -664,6 +683,9 @@ export function PageView({
           ? ({
               ...(saveBarHeight > 0
                 ? { "--studio-save-bar-height": `${saveBarHeight}px` }
+                : null),
+              ...(saveBarRest > 0
+                ? { "--studio-save-bar-rest": `${saveBarRest}px` }
                 : null),
               ...(dockHeight > 0
                 ? { "--page-actions-height": `${dockHeight}px` }
@@ -863,6 +885,24 @@ export function PageView({
                       </div>
                     );
                   })}
+                  {resizableTable &&
+                    (() => {
+                      const span = tableSpan(layout.regions, resizableTable.id, page);
+                      return span ? (
+                        <ColumnResizeHandles
+                          block={resizableTable}
+                          span={span}
+                          zoom={zoom}
+                          announce={announce}
+                          onResize={(widths, source) =>
+                            onEditSchema?.(
+                              (current) => withColumnWidths(current, resizableTable.id, widths),
+                              { source },
+                            )
+                          }
+                        />
+                      ) : null;
+                    })()}
                   {ghosts
                     .filter((ghost) => ghost.line.page === page)
                     .map((ghost) => {

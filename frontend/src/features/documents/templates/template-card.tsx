@@ -8,6 +8,7 @@ import {
   useTemplateThumbnail,
   type TemplateThumbnail,
 } from "./use-template-thumbnail";
+import { warmEditorHandlers } from "./warm-editor-on-intent";
 import "./templates.css";
 
 /** What the picture on a card is drawn from (see `useTemplateThumbnail`). */
@@ -164,7 +165,9 @@ function CardLayout({
         ) : (
           details
         ))}
-      <div className="tpl-card-actions">{actions}</div>
+      <div className="tpl-card-actions" {...warmEditorHandlers}>
+        {actions}
+      </div>
     </article>
   );
 }

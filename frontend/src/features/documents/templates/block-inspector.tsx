@@ -15,6 +15,8 @@ import { WorkspaceContext } from "../../../app/workspace-context";
 import type { Organization } from "../../../api/contracts";
 import { sanitizeHtml } from "./canvas/atomic-blocks";
 import { TableColumnManager } from "./dnd/table-column-manager";
+import { CellFormattingSection, ColumnFormattingSection } from "./cell-style-section";
+import { pruneColumn, pruneRow } from "./cell-style-maps";
 import {
   DENSITY_OPTIONS,
   GRID_STYLE_OPTIONS,
@@ -29,6 +31,7 @@ import {
 } from "./header-model";
 import { sectionOfBlock } from "./section-order";
 import { NumberField } from "./studio/number-field";
+import { BlockBoxStyle } from "./box-style-section";
 import { BlockTextStyles, TextStyleSection } from "./text-style-section";
 import {
   Revealed,
@@ -477,7 +480,15 @@ const TOTALS_LOOK_OPTIONS: { value: TotalsLook; label: string }[] = [
   { value: "ruled", label: "Ruled (classic)" },
 ];
 
-function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<DynamicTableBlock> }) {
+function TableInspector({
+  block,
+  set,
+  accent,
+}: {
+  block: DynamicTableBlock;
+  set: Patch<DynamicTableBlock>;
+  accent?: string;
+}) {
   return (
     <>
       <FormField label="Row density">
@@ -528,6 +539,7 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
         hint="With several tables, every table but the last ends with a Subtotal row."
       />
       <TableColumnManager block={block} onChange={set} />
+      <ColumnFormattingSection block={block} set={set} accent={accent} />
     </>
   );
 }
@@ -535,9 +547,11 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
 function CustomTableInspector({
   block,
   set,
+  accent,
 }: {
   block: CustomTableBlock;
   set: Patch<CustomTableBlock>;
+  accent?: string;
 }) {
   const [rowsOpen, setRowsOpen] = useState(false);
   const cols = block.columns;
@@ -572,6 +586,8 @@ function CustomTableInspector({
       rows: prunedRows,
       amountColumnId:
         block.amountColumnId === colId ? undefined : block.amountColumnId,
+      // The column's formatting goes with it.
+      ...pruneColumn(block, colId),
     });
   };
 
@@ -729,6 +745,8 @@ function CustomTableInspector({
         </Button>
       </Group>
 
+      <CellFormattingSection block={block} set={set} accent={accent} />
+
       <Button
         variant="outline"
         size="sm"
@@ -804,7 +822,11 @@ function CustomTableInspector({
                   label={`Remove row ${rIdx + 1}`}
                   size="sm"
                   onClick={() =>
-                    set({ rows: rows.filter((_, idx) => idx !== rIdx) })
+                    set({
+                      rows: rows.filter((_, idx) => idx !== rIdx),
+                      // The row's formatting goes with it.
+                      ...pruneRow(block, row.id),
+                    })
                   }
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1591,10 +1613,10 @@ export function BlockInspector({
       body = <RichTextInspector block={block} set={set} kind={schema.kind} />;
       break;
     case "dynamic_table":
-      body = <TableInspector block={block} set={set} />;
+      body = <TableInspector block={block} set={set} accent={schema.brandConfig.accentColor} />;
       break;
     case "custom_table":
-      body = <CustomTableInspector block={block} set={set} />;
+      body = <CustomTableInspector block={block} set={set} accent={schema.brandConfig.accentColor} />;
       break;
     case "waterfall_totals":
       body = <WaterfallInspector block={block} set={set} />;
@@ -1640,6 +1662,7 @@ export function BlockInspector({
       <p className="tpl-tab-subhead">{BLOCK_LABELS[block.type]}</p>
       {body}
       <BlockTextStyles block={block} accent={schema.brandConfig.accentColor} set={set} />
+      <BlockBoxStyle block={block} set={set} />
     </div>
   );
 }

@@ -46,6 +46,13 @@ export type PdfBranding = {
   name: string;
   /** The Arabic company name, drawn above the English one by the classic header (needs the text shaper). */
   arabicName?: string;
+  /**
+   * The document's own first block is the company header (the three-slot header), so the engine draws none of its own:
+   * no name, details or logo, and the classic page no name, Arabic name, badge or rule at the top. The first page's title
+   * (or title strip) then follows that first block; the classic page draws its brand rule right under it. Later pages
+   * keep the compact title line (standard) or print no header (classic).
+   */
+  skipHeader?: boolean;
   /** The one contact line of the classic footer (already joined, e.g. "Phone : x • Email: y"). Empty or absent: none. */
   contactLine?: string;
   details?: string[];
@@ -189,6 +196,24 @@ export type PdfTable = PdfSource & {
    * design's "Subtotal row on every table but the last" and never counts as the last table.
    */
   standalone?: boolean;
+  /**
+   * Optional formatting of body cells (the heading row is never touched; the Subtotal row keeps its own look). `cellStyles`
+   * is keyed `${row}:${column}` by the printed grid (row 0 = first body row), `columnStyles` and `rowStyles` by the index
+   * as a string. A cell's style is its column's, overlaid by its row's, overlaid by its own: cell > row > column > table
+   * (the table's own look is `bodyStyle`). Absent keeps every cell as it prints today.
+   */
+  cellStyles?: Record<string, PdfCellStyle>;
+  columnStyles?: Record<string, PdfCellStyle>;
+  rowStyles?: Record<string, PdfCellStyle>;
+};
+/** The look of one table body cell; every key optional. `fill`/`color` are `#RRGGBB`, anything else is ignored. */
+export type PdfCellStyle = {
+  fill?: string;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string;
+  align?: "left" | "center" | "right";
+  valign?: "top" | "middle" | "bottom";
 };
 /** An organization picture drawn inline in the flow. Nothing is drawn when the organization has none. */
 export type PdfImageBlock = PdfSource & {
@@ -205,13 +230,54 @@ export type PdfRule = PdfSource & {
   color?: PdfInk;
 };
 export type PdfSpacer = PdfSource & { type: "spacer"; height: number };
+/**
+ * The box around a block (padding, border, background, margins). Every key is optional and absent keys change nothing: a
+ * block without a box prints as it always did. Lengths are millimetres or points as named; out-of-range numbers are
+ * clamped and unknown values ignored, never an error. See docs/document-engine-spec.md (A3).
+ */
+export type PdfBoxStyle = {
+  /** 0 to 30 mm: one number for every side, or each side. Measured from the inner edge of the border. */
+  paddingMm?:
+    | number
+    | { top?: number; right?: number; bottom?: number; left?: number };
+  /** 0 to 6 pt. 0 or absent: no border. */
+  borderWidthPt?: number;
+  /** `#RRGGBB`; absent is black. */
+  borderColor?: string;
+  borderStyle?: "solid" | "dashed";
+  /** Which sides carry the border; absent or empty is all four. */
+  borderSides?: ("top" | "right" | "bottom" | "left")[];
+  /** `#RRGGBB`: the fill behind the content and padding. */
+  backgroundColor?: string;
+  /** 0 to 30 mm above the frame (dropped at the top of a page). */
+  marginBeforeMm?: number;
+  /** 0 to 30 mm below the frame. */
+  marginAfterMm?: number;
+};
+/**
+ * Blocks laid out inside a box (`style`): the children are placed within the padding (so text wraps in the narrower
+ * width), the fill is drawn first and the border last. The frame stays whole on one page when it fits one; a taller one
+ * flows and gets a frame (with its padding) on every page it covers. The layout report gets ONE region per page for the
+ * whole frame, padding included. Inside a `columns` cell `blocks` are cell blocks.
+ */
+export type PdfFrame = PdfSource & {
+  type: "frame";
+  style: PdfBoxStyle;
+  blocks: PdfBlock[];
+};
+export type PdfCellFrame = PdfSource & {
+  type: "frame";
+  style: PdfBoxStyle;
+  blocks: PdfCellBlock[];
+};
 /** Content that can sit in a side-by-side cell. */
 export type PdfCellBlock =
   | PdfText
   | PdfMoney
   | PdfRichText
   | PdfTable
-  | PdfImageBlock;
+  | PdfImageBlock
+  | PdfCellFrame;
 /**
  * Cells laid out left to right (widths are percentages of the page width, a gap between them); the row is as tall as
  * the tallest cell and moves to the next page as a unit when it fits on one, else the cells print one under the other.
@@ -255,6 +321,7 @@ export type PdfBlock =
   | PdfColumns
   | PdfLabelledBox
   | PdfBulletList
+  | PdfFrame
   | PdfPageBreak;
 /**
  * Starts a new page. With `minRemaining` (points) it is conditional: the break happens only when less than that much room

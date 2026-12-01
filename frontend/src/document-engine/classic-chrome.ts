@@ -403,6 +403,27 @@ export function planClassicHeader(env: ClassicEnv) {
 }
 
 /**
+ * The brand rule of the classic header on its own, for a page whose company header is the document's first block
+ * (`PdfBranding.skipHeader`): it is drawn `RULE_GAP` under `y`, as under the classic header, and the y the body continues
+ * from (`BODY_GAP` under the rule) is returned.
+ */
+export function drawClassicRule(env: {
+  page: PDFPage;
+  width: number;
+  brand: Ink;
+  y: number;
+}): number {
+  const ruleY = env.y - RULE_GAP - RULE / 2;
+  env.page.drawLine({
+    start: { x: INSET, y: ruleY },
+    end: { x: env.width - INSET, y: ruleY },
+    thickness: RULE,
+    color: env.brand,
+  });
+  return ruleY - RULE / 2 - BODY_GAP;
+}
+
+/**
  * The title strip on the first page: `Ref` at the left margin, the title bold 15 pt black centred (or left), the date at
  * the right margin, 11 pt, on one baseline, with a 60 pt 1 pt rule under the title when asked. When the three do not
  * fit on one line (a long reference, a wrapped title) the side texts take one line and the title the line below.

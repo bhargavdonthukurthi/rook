@@ -3,6 +3,7 @@ import { Button, Input, Textarea } from "../../../design-system";
 import { describe, expect, it, vi } from "vitest";
 import {
   COALESCE_MS,
+  GESTURE_SOURCE_PREFIX,
   HISTORY_LIMIT,
   useEditHistory,
   useUndoRedoShortcuts,
@@ -63,6 +64,25 @@ describe("useEditHistory", () => {
       act(() => result.current.set("bcde", "text"));
       act(() => result.current.undo());
       expect(result.current.state).toBe("bcd");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a gesture source merges its edits into one step however long it pauses, and another gesture is a new step", () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useEditHistory("a"));
+      act(() => result.current.set("b", `${GESTURE_SOURCE_PREFIX}one`));
+      vi.advanceTimersByTime(COALESCE_MS * 5);
+      act(() => result.current.set("c", `${GESTURE_SOURCE_PREFIX}one`));
+      vi.advanceTimersByTime(COALESCE_MS * 5);
+      act(() => result.current.set("d", `${GESTURE_SOURCE_PREFIX}two`));
+      act(() => result.current.undo());
+      expect(result.current.state).toBe("c");
+      act(() => result.current.undo());
+      expect(result.current.state).toBe("a");
+      expect(result.current.canUndo).toBe(false);
     } finally {
       vi.useRealTimers();
     }

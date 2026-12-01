@@ -1,6 +1,14 @@
 /* eslint-disable local/feature-policy -- document preset colours are user-facing brand data, not application theme colours (design-standard §7) */
 import { z } from "zod";
 import {
+  BORDER_SIDES,
+  BORDER_STYLES,
+  BOX_STYLE_LIMITS,
+} from "../../../../document-engine/box-style-limits";
+import {
+  CELL_ALIGNS,
+  CELL_STYLE_LIMITS,
+  CELL_VALIGNS,
   FONT_FAMILIES,
   TEXT_ALIGNS,
   TEXT_STYLE_LIMITS,
@@ -88,6 +96,132 @@ export const textStyleSchema = z.object({
   spaceAfterPt: limited(TEXT_STYLE_LIMITS.spaceAfterPt).optional(),
   letterSpacingPt: limited(TEXT_STYLE_LIMITS.letterSpacingPt).optional(),
   uppercase: z.boolean().optional(),
+});
+
+/* -------------------------------------------------------------- Cell style */
+
+export { CELL_STYLE_LIMITS };
+export const CELL_STYLE_ALIGNS = CELL_ALIGNS;
+export const CELL_STYLE_VALIGNS = CELL_VALIGNS;
+export type CellStyleAlign = (typeof CELL_ALIGNS)[number];
+export type CellStyleVAlign = (typeof CELL_VALIGNS)[number];
+
+/**
+ * Formatting of table cells, every key optional (a table without any prints exactly as it always did). On a `custom_table`
+ * a style can sit on one cell (`cellStyles[rowId][columnId]`), a whole row (`rowStyles[rowId]`), a whole column
+ * (`columnStyles[columnId]`) or every cell (`tableCellStyle`); the most specific wins: cell > row > column > table. A
+ * `dynamic_table` has `columnStyles` only (its rows are data). `colSpan` is read from a cell's own style only.
+ */
+export interface CellStyle {
+  /** Background of the cell, `#RRGGBB`. */
+  fill?: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** Text colour, `#RRGGBB`. */
+  color?: string;
+  align?: CellStyleAlign;
+  valign?: CellStyleVAlign;
+  /** Merge this cell with the ones to its right: 1 to 6 columns wide (clipped at the last column). */
+  colSpan?: number;
+}
+
+/** The named cell fills of the editor's palette as `#RRGGBB`: light tints, so the text on them stays readable. */
+export const CELL_FILL_PALETTE = {
+  grey: "#F0F0F0",
+  blue: "#DCE9FB",
+  green: "#DDF1E4",
+  amber: "#FCEFD0",
+  red: "#F8DCDC",
+} as const;
+
+export const cellStyleSchema = z.object({
+  fill: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  color: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  align: z.enum(CELL_STYLE_ALIGNS).optional(),
+  valign: z.enum(CELL_STYLE_VALIGNS).optional(),
+  colSpan: z
+    .number()
+    .int()
+    .min(CELL_STYLE_LIMITS.colSpan.min)
+    .max(CELL_STYLE_LIMITS.colSpan.max)
+    .optional(),
+});
+
+/* ------------------------------------------------------------------ Box style */
+
+export const BOX_STYLE_BORDER_STYLES = BORDER_STYLES;
+export type BoxBorderStyle = (typeof BOX_STYLE_BORDER_STYLES)[number];
+export const BOX_STYLE_SIDES = BORDER_SIDES;
+export type BoxSide = (typeof BOX_STYLE_SIDES)[number];
+/** The ranges of the numeric keys (shared with the PDF engine, which clamps to the same ones). */
+export { BOX_STYLE_LIMITS };
+/** The named border widths of the editor (points); a custom width is any number in range. */
+export const BOX_STYLE_BORDER_WIDTHS = { thin: 0.5, medium: 1, thick: 2 } as const;
+/** The named colours of the box controls as `#RRGGBB`: borders, then fills (soft tints that keep black text readable). */
+export const BOX_STYLE_BORDER_PALETTE = {
+  black: "#000000",
+  dark_grey: "#4B5563",
+  light_grey: "#C7CCD4",
+  blue: "#1A73E8",
+  green: "#17803D",
+  red: "#BF2626",
+} as const;
+export const BOX_STYLE_FILL_PALETTE = {
+  light_grey: "#F1F3F5",
+  light_blue: "#E8F0FE",
+  light_green: "#E3F4E8",
+  light_yellow: "#FEF6D8",
+  light_red: "#FCE8E6",
+} as const;
+
+export interface BoxPadding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * The box around one block, every key optional: a block without `boxStyle` (or without a key) prints exactly as it always
+ * did. Lengths are millimetres or points as named; the ranges are in `BOX_STYLE_LIMITS`. See docs/document-engine-spec.md
+ * (A3) for how the PDF draws it and which blocks honour it.
+ */
+export interface BoxStyle {
+  /** 0 to 30 mm: one number for every side, or each side. Measured from the inner edge of the border. */
+  paddingMm?: number | BoxPadding;
+  /** 0 to 6 pt. 0 or absent: no border. */
+  borderWidthPt?: number;
+  /** `#RRGGBB`; absent prints black. */
+  borderColor?: string;
+  borderStyle?: BoxBorderStyle;
+  /** Which sides carry the border; absent is all four. */
+  borderSides?: BoxSide[];
+  /** `#RRGGBB`: the fill behind the content and its padding. */
+  backgroundColor?: string;
+  /** 0 to 30 mm above the box (dropped at the top of a page). */
+  marginBeforeMm?: number;
+  /** 0 to 30 mm below the box. */
+  marginAfterMm?: number;
+}
+
+const padding = limited(BOX_STYLE_LIMITS.paddingMm);
+
+export const boxStyleSchema = z.object({
+  paddingMm: z
+    .union([
+      padding,
+      z.object({ top: padding, right: padding, bottom: padding, left: padding }),
+    ])
+    .optional(),
+  borderWidthPt: limited(BOX_STYLE_LIMITS.borderWidthPt).optional(),
+  borderColor: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  borderStyle: z.enum(BOX_STYLE_BORDER_STYLES).optional(),
+  borderSides: z.array(z.enum(BOX_STYLE_SIDES)).max(4).optional(),
+  backgroundColor: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  marginBeforeMm: limited(BOX_STYLE_LIMITS.marginBeforeMm).optional(),
+  marginAfterMm: limited(BOX_STYLE_LIMITS.marginAfterMm).optional(),
 });
 
 /* ------------------------------------------------------------- Page Config */
@@ -308,6 +442,8 @@ export type HeaderStyleLook = (typeof HEADER_STYLES)[number];
 
 export interface CompanyHeaderBlock {
   type: "company_header";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   settings?: {
     showLogo?: boolean;
@@ -339,6 +475,7 @@ const headerSlotEntrySchema = z.object({
 
 const companyHeaderBlockSchema = z.object({
   type: z.literal("company_header"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   settings: z
     .object({
@@ -381,6 +518,8 @@ export type TitleDateFormat = (typeof TITLE_DATE_FORMATS)[number];
 
 export interface DocumentTitleBlock {
   type: "document_title";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title: string;
   subtitle?: string;
@@ -400,6 +539,7 @@ export interface DocumentTitleBlock {
 
 const documentTitleBlockSchema = z.object({
   type: z.literal("document_title"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string(),
   subtitle: z.string().optional(),
@@ -423,6 +563,8 @@ const documentTitleBlockSchema = z.object({
 // 3. PartyCardBlock
 export interface PartyCardBlock {
   type: "party_card";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title?: string;
   partyType: "client" | "contractor" | "vendor" | "custom";
@@ -438,6 +580,7 @@ export interface PartyCardBlock {
 
 const partyCardBlockSchema = z.object({
   type: z.literal("party_card"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string().optional(),
   partyType: z.enum(["client", "contractor", "vendor", "custom"]).default("client"),
@@ -458,6 +601,8 @@ export interface KeyValuePair {
 
 export interface KeyValueGridBlock {
   type: "key_value_grid";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   pairs: KeyValuePair[];
   textStyle?: TextStyle;
@@ -465,6 +610,7 @@ export interface KeyValueGridBlock {
 
 const keyValueGridBlockSchema = z.object({
   type: z.literal("key_value_grid"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   pairs: z.array(
     z.object({
@@ -483,6 +629,8 @@ const listStyleSchema = z.enum(LIST_STYLES);
 // 5. RichTextSectionBlock
 export interface RichTextSectionBlock {
   type: "rich_text_section";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title?: string;
   contentHtml: string;
@@ -499,6 +647,7 @@ export interface RichTextSectionBlock {
 
 const richTextSectionBlockSchema = z.object({
   type: z.literal("rich_text_section"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string().optional(),
   contentHtml: z.string(),
@@ -521,6 +670,8 @@ export interface TableColumnDef {
 
 export interface DynamicTableBlock {
   type: "dynamic_table";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   columns: TableColumnDef[];
   density: "compact" | "standard" | "relaxed";
@@ -546,10 +697,13 @@ export interface DynamicTableBlock {
   /** Typography of the heading row and of the body cells (size, weight, colour, font; `align` is the default for every column). */
   headerTextStyle?: TextStyle;
   bodyTextStyle?: TextStyle;
+  /** Formatting of every cell of a column, by column id (`fill`, `bold`, `italic`, `color`, `align`; `valign` and `colSpan` do not apply). */
+  columnStyles?: Record<string, CellStyle>;
 }
 
 const dynamicTableBlockSchema = z.object({
   type: z.literal("dynamic_table"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   columns: z.array(
     z.object({
@@ -583,6 +737,7 @@ const dynamicTableBlockSchema = z.object({
   sampleRows: z.array(z.record(z.string(), z.any())).optional(),
   headerTextStyle: textStyleSchema.optional(),
   bodyTextStyle: textStyleSchema.optional(),
+  columnStyles: z.record(z.string(), cellStyleSchema).optional(),
 });
 
 // 7. WaterfallTotalsBlock
@@ -617,6 +772,8 @@ export type TotalsAlign = "right_compact" | "full_width";
 
 export interface WaterfallTotalsBlock {
   type: "waterfall_totals";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   items: WaterfallItem[];
   showAmountInWords?: boolean;
@@ -636,6 +793,7 @@ export interface WaterfallTotalsBlock {
 
 const waterfallTotalsBlockSchema = z.object({
   type: z.literal("waterfall_totals"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   items: z.array(
     z.object({
@@ -700,6 +858,8 @@ export interface SignatureColumn {
 
 export interface SignatureMatrixBlock {
   type: "signature_matrix";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   columns: SignatureColumn[];
   textStyle?: TextStyle;
@@ -707,6 +867,7 @@ export interface SignatureMatrixBlock {
 
 const signatureMatrixBlockSchema = z.object({
   type: z.literal("signature_matrix"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   columns: z.array(
     z.object({
@@ -726,6 +887,8 @@ const signatureMatrixBlockSchema = z.object({
 // 9. BankDetailsBlock
 export interface BankDetailsBlock {
   type: "bank_details";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title?: string;
   accountName: string;
@@ -748,6 +911,7 @@ export const DEFAULT_BANK_INTRO =
 
 export const bankDetailsBlockSchema = z.object({
   type: z.literal("bank_details"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string().optional(),
   accountName: z.string(),
@@ -764,6 +928,8 @@ export const bankDetailsBlockSchema = z.object({
 // 10. PaymentTermsBlock
 export interface PaymentTermsBlock {
   type: "payment_terms";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title?: string;
   terms: string[];
@@ -774,6 +940,7 @@ export interface PaymentTermsBlock {
 
 export const paymentTermsBlockSchema = z.object({
   type: z.literal("payment_terms"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string().optional(),
   terms: z.array(z.string()),
@@ -801,6 +968,8 @@ export type TextBlockLevel = (typeof TEXT_BLOCK_LEVELS)[number];
 // 11. TextBlock: a free heading or paragraph; `{{variables}}` are filled when the document prints.
 export interface TextBlock {
   type: "text";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   text: string;
   level?: TextBlockLevel;
@@ -814,6 +983,7 @@ export interface TextBlock {
 
 const textBlockSchema = z.object({
   type: z.literal("text"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   text: z.string(),
   level: z.enum(TEXT_BLOCK_LEVELS).optional(),
@@ -836,6 +1006,8 @@ export type ImageBlockSize = "small" | "medium" | "large";
 
 export interface ImageBlock {
   type: "image";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   source: ImageBlockSource;
   size?: ImageBlockSize;
@@ -845,6 +1017,7 @@ export interface ImageBlock {
 
 const imageBlockSchema = z.object({
   type: z.literal("image"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   source: z.enum(IMAGE_BLOCK_SOURCES).default("logo"),
   size: z.enum(["small", "medium", "large"]).optional(),
@@ -855,6 +1028,8 @@ const imageBlockSchema = z.object({
 // 13. DividerBlock: a horizontal rule with space around it.
 export interface DividerBlock {
   type: "divider";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   thickness?: number; // points
   spacingMm?: number; // space above and below
@@ -863,6 +1038,7 @@ export interface DividerBlock {
 
 const dividerBlockSchema = z.object({
   type: z.literal("divider"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   thickness: z.number().min(0.25).max(6).optional(),
   spacingMm: z.number().min(0).max(30).optional(),
@@ -872,12 +1048,15 @@ const dividerBlockSchema = z.object({
 // 14. SpacerBlock: blank vertical space.
 export interface SpacerBlock {
   type: "spacer";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   heightMm: number;
 }
 
 const spacerBlockSchema = z.object({
   type: z.literal("spacer"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   heightMm: z.number().min(1).max(100),
 });
@@ -897,6 +1076,8 @@ export interface CustomTableRow {
 
 export interface CustomTableBlock {
   type: "custom_table";
+  /** The box around the block: padding, border, fill and margins (see `BoxStyle`). */
+  boxStyle?: BoxStyle;
   id: string;
   title?: string;
   showHeader?: boolean;
@@ -912,10 +1093,17 @@ export interface CustomTableBlock {
   /** Typography of the heading row and of the body cells (font, size, weight, colour, alignment, spacing). */
   headerTextStyle?: TextStyle;
   bodyTextStyle?: TextStyle;
+  /** Cell formatting. Cell > row > column > `tableCellStyle`; ids are the row and column ids, so a style follows its row or column. */
+  cellStyles?: Record<string, Record<string, CellStyle>>;
+  rowStyles?: Record<string, CellStyle>;
+  columnStyles?: Record<string, CellStyle>;
+  /** Formatting of every body cell (lowest precedence). */
+  tableCellStyle?: CellStyle;
 }
 
 const customTableBlockSchema = z.object({
   type: z.literal("custom_table"),
+  boxStyle: boxStyleSchema.optional(),
   id: z.string(),
   title: z.string().optional(),
   showHeader: z.boolean().optional(),
@@ -944,6 +1132,10 @@ const customTableBlockSchema = z.object({
   headerStyle: z.enum(["solid", "charcoal", "subtle", "clean"]).default("solid"),
   headerTextStyle: textStyleSchema.optional(),
   bodyTextStyle: textStyleSchema.optional(),
+  cellStyles: z.record(z.string(), z.record(z.string(), cellStyleSchema)).optional(),
+  rowStyles: z.record(z.string(), cellStyleSchema).optional(),
+  columnStyles: z.record(z.string(), cellStyleSchema).optional(),
+  tableCellStyle: cellStyleSchema.optional(),
 });
 
 // 16. PageBreakBlock: starts a new page. With `minRemainingMm` it breaks only when less than that much room is left.

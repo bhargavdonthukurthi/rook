@@ -188,7 +188,11 @@
 .page-actions-dock {
   position: fixed;
   inset-inline: 0;
-  inset-block-end: var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px));
+  /* The bar's height, plus the room it rests above the screen's edge once the page is scrolled to its very end. */
+  inset-block-end: calc(
+    var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px)) +
+      var(--studio-save-bar-rest, 0px)
+  );
   z-index: var(--z-sticky);
   display: grid;
   gap: var(--space-8);

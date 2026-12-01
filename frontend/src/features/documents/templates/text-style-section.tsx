@@ -86,7 +86,7 @@ function without(style: TextStyle, key: keyof TextStyle): TextStyle | undefined 
 }
 
 /** A number box that may be empty (the key is then absent): typing is held until it is a number inside the range. */
-function OptionalNumber({
+export function OptionalNumber({
   label,
   value,
   onChange,
@@ -138,7 +138,7 @@ function OptionalNumber({
 }
 
 /** The hex field: only a complete six-digit colour is written; a half-typed one waits, with the reason shown. */
-function HexField({
+export function HexField({
   label,
   value,
   onChange,

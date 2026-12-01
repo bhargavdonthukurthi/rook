@@ -13,3 +13,8 @@ export const TEXT_STYLE_LIMITS = {
 export const FONT_FAMILIES = ["inter", "helvetica", "times", "courier"] as const;
 
 export const TEXT_ALIGNS = ["left", "center", "right", "justify"] as const;
+
+/** Table cell formatting (`PdfCellStyle`): the alignments and the widest merge a cell style may ask for. */
+export const CELL_ALIGNS = ["left", "center", "right"] as const;
+export const CELL_VALIGNS = ["top", "middle", "bottom"] as const;
+export const CELL_STYLE_LIMITS = { colSpan: { min: 1, max: 6 } } as const;

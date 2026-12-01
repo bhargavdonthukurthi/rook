@@ -11,6 +11,7 @@ import { createDefaultTemplateSchema } from "../types/template-schema";
 import { blockLabel } from "../studio/block-catalog";
 import { PageView, type PageViewProps } from "./page-view";
 import { PageViewToolbar } from "./page-view-toolbar";
+import { chipNames } from "./touch-bar";
 import type { PageViewModel } from "./use-page-view";
 
 /**
@@ -151,12 +152,47 @@ describe("the touch bar above the save bar (D1)", () => {
     expect(view.style.getPropertyValue("--page-actions-height")).toBe("140px");
     // The dock is inside the page view, so it reads the variables; the stylesheet puts it above the save bar.
     expect(screen.getByTestId("page-actions-dock").closest(".page-view")).toBe(view);
-    expect(rule(".page-actions-dock {")).toMatch(/inset-block-end:\s*var\(--studio-save-bar-height/);
+    expect(rule(".page-actions-dock {")).toMatch(/inset-block-end:\s*calc\(\s*var\(--studio-save-bar-height/);
+    expect(rule(".page-actions-dock {")).toMatch(/var\(--studio-save-bar-rest, 0px\)/);
     // The save bar is z-index 20 and the dock 10: they never overlap, because the dock is lifted by the save bar's height.
     expect(rule(".page-actions-dock {")).toMatch(/z-index:\s*var\(--z-sticky\)/);
     const room = rule(".page-view[data-bottom-bar]");
     expect(room).toMatch(/--page-actions-height/);
     expect(room).toMatch(/--studio-save-bar-height/);
+  });
+
+  it("rides on the save bar's actual top edge: scrolled to the very end the bar rests above the screen's edge and the dock lifts by that room", () => {
+    pointer(true);
+    const observer = stubObserver();
+    // A 600px screen. The bar (72px) is stuck at the bottom (bottom edge 600) until the page is scrolled to its end, where
+    // it rests 40px above it (bottom edge 560).
+    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, value: 600 });
+    let barBottom = 600;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const isBar = this.classList.contains("form-actions");
+      const height = isBar ? 72 : this.classList.contains("page-actions-dock") ? 100 : 0;
+      const bottom = isBar ? barBottom : height;
+      return { height, width: 375, top: bottom - height, left: 0, right: 375, bottom, x: 0, y: 0, toJSON: () => ({}) };
+    });
+    try {
+      render(<InForm />);
+      observer.fire();
+      const view = screen.getByTestId("page-view");
+      expect(view.style.getPropertyValue("--studio-save-bar-rest")).toBe("");
+      barBottom = 560;
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+      });
+      expect(view.style.getPropertyValue("--studio-save-bar-rest")).toBe("40px");
+      expect(view.style.getPropertyValue("--studio-save-bar-height")).toBe("72px");
+      barBottom = 600;
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(view.style.getPropertyValue("--studio-save-bar-rest")).toBe("");
+    } finally {
+      Reflect.deleteProperty(document.documentElement, "clientHeight");
+    }
   });
 
   it("follows the save bar when it changes size, and sets nothing where there is none", () => {
@@ -224,6 +260,28 @@ describe("selecting on a phone (D2)", () => {
     );
     await user.click(grid);
     expect(onSelect).toHaveBeenLastCalledWith({ rowId: "row_parties", blockId: "facts_1" }, "pointer");
+  });
+
+  it("gives two blocks of the same type in one row different chip names (their position)", () => {
+    pointer(true);
+    const twin = structuredClone(schema);
+    const row = twin.rows.find((candidate) => candidate.id === "row_parties")!;
+    const party = row.columns.find((column) => column.block.type === "party_card")!;
+    row.columns = [
+      party,
+      { ...structuredClone(party), id: "col_twin", block: { ...structuredClone(party.block), id: "party_twin" } },
+    ];
+    render(<Harness schema={twin} initial={{ rowId: "row_parties", blockId: null }} />);
+    const names = within(chips()!).getAllByRole("button").map((button) => button.textContent);
+    expect(names).toEqual([`${blockLabel("party_card")} (left)`, `${blockLabel("party_card")} (right)`]);
+    expect(new Set(names).size).toBe(2);
+  });
+
+  it("names chips by position only where a name repeats", () => {
+    expect(chipNames(["Party card", "Details"])).toEqual(["Party card", "Details"]);
+    expect(chipNames(["A", "A", "B"])).toEqual(["A (left)", "A (middle)", "B"]);
+    expect(chipNames(["A", "B", "A"])).toEqual(["A (left)", "B", "A (right)"]);
+    expect(chipNames(["A", "A", "A", "A"])).toEqual(["A (column 1)", "A (column 2)", "A (column 3)", "A (column 4)"]);
   });
 
   it("opens the inspector (a pointer select) when the row is tapped again", async () => {

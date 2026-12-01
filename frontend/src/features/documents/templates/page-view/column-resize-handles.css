@@ -1,0 +1,32 @@
+/* Drag handles on the column boundaries of the selected table. A hit area a mouse can find, with a thin line that shows on
+   hover, focus and while dragging (never on a touch screen: the handles are not mounted there). */
+.page-column-handle {
+  position: absolute;
+  z-index: 9999;
+  box-sizing: border-box;
+  width: var(--space-8);
+  margin-inline-start: calc(var(--space-8) / -2);
+  padding: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.page-column-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  opacity: 0;
+}
+.page-column-handle:hover::after,
+.page-column-handle:focus-visible::after,
+.page-column-handle[data-dragging]::after {
+  opacity: 1;
+}
+.page-column-handle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}

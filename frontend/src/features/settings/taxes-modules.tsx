@@ -26,6 +26,7 @@ import {
   Boxes,
   PackageOpen,
   ShoppingCart,
+  Truck,
   Sparkles,
   Plus,
   Trash2,
@@ -551,6 +552,9 @@ const MODULE_CONFIG: Record<
   goods_ledger: {
     icon: PackageOpen,
   },
+  suppliers: {
+    icon: Truck,
+  },
   team: {
     icon: ShieldCheck,
     isCore: true,
@@ -571,7 +575,7 @@ const PRESET_DESCRIPTIONS: Record<string, string> = {
   agency: "Project delivery, client billing, payments, and employee records.",
   professional: "Client billing, proposals, letters, and document stamping.",
   retail:
-    "Clients, invoices, payments, a price book, customer credit accounts, and a sales register.",
+    "Clients, invoices, payments, a price book, customer credit accounts, a sales register, and suppliers.",
   custom: "All available modules, ready for your own configuration.",
 };
 

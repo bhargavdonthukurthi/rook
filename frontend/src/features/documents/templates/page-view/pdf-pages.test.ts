@@ -398,6 +398,89 @@ describe("pacedContinue with the real browser environment", () => {
   });
 });
 
+/**
+ * A pdf.js render in miniature: it draws in `steps` steps and, like `_scheduleNext`, asks for an animation frame inside the
+ * continuation before each next step (`render.onContinue = (continuation) => pacedContinue(continuation)`).
+ */
+function steppedRender(steps: number, onContinue: (continuation: () => void) => void) {
+  let done = 0;
+  const promise = new Promise<number>((resolve) => {
+    const run = () => {
+      done += 1;
+      if (done >= steps) resolve(done);
+      else onContinue(() => window.requestAnimationFrame(run));
+    };
+    onContinue(() => window.requestAnimationFrame(run));
+  });
+  return { promise, steps: () => done };
+}
+
+describe("a render that runs while the tab is hidden", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("goes through every step on macrotasks alone: no frame is requested and no timer is waited for", () => {
+    const { env, frames, tasks, timers } = fakeEnv({ hidden: true });
+    const target: FrameTarget = { requestAnimationFrame: vi.fn(() => 7) };
+    const realRaf = target.requestAnimationFrame;
+    let done = 0;
+    const steps = 6;
+    const run = () => {
+      done += 1;
+      if (done < steps) pacedContinue(() => target.requestAnimationFrame(run), target, env);
+    };
+    pacedContinue(() => target.requestAnimationFrame(run), target, env);
+    // Drain the macrotask queue the way the browser would: one task per step.
+    while (tasks.length > 0) tasks.shift()!();
+    expect(done).toBe(steps);
+    expect(realRaf).not.toHaveBeenCalled();
+    expect(frames).toHaveLength(0);
+    expect(timers.size).toBe(0);
+    expect(target.requestAnimationFrame).toBe(realRaf);
+  });
+
+  it("completes the raster with the real browser environment, never calling requestAnimationFrame", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    // A plain function in place (a spy would take pacedContinue's temporary replacement as its implementation).
+    const original = window.requestAnimationFrame;
+    const raf = vi.fn(() => 1);
+    window.requestAnimationFrame = raf;
+    const timers = vi.spyOn(window, "setTimeout");
+    let render: ReturnType<typeof steppedRender>;
+    try {
+      render = steppedRender(5, (continuation) => pacedContinue(continuation));
+      await expect(render.promise).resolves.toBe(5);
+    } finally {
+      window.requestAnimationFrame = original;
+    }
+    // pdf.js's own frame requests were all answered by the paced replacement, not by the browser.
+    expect(raf).not.toHaveBeenCalled();
+    // And no 100 ms fallback timer was armed: the hidden path does not wait for one.
+    expect(timers.mock.calls.filter(([, ms]) => ms === PAINT_FALLBACK_MS)).toHaveLength(0);
+    expect(render.steps()).toBe(5);
+  });
+
+  it("a page renderer whose pages are rastered this way finishes the whole set (and reports it once) while hidden", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const renderPage = vi.fn(async (index: number) => {
+      await steppedRender(3, (continuation) => pacedContinue(continuation)).promise;
+      return fakeImage(index);
+    });
+    const renderer = createPageRenderer({
+      open: async () => ({ pageCount: 3, renderPage, destroy: () => undefined }),
+    });
+    const onRendered = vi.fn();
+    const pages = await renderer.render({
+      blob,
+      blobId: "hidden",
+      scale: 1,
+      signal: new AbortController().signal,
+      onRendered,
+    });
+    expect(pages.map((page) => page.index)).toEqual([0, 1, 2]);
+    expect(onRendered).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("preloading pdf.js", () => {
   afterEach(() => vi.unstubAllGlobals());
 

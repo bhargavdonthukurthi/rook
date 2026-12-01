@@ -29,8 +29,10 @@ import {
   type PdfDocumentSpec,
   type PdfBlock,
   type PdfCellBlock,
+  type PdfCellFrame,
   type PdfBulletList,
   type PdfImage,
+  type PdfFrame,
   type PdfInk,
   type PdfLabelledBox,
   type PdfMoney,
@@ -61,10 +63,13 @@ import {
   normalizeStyle,
   type Look,
 } from "./text-style";
+import { cellLookResolver } from "./cell-style";
 import { bidiRuns, requiresShaping } from "./text-shaping";
+import { normalizeBoxStyle, type NormBox } from "./box-style";
 import {
   STRIP_GAP,
   drawClassicPageLabel,
+  drawClassicRule,
   drawClassicStrip,
   planClassicFooter,
   planClassicHeader,
@@ -89,6 +94,8 @@ import {
 } from "./rich-text";
 /** Height of the band a page break block reports in the layout (it draws nothing itself). */
 const PAGE_BREAK_BAND = 14;
+/** The least room a frame leaves between its bottom edge and what follows (the block's own gap counts when larger). */
+const FRAME_GAP = 4;
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
@@ -396,7 +403,9 @@ async function renderPass(
   /** A measurer bound to a look; the plain one when there is none. */
   const measureFor = (look?: Look): Measure =>
     look ? (value, size, isBold) => measureWith(value, size, isBold, look) : measure;
-  const primaryTable = spec.blocks.find((block) => block.type === "table");
+  const primaryTable = spec.blocks
+    .flatMap((block): PdfBlock[] => (block.type === "frame" ? block.blocks : [block]))
+    .find((block) => block.type === "table");
   const landscape =
     (spec.page?.orientation ??
       (primaryTable?.type === "table"
@@ -414,7 +423,12 @@ async function renderPass(
       100,
       2000,
     );
-  const margin = finite(
+  // True while a frame (`PdfFrame`) narrows the text column: `margin`, `rightEdge`, `available` and `floor` below are then the
+  // frame's inner box, and `page*` keep the page's own. Outside a frame they are the same numbers, so nothing changes.
+  let frameInset = false,
+    /** Room the open frames keep clear at the top of a page (their top padding), for `capacity`. */
+    frameTop = 0;
+  const pageMargin = finite(
       spec.page?.margin ?? 30,
       "margin",
       0,
@@ -423,13 +437,13 @@ async function renderPass(
     // Pre-printed stationery keeps its printed header area (35 mm) clear whatever the margin says.
     preprinted = !!spec.page?.preprinted,
     top = finite(
-      Math.max(spec.page?.top ?? margin, preprinted ? 99.21 : 0),
+      Math.max(spec.page?.top ?? pageMargin, preprinted ? 99.21 : 0),
       "top margin",
       0,
       height / 2,
     ),
     bottom = finite(
-      spec.page?.bottom ?? margin,
+      spec.page?.bottom ?? pageMargin,
       "bottom margin",
       0,
       height / 2,
@@ -437,16 +451,24 @@ async function renderPass(
     // The right margin is the left one unless the spec gives its own (`page.marginRight`), so a page without it lays out
     // with the very same numbers as before.
     marginRight = finite(
-      spec.page?.marginRight ?? margin,
+      spec.page?.marginRight ?? pageMargin,
       "right margin",
       0,
       Math.min(width, height) / 3,
     ),
-    rightEdge = width - marginRight,
-    available = marginRight === margin ? width - 2 * margin : width - margin - marginRight,
+    pageRightEdge = width - marginRight,
+    pageAvailable =
+      marginRight === pageMargin ? width - 2 * pageMargin : width - pageMargin - marginRight,
     /** Centres a stretch of `w` points in the text column (the page's centre when both margins are equal). */
     mid = (w: number) =>
-      marginRight === margin ? (width - w) / 2 : margin + (available - w) / 2;
+      frameInset
+        ? margin + (available - w) / 2
+        : marginRight === pageMargin
+          ? (width - w) / 2
+          : pageMargin + (pageAvailable - w) / 2;
+  let margin = pageMargin,
+    rightEdge = pageRightEdge,
+    available = pageAvailable;
   // The footer note shares the "Page X of Y" baseline; it is centred between the page label and the opposite margin,
   // and its lines stack upward, so body content stops above the highest line (never below the bottom margin).
   // Classic chrome (opt-in): the header and the foot rule follow the company header's letterhead rules, so they print
@@ -503,8 +525,9 @@ async function renderPass(
           false,
           true,
         )
-      : [],
-    floor = Math.max(
+      : [];
+  // `floor` is the lowest the body may reach on a page; a frame raises it by its bottom padding while it is open.
+  let floor = Math.max(
       footerLines.length
         ? Math.max(
             bottom,
@@ -516,6 +539,7 @@ async function renderPass(
         : bottom,
       classicFoot?.floor ?? 0,
     );
+  const pageFloor = floor;
   const image = async (
     value: PdfImage,
     code: DocumentEngineError["code"] = "invalid-branding",
@@ -692,8 +716,11 @@ async function renderPass(
       };
     current = source.sourceId || source.rowId ? source : null;
   };
+  /** The lowest point drawn since a frame part began (see `renderFrame`): the frame ends under its content, not under the gap after it. */
+  const lowTrackers: { low: number }[] = [];
   /** What the current block drew on the current page, from `top` down to `bottom`. */
   const touch = (top: number, bottom: number, x0 = margin, x1 = rightEdge) => {
+    for (const tracker of lowTrackers) tracker.low = Math.min(tracker.low, bottom);
     if (!current) return;
     const extent = { x0, x1, top, bottom },
       at = pages.length - 1;
@@ -919,20 +946,24 @@ async function renderPass(
   /** Pages after the first (without a letterhead) carry only the title line and a thin rule. */
   const compactTitleSize = 10,
     compactLines = () =>
-      wrapText(titleText, available, compactTitleSize, measure, true);
+      wrapText(titleText, pageAvailable, compactTitleSize, measure, true);
   const compactHeight = () => compactLines().length * 14 + 6 + 10;
   /** The company header may print over a letterhead background (first page only; later pages keep the title line). */
   const headerOverBackground = !!spec.page?.headerOverBackground;
   /** Height of the title line(s) under the header, for sizing a page that has no company header. */
   const titleBlockHeight = () =>
-    wrapText(titleText, available, 12 * scale, measure, true).length *
+    wrapText(titleText, pageAvailable, 12 * scale, measure, true).length *
       16 *
       scale +
     10;
   // Classic chrome: the header is planned once (every page prints the same one); `classicAfterHeader` is where the body
   // starts on every page below it (the first page's title strip comes after it).
+  // `skipHeader`: the document's first block is the company header, so the engine draws no header of its own.
+  const skipHeader = !!spec.branding.skipHeader && !preprinted;
   const classicHeader =
-    classicOn && (spec.branding.header?.look ?? "classic") === "classic"
+    classicOn &&
+    !skipHeader &&
+    (spec.branding.header?.look ?? "classic") === "classic"
       ? planClassicHeader({
           width,
           height,
@@ -970,7 +1001,9 @@ async function renderPass(
         ),
       }
     : null;
-  const newPage = () => {
+  /** `skipHeader`: prints the first page's title (and the classic brand rule) once the first block, the header, is drawn. */
+  let titleAfterFirstBlock: (() => void) | null = null;
+  const newPageBase = () => {
     const continuation = pages.length > 0 && !background && !classic;
     page = doc.addPage([width, height]);
     pages.push(page);
@@ -1049,7 +1082,8 @@ async function renderPass(
       (classic
         ? classicOn
         : !background || (headerOverBackground && pages.length === 1)) &&
-      !preprinted
+      !preprinted &&
+      !skipHeader
     ) {
       // Sizes are design sizes (the defaults are the original header); line heights keep the original 18/14 and 12/9.
       const style = spec.branding.header;
@@ -1163,53 +1197,206 @@ async function renderPass(
     // The classic page prints its title once (the strip, or the usual line); later pages have the repeated header only.
     // The standard page prints the strip on its first page too when the title block asks for one (the other pages keep
     // the title line, as the compact header of a continuation page or, over a letterhead, the 12 pt line).
-    const stripHere = pages.length === 1 && !!spec.titleStrip;
-    const plainTitle = classic ? pages.length === 1 && !spec.titleStrip : !stripHere;
-    const titleTop = y;
-    for (const line of plainTitle
-      ? wrapText(titleText, available, 12 * scale, measure, true)
-      : []) {
-      draw(line, margin, y - 12 * scale, 12 * scale, "bold", color);
-      y -= 16 * scale;
+    const printTitle = () => {
+      const stripHere = pages.length === 1 && !!spec.titleStrip;
+      const plainTitle = classic ? pages.length === 1 && !spec.titleStrip : !stripHere;
+      const titleTop = y;
+      for (const line of plainTitle
+        ? wrapText(titleText, available, 12 * scale, measure, true)
+        : []) {
+        draw(line, margin, y - 12 * scale, 12 * scale, "bold", color);
+        y -= 16 * scale;
+      }
+      if (plainTitle)
+        chromeRegion("title", pages.length - 1, {
+          x0: margin,
+          x1: margin + available,
+          top: titleTop,
+          bottom: y,
+        });
+      if (plainTitle) y -= 10;
+      else if (stripHere && spec.titleStrip)
+        y = drawClassicStrip({
+          width,
+          margin,
+          marginRight,
+          available,
+          scale,
+          black,
+          measure,
+          draw: (...args) => draw(...args),
+          page,
+          strip: spec.titleStrip,
+          // The standard page keeps its brand-coloured title; the classic strip is black.
+          ...(classic ? {} : { titleInk: color }),
+          y,
+        });
+      if (!plainTitle && stripHere && spec.titleStrip)
+        chromeRegion("title", pages.length - 1, {
+          x0: margin,
+          x1: margin + available,
+          top: titleTop,
+          // The strip returns the y the body continues from, `STRIP_GAP` under it.
+          bottom: y + STRIP_GAP,
+        });
+      bodyTop = y;
+      if (bodyTop - floor < 30)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "Branding leaves insufficient printable space.",
+        );
+    };
+    if (skipHeader && pages.length === 1 && spec.blocks.length > 0) {
+      // The document's first block is the company header: the title follows it (see `titleAfterFirstBlock`).
+      bodyTop = y;
+      if (bodyTop - floor < 30)
+        throw new DocumentEngineError(
+          "invalid-layout",
+          "Branding leaves insufficient printable space.",
+        );
+      titleAfterFirstBlock = () => {
+        if (classicOn && (spec.branding.header?.look ?? "classic") === "classic")
+          y = drawClassicRule({ page, width, brand: color, y });
+        printTitle();
+      };
+    } else printTitle();
+  };
+  /* ---- Frames (`PdfFrame`): children laid out inside padding, with a fill under them and a border around them. ---- */
+  type Layer = { stream: unknown; ref: unknown };
+  type FramePart = { top: number; layer: Layer | null; tracker: { low: number } };
+  type OpenFrame = {
+    box: NormBox;
+    /** The frame's outer edges, and the text column, floor and top reserve it was opened in (restored when it closes). */
+    x0: number;
+    x1: number;
+    outer: { margin: number; rightEdge: number; available: number; floor: number; frameTop: number; inset: boolean };
+    /** The frame's own ids, for the layout report. */
+    source: Source | null;
+    /** What it has drawn on the current page. */
+    part: FramePart | null;
+  };
+  const frames: OpenFrame[] = [];
+  /** The block list being laid out: the document's, or the children of the frame being drawn (look-ahead reads it). */
+  let list: PdfBlock[] = spec.blocks;
+  type PageInternals = {
+    contentStream?: unknown;
+    contentStreamRef?: unknown;
+    getContentStream: (useExisting?: boolean) => unknown;
+  };
+  /**
+   * An empty content stream put into the page's drawing order here, to be filled in later: a frame's fill must be drawn
+   * UNDER its content, but its height is only known once the content is laid out. pdf-lib appends every drawing to the
+   * page's current stream, so a new stream is started for the layer and another one for what follows it.
+   */
+  const reserveLayer = (target: PDFPage): Layer => {
+    const inner = target as unknown as PageInternals;
+    inner.getContentStream(false);
+    const layer = { stream: inner.contentStream, ref: inner.contentStreamRef };
+    inner.getContentStream(false);
+    return layer;
+  };
+  const drawInLayer = (target: PDFPage, layer: Layer, paint: () => void) => {
+    const inner = target as unknown as PageInternals;
+    const saved = { stream: inner.contentStream, ref: inner.contentStreamRef };
+    inner.contentStream = layer.stream;
+    inner.contentStreamRef = layer.ref;
+    try {
+      paint();
+    } finally {
+      inner.contentStream = saved.stream;
+      inner.contentStreamRef = saved.ref;
     }
-    if (plainTitle)
-      chromeRegion("title", pages.length - 1, {
-        x0: margin,
-        x1: margin + available,
-        top: titleTop,
-        bottom: y,
-      });
-    if (plainTitle) y -= 10;
-    else if (stripHere && spec.titleStrip)
-      y = drawClassicStrip({
-        width,
-        margin,
-        marginRight,
-        available,
-        scale,
-        black,
-        measure,
-        draw: (...args) => draw(...args),
-        page,
-        strip: spec.titleStrip,
-        // The standard page keeps its brand-coloured title; the classic strip is black.
-        ...(classic ? {} : { titleInk: color }),
-        y,
-      });
-    if (!plainTitle && stripHere && spec.titleStrip)
-      chromeRegion("title", pages.length - 1, {
-        x0: margin,
-        x1: margin + available,
-        top: titleTop,
-        // The strip returns the y the body continues from, `STRIP_GAP` under it.
-        bottom: y + STRIP_GAP,
-      });
-    bodyTop = y;
-    if (bodyTop - floor < 30)
-      throw new DocumentEngineError(
-        "invalid-layout",
-        "Branding leaves insufficient printable space.",
+  };
+  /** Fill (into its reserved layer) and border of a frame part whose outer edges are `x0..x1` and `top..bottom`. */
+  const paintFrame = (
+    target: PDFPage,
+    layer: Layer | null,
+    box: NormBox,
+    x0: number,
+    x1: number,
+    top: number,
+    bottom: number,
+  ) => {
+    const w = x1 - x0,
+      h = top - bottom;
+    if (w <= 0 || h <= 0) return;
+    if (box.fill && layer)
+      drawInLayer(target, layer, () =>
+        target.drawRectangle({ x: x0, y: bottom, width: w, height: h, color: box.fill! }),
       );
+    const bw = box.borderWidth;
+    if (!bw) return;
+    // The stroke is centred on its path, so the path sits half a width inside the frame's edge.
+    const half = bw / 2,
+      dash = box.dashed ? [Math.max(2, bw * 3), Math.max(2, bw * 2)] : undefined,
+      { top: t, right: r, bottom: b, left: l } = box.sides;
+    if (t && r && b && l) {
+      target.drawRectangle({
+        x: x0 + half,
+        y: bottom + half,
+        width: Math.max(0, w - bw),
+        height: Math.max(0, h - bw),
+        borderWidth: bw,
+        borderColor: box.borderInk,
+        ...(dash ? { borderDashArray: dash } : {}),
+      });
+      return;
+    }
+    const side = (sx: number, sy: number, ex: number, ey: number) =>
+      target.drawLine({
+        start: { x: sx, y: sy },
+        end: { x: ex, y: ey },
+        thickness: bw,
+        color: box.borderInk,
+        ...(dash ? { dashArray: dash } : {}),
+      });
+    if (t) side(x0, top - half, x1, top - half);
+    if (b) side(x0, bottom + half, x1, bottom + half);
+    if (l) side(x0 + half, bottom, x0 + half, top);
+    if (r) side(x1 - half, bottom, x1 - half, top);
+  };
+  /** A frame starts (or, after a page break, continues) on the current page: its top padding opens below `y`. */
+  const openPart = (open: OpenFrame) => {
+    const part: FramePart = {
+      top: y,
+      layer: open.box.fill ? reserveLayer(page) : null,
+      tracker: { low: Infinity },
+    };
+    open.part = part;
+    lowTrackers.push(part.tracker);
+    y -= open.box.inset.top;
+  };
+  /** The frame ends on the current page, under what it holds plus its bottom padding. Returns where its bottom edge is. */
+  const closePart = (open: OpenFrame): number => {
+    const part = open.part!;
+    open.part = null;
+    lowTrackers.splice(lowTrackers.indexOf(part.tracker), 1);
+    const content = Number.isFinite(part.tracker.low) ? part.tracker.low : part.top - open.box.inset.top,
+      bottom = Math.max(content - open.box.inset.bottom, open.outer.floor);
+    paintFrame(page, part.layer, open.box, open.x0, open.x1, part.top, bottom);
+    // The frame is one region of its block, padding included (the block's own regions merge with it).
+    const was = current;
+    current = open.source;
+    touch(part.top, bottom, open.x0, open.x1);
+    current = was;
+    return bottom;
+  };
+  const newPage = () => {
+    if (!frames.length) return newPageBase();
+    // Every open frame ends its part on this page; the next page starts with the page's own column and the frames then
+    // continue inside it (their top padding again, their fill and border on that page).
+    const inner = { margin, rightEdge, available, floor, frameTop };
+    for (let i = frames.length - 1; i >= 0; i--) closePart(frames[i]!);
+    margin = pageMargin;
+    rightEdge = pageRightEdge;
+    available = pageAvailable;
+    floor = pageFloor;
+    frameTop = 0;
+    frameInset = false;
+    newPageBase();
+    ({ margin, rightEdge, available, floor, frameTop } = inner);
+    frameInset = true;
+    for (const open of frames) openPart(open);
   };
   newPage();
   // Later pages have the compact header, so they hold more than the first; a block only errors if it fits on none.
@@ -1220,7 +1407,7 @@ async function renderPass(
       ? headerOverBackground
         ? Math.max(bodyTop, height - top - titleBlockHeight())
         : bodyTop
-      : Math.max(bodyTop, height - top - compactHeight())) - floor;
+      : Math.max(bodyTop, height - top - compactHeight())) - floor - frameTop;
   const ensure = (required: number, group = false) => {
     if (required > capacity())
       throw new DocumentEngineError(
@@ -1586,6 +1773,8 @@ async function renderPass(
     /** Where the table sits: the page margin and the text width, or a `columns` cell's left edge and width. */
     colX = margin,
     colWidth = available,
+    /** `PdfTable.cellStyles` / `columnStyles` / `rowStyles`: the formatting of body cells (absent: none). */
+    cellFormat?: Pick<PdfTable, "cellStyles" | "columnStyles" | "rowStyles">,
   ) => {
     const hs = normalizeStyle(headerStyle),
       bs = normalizeStyle(bodyStyle),
@@ -1595,7 +1784,10 @@ async function renderPass(
       hm: Measure =
         hs?.bold === false
           ? (value, size) => headerMeasure(value, size, false)
-          : headerMeasure;
+          : headerMeasure,
+      lookOf = cellFormat ? cellLookResolver(cellFormat) : null,
+      // An italic cell is measured in its own italic face (a standard family's differs from its upright one).
+      italicMeasure = measureFor({ ...bs?.look, italic: true });
     // A pasted heading row whose calculated amount cell stayed empty prints as the heading row it is, not with a 0.00.
     const normalized = normalizeBannerRows(printed);
     // The body size is the table's own font size (the layout still shrinks it to fit the page, down to 6.5 pt).
@@ -1670,7 +1862,10 @@ async function renderPass(
             cell.rowSpan === 1 &&
             table.headers.length > 1 &&
             cell.columnSpan === table.headers.length,
-          cellBold = isBanner || isSubtotalCell || !!bs?.bold;
+          // The cell's own formatting (the Subtotal row keeps its own look); none when the table carries no cell styles.
+          look = isSubtotalCell ? undefined : lookOf?.(cell.row, cell.column),
+          cellBold = isBanner || isSubtotalCell || (look?.bold ?? !!bs?.bold),
+          cm = look?.italic ? italicMeasure : bm;
         if (
           !isSubtotalCell &&
           hasAutoAmount(table) &&
@@ -1692,14 +1887,14 @@ async function renderPass(
             text(value),
             cellWidth - 2 * hPadding,
             fontSize,
-            bm,
+            cm,
             cellBold,
             true,
           );
         if (
           lines.some(
             (line) =>
-              bm(line, fontSize, cellBold) >
+              cm(line, fontSize, cellBold) >
               cellWidth - 2 * hPadding + 0.01,
           )
         )
@@ -1714,6 +1909,8 @@ async function renderPass(
           isBanner,
           isSubtotalCell,
           bold: cellBold,
+          look,
+          cm,
           required: lines.length * lineHeight + 2 * vPadding,
         };
       })
@@ -1896,17 +2093,21 @@ async function renderPass(
             height: cellHeight,
             borderWidth: frameWidth,
             borderColor: frameColor,
-            // A section banner is filled grey; every other body cell stays unfilled.
-            ...(cell.isBanner ? { color: bannerFill } : {}),
+            // A section banner is filled grey; every other body cell stays unfilled unless a cell style fills it.
+            ...(cell.look?.fill
+              ? { color: cell.look.fill }
+              : cell.isBanner
+                ? { color: bannerFill }
+                : {}),
           });
         else {
-          if (cell.isBanner)
+          if (cell.isBanner || cell.look?.fill)
             page.drawRectangle({
               x,
               y: cellTop - cellHeight,
               width: cell.cellWidth,
               height: cellHeight,
-              color: bannerFill,
+              color: cell.look?.fill ?? bannerFill,
             });
           if (grid === "horizontal")
             page.drawLine({
@@ -1917,31 +2118,42 @@ async function renderPass(
             });
         }
         // Banner and Subtotal cells keep their own alignment instead of centring across the merge.
+        // A cell style's alignment wins over centring across a merge.
         const centered =
             merged &&
             table.centerMergedCells &&
             !cell.isBanner &&
-            !cell.isSubtotalCell,
+            !cell.isSubtotalCell &&
+            !cell.look?.align,
+          textHeight = cell.lines.length * lineHeight,
           contentTop =
-            centered || cell.rowSpan === 1
-              ? cellTop - (cellHeight - cell.lines.length * lineHeight) / 2
-              : cellTop - vPadding;
+            cell.look?.valign === "top"
+              ? cellTop - vPadding
+              : cell.look?.valign === "bottom"
+                ? cellTop - cellHeight + vPadding + textHeight
+                : cell.look?.valign === "middle" ||
+                    centered ||
+                    cell.rowSpan === 1
+                  ? cellTop - (cellHeight - textHeight) / 2
+                  : cellTop - vPadding;
         const header = table.headers[cell.column]!.trim().toLowerCase();
-        const alignment = cell.isBanner
-          ? "left"
-          : cell.isSubtotalCell
-            ? "right"
-            : (columnAlign?.[cell.column] ??
-              (bs?.align && bs.align !== "justify" ? bs.align : undefined) ??
-              (cell.column === table.amountColumnIndex
-                ? "right"
-                : /desc|scope|activity|details|job/.test(header) ||
-                    cell.column === 0
-                  ? "left"
-                  : "center"));
+        const alignment =
+          cell.look?.align ??
+          (cell.isBanner
+            ? "left"
+            : cell.isSubtotalCell
+              ? "right"
+              : (columnAlign?.[cell.column] ??
+                (bs?.align && bs.align !== "justify" ? bs.align : undefined) ??
+                (cell.column === table.amountColumnIndex
+                  ? "right"
+                  : /desc|scope|activity|details|job/.test(header) ||
+                      cell.column === 0
+                    ? "left"
+                    : "center")));
         const bold = cell.bold;
         cell.lines.forEach((line, i) => {
-          const w = bm(line, fontSize, bold),
+          const w = cell.cm(line, fontSize, bold),
             tx = centered
               ? x + (cell.cellWidth - w) / 2
               : alignment === "right"
@@ -1955,8 +2167,8 @@ async function renderPass(
             contentTop - fontSize - i * lineHeight,
             fontSize,
             bold ? "bold" : "regular",
-            bs?.ink ?? black,
-            false,
+            cell.look?.ink ?? bs?.ink ?? black,
+            !!cell.look?.italic,
             bs?.look,
           );
         });
@@ -2051,7 +2263,7 @@ async function renderPass(
   /** Height of a run of money lines (a lone line is allowed 30 pt, as it always was). */
   const moneyRunHeight = (from: number, run: number) =>
     run > 1
-      ? (spec.blocks.slice(from, from + run) as PdfMoney[]).reduce(
+      ? (list.slice(from, from + run) as PdfMoney[]).reduce(
           (sum, block) => sum + moneyHeight(block),
           0,
         )
@@ -2233,7 +2445,8 @@ async function renderPass(
     const vPadding =
       layout.vPadding * densityFactor[spec.tableStyle?.density ?? "standard"];
     const lineHeight = fontSize * 1.2;
-    const cells = mergedCells(block.table);
+    const cells = mergedCells(block.table),
+      lookOf = cellLookResolver(block);
     const heights = block.table.rows.map((_, i) =>
       block.table.rowHeights?.length === block.table.rows.length &&
       Number.isFinite(block.table.rowHeights[i]) &&
@@ -2245,17 +2458,21 @@ async function renderPass(
       const cellW = widths
         .slice(cell.column, cell.column + cell.columnSpan)
         .reduce((a, b) => a + b, 0);
+      // A cell formatted bold or italic is measured as it prints.
+      const look = lookOf?.(cell.row, cell.column),
+        cm = look?.italic ? measureFor({ ...bs?.look, italic: true }) : bm,
+        cellBold = look?.bold === true;
       const lines = wrapText(
         text(cell.text),
         cellW - 2 * hPadding,
         fontSize,
-        bm,
-        false,
+        cm,
+        cellBold,
         true,
       );
       if (
         lines.some(
-          (line) => bm(line, fontSize) > cellW - 2 * hPadding + 0.01,
+          (line) => cm(line, fontSize, cellBold) > cellW - 2 * hPadding + 0.01,
         )
       ) {
         throw new DocumentEngineError(
@@ -2292,11 +2509,29 @@ async function renderPass(
     const dims = picture.scaleToFit(Math.min(box.w, cellWidth), box.h);
     return dims.height + 8;
   };
+  /** The horizontal room a box keeps for its border and padding in a column `width` wide, never leaving less than 24 pt of text. */
+  const fitInsets = (box: NormBox, width: number) => {
+    const sum = box.inset.left + box.inset.right,
+      k = sum > Math.max(0, width - 24) && sum > 0 ? Math.max(0, width - 24) / sum : 1;
+    return { left: box.inset.left * k, right: box.inset.right * k };
+  };
   const cellBlockHeight = (
     b: PdfCellBlock,
     next: PdfCellBlock | undefined,
     cellWidth: number,
-  ) => {
+  ): number => {
+    if (b.type === "frame") {
+      // A box in a cell: its children measured in the narrower column, plus the padding, border and margins.
+      const box = normalizeBoxStyle(b.style),
+        fit = box ? fitInsets(box, cellWidth) : null,
+        content = b.blocks.reduce(
+          (sum, child, at) =>
+            sum +
+            cellBlockHeight(child, b.blocks[at + 1], cellWidth - (fit ? fit.left + fit.right : 0)),
+          0,
+        );
+      return box ? box.before + box.inset.top + content + box.inset.bottom + box.after : content;
+    }
     if (b.type === "money") return moneyHeight(b, cellWidth);
     if (b.type === "text") return cellText(b, cellWidth).height;
     if (b.type === "table") return measureTableCellHeight(b, cellWidth);
@@ -2353,8 +2588,12 @@ async function renderPass(
               false,
               inner.headerStyle,
               inner.bodyStyle,
+              undefined,
+              undefined,
+              inner,
             );
           else if (inner.type === "image") renderImage(inner);
+          else if (inner.type === "frame") renderFrame(inner);
           else {
             ensure(30);
             drawMoney(inner, margin, available);
@@ -2366,11 +2605,38 @@ async function renderPass(
     ensure(tallest);
     const top = y;
     let x = margin;
-    cells.forEach((cell, i) => {
-      const w = measured!.widths[i]!;
-      let cy = top;
+    /** A box inside a cell: fill under, border around, its children inside the padding. Returns where the cell goes on. */
+    const drawCellFrame = (frame: PdfCellFrame, fx: number, fw: number, from: number): number => {
+      const box = normalizeBoxStyle(frame.style);
+      if (!box) return drawCellBlocks(frame, fx, fw, from);
+      const fit = fitInsets(box, fw),
+        frameTop = from - box.before,
+        layer = box.fill ? reserveLayer(page) : null,
+        tracker = { low: Infinity };
+      lowTrackers.push(tracker);
+      const end = drawCellBlocks(
+        frame,
+        fx + fit.left,
+        fw - fit.left - fit.right,
+        frameTop - box.inset.top,
+      );
+      lowTrackers.splice(lowTrackers.indexOf(tracker), 1);
+      const content = Number.isFinite(tracker.low) ? tracker.low : frameTop - box.inset.top,
+        bottom = content - box.inset.bottom;
+      paintFrame(page, layer, box, fx, fx + fw, frameTop, bottom);
+      beginSource(sourceOfCell(frame));
+      touch(frameTop, bottom, fx, fx + fw);
+      return end - box.inset.bottom - box.after;
+    };
+    /** The blocks of one cell from `from` down in the column `x`, `w` wide; returns where they end. */
+    const drawCellBlocks = (cell: { blocks: PdfCellBlock[] }, x: number, w: number, from: number): number => {
+      let cy = from;
       for (const [at, inner] of cell.blocks.entries()) {
         beginSource(sourceOfCell(inner));
+        if (inner.type === "frame") {
+          cy = drawCellFrame(inner, x, w, cy);
+          continue;
+        }
         if (inner.type === "money") {
           y = cy;
           drawMoney(inner, x, w);
@@ -2389,6 +2655,7 @@ async function renderPass(
             inner.bodyStyle,
             x,
             w,
+            inner,
           );
           cy = y;
           continue;
@@ -2438,6 +2705,11 @@ async function renderPass(
         }
         cy -= cellT.gap;
       }
+      return cy;
+    };
+    cells.forEach((cell, i) => {
+      const w = measured!.widths[i]!;
+      drawCellBlocks(cell, x, w, top);
       x += w + gutter;
     });
     y = top - tallest;
@@ -2639,17 +2911,23 @@ async function renderPass(
   const totalsReserve = (from: number) => {
     let gap = 12,
       at = from;
-    for (; spec.blocks[at]?.type === "spacer"; at++)
-      gap += finite((spec.blocks[at] as { height: number }).height, "spacer height", 0, 2000);
+    for (; list[at]?.type === "spacer"; at++)
+      gap += finite((list[at] as { height: number }).height, "spacer height", 0, 2000);
     let run = 0;
-    while (spec.blocks[at + run]?.type === "money") run++;
+    while (list[at + run]?.type === "money") run++;
     if (!run) return 0;
     return gap + moneyRunHeight(at, run);
   };
-  // Position of the last table block: every table before it may end with its own Subtotal row.
-  let lastTableAt = -1;
-  for (const [index, block] of spec.blocks.entries())
-    if (block.type === "table" && !block.standalone) lastTableAt = index;
+  // The last table block (one inside a frame counts): every table before it may end with its own Subtotal row.
+  const tableBlocks: PdfTable[] = [];
+  const collectTables = (blocks: PdfBlock[]) => {
+    for (const block of blocks) {
+      if (block.type === "frame") collectTables(block.blocks);
+      else if (block.type === "table" && !block.standalone) tableBlocks.push(block);
+    }
+  };
+  collectTables(spec.blocks);
+  const lastTable = tableBlocks.at(-1);
   // Keep-together groups: where each one started, so its outcome is known when the next block is not part of it.
   const keepOutcomes: KeepOutcome[] = [];
   const keep: {
@@ -2666,8 +2944,62 @@ async function renderPass(
     keepOutcomes.push({ id: keep.open.id, split });
     keep.open = null;
   };
-  for (const [index, block] of spec.blocks.entries()) {
-    if ((keep.open?.id ?? undefined) !== block.keepGroup) {
+  let frameSeq = 0;
+  /**
+   * A frame: its children inside the padding, the fill under them, the border around them. It is kept whole on one page
+   * when it fits one (the next pass starts it on a fresh page when it was split although it fits, like a keep group);
+   * otherwise it flows and every page it covers gets its own frame part, padding included.
+   */
+  const renderFrame = (block: PdfFrame) => {
+    const box = normalizeBoxStyle(block.style),
+      key = `frame:${frameSeq++}`;
+    if (!box) {
+      renderList(block.blocks, true);
+      return;
+    }
+    if (forcedBreaks.has(key) && y < bodyTop - 0.5) newPage();
+    const startPage = pages.length - 1,
+      startY = y,
+      startedAtTop = y >= bodyTop - 0.5;
+    // Room above is dropped at the top of a page, like the space above a heading.
+    if (box.before && !startedAtTop) y -= box.before;
+    // Never open a frame in the last few lines of a page: its padding and a first line go to the next page together.
+    ensure(Math.min(box.inset.top + box.inset.bottom + 24, capacity()));
+    const fit = fitInsets(box, available),
+      open: OpenFrame = {
+        box,
+        x0: margin,
+        x1: rightEdge,
+        outer: { margin, rightEdge, available, floor, frameTop, inset: frameInset },
+        source: current,
+        part: null,
+      };
+    frames.push(open);
+    margin += fit.left;
+    rightEdge -= fit.right;
+    available = rightEdge - margin;
+    floor += box.inset.bottom;
+    frameTop += box.inset.top;
+    frameInset = true;
+    openPart(open);
+    renderList(block.blocks, true);
+    const bottom = closePart(open);
+    frames.pop();
+    ({ margin, rightEdge, available, floor, frameTop } = open.outer);
+    frameInset = open.outer.inset;
+    // What follows starts under the border, with the block's own gap if that is larger, and the margin after.
+    y = Math.min(y, bottom - FRAME_GAP) - box.after;
+    const split =
+      !startedAtTop &&
+      pages.length - 1 === startPage + 1 &&
+      startY - floor + (bodyTop - y) <= capacity();
+    keepOutcomes.push({ id: key, split });
+  };
+  const renderList = (blocks: PdfBlock[], nested: boolean): void => {
+  const outerList = list;
+  list = blocks;
+  for (const [index, block] of blocks.entries()) {
+    if (!nested && (keep.open?.id ?? undefined) !== block.keepGroup) {
       closeKeep();
       if (block.keepGroup !== undefined) {
         // A group that split on the previous pass starts on a fresh page (nothing to do when the page is still fresh).
@@ -2698,12 +3030,12 @@ async function renderPass(
     }
     beginSource(block);
     if (block.type === "text")
-      paragraph(block, leadHeight(spec.blocks[index + 1]));
+      paragraph(block, leadHeight(blocks[index + 1]));
     else if (block.type === "rich")
       richParagraph(
         block,
-        spec.blocks[index + 1],
-        leadHeight(spec.blocks[index + 1]),
+        blocks[index + 1],
+        leadHeight(blocks[index + 1]),
       );
     else if (block.type === "table")
       renderTable(
@@ -2711,12 +3043,16 @@ async function renderPass(
         block.currency,
         block.columnAlign,
         totalsReserve(index + 1),
-        index < lastTableAt && !block.standalone,
+        block !== lastTable && !block.standalone,
         block.headerStyle,
         block.bodyStyle,
+        undefined,
+        undefined,
+        block,
       );
     else if (block.type === "columns") renderColumns(block);
     else if (block.type === "box") renderBox(block);
+    else if (block.type === "frame") renderFrame(block);
     else if (block.type === "bullets") renderBullets(block);
     else if (block.type === "image") renderImage(block);
     else if (block.type === "spacer") {
@@ -2741,9 +3077,9 @@ async function renderPass(
       touch(ruleTop, y);
     } else {
       // A run of summary rows stays on one page whenever it fits on one.
-      if (spec.blocks[index - 1]?.type !== "money") {
+      if (blocks[index - 1]?.type !== "money") {
         let run = 0;
-        while (spec.blocks[index + run]?.type === "money") run++;
+        while (blocks[index + run]?.type === "money") run++;
         const runHeight = moneyRunHeight(index, run);
         if (run > 1 && runHeight <= capacity()) ensure(runHeight);
       }
@@ -2751,7 +3087,16 @@ async function renderPass(
       drawMoney(block, margin, available);
       y -= moneyHeight(block);
     }
+    if (titleAfterFirstBlock && !nested) {
+      // `skipHeader`: the first block was the header; the title (and the classic brand rule) go right under it.
+      const printTitleNow: () => void = titleAfterFirstBlock;
+      titleAfterFirstBlock = null;
+      printTitleNow();
+    }
   }
+  list = outerList;
+  };
+  renderList(spec.blocks, false);
   closeKeep();
   const overlays = await Promise.all(
     (spec.overlays ?? []).map(async (overlay) => ({

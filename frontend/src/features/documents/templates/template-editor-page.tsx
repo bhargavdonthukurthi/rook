@@ -1095,6 +1095,7 @@ function TemplateEditor({
                       onVisiblePageChange={setVisiblePage}
                       focusToken={focusToken}
                       paletteDropRef={pageDropIndex}
+                      onEditSchema={editSchema}
                     />
                   ) : readOnly ? (
                     <DocumentCanvas

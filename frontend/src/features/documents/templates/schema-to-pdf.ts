@@ -7,6 +7,7 @@ import { isRatesOnly } from "../../../domain/quote-pricing";
 import { formatTaxRate } from "../../../domain/sales-tax";
 import type {
   PdfBlock,
+  PdfBoxStyle,
   PdfBranding,
   PdfCellBlock,
   PdfColumnAlign,
@@ -51,8 +52,10 @@ import {
 import { sectionOfBlock } from "./section-order";
 import { pageBorderSpec, pageNumbersSpec, paperSizePt } from "./page-settings";
 import { bankRowsOf, bulletItems } from "./list-lines";
+import { customTableFormat, dynamicColumnFormat } from "./table-cell-styles";
 import { DEFAULT_BANK_INTRO } from "./types/template-schema";
 import type {
+  BoxStyle,
   CompanyHeaderBlock,
   DocumentTitleBlock,
   DynamicTableBlock,
@@ -111,7 +114,8 @@ const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
   block.type === "money" ||
   block.type === "rich" ||
   block.type === "table" ||
-  block.type === "image";
+  block.type === "image" ||
+  (block.type === "frame" && block.blocks.every(isCellBlock));
 
 /**
  * Every PdfBlock made from one design block carries that block's id and its row's id (`PdfSource`), so the engine's
@@ -120,6 +124,52 @@ const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
  */
 const tagged = (blocks: PdfBlock[], sourceId: string, rowId: string): PdfBlock[] =>
   blocks.map((block) => ({ ...block, sourceId, rowId }));
+
+/* ------------------------------------------------------------------ Box style */
+
+/** The blocks whose `boxStyle` the PDF draws: everything that prints content. The header is page chrome, a divider and a spacer are rules and gaps. */
+const BOX_BLOCK_TYPES: ReadonlySet<TemplateBlock["type"]> = new Set([
+  "document_title",
+  "party_card",
+  "key_value_grid",
+  "rich_text_section",
+  "dynamic_table",
+  "custom_table",
+  "waterfall_totals",
+  "signature_matrix",
+  "bank_details",
+  "payment_terms",
+  "text",
+  "image",
+]);
+
+/** The engine's box for a design box style: the same keys, nothing when the style holds none. */
+function engineBox(style: BoxStyle | undefined): PdfBoxStyle | undefined {
+  if (!style) return undefined;
+  const out: PdfBoxStyle = {};
+  if (style.paddingMm !== undefined)
+    out.paddingMm = typeof style.paddingMm === "number" ? style.paddingMm : { ...style.paddingMm };
+  if (style.borderWidthPt !== undefined) out.borderWidthPt = style.borderWidthPt;
+  if (style.borderColor !== undefined) out.borderColor = style.borderColor;
+  if (style.borderStyle !== undefined) out.borderStyle = style.borderStyle;
+  if (style.borderSides !== undefined) out.borderSides = [...style.borderSides];
+  if (style.backgroundColor !== undefined) out.backgroundColor = style.backgroundColor;
+  if (style.marginBeforeMm !== undefined) out.marginBeforeMm = style.marginBeforeMm;
+  if (style.marginAfterMm !== undefined) out.marginAfterMm = style.marginAfterMm;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The blocks made from one design block, laid out in its box when it has one (a `frame` that carries the block's ids, so
+ * the layout report gives the whole box, padding included, as the block's region). No box style, an empty one or a block
+ * that draws no box returns them as they are, so a design without any prints what it always printed.
+ */
+const framed = (blocks: PdfBlock[], block: TemplateBlock, sourceId: string, rowId: string): PdfBlock[] => {
+  const style =
+    BOX_BLOCK_TYPES.has(block.type) && "boxStyle" in block ? engineBox(block.boxStyle) : undefined;
+  if (!style || blocks.length === 0) return blocks;
+  return [{ type: "frame", style, blocks, sourceId, rowId }];
+};
 
 /* ------------------------------------------------------------ Typography */
 
@@ -267,6 +317,11 @@ export interface SchemaPdf {
   preprinted: boolean;
   /** The header look the block asks for; absent when it asks for none (the engine then draws its original header). */
   headerStyle?: PdfBranding["header"];
+  /**
+   * The three-slot header printed as the first block: pass `branding.skipHeader` to the engine so it draws no header of
+   * its own (no second company name or logo). Absent for every other design.
+   */
+  skipHeader?: boolean;
   /** The document font family (`brandConfig.fontFamily`) when it is not the document font; pass it as `spec.fontFamily`. */
   fontFamily?: PdfFontFamily;
   /** Pass `page.headerOverBackground` to the engine: the company header prints on top of a letterhead page. */
@@ -358,7 +413,7 @@ function aliasOf(value: string): string | null {
 function shapeItemTable(
   table: CustomTable,
   columns: TableColumnDef[],
-): { table: CustomTable; align?: PdfColumnAlign[] } {
+): { table: CustomTable; align?: PdfColumnAlign[]; ids?: string[] } {
   const sources = table.headers.map((h) => aliasOf(h));
   const picked: { source: number; column: TableColumnDef }[] = [];
   for (const column of columns) {
@@ -388,6 +443,7 @@ function shapeItemTable(
       rateColumnIndex: position(table.rateColumnIndex),
     },
     align: picked.map((p) => p.column.align),
+    ids: picked.map((p) => p.column.id),
   };
 }
 
@@ -857,7 +913,14 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           printed.type === "table" && shaped[i]!.align
             ? { ...printed, columnAlign: shaped[i]!.align }
             : printed,
-        ).map((printed) =>
+        ).map((printed, i) => {
+          // Column formatting, by the printed column (a table printed as it is has none).
+          const columnStyles =
+            printed.type === "table"
+              ? dynamicColumnFormat((block as DynamicTableBlock).columnStyles, shaped[i]?.ids)
+              : undefined;
+          return columnStyles && printed.type === "table" ? { ...printed, columnStyles } : printed;
+        }).map((printed) =>
           // The typography of the heading row and of the body cells.
           printed.type === "table"
             ? withTableStyles(printed, block.headerTextStyle, block.bodyTextStyle)
@@ -898,6 +961,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         const totalW = cols.reduce((s, c) => s + (c.widthPct || 1), 0) || 1;
         const columnWidths = cols.map((c) => (c.widthPct || 1) / totalW);
         const columnAlign = cols.map((c) => c.align ?? "left") as PdfColumnAlign[];
+        // Cell formatting and merges (`colSpan`); nothing when the block has none.
+        const format = customTableFormat(block, rows);
         return [
           ...heading(block.title, ctx),
           withTableStyles(
@@ -905,7 +970,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
               type: "table",
               table: customTable({
                 headers,
-                rows,
+                rows: format.rows,
                 columnWidths,
                 showSubtotal: false,
                 showTotal: false,
@@ -914,6 +979,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
               columnAlign,
               // It carries its own subtotal row: it is no part of the items table's "Subtotal on every table but the last".
               standalone: true,
+              ...(format.cellStyles ? { cellStyles: format.cellStyles } : {}),
+              ...(format.rowStyles ? { rowStyles: format.rowStyles } : {}),
+              ...(format.columnStyles ? { columnStyles: format.columnStyles } : {}),
             },
             block.headerTextStyle,
             block.bodyTextStyle,
@@ -1054,8 +1122,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     if (row.visible === false) continue;
     currentRowId = row.id;
     const perColumn = row.columns.map((column) =>
-      tagged(
-        styled(blockToPdf(column.block, row.columns.length === 1), blockTextStyle(column.block)),
+      framed(
+        tagged(
+          styled(blockToPdf(column.block, row.columns.length === 1), blockTextStyle(column.block)),
+          column.block.id,
+          row.id,
+        ),
+        column.block,
         column.block.id,
         row.id,
       ),
@@ -1096,7 +1169,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     )
       signaturesAt = blocks.length;
     if (classic && firstTableAt === null) {
-      const tableIndex = rowBlocks.findIndex((block) => block.type === "table");
+      const tableIndex = rowBlocks.findIndex(
+        (block) =>
+          block.type === "table" ||
+          (block.type === "frame" && block.blocks.some((inner) => inner.type === "table")),
+      );
       if (tableIndex >= 0) firstTableAt = blocks.length + tableIndex;
     }
     blocks.push(...rowBlocks);
@@ -1143,6 +1220,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         : headerDetailLines(resolved)
       : [];
 
+  // The slots header, once it has something to print: it is the first block of the document (the engine then draws no
+  // header of its own and the title follows it).
+  let slotsHeaderBlock: PdfBlock | null = null;
   if (isSlotsHeader && headerBlock) {
     const resolvedSlots = resolveHeaderSlots({
       organization: org,
@@ -1226,12 +1306,12 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     }
     if (slotCells.length > 0) {
       // Tagged like every design block, so the layout report (and the Page view) can select the slots header.
-      leading.unshift({
+      slotsHeaderBlock = {
         type: "columns",
         cells: slotCells,
         sourceId: headerBlock.id,
         rowId: headerRowId,
-      });
+      };
     }
   }
 
@@ -1274,7 +1354,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       )
     : "";
   return {
-    blocks: [...intro, ...leading, ...blocks],
+    blocks: slotsHeaderBlock
+      ? [slotsHeaderBlock, ...intro, ...leading, ...blocks]
+      : [...intro, ...leading, ...blocks],
+    ...(slotsHeaderBlock ? { skipHeader: true } : {}),
     title: titleText,
     reference,
     brandColor: orgBrandHex({ brand_color: brand.accentColor }),

@@ -201,6 +201,20 @@ describe("3-slot company header in the layout report", () => {
     expect(name).not.toHaveProperty("style");
   });
 
+  it("tells the engine to draw no header of its own (branding.skipHeader), on the standard and the classic page", () => {
+    const standard = documentPdfSpec(org, draft(schemaOf([row("r-h", slotsHeader("hdr"))])));
+    expect(standard.branding.skipHeader).toBe(true);
+    const schema = schemaOf([row("r-h", slotsHeader("hdr"))]);
+    schema.pageConfig = { ...schema.pageConfig, chrome: "classic" };
+    expect(documentPdfSpec(org, draft(schema)).branding.skipHeader).toBe(true);
+  });
+
+  it("leaves skipHeader out for the classic header block (no slots), so those documents print as before", () => {
+    const plain = newBlock("company_header");
+    const out = documentPdfSpec(org, draft(schemaOf([row("r-h", plain)])));
+    expect(out.branding).not.toHaveProperty("skipHeader");
+  });
+
   it("is not duplicated by the classic page's own header details", () => {
     const schema = schemaOf([row("r-h", slotsHeader("hdr"))]);
     schema.pageConfig = { ...schema.pageConfig, chrome: "classic" };

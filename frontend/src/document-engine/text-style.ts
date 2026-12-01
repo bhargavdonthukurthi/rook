@@ -132,6 +132,10 @@ export function familiesIn(
   };
   add(spec.fontFamily);
   const visit = (block: PdfBlock) => {
+    if (block.type === "frame") {
+      block.blocks.forEach(visit);
+      return;
+    }
     if (block.type === "columns") {
       for (const cell of block.cells) cell.blocks.forEach(visit);
       return;

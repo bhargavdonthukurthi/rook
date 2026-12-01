@@ -8,7 +8,7 @@ import type { PdfLayoutReport } from "../../../../document-engine/layout-report"
 import { fakeImage, layoutOf } from "../../../../test/page-view-fixtures";
 import { designDefById } from "../template-designs";
 import { valueOfSchema, type TemplateValue } from "../template-value";
-import type { PageImage, PageRenderer, RenderPagesInput } from "./pdf-pages";
+import { pacedContinue, type PageImage, type PageRenderer, type RenderPagesInput } from "./pdf-pages";
 import type { PageRenderFn } from "./use-page-render";
 import { usePageView, type UsePageViewOptions } from "./use-page-view";
 
@@ -269,5 +269,45 @@ describe("timings", () => {
     rerender({ value: retitled(), scale: 2 });
     await waitFor(() => expect(window.__pageViewTimings!.at(-1)!.kind).toBe("zoom"));
     expect(window.__pageViewTimings!.at(-1)!.phases["pv:debounce"]).toBeUndefined();
+  });
+});
+
+describe("a drawing that finishes while the tab is hidden", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("rasters on macrotasks, then shows the pages with no pending, alert or stale state left", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    // A renderer whose raster takes several paced steps, as pdf.js does (each step asks for a frame inside onContinue).
+    let steps = 0;
+    const renderer = {
+      render: vi.fn<PageRenderer["render"]>(async ({ blobId, onRendered }) => {
+        await new Promise<void>((resolve) => {
+          const run = () => {
+            steps += 1;
+            if (steps >= 4) resolve();
+            else pacedContinue(() => window.requestAnimationFrame(run));
+          };
+          pacedContinue(() => window.requestAnimationFrame(run));
+        });
+        const pages = [fakeImage(0, blobId)];
+        onRendered?.(pages);
+        return pages;
+      }),
+      dispose: vi.fn(),
+      stats: () => ({ cachedPages: 0, openPdfs: 0 }),
+    } satisfies PageRenderer;
+    const drawing = vi.fn<PageRenderFn>(async () => ({ blob: pdf(), layout: layoutOf(base.layoutSchemaV2!) }));
+    const { result } = setup({ render: drawing, renderer });
+    // While the raster is going on the person sees the updating state, not an alert.
+    await waitFor(() => expect(renderer.render).toHaveBeenCalled());
+    expect(result.current.error).toBe("");
+    await waitFor(() => expect(result.current.shown).not.toBeNull());
+    expect(steps).toBe(4);
+    expect(result.current.shown!.complete).toBe(true);
+    expect(result.current.updating).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBe("");
+    expect(result.current.stale).toBe(false);
+    expect(result.current.pendingIds!.size).toBe(0);
   });
 });

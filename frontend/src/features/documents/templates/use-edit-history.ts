@@ -4,6 +4,11 @@ import { useCallback, useEffect, useReducer } from "react";
 export const HISTORY_LIMIT = 100;
 /** Edits from the same source closer together than this (ms) are one undo step, e.g. typing in a field. */
 export const COALESCE_MS = 800;
+/**
+ * A source that starts with this names one gesture (a pointer drag, with an id of its own): its edits are one undo step
+ * however long the gesture pauses, so holding still mid-drag does not split it in two.
+ */
+export const GESTURE_SOURCE_PREFIX = "drag:";
 
 interface History<T> {
   past: T[];
@@ -30,7 +35,8 @@ function reducer<T>(state: History<T>, action: Action<T>): History<T> {
       const coalesce =
         action.source !== undefined &&
         action.source === state.lastSource &&
-        action.now - state.lastAt < COALESCE_MS &&
+        (action.now - state.lastAt < COALESCE_MS ||
+          action.source.startsWith(GESTURE_SOURCE_PREFIX)) &&
         state.past.length > 0;
       return {
         past: coalesce

@@ -499,7 +499,7 @@ describe("touch targets and the bottom bar (D11, D13)", () => {
     // The stylesheet pins the dock above the save bar (the safe area when there is none), with room kept under the pages.
     const dockRule = rule(".page-actions-dock {");
     expect(dockRule).toMatch(/position:\s*fixed/);
-    expect(dockRule).toMatch(/inset-block-end:\s*var\(--studio-save-bar-height,\s*env\(safe-area-inset-bottom/);
+    expect(dockRule).toMatch(/inset-block-end:\s*calc\(\s*var\(--studio-save-bar-height,\s*env\(safe-area-inset-bottom/);
     expect(rule(".page-view[data-bottom-bar]")).toMatch(/padding-block-end[^;]*--studio-save-bar-height/);
   });
 

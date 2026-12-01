@@ -316,6 +316,7 @@ function schemaPdfSpec(
       details: printed.brandDetails,
       ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
       ...(printed.arabicName ? { arabicName: printed.arabicName } : {}),
+      ...(printed.skipHeader ? { skipHeader: true } : {}),
       ...(printed.contactLine ? { contactLine: printed.contactLine } : {}),
     },
     blocks: printed.blocks,
