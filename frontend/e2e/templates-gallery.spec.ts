@@ -26,7 +26,7 @@ test("customising a starter makes a '(custom)' template of your own and opens it
     page.getByRole("heading", { name: "No quote templates of your own yet" }),
   ).toBeVisible();
   const starters = page.getByRole("region", { name: "Starters" });
-  await expect(starters.getByRole("heading", { name: "Quotation", level: 3 })).toBeVisible();
+  await expect(starters.getByRole("heading", { name: "Quotation", level: 3, exact: true })).toBeVisible();
 
   // View opens the starter read-only; Customise makes a template of your own from it.
   await page.getByRole("link", { name: "View Quotation", exact: true }).click();
@@ -45,7 +45,7 @@ test("customising a starter makes a '(custom)' template of your own and opens it
   await openGallery(page);
   const own = page.getByRole("region", { name: "Your templates" });
   await expect(own.getByRole("heading", { name: "Quotation (custom)", level: 3 })).toBeVisible();
-  await expect(starters.getByRole("heading", { name: "Quotation", level: 3 })).toBeVisible();
+  await expect(starters.getByRole("heading", { name: "Quotation", level: 3, exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -77,8 +77,8 @@ test("search filters templates and starters, and sort changes the order of your 
   // Search looks at template and starter names, ignoring case.
   await page.getByLabel("Search templates by name").fill("QUOT");
   await expect(names).toHaveText(["Quotation"]);
-  await expect(starters.getByRole("heading", { name: "Quotation", level: 3 })).toBeVisible();
-  await expect(starters.getByRole("heading", { name: "Blank", level: 3 })).toHaveCount(0);
+  await expect(starters.getByRole("heading", { name: "Quotation", level: 3, exact: true })).toBeVisible();
+  await expect(starters.getByRole("heading", { name: "Blank", level: 3, exact: true })).toHaveCount(0);
 
   await page.getByLabel("Search templates by name").fill("zzzz");
   await expect(page.getByRole("heading", { name: 'No templates match "zzzz"' })).toBeVisible();

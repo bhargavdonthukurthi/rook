@@ -19,7 +19,7 @@ test("the template gallery has no serious accessibility violations", async ({ pa
   await createFromStarter(page, "quote", { starter: "Quotation" });
   await openGallery(page);
   const own = page.getByRole("region", { name: "Your templates" });
-  await expect(own.getByRole("heading", { name: "Quotation", level: 3 })).toBeVisible();
+  await expect(own.getByRole("heading", { name: "Quotation", level: 3, exact: true })).toBeVisible();
   // Let every card on screen finish drawing its picture, or fall back to its text.
   for (const card of await page.getByRole("article").all()) {
     await card.scrollIntoViewIfNeeded();
