@@ -1,12 +1,43 @@
-# Sample Nginx Configuration for Rook (Flutter Web + FastAPI Backend)
+# Sample Nginx Configuration for Rook on a host VM (React SPA + Rust API)
+# The Docker Compose deployment does not use this file: it uses the repository's nginx.conf (API only) in the `web`
+# container, and the React app is deployed separately to Cloudflare Pages (see .github/workflows/deploy.yml).
+# Use this sample only when a host nginx serves BOTH the React build and the API.
+#
 # Place this file at /etc/nginx/sites-available/rook on your host VM (e.g. Oracle VM / EC2)
 # and symlink to /etc/nginx/sites-enabled/:
 #   sudo ln -s /etc/nginx/sites-available/rook /etc/nginx/sites-enabled/
+#
+# Prerequisites for the host-nginx setup:
+#   1. React build: `scripts/build-web.sh react <API_URL>` writes the build to web_out/ (equivalent to
+#      `pnpm build` in frontend/, output in frontend/dist). Copy its contents to /var/www/rook.
+#   2. Rust API: docker-compose.yml only `expose`s rust_api:8081 to the compose network; it is NOT published on the host.
+#      For a host nginx, publish it on loopback only by adding to the `rust_api` service in docker-compose.yml:
+#          ports:
+#            - "127.0.0.1:8081:8081"
+#      then start only the backend services (the compose `web` service would also bind ports 80/443 and clash with this nginx):
+#          docker compose up -d --build rust_api rust_worker
+#      Alternatively run the binary directly (`cargo run --release --bin rust_api` from rust_api/, default port 8081).
+#      Never bind 8081 to a public interface.
 #
 # To obtain free Let's Encrypt TLS certificates:
 #   Oracle Linux: sudo dnf install -y epel-release certbot python3-certbot-nginx
 #   Ubuntu:       sudo apt install certbot python3-certbot-nginx
 #   sudo certbot --nginx -d nikithtechservice.com -d www.nikithtechservice.com
+
+# Rust (Axum) API on the host loopback (matches PORT=8081 in rust_api/src/config.rs and docker-compose.yml).
+upstream backend_upstream {
+    server 127.0.0.1:8081;
+    keepalive 32;
+}
+
+# Per-client throttle for credential POST endpoints only (same as nginx.conf). Preflight OPTIONS
+# requests must never be rate-limited, otherwise browser CORS checks fail with 429.
+map "$request_method:$uri" $auth_limit_key {
+    default "";
+    ~^POST:/api/v1/auth/(login|refresh|firebase/exchange)$ $binary_remote_addr;
+}
+limit_req_zone $auth_limit_key zone=auth_limit:10m rate=10r/m;
+limit_req_status 429;
 
 # HTTP Server - Redirect to HTTPS
 server {
@@ -41,46 +72,43 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy "no-referrer-when-downgrade" always;
 
-    # Flutter Web Static Files Root
+    # React (Vite) build output: contents of frontend/dist (or web_out/ from scripts/build-web.sh react)
     root /var/www/rook;
     index index.html;
 
-    # Gzip Compression for fast Flutter Web loading
+    # Gzip Compression for fast SPA loading
     gzip on;
     gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
 
-    # Single Page Application (SPA) Routing for Flutter Web
+    # Single Page Application (SPA) Routing for the React app
     location / {
         try_files $uri $uri/ /index.html;
     }
 
-    # Proxy API Requests to Python FastAPI Docker Service
+    # Proxy API requests to the Rust (Axum) backend
     location /api/ {
-        proxy_pass http://127.0.0.1:8000;
+        limit_req zone=auth_limit burst=5 nodelay;
+
+        proxy_pass http://backend_upstream;
         proxy_http_version 1.1;
 
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Overwrite rather than append: a client-supplied X-Forwarded-For must not reach the API's audit log.
+        # If Cloudflare fronts this host, also include the repository's cloudflare-real-ip.conf so $remote_addr is the real client.
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_cache_bypass $http_upgrade;
     }
 
-    # FastAPI OpenAPI Docs & Health Check
-    # The interactive API docs and the raw schema describe every route, so they are not served publicly
-    # (the API also disables them outside development; see ENABLE_API_DOCS).
-    location ~ ^/(docs|redoc|openapi\.json)$ { return 404; }
-    location = /api/v1/openapi.json { return 404; }
-
-    # Health check routes
+    # Health check routes (the Rust API serves /health, /healthz and /ready)
     location ~ ^/(health|ready) {
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://backend_upstream;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
     }
 }
-

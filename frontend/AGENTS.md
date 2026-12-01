@@ -1,11 +1,11 @@
 # Frontend agent policy
 
-Installed for the approved SoloHQ React migration. Existing backend and Flutter guidance remains in force.
+Installed for the approved SoloHQ React migration. Backend rules, commands and multi-tenancy requirements are in `../CLAUDE.md` and `../rust_api/README.md`; `../ARCHITECTURE.md` stays authoritative. The Python backend and the Flutter client were removed and are archived under the git tag `archive/python-flutter-20261201`.
 
 ## Mandatory frontend rules
 
-1. Read the repository AGENTS.md, CHATGPT.md, ARCHITECTURE.md and approved migration artifacts. Preserve backend contracts, organization isolation, module soft toggles and financial semantics.
-2. Keep Flutter and its tests intact. Work in the approved separate frontend directory/branch. No schema/backend/auth-contract/deployment/cutover changes without approval specific to those changes.
+1. Read the repository AGENTS.md, CLAUDE.md, CHATGPT.md, ARCHITECTURE.md and approved migration artifacts. Preserve backend contracts, organization isolation, module soft toggles and financial semantics.
+2. Do not reintroduce Flutter or Python code; work in this frontend directory. No schema/backend/auth-contract/deployment/cutover changes without approval specific to those changes.
 3. Use React 19, strict TypeScript, Vite, Tailwind, shared shadcn primitives, TanStack Query/Table, React Hook Form and Zod. Pin compatible versions. Use context/local state initially; add global state only for an evidenced need.
 4. Feature components must use semantic color tokens. No raw hex/RGB/HSL colors, Tailwind palette utilities, color-valued inline styles or arbitrary color utilities outside token/theme modules. User branding data is validated by the theme/document adapter.
 5. Page gutters, section spacing, typography, borders/radii/shadows/motion/breakpoints come from shared tokens/templates. No independent page spacing system. Domain document sizes and drag coordinates belong to domain/layout engines with documented rationale.
@@ -23,4 +23,4 @@ Installed for the approved SoloHQ React migration. Existing backend and Flutter 
 17. Use authenticated file APIs; never put OCI PAR/JWT/Turso keys into client environment variables. Revoke Blob URLs, redact telemetry and test denied/expired upload/download behavior. Persist drafts only under versioned user/org/kind/document keys.
 18. Maintain module inventory/parity checklist and behavior notes. Do not mark migrated/validated without source comparison, contract checks, important unit/component/browser tests and manual review evidence. Explicitly report missing tests/tooling/staging access.
 19. Add Storybook states, component tests and representative visual/a11y regressions when introducing shared UI or critical workflows. Keep deterministic test fixtures outside production; run old and new required CI checks.
-20. Measure performance against equivalent release Flutter builds/hardware/network/routes/datasets and keep raw evidence. Never claim improvements without measurements. Production cutover and Flutter retirement require their own approval after acceptance gates pass.
+20. Measure performance against a recorded baseline on equivalent release builds/hardware/network/routes/datasets and keep raw evidence. Never claim improvements without measurements.

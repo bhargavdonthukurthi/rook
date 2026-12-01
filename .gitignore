@@ -1,4 +1,5 @@
-# Flutter / Dart tooling & dependencies
+# Leftover local Flutter/Dart artifacts. The Flutter client is gone, but .dart_tool/, build/, android/, ios/, macos/ and
+# windows/ may still exist in older working copies; keep these ignores until those directories are deleted locally.
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
@@ -7,7 +8,7 @@
 .pub/
 build/
 
-# Platform specific generated & ephemeral files
+# Platform specific generated & ephemeral files (same reason)
 /android/local.properties
 /android/.gradle/
 /ios/Pods/
@@ -18,18 +19,15 @@ build/
 /macos/Flutter/ephemeral/
 /windows/flutter/ephemeral/
 
-# Backend (Python / FastAPI)
+# Python helper scripts (scripts/*.py)
 __pycache__/
 *.py[cod]
 *$py.class
-.pytest_cache/
+
+# Env files read by docker-compose.yml (env_file: ./backend/.env, ./backend/.env.staging)
 backend/.env
 backend/.env.*
 !backend/.env.example
-backend/.venv/
-backend/.venv*/
-backend/**/__pycache__/
-backend/.pytest_cache/
 
 # IDE & Editor files
 .idea/

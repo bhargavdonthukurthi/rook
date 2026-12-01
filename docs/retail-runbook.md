@@ -1,6 +1,8 @@
 # Retail release runbook
 
-Companion to `docs/OPERATIONS.md` and `docs/retail-api-contract.md`. For the engineer or operator who ships and supports the retail modules (`price_book`, `customer_accounts`, `inventory`, `goods_ledger`, `sales`) and what came with them: the `cashier` role, the organization timezone and the optional sales tax. Commands run from `backend/` unless stated. Everything here is something a person does; no monitor or alert is claimed to exist unless it says so.
+Companion to `docs/OPERATIONS.md` and `docs/retail-api-contract.md`. For the engineer or operator who ships and supports the retail modules (`price_book`, `customer_accounts`, `inventory`, `goods_ledger`, `sales`) and what came with them: the `cashier` role, the organization timezone and the optional sales tax. Commands run from the repository root unless stated. Everything here is something a person does; no monitor or alert is claimed to exist unless it says so.
+
+> Status note: the backend is now the Rust service in `rust_api/`; the Python/FastAPI backend and the Flutter app are archived under the git tag `archive/python-flutter-20261201`. The commands in sections 2, 3 and 14 were updated, but this runbook still contains Python-era detail that was not re-verified against the Rust code: references to `backend/app/*.py` and `backend/tests/` (the sqlite fake, `_settled_accounts`, `csv_export.py`, `test_migrations.py`), `TURSO_TRANSACTIONAL_BATCHES`, `MODULE_ENFORCEMENT`, and the Flutter parity notes in section 12.
 
 ## 1. What ships
 
@@ -17,10 +19,10 @@ Companion to `docs/OPERATIONS.md` and `docs/retail-api-contract.md`. For the eng
 
 Do these in order. Stop at the first failure.
 
-1. **Take a recovery marker on production.** Note the time (UTC) just before the deploy and write it in the release ticket: this is the point-in-time-recovery target if the deploy must be undone (`docs/OPERATIONS.md` section 2). Also take one fresh logical backup if backups are enabled: `python scripts/run_backup.py`, then confirm the new row with `SELECT object_key, status FROM backup_runs ORDER BY id DESC LIMIT 1`. If backups are not enabled yet, say so in the ticket: PITR is then the only way back. Check the retention window on your Turso plan covers the time you need.
+1. **Take a recovery marker on production.** Note the time (UTC) just before the deploy and write it in the release ticket: this is the point-in-time-recovery target if the deploy must be undone (`docs/OPERATIONS.md` section 2). Also take one fresh logical backup if backups are enabled: the Rust worker takes backups on its schedule and there is no on-demand command (see `docs/OPERATIONS.md` section 2); confirm the latest row with `SELECT object_key, status FROM backup_runs ORDER BY id DESC LIMIT 1`. If backups are not enabled yet, say so in the ticket: PITR is then the only way back. Check the retention window on your Turso plan covers the time you need.
 2. **Check production for duplicate reference numbers** before migration 30 renumbers them (section 3, M30). Save the result.
 3. **Rehearse on a staging copy of production.** Migration 34 rebuilds `org_members` and has so far been tested only against the sqlite fake. Create a branch of production (`turso db create rook-staging --from-db <production>`, as in `docs/OPERATIONS.md` section 1), point staging at it (`STAGING_BACKEND_ENV`) and deploy `develop`. Migrations run at API start, so the staging API logs are the rehearsal. Watch them until the API reports ready. Then check section 4 on that copy. The full rehearsal for migrations 30 to 43, with the SQL checks, smoke calls and sign-off list, is section 14.
-4. **Run the backend tests** (`python -m pytest tests/ -q`, also run by CI before deploy).
+4. **Run the backend tests** (`cargo test --all-targets` in `rust_api/`, also run by CI before deploy).
 5. **Promote to `main`** only when the staging logs are clean and the staging smoke test (section 6) passes.
 6. **Deploy one API instance at a time.** Migrations 29 to 37 all end with `INSERT OR IGNORE INTO schema_migrations`, so two instances that start together on a database that has not been migrated do not fail on the primary key. They would still both run the same steps (migration 34 rebuilds a table), so start one instance, wait until it is ready, and only then start another. The compose files run one API.
 7. **Watch the production API logs** until it is ready, then run the smoke test (section 6).
@@ -30,7 +32,7 @@ Do these in order. Stop at the first failure.
 
 ## 3. Migrations 29 to 37
 
-All of them are idempotent where it matters (`CREATE ... IF NOT EXISTS`, duplicate-column errors ignored). Source: `backend/app/migrations.py`.
+All of them are idempotent where it matters (`CREATE ... IF NOT EXISTS`, duplicate-column errors ignored). Source: `rust_api/src/migrations/mod.rs`.
 
 | # | What it does | Risk and what to check |
 | :--- | :--- | :--- |
@@ -329,7 +331,7 @@ The figures in `expected_json` are fixed when the day is closed. To compare them
 
 ## 14. Rehearsing migrations 30-43 before production
 
-Section 2 step 3 says to rehearse on a staging copy; this section is that rehearsal, written out for the whole range 30 to 43 (the retail migrations 30 to 37 plus the document-template and letter migrations 38 to 43). Source of truth: `backend/app/migrations.py`. Nothing here has been run against a real Turso database yet: do it once, record the result in the release ticket, and fix this section where reality differs. Every command below is a placeholder to be checked against the Turso CLI version in use (`turso --version`, `turso db create --help`): flags change between releases.
+Section 2 step 3 says to rehearse on a staging copy; this section is that rehearsal, written out for the whole range 30 to 43 (the retail migrations 30 to 37 plus the document-template and letter migrations 38 to 43). Source of truth: `rust_api/src/migrations/mod.rs`. Nothing here has been run against a real Turso database yet: do it once, record the result in the release ticket, and fix this section where reality differs. Every command below is a placeholder to be checked against the Turso CLI version in use (`turso --version`, `turso db create --help`): flags change between releases.
 
 ### 14.1 What each migration does
 
@@ -395,7 +397,7 @@ Also take (and keep) a snapshot of production itself before the real deploy: the
    ```
 
    Leave object-storage and backup settings unset, or pointed at a staging bucket, so the rehearsal cannot write to production storage. Do not reuse production's `OCI_PAR_URL`.
-3. Start the API from the branch being released (`uvicorn app.main:app --port 8000` from `backend/`, or the staging compose project). `migrate(db)` runs in the application start-up, before the first request, so the **start-up log is the rehearsal**: watch it until the server reports it is ready. A migration error means the API does not come up; read the traceback, note which migration it was in, and go to 14.6.
+3. Start the API from the branch being released (`cargo run --bin rust_api` from `rust_api/`, or the staging compose project). `migrate(db)` runs in the application start-up, before the first request, so the **start-up log is the rehearsal**: watch it until the server reports it is ready. A migration error means the API does not come up; read the error in the log, note which migration it was in, and go to 14.6.
 4. Start it a **second time** without changing anything and confirm it starts cleanly and the `schema_migrations` high-water mark does not move: that proves the re-run path (every step above is guarded by its version row, and the steps themselves are idempotent).
 
 ### 14.4 Checks after the migrations (run in the Turso shell against the copy)

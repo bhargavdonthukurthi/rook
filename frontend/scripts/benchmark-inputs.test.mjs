@@ -1,14 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  readFile,
-  chmod,
-  rm,
-  stat,
-} from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -131,80 +123,6 @@ test("malformed context cannot silently become provenance", async () =>
     );
     await assert.rejects(preflightBenchmarkInputs(input), /SHA256/);
   }));
-
-async function compileFixture(input, body, extraEnv = {}) {
-  const cwd = join(input.root, "frontend");
-  await mkdir(cwd);
-  const compiler = join(input.root, "compiler.sh");
-  await writeFile(compiler, `#!/bin/sh\n${body}\n`);
-  await chmod(compiler, 0o755);
-  const contextOut = join(input.root, "current-build-context");
-  const result = spawnSync(
-    process.execPath,
-    [resolve("scripts/build-flutter-benchmark.mjs")],
-    {
-      cwd,
-      env: {
-        ...process.env,
-        SOLOHQ_FLUTTER_BIN: compiler,
-        SOLOHQ_FLUTTER_CONTEXT_OUT: contextOut,
-        ...extraEnv,
-      },
-      encoding: "utf8",
-      timeout: 5000,
-    },
-  );
-  return { result, contextOut, compiler };
-}
-test("build wrapper captures the successful compiler invocation's own current lock/artifact pair", async () =>
-  fixture(async (input) => {
-    const { result, contextOut } = await compileFixture(
-      input,
-      "mkdir -p build/web\nprintf '%s' current-compiled-main > build/web/main.dart.js\nprintf '%s' current-resolved-lock > pubspec.lock",
-    );
-    assert.equal(result.status, 0, result.stderr);
-    const captured = JSON.parse(
-      await readFile(join(contextOut, "context.json"), "utf8"),
-    );
-    assert.equal(captured.flutterMainSHA256, hash("current-compiled-main"));
-    assert.equal(
-      captured.flutterResolvedLockSHA256,
-      hash("current-resolved-lock"),
-    );
-    assert.equal(
-      await readFile(join(contextOut, "resolved-pubspec.lock"), "utf8"),
-      "current-resolved-lock",
-    );
-    assert.match(captured.source, /after compiler success/);
-  }));
-test("failed compiler cannot emit a valid-looking provenance pair", async () =>
-  fixture(async (input) => {
-    const { result, contextOut } = await compileFixture(input, "exit 9");
-    assert.notEqual(result.status, 0);
-    await assert.rejects(stat(join(contextOut, "context.json")), {
-      code: "ENOENT",
-    });
-    await assert.rejects(stat(join(contextOut, "resolved-pubspec.lock")), {
-      code: "ENOENT",
-    });
-  }));
-test("build wrapper refuses overwriting a historical context before invoking compiler", async () =>
-  fixture(async (input) => {
-    const contextOut = join(input.root, "current-build-context");
-    await mkdir(contextOut);
-    await writeFile(join(contextOut, "context.json"), "retained-history");
-    const { result } = await compileFixture(input, "touch compiler-was-run");
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Refusing to overwrite/);
-    await assert.rejects(stat(join(input.root, "compiler-was-run")), {
-      code: "ENOENT",
-    });
-    assert.equal(
-      await readFile(join(contextOut, "context.json"), "utf8"),
-      "retained-history",
-    );
-  }));
-
 test("resolved-lock input is explicit rather than inferred from repository or archive", async () =>
   fixture(async (input) => {
     const { preflightBenchmarkInputs } = await import("./benchmark-inputs.mjs");
