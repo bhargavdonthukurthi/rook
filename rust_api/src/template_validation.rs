@@ -20,7 +20,7 @@ pub const SCHEMA_KINDS: [&str; 9] = [
     "noc_letter",
 ];
 
-pub const BLOCK_TYPES: [&str; 14] = [
+pub const BLOCK_TYPES: [&str; 16] = [
     "company_header",
     "document_title",
     "party_card",
@@ -35,6 +35,8 @@ pub const BLOCK_TYPES: [&str; 14] = [
     "image",
     "divider",
     "spacer",
+    "page_break",
+    "custom_table",
 ];
 
 pub const PAGE_SIZES: [&str; 2] = ["A4", "LETTER"];
@@ -422,6 +424,24 @@ mod tests {
     #[test]
     fn the_test_canvas_from_the_python_suite_is_accepted() {
         assert!(validate_template_schema(&canvas()).is_empty());
+    }
+
+    // Every block type the web app can put on a canvas must be accepted, or saving that template is refused. The editor added
+    // `page_break` (Break to a new page) and `custom_table` after this list was written.
+    #[test]
+    fn every_block_type_the_editor_can_place_is_accepted() {
+        for kind in [
+            "company_header", "document_title", "party_card", "key_value_grid", "rich_text_section", "dynamic_table",
+            "custom_table", "waterfall_totals", "signature_matrix", "bank_details", "payment_terms", "text", "image",
+            "divider", "spacer", "page_break",
+        ] {
+            let mut schema = canvas();
+            schema["rows"][0]["columns"][0]["block"]["type"] = json!(kind);
+            assert!(validate_template_schema(&schema).is_empty(), "{kind} should be accepted");
+        }
+        let mut unknown = canvas();
+        unknown["rows"][0]["columns"][0]["block"]["type"] = json!("hologram");
+        assert!(!validate_template_schema(&unknown).is_empty());
     }
 
     #[test]
