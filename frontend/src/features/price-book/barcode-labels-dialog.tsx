@@ -22,20 +22,27 @@ function codePatternBars(code: string): number[] {
 
 function BarcodeGraphic({ code }: { code: string }) {
   const bars = useMemo(() => codePatternBars(code), [code]);
-  let x = 0;
+  // Each bar starts where the previous one ended; computed up front so render never reassigns.
+  const { starts, total } = useMemo(() => {
+    const offsets: number[] = [];
+    let at = 0;
+    for (const w of bars) {
+      offsets.push(at);
+      at += w * 2;
+    }
+    return { starts: offsets, total: at };
+  }, [bars]);
   return (
     <svg
-      viewBox={`0 0 ${bars.reduce((a, b) => a + b * 2, 0)} 28`}
+      viewBox={`0 0 ${total} 28`}
       className="h-7 w-full max-w-40"
       aria-hidden="true"
     >
-      {bars.map((w, idx) => {
-        const curX = x;
-        x += w * 2;
-        return idx % 2 === 0 ? (
-          <rect key={idx} x={curX} y={0} width={w * 2} height={28} fill="currentColor" />
-        ) : null;
-      })}
+      {bars.map((w, idx) =>
+        idx % 2 === 0 ? (
+          <rect key={idx} x={starts[idx]} y={0} width={w * 2} height={28} fill="currentColor" />
+        ) : null,
+      )}
     </svg>
   );
 }
@@ -105,13 +112,13 @@ export function BarcodeLabelsDialog({
           {labels.map(({ key, item, code }) => (
             <div
               key={key}
-              className="flex flex-col items-center justify-between gap-1 rounded border border-border p-3 text-center bg-surface"
+              className="flex flex-col items-center justify-between gap-1 border border-border p-3 text-center bg-surface"
             >
               <div className="text-xs font-semibold truncate w-full">
                 {item.name}
               </div>
               <BarcodeGraphic code={code} />
-              <div className="text-[11px] font-mono text-muted-foreground">
+              <div className="text-xs font-mono text-muted-foreground">
                 {code}
               </div>
               <div className="text-sm font-bold">

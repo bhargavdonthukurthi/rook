@@ -40,6 +40,7 @@ import {
 import {
   Badge,
   Button,
+  DateText,
   FormErrorSummary,
   InlineAlert,
   Input,
@@ -1652,6 +1653,7 @@ export function SalePosEditor({
       tax,
       dueChosen,
       credit,
+      splitTenders,
       store.api,
       context,
       resetAfterSave,
@@ -2065,10 +2067,7 @@ export function SalePosEditor({
                       ).length;
                 const nextHeld: HeldCart = {
                   id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  heldAt: new Date().toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }),
+                  heldAt: new Date().toISOString(),
                   clientName:
                     effectivePickedName ||
                     (values.is_walk_in ? "Walk-in customer" : "Draft cart"),
@@ -2134,7 +2133,8 @@ export function SalePosEditor({
                       <div className="pos-held-info">
                         <div className="pos-held-name">{cart.clientName}</div>
                         <div className="pos-held-meta">
-                          {cart.heldAt} · {cart.itemCount} item
+                          <DateText value={cart.heldAt} kind="timestamp" /> ·{" "}
+                          {cart.itemCount} item
                           {cart.itemCount === 1 ? "" : "s"} ·{" "}
                           <MoneyText
                             minor={cart.totalMinor}

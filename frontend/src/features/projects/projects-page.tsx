@@ -34,6 +34,7 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { normalizeCurrency } from "../../domain/money";
 import { savedMinor } from "../clients/statement";
 import { clientDisplayName } from "../clients/schemas";
@@ -49,14 +50,7 @@ export default function ProjectsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
-  useEffect(() => {
-    if (params.get("new") === "1") {
-      setEditing("new");
-      const next = new URLSearchParams(params);
-      next.delete("new");
-      setParams(next, { replace: true });
-    }
-  }, [params, setParams]);
+  useNewDeepLink(() => setEditing("new"));
   const currency = normalizeCurrency(organization.currency);
   const status = params.get(STATUS_PARAM) ?? "";
   // DataTable clears its search and our status filter in the same event; the ref keeps the second

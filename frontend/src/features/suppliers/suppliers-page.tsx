@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus, Truck, Wallet } from "lucide-react";
 import {
@@ -19,6 +19,7 @@ import {
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { safeMessage } from "../../api/errors";
 import { useResourceAction } from "../../api/resource-hooks";
 import {
@@ -35,15 +36,7 @@ export default function SuppliersPage() {
   const toast = useOptionalToast();
   const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [params, setParams] = useSearchParams();
-  useEffect(() => {
-    if (params.get("new") === "1") {
-      setCreateOpen(true);
-      const next = new URLSearchParams(params);
-      next.delete("new");
-      setParams(next, { replace: true });
-    }
-  }, [params, setParams]);
+  useNewDeepLink(() => setCreateOpen(true));
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
