@@ -146,6 +146,7 @@ test("starting to track an item re-sends it unchanged with only track_stock swit
     tax_rate: 5,
     track_stock: true,
     reorder_level_milli: 2000,
-    meta_json: { keep: { nested: 1 } },
+    // The item dialog always stamps the explicit type (no type stored means product).
+    meta_json: { keep: { nested: 1 }, item_type: "product" },
   });
 });

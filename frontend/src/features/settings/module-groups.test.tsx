@@ -40,6 +40,7 @@ test("modules are grouped, with retail first and each module in its own group", 
     "Sales",
     "Inventory",
     "Goods held",
+    "Suppliers",
   ]);
   expect(names(screen.getByRole("region", { name: "Billing" }))).toEqual([
     "Quotes",
