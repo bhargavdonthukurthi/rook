@@ -159,7 +159,8 @@ test("picking an item that is not tracked yet shows a notice, then submit turns 
     tax_rate: 5,
     track_stock: true,
     reorder_level_milli: null,
-    meta_json: { keep: { nested: 1 } },
+    // The item dialog's re-save also stamps the explicit item type (no type stored means product).
+    meta_json: { keep: { nested: 1 }, item_type: "product" },
   });
   expect(movementBody).toEqual({
     item_id: 4,

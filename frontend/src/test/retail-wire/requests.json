@@ -75,7 +75,9 @@
       "tax_rate": 5,
       "track_stock": true,
       "reorder_level_milli": 5000,
-      "meta_json": {}
+      "meta_json": {
+        "item_type": "product"
+      }
     },
     "expect": 200
   },
@@ -94,7 +96,9 @@
       "tax_rate": null,
       "track_stock": false,
       "reorder_level_milli": null,
-      "meta_json": {}
+      "meta_json": {
+        "item_type": "product"
+      }
     },
     "expect": 200
   },
@@ -114,7 +118,8 @@
       "track_stock": true,
       "reorder_level_milli": 5000,
       "meta_json": {
-        "keep": 1
+        "keep": 1,
+        "item_type": "product"
       }
     },
     "expect": 200
@@ -155,7 +160,9 @@
       "tax_rate": 5,
       "track_stock": true,
       "reorder_level_milli": 5000,
-      "meta_json": {}
+      "meta_json": {
+        "item_type": "product"
+      }
     },
     "expect": 409
   },

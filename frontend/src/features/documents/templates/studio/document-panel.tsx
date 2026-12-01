@@ -9,10 +9,24 @@ import type { Organization } from "../../../../api/contracts";
 import type { LabelLanguage } from "../label-dictionary";
 import { Revealed, SettingsLink, Toggle } from "../template-controls";
 import {
+  DEFAULT_PAGE_BACKGROUND,
+  DEFAULT_PAGE_BORDER,
+  PAGE_BACKGROUND_SWATCHES,
+  PAGE_BORDER_SWATCHES,
+  PAPERS,
+  marginLabelMm,
+  resolveMarginsMm,
+  resolvePaper,
+} from "../page-settings";
+import {
   FOOTER_TEXT_LIMIT,
   type BrandConfig,
   type HeaderOnLetterhead,
+  type PageChrome,
   type PageConfig,
+  type PageNumberFormat,
+  type PageNumberPosition,
+  type PaperSize,
   type TemplateLayoutSchema,
 } from "../types/template-schema";
 import { VariableField } from "../variable-field";
@@ -32,6 +46,26 @@ const LABEL_LANGUAGE_CHOICES: { value: LabelLanguage; label: string }[] = [
   { value: "en", label: "English" },
   { value: "ar", label: "Arabic" },
   { value: "both", label: "English and Arabic" },
+];
+
+/** The page style (stored as `pageConfig.chrome`; absent is standard). */
+const PAGE_STYLE_CHOICES: { value: PageChrome; label: string }[] = [
+  { value: "standard", label: "Standard" },
+  { value: "classic", label: "Classic (header and footer on every page)" },
+];
+
+/** Where the page label prints: `default` is "as the page style does" (the key is absent). */
+const PAGE_NUMBER_CHOICES: { value: PageNumberPosition | "default"; label: string }[] = [
+  { value: "default", label: "As the page style does" },
+  { value: "footer_left", label: "Left of the footer" },
+  { value: "footer_center", label: "Centre of the footer" },
+  { value: "footer_right", label: "Right of the footer" },
+  { value: "none", label: "No page number" },
+];
+
+const PAGE_NUMBER_FORMAT_CHOICES: { value: PageNumberFormat; label: string }[] = [
+  { value: "page_of", label: "Page 1 of 3" },
+  { value: "page_only", label: "Page 1" },
 ];
 
 // Not offered here, because the PDF never reads them: the secondary tint colour and the English / Arabic font families
@@ -95,7 +129,34 @@ export function DocumentPanel({
 }) {
   const { pageConfig: page, brandConfig: brand } = schema;
   const [watermarkProblem, setWatermarkProblem] = useState<string>();
+  // "Same on all sides" is a way of editing, not a stored setting: it starts off so each side can be typed on its own.
+  const [linkedMargins, setLinkedMargins] = useState(false);
+  const classicPage = page.chrome === "classic";
+  // What each side holds in the design (15 mm is the canvas default) and what the page prints with: under Classic a side
+  // still at the default is the classic page's own margin, which is what the box shows (nothing is stored until it is typed).
   const margins = page.marginsMm ?? DEFAULT_MARGINS;
+  const shownMargins = resolveMarginsMm(margins, classicPage);
+  const border = page.pageBorder;
+  const paper = resolvePaper(page);
+  const setBorder = (
+    patch: Partial<NonNullable<PageConfig["pageBorder"]>>,
+    source?: string,
+  ) =>
+    onPageConfig(
+      { pageBorder: { ...DEFAULT_PAGE_BORDER, ...border, ...patch } },
+      source,
+    );
+  const choosePaper = (id: PaperSize) =>
+    // A4 and Letter keep writing the older `size` (the stored design stays valid for older readers); the other papers
+    // write `paperSize`, which wins over `size`.
+    onPageConfig(
+      id === "a4" || id === "letter"
+        ? {
+            size: id === "a4" ? "A4" : "LETTER",
+            ...(page.paperSize !== undefined ? { paperSize: undefined } : {}),
+          }
+        : { paperSize: id },
+    );
   const watermark = page.watermark ?? { enabled: false, opacityPct: 6 };
   const setWatermark = (
     patch: Partial<NonNullable<PageConfig["watermark"]>>,
@@ -212,15 +273,37 @@ export function DocumentPanel({
       </Group>
 
       <Group title="Page">
-        <FormField label="Page size">
+        <FormField
+          label="Page style"
+          hint={
+            page.chrome === "classic"
+              ? "Classic prints the company header and a rule on every page, and a contact line with the page number at the foot."
+              : "Standard prints the company header on the first page and the page number at the left foot."
+          }
+        >
           <Select
-            value={page.size}
+            value={page.chrome ?? "standard"}
             onChange={(event) =>
-              onPageConfig({ size: event.target.value as PageConfig["size"] })
+              onPageConfig({ chrome: event.target.value as PageChrome })
             }
           >
-            <option value="A4">A4 (210 x 297 mm)</option>
-            <option value="LETTER">Letter (216 x 279 mm)</option>
+            {PAGE_STYLE_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField label="Page size">
+          <Select
+            value={paper.id}
+            onChange={(event) => choosePaper(event.target.value as PaperSize)}
+          >
+            {PAPERS.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.label}
+              </option>
+            ))}
           </Select>
         </FormField>
         <FormField label="Orientation">
@@ -236,6 +319,32 @@ export function DocumentPanel({
             <option value="landscape">Landscape</option>
           </Select>
         </FormField>
+        <Toggle
+          label="Same margin on all sides"
+          checked={linkedMargins}
+          onChange={(checked) => {
+            setLinkedMargins(checked);
+            // Linking evens the sides out at the top margin; nothing is written when they already agree.
+            if (
+              checked &&
+              MARGIN_SIDES.some(
+                ({ side }) => shownMargins[side] !== shownMargins.top,
+              )
+            )
+              onPageConfig(
+                {
+                  marginsMm: {
+                    top: marginLabelMm(shownMargins.top),
+                    right: marginLabelMm(shownMargins.top),
+                    bottom: marginLabelMm(shownMargins.top),
+                    left: marginLabelMm(shownMargins.top),
+                  },
+                },
+                "margin-all",
+              );
+          }}
+          hint="While on, changing one margin changes all four."
+        />
         <div className="studio-margin-grid">
           {MARGIN_SIDES.map(({ side, label }) => (
             <NumberField
@@ -244,16 +353,138 @@ export function DocumentPanel({
               unit="mm"
               min={0}
               max={50}
-              value={margins[side]}
+              value={
+                classicPage ? marginLabelMm(shownMargins[side]) : margins[side]
+              }
+              {...(classicPage && side === "top"
+                ? {
+                    hint: "The header keeps its own space, so a smaller top margin still starts below it.",
+                  }
+                : {})}
+              {...(classicPage && side === "bottom"
+                ? {
+                    hint: "The footer keeps its own space, so a smaller bottom margin still stops above it.",
+                  }
+                : {})}
               onChange={(next) =>
-                onPageConfig(
-                  { marginsMm: { ...margins, [side]: next } },
-                  `margin-${side}`,
-                )
+                linkedMargins
+                  ? onPageConfig(
+                      {
+                        marginsMm: {
+                          top: next,
+                          right: next,
+                          bottom: next,
+                          left: next,
+                        },
+                      },
+                      "margin-all",
+                    )
+                  : onPageConfig(
+                      { marginsMm: { ...margins, [side]: next } },
+                      `margin-${side}`,
+                    )
               }
             />
           ))}
         </div>
+        <FormField
+          label="Page numbers"
+          hint="Where the page number prints. The footer text stays where it is."
+        >
+          <Select
+            value={page.pageNumbers ?? "default"}
+            onChange={(event) =>
+              onPageConfig({
+                pageNumbers:
+                  event.target.value === "default"
+                    ? undefined
+                    : (event.target.value as PageNumberPosition),
+              })
+            }
+          >
+            {PAGE_NUMBER_CHOICES.map((choice) => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {page.pageNumbers !== "none" && (
+          <FormField label="Page number format">
+            <Select
+              value={page.pageNumberFormat ?? "page_of"}
+              onChange={(event) =>
+                onPageConfig({
+                  pageNumberFormat: event.target.value as PageNumberFormat,
+                })
+              }
+            >
+              {PAGE_NUMBER_FORMAT_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        )}
+        <Toggle
+          label="Fill the page with a colour"
+          checked={!!page.pageBackground}
+          onChange={(checked) =>
+            onPageConfig({
+              pageBackground: checked ? DEFAULT_PAGE_BACKGROUND : undefined,
+            })
+          }
+          hint="Every page is painted with this colour behind the text and your letterhead."
+        />
+        {page.pageBackground && (
+          <Revealed>
+            <ColorField
+              label="Page background colour"
+              value={page.pageBackground}
+              swatches={PAGE_BACKGROUND_SWATCHES}
+              onChange={(hex) =>
+                onPageConfig({ pageBackground: hex }, "page-background")
+              }
+            />
+          </Revealed>
+        )}
+        <Toggle
+          label="Print a border on every page"
+          checked={!!border}
+          onChange={(checked) =>
+            onPageConfig({
+              pageBorder: checked ? { ...DEFAULT_PAGE_BORDER } : undefined,
+            })
+          }
+        />
+        {border && (
+          <Revealed>
+            <NumberField
+              label="Border width"
+              unit="pt"
+              min={0.25}
+              max={6}
+              step={0.25}
+              value={border.widthPt}
+              onChange={(widthPt) => setBorder({ widthPt }, "border-width")}
+            />
+            <ColorField
+              label="Border colour"
+              value={border.color}
+              swatches={PAGE_BORDER_SWATCHES}
+              onChange={(color) => setBorder({ color }, "border-color")}
+            />
+            <NumberField
+              label="Border distance from the edge"
+              unit="mm"
+              min={0}
+              max={30}
+              value={border.insetMm}
+              onChange={(insetMm) => setBorder({ insetMm }, "border-inset")}
+            />
+          </Revealed>
+        )}
       </Group>
 
       <Group title="Letterhead">

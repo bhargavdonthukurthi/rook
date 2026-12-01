@@ -681,3 +681,314 @@
     box-shadow: none !important;
   }
 }
+
+/* ------------------------------------------------------------------------------------------------------------------
+   Classic page chrome (pageConfig.chrome: "classic"): the Flutter-look PDF. Everything below is opt-in; the numbers are
+   the PDF engine's (classic-metrics.ts keeps them in step). Sizes in `em` follow the sheet's base font size, as the PDF's
+   scale does; rules and boxes are in points.
+   ------------------------------------------------------------------------------------------------------------------ */
+
+/* Header: starts 20 pt from the page top, 10 pt wider each side than the body, and fills the page's top margin. */
+.doc-header.doc-header-classic {
+  box-sizing: border-box;
+  margin-bottom: 0;
+  margin-inline: min(0pt, calc(20pt - var(--doc-classic-side, 30pt)));
+  padding-bottom: 20pt;
+  min-height: calc(var(--doc-classic-body-top, 120pt) - 20pt);
+}
+
+.doc-header-classic-row {
+  display: flex;
+  gap: 14pt;
+  align-items: flex-start;
+}
+
+.doc-header-classic-box {
+  flex: none;
+}
+
+.doc-header-classic-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.doc-header-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--doc-accent-color);
+  color: #FFFFFF;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.doc-header-classic-rule {
+  height: 1.5pt;
+  margin-top: 8pt;
+  background: var(--doc-accent-color);
+}
+
+/* The copy of the header that the classic page repeats at the top of each later page. */
+.doc-classic-page-header {
+  position: absolute;
+  z-index: 1;
+  left: min(20pt, var(--doc-classic-side, 30pt));
+  right: min(20pt, var(--doc-classic-side, 30pt));
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.doc-classic-page-header .doc-header.doc-header-classic {
+  margin-inline: 0;
+  padding-bottom: 0;
+  min-height: 0;
+}
+
+/* The foot of every classic page: brand rule and centred contact line, "Page X of Y" in grey at the right. */
+.doc-classic-foot {
+  position: absolute;
+  z-index: 1;
+  left: min(20pt, var(--doc-classic-side, 30pt));
+  right: min(20pt, var(--doc-classic-side, 30pt));
+  pointer-events: none;
+}
+
+.doc-classic-foot-contact {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 25pt;
+  padding-top: 10pt;
+  border-top: 1.5pt solid var(--doc-accent-color);
+  text-align: center;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 10pt;
+  line-height: 12pt;
+  color: #000000;
+}
+
+.doc-classic-foot-page {
+  position: absolute;
+  bottom: 10pt;
+  font-size: 9pt;
+  line-height: 1;
+  color: #9E9E9E;
+}
+
+/* The bands that mark the PDF's reserved top and foot are only a hint under the repeated header and foot. */
+.canvas-a4-sheet[data-chrome="classic"] .studio-reserved-band {
+  opacity: 0.18;
+}
+
+/* Title strip: reference left, title centred (15 pt bold black, 60 pt rule), date right, as the PDF's strip. */
+.doc-title-container.doc-title-classic {
+  display: block;
+  padding: 0;
+  margin-bottom: 15pt;
+  border-bottom: none;
+}
+
+.doc-title-classic-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10pt;
+}
+
+.doc-title-classic-strip.is-centered {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+
+.doc-title-classic-left,
+.doc-title-classic-right {
+  font-size: 1.1em;
+  color: #000000;
+}
+
+.doc-title-classic-left {
+  text-align: left;
+}
+
+.doc-title-classic-right {
+  text-align: right;
+}
+
+.doc-title-classic-title {
+  text-align: left;
+}
+
+.doc-title-classic-strip.is-centered .doc-title-classic-title {
+  text-align: center;
+}
+
+.doc-title-classic-text {
+  font-size: 1.5em;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #000000;
+}
+
+.doc-title-classic-rule {
+  width: 60pt;
+  height: 1pt;
+  margin-top: 4pt;
+  background: #000000;
+}
+
+.doc-title-classic-strip.is-centered .doc-title-classic-rule {
+  margin-inline: auto;
+}
+
+.doc-title-classic-line {
+  margin-top: 6pt;
+  font-size: 1.1em;
+  color: #000000;
+}
+
+/* Table looks of the Flutter PDF: black or plain heading, a 0.8 pt black frame on every cell, banner and Subtotal rows. */
+.doc-table th.header-black {
+  background-color: #000000;
+  color: #FFFFFF;
+  border-color: #000000;
+  text-align: center;
+}
+
+.doc-table th.header-plain {
+  background: transparent;
+  color: #000000;
+  text-align: center;
+}
+
+.doc-table.grid-classic th,
+.doc-table.grid-classic td {
+  border: 0.8pt solid var(--doc-grid-color, #000000);
+}
+
+.doc-table tr.doc-table-banner td {
+  font-weight: 700;
+  text-align: left;
+  color: #000000;
+}
+
+.doc-table tr.doc-table-banner.banner-grey100 td {
+  background-color: #F5F5F5;
+}
+
+.doc-table tr.doc-table-banner.banner-grey200 td {
+  background-color: #EEEEEE;
+}
+
+.doc-table tr.doc-table-subtotal td {
+  font-weight: 700;
+  text-align: right;
+}
+
+/* Ruled totals (waterfall totalsStyle "ruled"): 240 pt at the right edge, plain grey lines, the last line bold between
+   two 1 pt black rules; no brand colour, no box, no tint. */
+.waterfall-totals-container.waterfall-ruled {
+  width: 240pt;
+  max-width: 100%;
+  margin-left: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.waterfall-ruled .waterfall-item-row {
+  gap: 8pt;
+  padding: 3pt 0;
+  border: none;
+  font-size: 1em;
+  color: #424242;
+  background: transparent;
+}
+
+.waterfall-ruled .waterfall-item-row.is-ruled-final {
+  margin-top: 4pt;
+  padding: 4pt 0;
+  border-top: 1pt solid #000000;
+  border-bottom: 1pt solid #000000;
+  font-size: 1.1em;
+  font-weight: 700;
+  color: #000000;
+}
+
+.waterfall-ruled .waterfall-amount-words {
+  padding: 4pt 0;
+  border: none;
+  background: transparent;
+  text-align: right;
+  font-style: normal;
+  color: #424242;
+}
+
+/* The party card of the classic page: plain text like the PDF's "To:" block (no frame, no fill, the title as typed). */
+.party-card-container.party-card-plain {
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 1em;
+  color: var(--doc-text-color);
+}
+
+.party-card-plain .party-card-title {
+  margin-bottom: 0;
+  font-size: 1em;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--doc-text-color);
+}
+
+.party-card-plain .party-card-name {
+  margin-bottom: 0;
+  font-size: 1em;
+}
+
+.party-card-plain .party-card-lines {
+  white-space: pre-line;
+}
+
+/* The classic sheet's rows, measured as one block (margins inside it count) to tell how many pages the content fills. */
+.studio-sheet-content {
+  display: flow-root;
+}
+
+/* The page break block: a dashed line with its label centred on it (the PDF starts a new page here). */
+.doc-page-break-block {
+  position: relative;
+  margin: 3mm 0;
+  border-top: 1px dashed var(--doc-muted-color);
+  text-align: center;
+  line-height: 0;
+}
+.doc-page-break-label {
+  display: inline-block;
+  padding: 0 6pt;
+  background: var(--doc-sheet-fill, #FFFFFF);
+  color: var(--doc-muted-color);
+  font-size: 8pt;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+@media print {
+  .doc-page-break-block {
+    visibility: hidden;
+  }
+}
+
+/* Page fill and frame (pageConfig.pageBackground / pageBorder): the sheet shows what every PDF page is given. */
+.canvas-a4-sheet[data-page-fill] {
+  background-color: var(--doc-sheet-fill);
+}
+.doc-page-frame {
+  position: absolute;
+  box-sizing: border-box;
+  border-style: solid;
+  border-color: var(--doc-frame-color);
+  pointer-events: none;
+  z-index: 0;
+}

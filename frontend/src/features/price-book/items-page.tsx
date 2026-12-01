@@ -47,6 +47,7 @@ import { useStockSummary } from "../../api/stock";
 import { useAuth } from "../../auth/provider";
 import { can, canEditRecords, canManage, canSeeCost } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { formatNumber } from "../../domain/number-format";
 import { formatQuantity } from "../../domain/quantity";
 import { stockStatus } from "../../domain/stock";
@@ -90,14 +91,7 @@ export default function ItemsPage() {
   const toast = useOptionalToast();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Item | "new" | null>(null);
-  useEffect(() => {
-    if (params.get("new") === "1") {
-      setEditing("new");
-      const next = new URLSearchParams(params);
-      next.delete("new");
-      setParams(next, { replace: true });
-    }
-  }, [params, setParams]);
+  useNewDeepLink(() => setEditing("new"));
   const [editingPrice, setEditingPrice] = useState<Item | null>(null);
   const [importing, setImporting] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);

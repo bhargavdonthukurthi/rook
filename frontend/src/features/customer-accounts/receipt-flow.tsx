@@ -97,13 +97,13 @@ export function useReceiptOffer() {
   const onCloseRef = useRef<(() => void) | undefined>(undefined);
 
   const open = useCallback(
-    (
+    function showReceipt(
       entry: AccountEntry,
       linkedPayment: AccountEntry | undefined,
       customer: Customer,
       entries: readonly AccountEntry[],
       size: ReceiptSize = "a4",
-    ) => {
+    ) {
       const templateSchema = activeReceiptTemplateSchema(
         library,
         entry.entry_type === "SALE" ? "sale" : "payment",
@@ -124,7 +124,7 @@ export function useReceiptOffer() {
         size,
         sizes: ["a4", "thermal_80mm", "thermal_58mm"],
         onSizeChange: (nextSize) => {
-          void open(entry, linkedPayment, customer, entries, nextSize);
+          void showReceipt(entry, linkedPayment, customer, entries, nextSize);
         },
       });
     },

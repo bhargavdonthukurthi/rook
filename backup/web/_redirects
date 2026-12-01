@@ -1,2 +1,0 @@
-# Cloudflare Pages SPA fallback: route all URLs to index.html with HTTP 200
-/*    /index.html   200

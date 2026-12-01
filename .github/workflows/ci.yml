@@ -7,15 +7,6 @@ on:
       - develop
   workflow_dispatch:
     inputs:
-      frontend_target:
-        description: 'Frontend framework to test (all, react, flutter)'
-        required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - react
-          - flutter
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -23,11 +14,6 @@ on:
         default: false
   workflow_call:
     inputs:
-      frontend_target:
-        description: 'Frontend framework to test (all, react, flutter)'
-        required: false
-        type: string
-        default: 'all'
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -35,30 +21,6 @@ on:
         default: false
 
 jobs:
-  backend-tests:
-    name: Python Backend tests
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: backend/requirements.txt
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run pytest
-        run: python -m pytest tests/ -q
-
   rust-tests:
     name: Rust Backend tests
     runs-on: ubuntu-latest
@@ -82,65 +44,36 @@ jobs:
         working-directory: rust_api
         run: cargo test --all-targets
 
-  flutter-tests:
-    name: Flutter analyze & tests
-    if: (inputs.frontend_target || 'all') != 'react'
+  # Advisory for now: the existing code has not been run through fmt/clippy in CI.
+  # Make required once green (drop continue-on-error).
+  rust-lint:
+    name: Rust fmt & clippy (advisory)
     runs-on: ubuntu-latest
-
+    continue-on-error: true # make required once green
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          fetch-depth: 2
+          components: rustfmt, clippy
 
-      - name: Check for Flutter changes
-        id: filter
-        run: |
-          TARGET="${{ inputs.frontend_target || 'all' }}"
-          if [ "$TARGET" = "flutter" ]; then
-            echo "changed=true" >> $GITHUB_OUTPUT
-            echo "Explicitly targeting Flutter; running Flutter tests."
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch origin ${{ github.base_ref }} --depth=1
-            DIFF=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
-            if echo "$DIFF" | grep -qE '^(lib/|test/|pubspec\.yaml)'; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-              echo "No Flutter changes detected; skipping Flutter tests."
-            fi
-          else
-            DIFF=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || echo "lib/")
-            if echo "$DIFF" | grep -qE '^(lib/|test/|pubspec\.yaml)'; then
-              echo "changed=true" >> $GITHUB_OUTPUT
-            else
-              echo "changed=false" >> $GITHUB_OUTPUT
-              echo "No Flutter changes detected; skipping Flutter tests."
-            fi
-          fi
-
-      - name: Set up Flutter
-        if: steps.filter.outputs.changed == 'true'
-        uses: subosito/flutter-action@v2
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
         with:
-          channel: 'stable'
-          cache: true
+          workspaces: rust_api
 
-      - name: Install dependencies
-        if: steps.filter.outputs.changed == 'true'
-        run: flutter pub get
+      - name: Run cargo fmt
+        working-directory: rust_api
+        run: cargo fmt --all -- --check
 
-      - name: Analyze
-        if: steps.filter.outputs.changed == 'true'
-        run: flutter analyze --no-fatal-infos
-
-      - name: Run tests
-        if: steps.filter.outputs.changed == 'true'
-        run: flutter test
+      - name: Run cargo clippy
+        working-directory: rust_api
+        run: cargo clippy --all-targets -- -D warnings
 
   frontend-tests:
     name: React build, lint and unit tests
-    if: (inputs.frontend_target || 'all') != 'flutter'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -169,7 +102,7 @@ jobs:
 
   frontend-e2e:
     name: Playwright E2E & Browser Gates
-    if: (inputs.frontend_target || 'all') != 'flutter' && (github.event_name == 'pull_request' || inputs.run_browser_e2e == true)
+    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true
     runs-on: ubuntu-24.04
     defaults:
       run:

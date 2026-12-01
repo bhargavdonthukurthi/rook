@@ -7,7 +7,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
@@ -64,28 +64,16 @@ async function open(
   return route;
 }
 
-test("a statement with tax says Tax charged, and a sale expands to its tax", async () => {
+test("a statement with tax says Tax charged; a sale expands to its lines, with no tax detail in the ledger", async () => {
   const { user } = await open(taxOrg, taxStatement);
   const highlights = screen.getByText("Tax charged").closest("div")!;
   expect(plain(highlights.textContent)).toContain(kwd(377));
-  // The sale from lines: three lines, then the tax detail below them.
+  // The sale from lines expands to its three lines. The per-rate tax breakdown was removed from the ledger rows (2a329d83).
   await user.click(screen.getByRole("button", { name: /3 lines/ }));
-  const detail = screen.getByRole("list", { name: "Tax" });
-  const rows = within(detail)
-    .getAllByRole("listitem")
-    .map((item) => plain(item.textContent));
-  expect(rows[0]).toContain("Subtotal");
-  expect(rows[0]).toContain(kwd(1336));
-  expect(rows.some((row) => row.includes("GST 5%") && row.includes(kwd(17)))).toBe(true);
-  expect(rows.some((row) => row.includes("GST 18%") && row.includes(kwd(180)))).toBe(true);
-  expect(rows.at(-1)).toContain("Total");
-  expect(rows.at(-1)).toContain(kwd(1533));
-  // The single-total sale has no lines: its toggle is the tax itself.
-  await user.click(screen.getByRole("button", { name: /^Tax/ }));
-  const totals = screen.getAllByRole("list", { name: "Tax" });
-  expect(totals).toHaveLength(2);
-  expect(plain(totals[1]!.textContent)).toContain(kwd(1000));
-  expect(plain(totals[1]!.textContent)).toContain(kwd(1180));
+  expect(screen.getByRole("list", { name: "Lines" })).toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Tax" })).toBeNull();
+  // The single-total sale has no lines, so it has nothing to expand and no tax toggle either.
+  expect(screen.queryByRole("button", { name: /^Tax/ })).toBeNull();
 });
 
 test("a statement without tax shows no Tax charged and no tax toggle", async () => {

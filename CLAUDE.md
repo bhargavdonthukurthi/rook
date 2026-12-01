@@ -1,126 +1,77 @@
 # CLAUDE.md
 ## Guidance for Claude Code (claude.ai/code)
 
+Status as of 2026-12-01: the backend is **Rust** (`rust_api/`) and the client is the **React web app** (`frontend/`). The old Python/FastAPI backend and the Flutter client are archived (git tag `archive/python-flutter-20261201`; the sources sat under `backup/`) and are not part of the build. Do not reintroduce them.
+
 ### Role & Division of Labor
-* **Claude's Primary Role**: **Backend Engineering (FastAPI, Turso libSQL, Storage, Migrations, AI Tool Schemas)**.
-* **Frontend Companion**: **Gemini (Antigravity CLI)** owns the Flutter client (`lib/`).
-* **Master Architectural Authority**: Always adhere to [`ARCHITECTURE.md`](./ARCHITECTURE.md). Do not introduce ad-hoc schema changes or break client contracts without consulting it.
+* **Claude's Primary Role**: **Backend Engineering** (Rust/Axum API, Turso libSQL, storage, migrations, AI tool contracts).
+* **Frontend Companion**: **Gemini (Antigravity CLI)** owns the React client (`frontend/`). Frontend rules: [`frontend/AGENTS.md`](./frontend/AGENTS.md) and [`frontend/docs/design-standard.md`](./frontend/docs/design-standard.md).
+* **Master Architectural Authority**: [`ARCHITECTURE.md`](./ARCHITECTURE.md). Its header has a table mapping the Python names used in the text to the Rust code. Do not change schemas or client contracts without checking it.
 
 ---
 
-## 1. Core Backend Responsibilities & Phase 1 Execution
+## 1. Where things live (`rust_api/`)
 
-### A. Database Migration 9 (`backend/app/migrations.py`)
-Implement sequential migration 9 in `migrate(db)`:
-```python
-if 9 not in versions:
-    # 1. Add business_type and meta_json to orgs
-    for stmt in (
-        "ALTER TABLE orgs ADD COLUMN business_type TEXT NOT NULL DEFAULT 'general'",
-        "ALTER TABLE orgs ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        "ALTER TABLE clients ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        "ALTER TABLE projects ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        "ALTER TABLE documents ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        "ALTER TABLE invoice_payments ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-    ):
-        try:
-            await db.execute(stmt)
-        except Exception:
-            pass
-    await db.execute("INSERT INTO schema_migrations (version) VALUES (9)")
-```
+* Axum 0.8 + `libsql` 0.10, Rust edition 2024, about 48k lines. Library crate `rust_api` plus the binaries `rust_api` (`src/main.rs`, the API) and `worker` (`src/bin/worker.rs`, the automation/backup daemon).
+* `src/routes/*.rs` HTTP handlers; the router is `routes::create_router` in `src/routes/mod.rs` (all API routes under `/api/v1`, plus `/health`, `/healthz`, `/ready`). Request/response structs live beside the handlers.
+* `src/db/*.rs` domain and SQL logic, one file per area (documents, payments, retail_*, payroll, ...). `db::verify_child` checks a child row belongs to the org. `db::uow` is the transaction helper; `db::events::emit_event` writes the `events` table.
+* `src/auth.rs` JWT/refresh tokens, Firebase exchange, `CurrentUser`, `OrgContext`. `src/modules.rs` is the module registry, dependencies and presets. `src/capabilities.rs` feature/capability gates. `src/error.rs` is `AppError`.
+* `src/migrations/mod.rs` schema migrations. `src/worker/`, `src/backup/`, `src/storage/` (OCI PAR object storage), `src/export/`.
+* Tests: `rust_api/tests/*.rs` (`tests/integration.rs` builds the router over a temp local libSQL file; unverified that every test file does). Retail contract: `docs/retail-api-contract.md`; runbooks: `docs/retail-runbook.md`, `docs/OPERATIONS.md` (the latter still describes the Python stack; unverified for Rust).
 
-### B. Pydantic Schemas (`backend/app/schemas.py`)
-1. In `OrganizationPayload`:
-   * Add `business_type: str | None = "general"`
-   * Add `meta_json: dict[str, Any] = Field(default_factory=dict)`
-   * Add `enabled_modules: list[str] | None = None`
-2. In `ClientPayload`, `ProjectPayload`, `DocumentPayload`, `PaymentPayload`:
-   * Add `meta_json: dict[str, Any] = Field(default_factory=dict)`
-3. Add `ModuleUpdatePayload`:
-   ```python
-   class ModuleUpdatePayload(BaseModel):
-       enabled_modules: list[str]
-   ```
-
-### C. Business Presets Engine (`backend/app/domain.py`)
-In `create_organization`:
-Define the default module sets and terms based on `payload.business_type`:
-* **`subcontractor`**:
-  * Modules: `["dashboard", "projects", "clients", "quotes", "invoices", "payments", "doc_stamper"]`
-  * `default_due_days`: 30
-  * `default_payment_terms`: `"Net 30 Days. 5% Retention withheld until practical completion."`
-  * `meta_json`: `{"default_retention_percent": 5.0}`
-* **`agency`**:
-  * Modules: `["dashboard", "projects", "clients", "quotes", "invoices", "payments", "team", "employees"]`
-  * `default_due_days`: 15
-  * `default_payment_terms`: `"50% Advance on project kickoff, 50% upon final delivery."`
-* **`professional`**:
-  * Modules: `["dashboard", "clients", "quotes", "invoices", "payments", "letters", "doc_stamper", "team"]`
-  * `default_due_days`: 14
-  * `default_payment_terms`: `"Payment due within 14 days of invoice date."`
-* **`retail`**:
-  * Modules: `["dashboard", "clients", "invoices", "payments", "team", "price_book", "customer_accounts", "sales"]` (`inventory` and `goods_ledger` are optional add-ons; `inventory` needs `price_book`, `customer_accounts` and `goods_ledger` need `clients`, `sales` needs `customer_accounts`)
-  * `default_due_days`: 0
-  * `default_payment_terms`: `"Due upon receipt."`
-* **`custom`**:
-  * Use `payload.enabled_modules` if provided, otherwise fallback to `CURRENT_MODULE_IDS`.
-
-Insert the enabled modules into `org_modules` (`enabled = 1` for selected, `enabled = 0` for others) so all rows exist and can be soft-toggled.
-
-### D. Module Management Endpoints (`backend/app/main.py`)
-Add `PUT /api/v1/organizations/{org_id}/modules`:
-```python
-@app.put("/api/v1/organizations/{org_id}/modules", tags=["organizations"])
-async def update_org_modules(
-    org_id: int, 
-    payload: ModuleUpdatePayload, 
-    request: Request, 
-    user: dict[str, Any] = Depends(current_user)
-) -> list[str]:
-    db = db_for(request)
-    await domain.require_org(db, user, org_id, domain.MANAGE_ROLES)
-    return await domain.update_org_modules(db, org_id, payload.enabled_modules)
-```
-In `domain.update_org_modules`:
-* Mark modules in `payload.enabled_modules` as `enabled = 1`.
-* Mark modules in `CURRENT_MODULE_IDS` not in the list as `enabled = 0`.
-* Record event `org.modules_updated` in the `events` table.
-* Return list of currently enabled module IDs.
-
-### E. Later migrations and the retail modules
-Migrations continue past 9 (the list is in `backend/app/migrations.py`; the current one is **43**). Treat sections A to D as the Phase 1 plan; `ARCHITECTURE.md` is the reference for the current state.
-* There are **15 registered modules** (`CURRENT_MODULE_IDS`). Retail adds `price_book`, `customer_accounts`, `inventory`, `goods_ledger` (migration 29) and `sales` (33). Existing orgs get them switched off; dependencies are in `domain.MODULE_REQUIRES`.
-* Migrations 30 to 37: unique reference numbers and indexes (30, 31), price lists (32), org `timezone` and the `cashier` role, which rebuilds `org_members` (34), optional sales tax (35), `day_closes` for the daily cash close (36), customer credit terms, the credit-limit policy and bill-number prefixes (37). Migration 38 re-ensures the org-wide `account_entries` index, 39 creates the `document_templates` table, 40 adds its version history `document_template_versions`, 41 adds the template `category`, a per-category default and `client_template_defaults`, 42 adds `clients.tax_id` (see `ARCHITECTURE.md` §10.8), and 43 adds the composed-letter columns on `letters` (see `ARCHITECTURE.md` §10.9).
-* The `cashier` role is in none of `READ_ROLES`, `EDIT_ROLES`, `MANAGE_ROLES`; retail routes opt in through `ORG_ROLES`, `RETAIL_READ_ROLES` and `COUNTER_ROLES` (`ARCHITECTURE.md` §10.1).
-* Retail lists return the paged envelope `{data, total, limit, offset}`; money is `*_minor`, stock and goods quantities are `*_milli`. Contract: `docs/retail-api-contract.md`. Runbook: `docs/retail-runbook.md`.
-
----
-
-## 2. Development Commands
+## 2. Commands
 
 ```bash
-# Navigate to backend
-cd backend
+# Backend (from rust_api/)
+cp .env.example .env          # local default: TURSO_DATABASE_URL=file:./local.db, PORT=8081, ENVIRONMENT=development
+cargo run --bin rust_api         # API on :8081; applies migrations at startup (two bins, no default-run)
+cargo run --bin worker         # automation + backup worker
+cargo check --all-targets
+cargo test --all-targets
 
-# Create & activate virtual environment
-python3 -m venv .venv && source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run local API server (hot reload on port 8000)
-uvicorn app.main:app --reload --port 8000
-
-# Run test suite
-pytest
+# Frontend (from frontend/; Node >=24.19 <25, pnpm)
+pnpm install --frozen-lockfile
+pnpm dev                       # Vite on http://localhost:3000 (strict port)
+pnpm lint                      # eslint --max-warnings 0
+pnpm test                      # vitest run
+pnpm build                     # tsc --noEmit && vite build
+pnpm build-storybook           # (CI builds Storybook via `pnpm exec storybook build`)
+pnpm test:e2e                  # Playwright; also test:e2e:identity | :retail | :templates
 ```
 
----
+## 3. Configuration (never print or commit secrets)
 
-## 3. Configuration & Security
+Read from the environment / `rust_api/.env` (`src/config.rs`, template `.env.example`): `TURSO_DATABASE_URL` (or `TURSO_URL`), `TURSO_AUTH_TOKEN`, `LOCAL_DB_PATH` (embedded replica), `PORT` (default 8081), `ENVIRONMENT` (`production` unless set to development/dev/local/test), `RUST_LOG`, `CORS_ORIGINS`, `JWT_SECRET` (required, at least 32 bytes), `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`, `FIREBASE_PROJECT_ID` (required outside dev/test), `OCI_PAR_URL`, `PII_ENCRYPTION_KEY`, `PII_MASKING`, `BACKUP_ENCRYPTION_KEY`, `BACKUP_INTERVAL_HOURS`, `BACKUP_RETENTION_DAYS`, `WORKER_POLL_SECONDS`, `WORKER_LEASE_SECONDS`. The frontend takes public `VITE_*` values only (`frontend/.env.example`); never put JWT/Turso/OCI secrets in client env.
 
-* Environment variables reside in `backend/.env`:
-  `TURSO_URL`, `TURSO_AUTH_TOKEN`, `OCI_PAR_URL`, `JWT_SECRET`, `FIREBASE_PROJECT_ID`.
-* Multi-tenancy is enforced per request via `require_org` and `verify_child` against the authenticated session user.
-* Cross-tenant leakage is a P0 security bug: Never query tenant data without `WHERE org_id = ?`.
+## 4. Multi-tenancy and authorization (P0 rules)
+
+* Cross-tenant leakage is a P0 bug. Every tenant query carries `WHERE org_id = ?` (the org id comes from `OrgContext`, never from the request body).
+* Org-scoped handlers take `ctx: OrgContext` (extractor in `src/auth.rs`: authenticates the user, resolves the `{org_id}` path segment, checks membership, loads enabled modules). Then call `ctx.require_module(&conn, "<module>")`, and a role guard: `require_read` / `require_counter` / `require_edit` / `require_manage` / `require_role`.
+* Roles: `owner`, `admin`, `member`, `viewer`, `cashier`, plus platform `is_super_admin`. `cashier` is outside read/edit/manage; retail routes opt in through `can_retail_read` / `can_counter`. API keys carry `api_key_scopes` and are bound to one org.
+* Child rows by id go through `db::verify_child(conn, org_id, table, id)` (allow-listed tables).
+* Connections: take one per request with `state.conn()?` (busy timeout 5s); never share a connection across tasks. For `RETURNING`/prepared reads, fully drain the `Rows` so locks release (details in `rust_api/README.md`).
+* Modules are soft toggles (`org_modules.enabled`); disabling never deletes data. `team` is the base module and always on.
+
+## 5. Migrations
+
+`migrations::migrate` in `src/migrations/mod.rs` runs at API startup. Each step is `if !versions.contains(&N) { ...; INSERT OR IGNORE INTO schema_migrations (version) VALUES (N) }`. **The latest is 48** (`pos_shifts`). Add 49 next, at the end, in the same style: additive only, idempotent (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`), no destructive changes, and a test. Never edit an applied step.
+
+## 6. Data conventions
+
+* Money is integer minor units in `*_minor` columns (`amount_minor`, `total_minor`, ...); retail stock and goods quantities are integer thousandths in `*_milli`. Percentages are held in thousandths of a percent; rounding is half away from zero (`pct_milli`, `percent_of`, `to_minor` in `src/db/documents.rs`). No floats for stored money; one document has one currency.
+* Retail lists return the paged envelope `{data, total, limit, offset}`. Errors are `{"detail": ...}` via `AppError`.
+* Extensible fields live in `meta_json` (see ARCHITECTURE.md §5); keep typed columns for ids, status and balances.
+* **Modules (19, `modules::CANONICAL_MODULE_IDS`)**: `dashboard`, `projects`, `clients`, `quotes`, `invoices`, `payments`, `price_book`, `customer_accounts`, `sales`, `inventory`, `goods_ledger`, `suppliers`, `employees`, `timesheets`, `payroll`, `letters`, `payment_applications`, `doc_stamper`, `team`. Dependencies (`modules::module_dependencies`): `inventory` needs `price_book`; `customer_accounts` and `goods_ledger` need `clients`; `sales` needs `customer_accounts`; `timesheets` and `payroll` need `employees`; `payment_applications` needs `projects` and `invoices`. Presets (`subcontractor`, `agency`, `professional`, `retail`, `custom`) are in `src/modules.rs`.
+
+## 7. Testing policy
+
+CI (`.github/workflows/ci.yml`, jobs as of this update): `rust-tests` (`cargo check --all-targets`, `cargo test --all-targets`, also the deploy gate), `rust-lint` (`cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`; advisory, `continue-on-error`, to be made required once green), `frontend-tests` (`pnpm lint`, `node --test scripts/benchmark-inputs.test.mjs`, `node scripts/check-fixture-cors.mjs`, `pnpm test`, `pnpm build`, Storybook build) and `frontend-e2e` (Playwright on PRs: `pnpm test:e2e`, `:retail`, `:templates`). Before finishing backend work run `cargo check --all-targets` and `cargo test --all-targets` (and keep `cargo fmt`/`clippy` clean); before finishing frontend work run `pnpm lint`, `pnpm test`, `pnpm build`. Add or update a test for every behaviour change.
+
+## 8. Don'ts
+
+* Do not hand-edit `frontend/src/api/generated.ts`. It is produced by `pnpm generate:api` from `frontend/openapi.snapshot.json`, and that snapshot came from the old FastAPI `/openapi.json`. **TODO: the Rust API has no OpenAPI source yet**, so the snapshot cannot be regenerated; changes to API types currently need a deliberate manual decision (unverified how the team wants this resolved).
+* Do not query tenant data without `org_id`; do not skip `require_module` or the role guard.
+* Do not alter an applied migration, drop or rewrite data, or change money units without ARCHITECTURE.md alignment.
+* Do not add Python, Flutter or Dart code, or resurrect `backup/`.
+* Do not log or print secrets, tokens, PII, or the contents of `.env` files.
+* Do not push or open PRs; explain the git commands and let the user run them.

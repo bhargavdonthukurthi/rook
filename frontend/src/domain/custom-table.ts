@@ -50,7 +50,30 @@ export function hasAutoAmount(t: CustomTable): boolean {
 }
 export function isHeaderRow(t: CustomTable, r: number): boolean {
   const row = t.rows[r];
-  return !!row && row.length > 1 && row.slice(1).every((c) => c === "<<");
+  if (!row || row.length <= 1) return false;
+  if (row.slice(1).every((c) => c === "<<")) return true;
+  // A heading pasted into a table whose amount column is calculated: that cell is read-only, so the paste leaves it empty
+  // while every other cell after the first carries the merge marker. It is the same heading row, not a row with a stray amount.
+  const amount = t.amountColumnIndex;
+  return (
+    hasAutoAmount(t) &&
+    amount !== null &&
+    amount > 0 &&
+    amount < row.length &&
+    row[amount] === "" &&
+    row.length > 2 &&
+    row.every((c, i) => i === 0 || i === amount || c === "<<")
+  );
+}
+/** The table with every heading row written as the editor writes it (first cell, then `<<` across); same object when none differ. */
+export function normalizeBannerRows(t: CustomTable): CustomTable {
+  let rows: string[][] | null = null;
+  t.rows.forEach((row, r) => {
+    if (!isHeaderRow(t, r) || row.slice(1).every((c) => c === "<<")) return;
+    rows ??= t.rows.map((line) => [...line]);
+    for (let c = 1; c < row.length; c++) rows[r]![c] = "<<";
+  });
+  return rows ? { ...t, rows } : t;
 }
 export function convertToHeaderRow(
   t: CustomTable,
@@ -209,6 +232,8 @@ export function pasteGrid(
       line[c] = grid[i]![j]!;
       written++;
     }
+    // A pasted heading (first cell, then `<<`) becomes the row "Add heading row" writes, whatever the amount column holds.
+    if (isHeaderRow(t, r)) convertToHeaderRow(t, r);
   }
   return written;
 }

@@ -1,23 +1,26 @@
 # AGENTS.md
 ## Universal Agent Guidelines for the Rook Repository
 
+Status as of 2026-12-01: the backend is **Rust** (`rust_api/`: Axum 0.8, libsql/Turso) and the client is the **React web app** (`frontend/`: React 19, Vite, TypeScript, Tailwind 4, Radix, TanStack Query, Vitest, Storybook, Playwright; pnpm). The Python/FastAPI backend and the Flutter client are archived (git tag `archive/python-flutter-20261201`) and are no longer part of the build. The full facts, commands and rules are in [`CLAUDE.md`](./CLAUDE.md); read it first.
+
 This repository uses specialized AI coding agents to build a high-performance, modular SaaS platform:
 
 | Agent | Specialized Domain | Guidance File | Primary Tech Stack |
 | :--- | :--- | :--- | :--- |
-| **Claude (Claude Code)** | **Backend & Data Engineering** | [`CLAUDE.md`](./CLAUDE.md) | Python, FastAPI, Turso libSQL (SQLite), OCI Storage, Pydantic |
-| **Gemini (Antigravity CLI)** | **Frontend & UI/UX Engineering** | [`GEMINI.md`](./GEMINI.md) | React 19, Tailwind CSS 4, Radix/shadcn, Dart, Flutter, PDF Rendering |
+| **Claude (Claude Code)** | **Backend & Data Engineering** | [`CLAUDE.md`](./CLAUDE.md) | Rust, Axum, Turso libSQL (SQLite), OCI Storage, serde |
+| **Gemini (Antigravity CLI)** | **Frontend & UI/UX Engineering** | [`GEMINI.md`](./GEMINI.md) | React 19, Vite, TypeScript, Tailwind CSS 4, Radix/shadcn, PDF rendering |
 | **ChatGPT (OpenAI)** | **Full-Stack, Architecture & Copilot** | [`CHATGPT.md`](./CHATGPT.md) | Full-stack, Code Review, Testing, System Architecture |
 
 ---
 
 ## Single Source of Truth
-All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./ARCHITECTURE.md)**:
-* **The Base Engine**: Multi-tenancy, authentication, dynamic module entitlements, and centralized event logging.
+All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./ARCHITECTURE.md)** (its header maps the Python names used in the text to the Rust code):
+* **The Base Engine**: Multi-tenancy (every query scoped by `org_id` through `OrgContext`), authentication, dynamic module entitlements, and centralized event logging.
 * **Extensibility Model**: Stripe/Shopify-style `meta_json` on all primary tables (`orgs`, `clients`, `projects`, `documents`, `invoice_payments`) with SQLite virtual column indexing.
-* **Business Presets**: Subcontracting, Digital Agency, Professional Services, Direct Sales, and Custom.
+* **Business Presets**: Subcontracting, Digital Agency, Professional Services, Direct Sales, and Custom (`rust_api/src/modules.rs`).
 * **Soft Toggling**: Safe, non-destructive module enabling/disabling.
-* **AI Tool Ready**: Deterministic Pydantic schemas and event bus subscriptions.
+* **AI Tool Ready**: Deterministic request/response structs and event bus subscriptions.
+* **Conventions**: money is integer `*_minor`, retail quantities are `*_milli`; migrations are additive and idempotent (latest is 48 in `rust_api/src/migrations/mod.rs`).
 
 ---
 
@@ -43,10 +46,11 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 ---
 
 ## Workspace Navigation
-* `backend/` — FastAPI backend application, Turso pipeline client, migrations, and tests.
-* `frontend/` — React 19 + Vite 8 + Tailwind 4 web application.
-* `lib/` — Flutter multi-platform client (mobile, web, desktop).
+* `rust_api/` — Rust (Axum) backend: routes, db logic, migrations, worker, tests (`rust_api/README.md`).
+* `frontend/` — React 19 + Vite + TypeScript + Tailwind 4 web application (`frontend/AGENTS.md`).
+* `docs/` — retail API contract, runbooks, operations notes (some still describe the old Python stack).
 * `.agents/skills/` — Skills discovered by Gemini / Antigravity CLI.
 * `.claude/skills/` — Skills discovered by Claude Code.
 * `.chatgpt/skills/` — Skills discovered by ChatGPT / OpenAI.
 * `.chatgpt/SKILLS_MANIFEST.md` — Single-file compilation of all skills for ChatGPT Project Knowledge.
+* Some skills (`saas-fastapi-backend`, `fullstack-saas-architect`, the `flutter-*` skills, `pdf-document-engineering`) are legacy FastAPI/Flutter guidance; where they conflict with `CLAUDE.md` the Rust/React facts win.

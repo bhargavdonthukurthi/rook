@@ -9,12 +9,12 @@ This document aggregates all 14 specialized architectural, financial, backend, a
 - [database-architect](#database-architect)
 - [design-taste-frontend](#design-taste-frontend)
 - [financial-billing-engine](#financial-billing-engine)
-- [flutter-clean-architecture](#flutter-clean-architecture)
-- [flutter-ui-design-engineer](#flutter-ui-design-engineer)
-- [flutter-ui-expert](#flutter-ui-expert)
-- [fullstack-saas-architect](#fullstack-saas-architect)
-- [pdf-document-engineering](#pdf-document-engineering)
-- [saas-fastapi-backend](#saas-fastapi-backend)
+- [flutter-clean-architecture](#flutter-clean-architecture) (legacy: FastAPI/Flutter; backend is Rust now)
+- [flutter-ui-design-engineer](#flutter-ui-design-engineer) (legacy: FastAPI/Flutter; backend is Rust now)
+- [flutter-ui-expert](#flutter-ui-expert) (legacy: FastAPI/Flutter; backend is Rust now)
+- [fullstack-saas-architect](#fullstack-saas-architect) (legacy: FastAPI/Flutter; backend is Rust now)
+- [pdf-document-engineering](#pdf-document-engineering) (legacy: FastAPI/Flutter; backend is Rust now)
+- [saas-fastapi-backend](#saas-fastapi-backend) (legacy: FastAPI/Flutter; backend is Rust now)
 - [software-architect](#software-architect)
 - [ui-ux-design-system](#ui-ux-design-system)
 - [ui-ux-pro-max](#ui-ux-pro-max)
@@ -483,7 +483,7 @@ All financial totals must be evaluated in a strictly ordered, deterministic pipe
 
 <a name="flutter-clean-architecture"></a>
 
-# Skill: flutter-clean-architecture
+# Skill: flutter-clean-architecture (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: flutter-clean-architecture
@@ -535,7 +535,7 @@ skill to cover those areas.
 
 <a name="flutter-ui-design-engineer"></a>
 
-# Skill: flutter-ui-design-engineer
+# Skill: flutter-ui-design-engineer (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: flutter-ui-design-engineer
@@ -597,7 +597,7 @@ skill to cover them.
 
 <a name="flutter-ui-expert"></a>
 
-# Skill: flutter-ui-expert
+# Skill: flutter-ui-expert (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: flutter-ui-expert
@@ -718,7 +718,7 @@ LayoutBuilder(
 
 <a name="fullstack-saas-architect"></a>
 
-# Skill: fullstack-saas-architect
+# Skill: fullstack-saas-architect (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: fullstack-saas-architect
@@ -816,7 +816,7 @@ examples for those areas before relying on this skill to cover them.
 
 <a name="pdf-document-engineering"></a>
 
-# Skill: pdf-document-engineering
+# Skill: pdf-document-engineering (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: pdf-document-engineering
@@ -925,7 +925,7 @@ To allow interactive placement of digital company stamps and authorized signatur
 
 <a name="saas-fastapi-backend"></a>
 
-# Skill: saas-fastapi-backend
+# Skill: saas-fastapi-backend (legacy: FastAPI/Flutter; backend is Rust now)
 
 ---
 name: saas-fastapi-backend

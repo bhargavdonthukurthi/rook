@@ -140,7 +140,7 @@ export function PosShiftDialog({
 
         {active ? (
           <>
-            <div className="grid grid-cols-2 gap-3 rounded border border-border p-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 border border-border p-3 text-xs">
               <div>
                 <div className="text-muted-foreground">Opening float</div>
                 <div className="font-semibold">

@@ -6,6 +6,8 @@ import {
   type PDFPage,
   type PDFImage,
   type PDFEmbeddedPage,
+  type PDFFont,
+  setCharacterSpacing,
 } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
@@ -18,6 +20,8 @@ import {
 import {
   computedAmountForRow,
   hasAutoAmount,
+  normalizeBannerRows,
+  subtotalMinor,
   type CustomTable,
 } from "../domain/custom-table";
 import {
@@ -25,22 +29,52 @@ import {
   type PdfDocumentSpec,
   type PdfBlock,
   type PdfCellBlock,
+  type PdfBulletList,
   type PdfImage,
   type PdfInk,
+  type PdfLabelledBox,
   type PdfMoney,
   type PdfRichText,
   type PdfTable,
   type PdfText,
+  type PdfTextStyle,
 } from "./types";
 import {
   mergedCells,
   mergedRowGroups,
+  normalizeCanonical,
   resolveTableLayout,
   wrapText,
   type Measure,
 } from "./table-layout";
-import { canEncode, memoizeFont, metricStoreFor } from "./font-memo";
+import {
+  canEncode,
+  memoizeFont,
+  metricStoreFor,
+  reuseDeflatedFontStreams,
+} from "./font-memo";
+import {
+  STANDARD_FACES,
+  faceKey,
+  familiesIn,
+  isFamily,
+  normalizeStyle,
+  type Look,
+} from "./text-style";
 import { bidiRuns, requiresShaping } from "./text-shaping";
+import {
+  STRIP_GAP,
+  drawClassicPageLabel,
+  drawClassicStrip,
+  planClassicFooter,
+  planClassicHeader,
+} from "./classic-chrome";
+import type {
+  LayoutPage,
+  LayoutRegion,
+  LayoutRegionKind,
+  PdfLayoutReport,
+} from "./layout-report";
 import {
   HEADING_SIZES,
   HEADING_SPACE_AFTER,
@@ -53,12 +87,20 @@ import {
   type Piece,
   type RichLine,
 } from "./rich-text";
+/** Height of the band a page break block reports in the layout (it draws nothing itself). */
+const PAGE_BREAK_BAND = 14;
 const black = rgb(0, 0, 0),
   white = rgb(1, 1, 1),
   border = rgb(0.6, 0.6, 0.6);
 /** Table header looks. Solid uses the brand colour; the other fills are fixed neutrals (charcoal, light tint, none). */
 const charcoal = rgb(24 / 255, 24 / 255, 27 / 255),
   tint = rgb(241 / 255, 245 / 255, 249 / 255);
+/** Neutral greys of the ruled totals (grey800) and of a table's section banners (grey100, grey200). */
+const grey800 = rgb(66 / 255, 66 / 255, 66 / 255),
+  bannerFills = {
+    grey100: rgb(245 / 255, 245 / 255, 245 / 255),
+    grey200: rgb(238 / 255, 238 / 255, 238 / 255),
+  } as const;
 const densityFactor = { compact: 0.6, standard: 1, relaxed: 1.5 } as const;
 function readableInk(fill: ReturnType<typeof rgb>) {
   const lin = (v: number) =>
@@ -67,6 +109,16 @@ function readableInk(fill: ReturnType<typeof rgb>) {
     0.2126 * lin(fill.red) + 0.7152 * lin(fill.green) + 0.0722 * lin(fill.blue);
   // Same rule as the template preview: white text when it reaches 4.5:1 on the fill, otherwise black.
   return 1.05 / (luminance + 0.05) >= 4.5 ? white : black;
+}
+/** A `#RRGGBB` colour of the page itself (fill, frame). */
+function layoutColor(value: string, what: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(value))
+    throw new DocumentEngineError("invalid-layout", `Invalid ${what} colour.`);
+  return rgb(
+    parseInt(value.slice(1, 3), 16) / 255,
+    parseInt(value.slice(3, 5), 16) / 255,
+    parseInt(value.slice(5, 7), 16) / 255,
+  );
 }
 function brandColor(value?: string) {
   if (!value) return black;
@@ -80,6 +132,44 @@ function brandColor(value?: string) {
     parseInt(value.slice(3, 5), 16) / 255,
     parseInt(value.slice(5, 7), 16) / 255,
   );
+}
+/**
+ * The table with an in-grid Subtotal row added: the label in the first cell, merged across the cells before the amount
+ * column, and the table's own subtotal in the amount column. `layoutTable` is the same table with only the amount cell
+ * filled in, so the column widths are measured on the amount and not on the (merged) label. Null when the table has no
+ * amount column to add up (or it is the first column, so the label has no cell before it), or no rows.
+ */
+function withSubtotalRow(
+  source: CustomTable,
+  currency: string,
+  label = "Subtotal",
+): { table: CustomTable; layoutTable: CustomTable; index: number } | null {
+  const at = source.amountColumnIndex;
+  if (
+    at === null ||
+    at < 1 ||
+    at >= source.headers.length ||
+    source.rows.length === 0 ||
+    source.showSubtotal === false
+  )
+    return null;
+  const exponent = exponentForCurrency(currency),
+    amount = decimalMoney(subtotalMinor(source, exponent), exponent);
+  const row = source.headers.map((_, c) =>
+    c === 0 ? label : c < at ? "<<" : c === at ? amount : "",
+  );
+  const probe = source.headers.map((_, c) => (c === at ? amount : ""));
+  return {
+    table: {
+      ...source,
+      rows: [...source.rows, row],
+      rowHeights: source.rowHeights
+        ? [...source.rowHeights, 0]
+        : source.rowHeights,
+    },
+    layoutTable: { ...source, rows: [...source.rows, probe] },
+    index: source.rows.length,
+  };
 }
 /** The design size every engine-chosen text size is relative to. */
 function baseFontSizeScale(size: number | undefined): number {
@@ -128,9 +218,44 @@ async function decodeAsset<T>(
     throw new DocumentEngineError(code, message);
   }
 }
+/** The PDF of `spec`, bytes only. The same render as `renderPdfWithLayout`, which also says where things landed. */
 export async function renderPdfBytes(
   spec: PdfDocumentSpec,
 ): Promise<Uint8Array> {
+  return (await renderPdfWithLayout(spec)).bytes;
+}
+/**
+ * The PDF of `spec` and a layout report: for each page its size, and the rectangles the design's blocks, rows, table
+ * rows, header, title strip and footer occupy on it (points from the page's top-left; see `layout-report.ts`). The
+ * report is a pure side effect of the drawing loop, so the bytes are the same as without it. Blocks carry the design
+ * ids they report under in `sourceId` / `rowId` (`PdfSource`); blocks without ids appear only inside their row.
+ */
+export async function renderPdfWithLayout(
+  spec: PdfDocumentSpec,
+): Promise<{ bytes: Uint8Array; layout: PdfLayoutReport }> {
+  // Keep-together groups (`PdfSource.keepGroup`) are decided by measuring: a pass lays the document out, reports which
+  // groups ended up split across two pages although they fit on one, and the next pass starts the first such group on a
+  // fresh page. A document with no group takes exactly one pass, the same render as before.
+  const forced = new Set<string>();
+  for (let pass = 0; ; pass++) {
+    const { keep, ...out } = await renderPass(spec, forced);
+    const split = keep.find((group) => group.split && !forced.has(group.id));
+    if (!split || pass >= MAX_KEEP_PASSES) return out;
+    forced.add(split.id);
+  }
+}
+/** Most extra layout passes a document with keep-together groups takes (one per group that had to move). */
+const MAX_KEEP_PASSES = 12;
+/** How a keep-together group landed in a pass: `split` is true when it crossed a page although it fits on one. */
+type KeepOutcome = { id: string; split: boolean };
+async function renderPass(
+  spec: PdfDocumentSpec,
+  forcedBreaks: ReadonlySet<string>,
+): Promise<{
+  bytes: Uint8Array;
+  layout: PdfLayoutReport;
+  keep: KeepOutcome[];
+}> {
   if (
     !Number.isSafeInteger(spec.orgId) ||
     spec.orgId <= 0 ||
@@ -145,6 +270,8 @@ export async function renderPdfBytes(
   doc.setProducer("SoloHQ document engine");
   const color = brandColor(spec.branding.color);
   doc.registerFontkit(fontkit);
+  // The whole-file fonts are deflated once, not on every save (byte-identical output).
+  reuseDeflatedFontStreams(doc, [spec.fonts?.regular, spec.fonts?.bold]);
   // Full embedding is required for the supplied variable Inter.ttf; subsetting loses outlines despite valid extraction.
   const font = spec.fonts
     ? await decodeAsset(
@@ -172,6 +299,17 @@ export async function renderPdfBytes(
     memoizeFont(font, fontStore);
     if (bold !== font) memoizeFont(bold, metricStoreFor(spec.fonts.bold!));
   }
+  /**
+   * The standard fonts (regular, bold, italic, bold italic of Helvetica, Times or Courier) that the spec's typography
+   * asks for, embedded up front (a standard font is only a name: nothing is added to the file for a family nobody uses).
+   * `docFamily` is the family of every text that names none; "inter" is the document font itself.
+   */
+  const docFamily = isFamily(spec.fontFamily) ? spec.fontFamily : "inter";
+  const standard = new Map<string, PDFFont>();
+  for (const family of familiesIn(spec))
+    for (const [at, name] of STANDARD_FACES[family].entries())
+      standard.set(faceKey(family, at % 2 === 1, at >= 2), await doc.embedFont(name));
+  const standardFaces = new Set(standard.values());
   /** True when the document font can encode a string (a custom font remembers the answer across renders). */
   const fontEncodes = (value: string) => {
     if (fontStore) return canEncode(font, value);
@@ -186,12 +324,24 @@ export async function renderPdfBytes(
   const scale = baseFontSizeScale(spec.baseFontSize);
   const boldGlyphs = new Set(bold === font ? [] : bold.getCharacterSet());
   /** The bold face for a string, or the regular face when the bold face lacks one of its glyphs (never an error). */
-  const face = (value: string, isBold: boolean) =>
-    isBold &&
-    (bold === font ||
-      [...value].every((ch) => boldGlyphs.has(ch.codePointAt(0)!)))
+  const face = (
+    value: string,
+    isBold: boolean,
+    family: Look["family"] = docFamily,
+    italic = false,
+  ): PDFFont => {
+    // A standard family prints in its own faces, but only a string it can encode: anything else (a rupee sign,
+    // Arabic) falls back to the document font for that string, so asking for a family never throws.
+    if (family !== "inter") {
+      const own = standard.get(faceKey(family, isBold, italic));
+      if (own && canEncode(own, value)) return own;
+    }
+    return isBold &&
+      (bold === font ||
+        [...value].every((ch) => boldGlyphs.has(ch.codePointAt(0)!)))
       ? bold
       : font;
+  };
   const text = (raw: string) => {
     if (requiresShaping(raw) && !spec.shaper)
       throw new DocumentEngineError(
@@ -213,10 +363,22 @@ export async function renderPdfBytes(
   /** A left-to-right stretch of a mixed line is drawn as vector text, unless the font lacks one of its glyphs. */
   const drawsAsVector = (run: { text: string; rtl: boolean }) =>
     !run.rtl && encodable(run.text.replaceAll("\u00a0", " "));
-  const measure: Measure = (value, size, isBold) => {
+  /** Width of a string, in the document's own look or in `look` (family, italic face, letter spacing). */
+  const measureWith = (
+    value: string,
+    size: number,
+    isBold: boolean | undefined,
+    look?: Look,
+  ): number => {
     const safe = text(value);
-    if (!requiresShaping(safe))
-      return face(safe, !!isBold).widthOfTextAtSize(safe, size);
+    if (!requiresShaping(safe)) {
+      const w = face(safe, !!isBold, look?.family, look?.italic).widthOfTextAtSize(
+        safe,
+        size,
+      );
+      // Letter spacing adds its points after every character (shaped text is never spaced).
+      return look?.spacing ? w + look.spacing * [...safe].length : w;
+    }
     const runs = bidiRuns(safe);
     if (runs.length === 1) return spec.shaper!.measure(safe, size, !!isBold);
     return runs.reduce((sum, run) => {
@@ -224,11 +386,16 @@ export async function renderPdfBytes(
       return (
         sum +
         (drawsAsVector(run)
-          ? face(part, !!isBold).widthOfTextAtSize(part, size)
+          ? face(part, !!isBold, look?.family).widthOfTextAtSize(part, size)
           : spec.shaper!.measure(run.text, size, !!isBold))
       );
     }, 0);
   };
+  const measure: Measure = (value, size, isBold) =>
+    measureWith(value, size, isBold);
+  /** A measurer bound to a look; the plain one when there is none. */
+  const measureFor = (look?: Look): Measure =>
+    look ? (value, size, isBold) => measureWith(value, size, isBold, look) : measure;
   const primaryTable = spec.blocks.find((block) => block.type === "table");
   const landscape =
     (spec.page?.orientation ??
@@ -267,33 +434,88 @@ export async function renderPdfBytes(
       0,
       height / 2,
     ),
-    available = width - 2 * margin;
+    // The right margin is the left one unless the spec gives its own (`page.marginRight`), so a page without it lays out
+    // with the very same numbers as before.
+    marginRight = finite(
+      spec.page?.marginRight ?? margin,
+      "right margin",
+      0,
+      Math.min(width, height) / 3,
+    ),
+    rightEdge = width - marginRight,
+    available = marginRight === margin ? width - 2 * margin : width - margin - marginRight,
+    /** Centres a stretch of `w` points in the text column (the page's centre when both margins are equal). */
+    mid = (w: number) =>
+      marginRight === margin ? (width - w) / 2 : margin + (available - w) / 2;
   // The footer note shares the "Page X of Y" baseline; it is centred between the page label and the opposite margin,
   // and its lines stack upward, so body content stops above the highest line (never below the bottom margin).
+  // Classic chrome (opt-in): the header and the foot rule follow the company header's letterhead rules, so they print
+  // unless a letterhead or pre-printed page is in the way (and `headerOverBackground` says to print over it).
+  const classic = spec.page?.chrome === "classic",
+    classicOn =
+      classic &&
+      !preprinted &&
+      (!spec.branding.letterhead || !!spec.page?.headerOverBackground);
+  const classicFoot = classic
+    ? planClassicFooter({
+        width,
+        margin,
+        bottom,
+        scale,
+        chromeOn: classicOn,
+        contactLine: spec.branding.contactLine,
+        brand: color,
+        black,
+        // Times Roman is a standard PDF font (nothing to embed); the contact line falls back to the document font when
+        // Times cannot draw it (for example Arabic or a currency sign outside Latin-1).
+        serif:
+          classicOn && spec.branding.contactLine?.trim()
+            ? await doc.embedFont(StandardFonts.TimesRoman)
+            : null,
+        measure,
+        requiresShaping,
+        safe: safeBaseText,
+        draw: (...args) => draw(...args),
+      })
+    : null;
+  const numbers = spec.page?.pageNumbers;
   const footerSize = 8,
     footerLeading = 10,
-    footerBaseline = Math.max(8, bottom - 16),
+    /** The standard page's label sits here; a footer note shares it, or stacks above a label that is centred. */
+    labelBaseline = Math.max(8, bottom - 16),
+    footerBaseline = classicFoot
+      ? classicFoot.noteBase
+      : labelBaseline +
+        (spec.page?.pageNumbers?.position === "center" &&
+        spec.footerNote?.trim()
+          ? footerLeading
+          : 0),
     pageLabelWidth = measure("Page 999 of 999", footerSize),
     footerNote = spec.footerNote?.trim(),
     footerLines = footerNote
       ? wrapText(
           text(footerNote),
-          Math.max(40, available - 2 * (pageLabelWidth + 12)),
+          classic
+            ? available
+            : Math.max(40, available - 2 * (pageLabelWidth + 12)),
           footerSize,
           measure,
           false,
           true,
         )
       : [],
-    floor = footerLines.length
-      ? Math.max(
-          bottom,
-          footerBaseline +
-            (footerLines.length - 1) * footerLeading +
-            footerSize +
-            6,
-        )
-      : bottom;
+    floor = Math.max(
+      footerLines.length
+        ? Math.max(
+            bottom,
+            footerBaseline +
+              (footerLines.length - 1) * footerLeading +
+              footerSize +
+              6,
+          )
+        : bottom,
+      classicFoot?.floor ?? 0,
+    );
   const image = async (
     value: PdfImage,
     code: DocumentEngineError["code"] = "invalid-branding",
@@ -406,6 +628,95 @@ export async function renderPdfBytes(
   let page!: PDFPage;
   let y = 0,
     bodyTop = 0;
+  // Layout report. A pure side effect of the drawing below: it only reads positions the drawing already computed, never
+  // measures or draws anything, so the PDF is the same with or without it. Extents are in the engine's own bottom-up y
+  // (`top` above `bottom`) and become top-left coordinates in `report()`.
+  type Extent = { x0: number; x1: number; top: number; bottom: number };
+  type Spans = Map<number, Extent>;
+  type Source = { sourceId?: string; rowId?: string };
+  const addExtent = (spans: Spans, at: number, extent: Extent) => {
+    const known = spans.get(at);
+    if (!known) spans.set(at, { ...extent });
+    else {
+      known.x0 = Math.min(known.x0, extent.x0);
+      known.x1 = Math.max(known.x1, extent.x1);
+      known.top = Math.max(known.top, extent.top);
+      known.bottom = Math.min(known.bottom, extent.bottom);
+    }
+  };
+  const region = (
+    kind: LayoutRegionKind,
+    id: string,
+    at: number,
+    extent: Extent,
+    more: Partial<LayoutRegion> = {},
+  ): LayoutRegion => ({
+    id,
+    kind,
+    page: at,
+    x: extent.x0,
+    y: height - extent.top,
+    w: extent.x1 - extent.x0,
+    h: extent.top - extent.bottom,
+    ...more,
+  });
+  const chromeRegions: LayoutRegion[] = [],
+    blockRegions: LayoutRegion[] = [],
+    tableRowRegions: LayoutRegion[] = [],
+    rowSpans = new Map<string, Spans>();
+  /** Header, title strip and footer: the page chrome, recorded as drawn (a region with no height is not recorded). */
+  const chromeRegion = (kind: "header" | "title" | "footer", at: number, extent: Extent) => {
+    if (extent.top - extent.bottom > 0 && extent.x1 - extent.x0 > 0)
+      chromeRegions.push(region(kind, kind, at, extent));
+  };
+  /** The design block being drawn, and the run of consecutive blocks of one design block (one region per page). */
+  let current: Source | null = null,
+    group: { sourceId: string; rowId?: string; spans: Spans } | null = null,
+    blockOn = true;
+  const flushGroup = () => {
+    if (!group) return;
+    for (const [at, extent] of [...group.spans].sort((a, b) => a[0] - b[0]))
+      if (extent.top - extent.bottom > 0)
+        blockRegions.push(
+          region("block", group.sourceId, at, extent, group.rowId ? { rowId: group.rowId } : {}),
+        );
+    group = null;
+  };
+  const beginSource = (source: Source) => {
+    if (group && group.sourceId !== source.sourceId) flushGroup();
+    if (source.sourceId && !group)
+      group = {
+        sourceId: source.sourceId,
+        ...(source.rowId ? { rowId: source.rowId } : {}),
+        spans: new Map(),
+      };
+    current = source.sourceId || source.rowId ? source : null;
+  };
+  /** What the current block drew on the current page, from `top` down to `bottom`. */
+  const touch = (top: number, bottom: number, x0 = margin, x1 = rightEdge) => {
+    if (!current) return;
+    const extent = { x0, x1, top, bottom },
+      at = pages.length - 1;
+    if (blockOn && group) addExtent(group.spans, at, extent);
+    if (current.rowId) {
+      let spans = rowSpans.get(current.rowId);
+      if (!spans) rowSpans.set(current.rowId, (spans = new Map()));
+      addExtent(spans, at, extent);
+    }
+  };
+  const report = (): PdfLayoutReport => {
+    flushGroup();
+    const rowRegions: LayoutRegion[] = [];
+    for (const [rowId, spans] of rowSpans)
+      for (const [at, extent] of [...spans].sort((a, b) => a[0] - b[0]))
+        if (extent.top - extent.bottom > 0)
+          rowRegions.push(region("row", rowId, at, extent));
+    const sizes: LayoutPage[] = pages.map(() => ({ width, height }));
+    return {
+      pages: sizes,
+      regions: [...chromeRegions, ...rowRegions, ...blockRegions, ...tableRowRegions],
+    };
+  };
   const shapedDraws: {
     page: PDFPage;
     text: string;
@@ -424,6 +735,8 @@ export async function renderPdfBytes(
     ink = black,
     /** Italic draws the text skewed; shaped (Arabic) text is never skewed. */
     italic = false,
+    /** Family, real italic, underline and letter spacing; shaped (Arabic) text keeps only its colour, size and weight. */
+    look?: Look,
   ) => {
     const safe = text(value);
     if (requiresShaping(safe)) {
@@ -445,7 +758,7 @@ export async function renderPdfBytes(
       for (const run of runs) {
         if (runs.length > 1 && drawsAsVector(run)) {
           const part = run.text.replaceAll("\u00a0", " "),
-            runFace = face(part, fontStyle === "bold");
+            runFace = face(part, fontStyle === "bold", look?.family);
           page.drawText(part, {
             x: cursor,
             y: baseline,
@@ -467,16 +780,40 @@ export async function renderPdfBytes(
         });
         cursor += spec.shaper!.measure(run.text, size, fontStyle === "bold");
       }
-    } else
+    } else {
+      const wantItalic = italic || !!look?.italic,
+        drawn = face(safe, fontStyle === "bold", look?.family, wantItalic);
+      // Letter spacing is the PDF text state `Tc`, set before the text and put back after it.
+      if (look?.spacing) page.pushOperators(setCharacterSpacing(look.spacing));
       page.drawText(safe, {
         x,
         y: baseline,
         size,
-        font: face(safe, fontStyle === "bold"),
+        font: drawn,
         color: ink,
-        // pdf-lib's ySkew tilts the vertical strokes to the right (its xSkew would tilt the baseline).
-        ...(italic ? { ySkew: degrees(ITALIC_SKEW_DEGREES) } : {}),
+        // pdf-lib's ySkew tilts the vertical strokes to the right (its xSkew would tilt the baseline). A standard font
+        // prints its real italic face instead of a skewed upright one.
+        ...(wantItalic && !standardFaces.has(drawn)
+          ? { ySkew: degrees(ITALIC_SKEW_DEGREES) }
+          : {}),
       });
+      if (look?.spacing) page.pushOperators(setCharacterSpacing(0));
+      if (look?.underline) {
+        const at = baseline - size * UNDERLINE_OFFSET;
+        page.drawLine({
+          start: { x, y: at },
+          end: {
+            x:
+              x +
+              drawn.widthOfTextAtSize(safe, size) +
+              (look.spacing ? look.spacing * [...safe].length : 0),
+            y: at,
+          },
+          thickness: Math.max(0.4, size * UNDERLINE_THICKNESS),
+          color: ink,
+        });
+      }
+    }
   };
   /**
    * An Arabic watermark is shaped like every other Arabic text: through the shaper, as pictures placed along the
@@ -592,10 +929,60 @@ export async function renderPdfBytes(
       16 *
       scale +
     10;
+  // Classic chrome: the header is planned once (every page prints the same one); `classicAfterHeader` is where the body
+  // starts on every page below it (the first page's title strip comes after it).
+  const classicHeader =
+    classicOn && (spec.branding.header?.look ?? "classic") === "classic"
+      ? planClassicHeader({
+          width,
+          height,
+          margin,
+          top,
+          available,
+          scale,
+          branding: spec.branding,
+          logo,
+          brand: color,
+          black,
+          muted: inks.muted,
+          white,
+          measure,
+          encodable,
+          requiresShaping,
+          draw: (...args) => draw(...args),
+          finite,
+        })
+      : null;
+  let classicAfterHeader = 0;
+  // Page fill and frame (opt-in; absent draws nothing). Colours are `#RRGGBB`; anything else is refused.
+  const pageFill = spec.page?.background
+    ? layoutColor(spec.page.background, "page background")
+    : null;
+  const pageFrame = spec.page?.border
+    ? {
+        color: layoutColor(spec.page.border.color, "page border"),
+        width: finite(spec.page.border.width, "page border width", 0.1, 20),
+        inset: finite(
+          spec.page.border.inset,
+          "page border inset",
+          0,
+          Math.min(width, height) / 4,
+        ),
+      }
+    : null;
   const newPage = () => {
-    const continuation = pages.length > 0 && !background;
+    const continuation = pages.length > 0 && !background && !classic;
     page = doc.addPage([width, height]);
     pages.push(page);
+    // The page fill is the first thing drawn, so the letterhead, the watermark and the content all sit on top of it.
+    if (pageFill)
+      page.drawRectangle({
+        x: 0,
+        y: 0,
+        width,
+        height,
+        color: pageFill,
+      });
     if (background) {
       const box = backgroundBox!;
       if ("scaleToFit" in background)
@@ -610,6 +997,15 @@ export async function renderPdfBytes(
         });
     }
     drawWatermark();
+    if (pageFrame)
+      page.drawRectangle({
+        x: pageFrame.inset,
+        y: pageFrame.inset,
+        width: width - 2 * pageFrame.inset,
+        height: height - 2 * pageFrame.inset,
+        borderColor: pageFrame.color,
+        borderWidth: pageFrame.width,
+      });
     y = height - top;
     if (continuation) {
       for (const line of compactLines()) {
@@ -626,7 +1022,7 @@ export async function renderPdfBytes(
       y -= 6;
       page.drawLine({
         start: { x: margin, y },
-        end: { x: width - margin, y },
+        end: { x: rightEdge, y },
         thickness: 0.5,
         color: border,
       });
@@ -639,8 +1035,20 @@ export async function renderPdfBytes(
         );
       return;
     }
-    if (
-      (!background || (headerOverBackground && pages.length === 1)) &&
+    if (classicHeader) {
+      classicHeader.draw(page);
+      const { x, width: w, top: t, bottom: b } = classicHeader.extent;
+      chromeRegion("header", pages.length - 1, {
+        x0: x,
+        x1: x + w,
+        top: height - t,
+        bottom: height - b,
+      });
+      y = classicHeader.bodyY;
+    } else if (
+      (classic
+        ? classicOn
+        : !background || (headerOverBackground && pages.length === 1)) &&
       !preprinted
     ) {
       // Sizes are design sizes (the defaults are the original header); line heights keep the original 18/14 and 12/9.
@@ -743,19 +1151,59 @@ export async function renderPdfBytes(
       // Beside the text, the header is as tall as the taller of the logo and the text.
       if (beside && dimensions)
         y = Math.min(y, headerTop - dimensions.height);
+      chromeRegion("header", pages.length - 1, {
+        x0: margin,
+        x1: margin + available,
+        top: headerTop,
+        bottom: y,
+      });
       y -= 8;
     }
-    for (const line of wrapText(
-      titleText,
-      available,
-      12 * scale,
-      measure,
-      true,
-    )) {
+    if (classic) classicAfterHeader = y;
+    // The classic page prints its title once (the strip, or the usual line); later pages have the repeated header only.
+    // The standard page prints the strip on its first page too when the title block asks for one (the other pages keep
+    // the title line, as the compact header of a continuation page or, over a letterhead, the 12 pt line).
+    const stripHere = pages.length === 1 && !!spec.titleStrip;
+    const plainTitle = classic ? pages.length === 1 && !spec.titleStrip : !stripHere;
+    const titleTop = y;
+    for (const line of plainTitle
+      ? wrapText(titleText, available, 12 * scale, measure, true)
+      : []) {
       draw(line, margin, y - 12 * scale, 12 * scale, "bold", color);
       y -= 16 * scale;
     }
-    y -= 10;
+    if (plainTitle)
+      chromeRegion("title", pages.length - 1, {
+        x0: margin,
+        x1: margin + available,
+        top: titleTop,
+        bottom: y,
+      });
+    if (plainTitle) y -= 10;
+    else if (stripHere && spec.titleStrip)
+      y = drawClassicStrip({
+        width,
+        margin,
+        marginRight,
+        available,
+        scale,
+        black,
+        measure,
+        draw: (...args) => draw(...args),
+        page,
+        strip: spec.titleStrip,
+        // The standard page keeps its brand-coloured title; the classic strip is black.
+        ...(classic ? {} : { titleInk: color }),
+        y,
+      });
+    if (!plainTitle && stripHere && spec.titleStrip)
+      chromeRegion("title", pages.length - 1, {
+        x0: margin,
+        x1: margin + available,
+        top: titleTop,
+        // The strip returns the y the body continues from, `STRIP_GAP` under it.
+        bottom: y + STRIP_GAP,
+      });
     bodyTop = y;
     if (bodyTop - floor < 30)
       throw new DocumentEngineError(
@@ -766,7 +1214,9 @@ export async function renderPdfBytes(
   newPage();
   // Later pages have the compact header, so they hold more than the first; a block only errors if it fits on none.
   const capacity = () =>
-    (background
+    (classic
+      ? classicAfterHeader
+      : background
       ? headerOverBackground
         ? Math.max(bodyTop, height - top - titleBlockHeight())
         : bodyTop
@@ -781,47 +1231,122 @@ export async function renderPdfBytes(
       );
     if (y - required < floor) newPage();
   };
+  /**
+   * What a text block prints with: its typography (`PdfText.style`) over its own size, weight, ink and alignment. A block
+   * without a style gets exactly the values it always printed with (size, 1.3 line height, 8 pt gap below).
+   */
+  const textTypo = (block: PdfText) => {
+    const st = normalizeStyle(block.style);
+    const size =
+      st?.size ?? finite(block.size ?? 10 * scale, "font size", 6.5, 100);
+    return {
+      size,
+      isBold: st?.bold ?? block.bold,
+      look: st?.look,
+      m: measureFor(st?.look),
+      lineHeight: size * (st?.lineHeight ?? 1.3),
+      customLeading: st?.lineHeight !== undefined,
+      ink: st?.ink ?? inkOf(block.color),
+      align: st?.align ?? block.align,
+      gap: st?.after ?? 8,
+      before: st?.before ?? 0,
+    };
+  };
+  /** `wrapText`, also telling for each line whether justify may stretch it (the last line of a paragraph never is). */
+  const wrapStretch = (
+    value: string,
+    lineWidth: number,
+    size: number,
+    m: Measure,
+    isBold: boolean | undefined,
+    breakLong: boolean,
+  ) =>
+    normalizeCanonical(value)
+      .split("\n")
+      .flatMap((paragraphText) => {
+        const lines = wrapText(paragraphText, lineWidth, size, m, isBold, breakLong);
+        return lines.map((line, i) => ({ line, stretch: i < lines.length - 1 }));
+      });
+  /** One justified line: every word placed on its own so the spaces carry the room left of the line's natural width. */
+  const drawJustified = (
+    line: string,
+    x: number,
+    lineWidth: number,
+    baseline: number,
+    t: ReturnType<typeof textTypo>,
+  ) => {
+    const words = line.split(" "),
+      natural =
+        words.reduce((sum, word) => sum + t.m(word, t.size, t.isBold), 0) +
+        (words.length - 1) * t.m(" ", t.size, t.isBold),
+      extra =
+        words.length > 1 ? Math.max(0, lineWidth - natural) / (words.length - 1) : 0,
+      // One rule under the whole line rather than a broken one under each word.
+      wordLook = t.look ? { ...t.look, underline: false } : undefined;
+    let cursor = x;
+    words.forEach((word, i) => {
+      if (word)
+        draw(word, cursor, baseline, t.size, t.isBold ? "bold" : "regular", t.ink, false, wordLook);
+      cursor += t.m(word, t.size, t.isBold) + (i < words.length - 1 ? t.m(" ", t.size, t.isBold) + extra : 0);
+    });
+    if (t.look?.underline && extra > 0) {
+      const at = baseline - t.size * UNDERLINE_OFFSET;
+      page.drawLine({
+        start: { x, y: at },
+        end: { x: x + lineWidth, y: at },
+        thickness: Math.max(0.4, t.size * UNDERLINE_THICKNESS),
+        color: t.ink,
+      });
+    }
+  };
   const paragraph = (block: PdfText, followingHeight = 0) => {
-    const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
-      lines = wrapText(
-        text(block.text),
-        available,
-        size,
-        measure,
-        block.bold,
-        true,
-      ),
-      lineHeight = size * 1.3;
-    if (block.keepTogether) ensure(lines.length * lineHeight + 8);
+    const t = textTypo(block),
+      { size, lineHeight, m, gap } = t,
+      wrapped =
+        t.align === "justify"
+          ? wrapStretch(text(block.text), available, size, m, t.isBold, true)
+          : null,
+      lines = wrapped
+        ? wrapped.map((entry) => entry.line)
+        : wrapText(text(block.text), available, size, m, t.isBold, true);
+    if (block.keepTogether) ensure(lines.length * lineHeight + gap);
     else if (block.keepWithNext)
       ensure(
-        Math.min(lines.length * lineHeight + 8 + followingHeight, capacity()),
+        Math.min(lines.length * lineHeight + gap + followingHeight, capacity()),
       );
-    for (const line of lines) {
-      if (measure(line, size, block.bold) > available + 0.01)
+    // Space above is dropped at the top of a page, like the space above a heading.
+    if (t.before && y < bodyTop - 0.5) y -= t.before;
+    for (const [at, line] of lines.entries()) {
+      if (m(line, size, t.isBold) > available + 0.01)
         throw new DocumentEngineError(
           "invalid-layout",
           "A text word cannot fit on the page.",
         );
       ensure(lineHeight);
-      const lineWidth = measure(line, size, block.bold),
+      touch(y, y - lineHeight);
+      const lineWidth = m(line, size, t.isBold),
         x =
-          block.align === "right"
-            ? width - margin - lineWidth
-            : block.align === "center"
-              ? (width - lineWidth) / 2
+          t.align === "right"
+            ? rightEdge - lineWidth
+            : t.align === "center"
+              ? mid(lineWidth)
               : margin;
-      draw(
-        line,
-        x,
-        y - size,
-        size,
-        block.bold ? "bold" : "regular",
-        inkOf(block.color),
-      );
+      if (wrapped?.[at]?.stretch)
+        drawJustified(line, margin, available, y - size, t);
+      else
+        draw(
+          line,
+          x,
+          y - size,
+          size,
+          t.isBold ? "bold" : "regular",
+          t.ink,
+          false,
+          t.look,
+        );
       y -= lineHeight;
     }
-    y -= 8;
+    y -= gap;
   };
   /** Design size of a rich paragraph's text: its heading size, else the body size (both scaled by the base size). */
   const richSize = (block: PdfRichText) =>
@@ -839,7 +1364,21 @@ export async function renderPdfBytes(
       ![1, 2, 3, 4].includes(block.heading as number)
     )
       throw new DocumentEngineError("invalid-layout", "Invalid heading level.");
-    const size = finite(richSize(block), "font size", 6.5, 100);
+    const st = normalizeStyle(block.style);
+    const size = st?.size ?? finite(richSize(block), "font size", 6.5, 100);
+    // Family and letter spacing apply to every run; italic and underline are per piece (the runs carry them).
+    const richLook: Look | undefined =
+      st?.look && (st.look.family || st.look.spacing)
+        ? {
+            ...(st.look.family ? { family: st.look.family } : {}),
+            ...(st.look.spacing ? { spacing: st.look.spacing } : {}),
+          }
+        : undefined;
+    /** Width of a piece's text: the real italic face of a standard font is a different width from the upright one. */
+    const pm = (value: string, isBold: boolean, italic?: boolean) =>
+      richLook || (italic && docFamily !== "inter")
+        ? measureWith(value, size, isBold, { ...richLook, italic: !!italic })
+        : measure(value, size, isBold);
     const pieces: Piece[] = [];
     for (const run of block.runs) {
       // A line feed in a run is a tight line break (layoutRuns splits on it); the font never sees it.
@@ -847,9 +1386,9 @@ export async function renderPdfBytes(
       if (value)
         pieces.push({
           text: value,
-          bold: !!run.bold || !!block.heading,
-          italic: !!run.italic,
-          underline: !!run.underline,
+          bold: !!run.bold || (st?.bold ?? !!block.heading),
+          italic: !!run.italic || !!st?.look?.italic,
+          underline: !!run.underline || !!st?.look?.underline,
         });
     }
     // Nothing to print: an empty paragraph leaves no gap either.
@@ -866,7 +1405,7 @@ export async function renderPdfBytes(
           ? Math.max(1, Math.floor(list.index!))
           : 1;
       marker = text(list.type === "number" ? `${index}. ` : "• ");
-      markerWidth = measure(marker, size, false);
+      markerWidth = pm(marker, false);
       indent = Math.max(
         0,
         Math.min(level * LIST_INDENT, containerWidth - markerWidth - 40),
@@ -876,7 +1415,7 @@ export async function renderPdfBytes(
     const lines = layoutRuns(
       pieces,
       area,
-      (value, isBold) => measure(value, size, isBold),
+      pm,
       breakLong,
     );
     return {
@@ -887,14 +1426,21 @@ export async function renderPdfBytes(
       markerWidth,
       /** The marker is printed on the first line of an item only (a continued paragraph is just indented). */
       marker: list && !list.continued ? marker : "",
-      lineHeight: size * 1.3,
-      align: block.align ?? "left",
+      lineHeight: size * (st?.lineHeight ?? 1.3),
+      align: st?.align ?? block.align ?? "left",
       heading: block.heading,
+      /** Typography: ink and look of every piece, the width of a piece, and the space above (absent: the default). */
+      ink: st?.ink,
+      look: richLook,
+      pm,
+      before: st?.before,
     };
   };
   type RichPlan = NonNullable<ReturnType<typeof planRich>>;
   /** Space below a rich paragraph: tight under a heading, none between list paragraphs, else the usual 8 pt. */
   const richGapAfter = (block: PdfRichText, next: PdfBlock | undefined) => {
+    const own = normalizeStyle(block.style)?.after;
+    if (own !== undefined) return own;
     if (block.heading) return HEADING_SPACE_AFTER;
     const a = block.list,
       b = next?.type === "rich" ? next.list : undefined;
@@ -938,7 +1484,8 @@ export async function renderPdfBytes(
             ];
       x = markerX;
     } else {
-      if (withMarker) draw(plan.marker, markerX, baseline, size);
+      if (withMarker)
+        draw(plan.marker, markerX, baseline, size, "regular", plan.ink ?? black, false, plan.look);
       x =
         align === "right"
           ? right - line.width
@@ -955,8 +1502,8 @@ export async function renderPdfBytes(
       const words = piece.text.split(" ");
       return (
         sum +
-        words.reduce((w, word) => w + measure(word, size, piece.bold), 0) +
-        (words.length - 1) * measure(" ", size, piece.bold)
+        words.reduce((w, word) => w + plan.pm(word, piece.bold, piece.italic), 0) +
+        (words.length - 1) * plan.pm(" ", piece.bold, piece.italic)
       );
     }, 0);
     const extra =
@@ -968,7 +1515,7 @@ export async function renderPdfBytes(
         start: { x: from, y: baseline - size * UNDERLINE_OFFSET },
         end: { x: to, y: baseline - size * UNDERLINE_OFFSET },
         thickness: Math.max(0.4, size * UNDERLINE_THICKNESS),
-        color: black,
+        color: plan.ink ?? black,
       });
     for (const piece of pieces) {
       const style = piece.bold ? "bold" : "regular",
@@ -977,13 +1524,15 @@ export async function renderPdfBytes(
         // Justified: every word is placed on its own so the spaces carry the extra width.
         const words = piece.text.split(" ");
         words.forEach((word, i) => {
-          if (word) draw(word, x, baseline, size, style, black, piece.italic);
-          x += measure(word, size, piece.bold);
-          if (i < words.length - 1) x += measure(" ", size, piece.bold) + extra;
+          if (word)
+            draw(word, x, baseline, size, style, plan.ink ?? black, piece.italic, plan.look);
+          x += plan.pm(word, piece.bold, piece.italic);
+          if (i < words.length - 1)
+            x += plan.pm(" ", piece.bold, piece.italic) + extra;
         });
       } else {
-        draw(piece.text, x, baseline, size, style, black, piece.italic);
-        x += measure(piece.text, size, piece.bold);
+        draw(piece.text, x, baseline, size, style, plan.ink ?? black, piece.italic, plan.look);
+        x += plan.pm(piece.text, piece.bold, piece.italic);
       }
       if (piece.underline) underline(start, x);
     }
@@ -997,7 +1546,7 @@ export async function renderPdfBytes(
     if (!plan) return;
     const { lines, size, lineHeight } = plan,
       gap = richGapAfter(block, next),
-      before = plan.heading ? HEADING_SPACE_BEFORE : 0;
+      before = plan.before ?? (plan.heading ? HEADING_SPACE_BEFORE : 0);
     if (block.keepWithNext)
       ensure(
         Math.min(
@@ -1014,7 +1563,8 @@ export async function renderPdfBytes(
           "A text word cannot fit on the page.",
         );
       ensure(lineHeight);
-      drawRichLine(plan, line, i, margin, width - margin, y - size);
+      touch(y, y - lineHeight);
+      drawRichLine(plan, line, i, margin, rightEdge, y - size);
       y -= lineHeight;
     });
     y -= gap;
@@ -1024,20 +1574,67 @@ export async function renderPdfBytes(
    * row group moves to the next page with them rather than leaving them alone there.
    */
   const renderTable = (
-    table: CustomTable,
+    printed: CustomTable,
     currency: string,
     columnAlign: PdfTable["columnAlign"] = undefined,
     reserveAfter = 0,
+    /** True for every table block but the last: it then ends with its own Subtotal row when the style asks for one. */
+    notLastTable = false,
+    /** Typography of the heading row and of the body cells (`PdfTable.headerStyle` / `bodyStyle`). */
+    headerStyle?: PdfTextStyle,
+    bodyStyle?: PdfTextStyle,
+    /** Where the table sits: the page margin and the text width, or a `columns` cell's left edge and width. */
     colX = margin,
     colWidth = available,
   ) => {
-    const layout = resolveTableLayout(table, colWidth, measure, scale),
-      { widths, fontSize, hPadding } = layout;
+    const hs = normalizeStyle(headerStyle),
+      bs = normalizeStyle(bodyStyle),
+      bm = measureFor(bs?.look),
+      headerMeasure = measureFor(hs?.look),
+      // A heading that is not bold is measured and wrapped as the plain face it prints in.
+      hm: Measure =
+        hs?.bold === false
+          ? (value, size) => headerMeasure(value, size, false)
+          : headerMeasure;
+    // A pasted heading row whose calculated amount cell stayed empty prints as the heading row it is, not with a 0.00.
+    const normalized = normalizeBannerRows(printed);
+    // The body size is the table's own font size (the layout still shrinks it to fit the page, down to 6.5 pt).
+    const source =
+      bs?.size !== undefined
+        ? { ...normalized, fontSize: Math.max(6.5, bs.size) }
+        : normalized;
+    const subtotal =
+      notLastTable && spec.tableStyle?.showSubtotals === true
+        ? withSubtotalRow(source, currency, spec.tableStyle.subtotalLabel)
+        : null;
+    const table = subtotal ? subtotal.table : source;
+    const layout = resolveTableLayout(
+        subtotal ? subtotal.layoutTable : table,
+        colWidth,
+        bm,
+        scale,
+        hs
+          ? { measure: hm, ...(hs.size !== undefined ? { size: hs.size } : {}) }
+          : undefined,
+      ),
+      { widths, fontSize, hPadding, headerFontSize } = layout;
     // Density changes the row padding only; the heading keeps the table's own padding.
     const headerPadding = layout.vPadding,
       vPadding =
         layout.vPadding * densityFactor[spec.tableStyle?.density ?? "standard"];
     const grid = spec.tableStyle?.grid ?? "bordered";
+    // The classic grid frames every cell with a 0.8 pt black line; the bordered grid with 0.5 pt grey.
+    const framed = grid === "bordered" || grid === "classic",
+      frameWidth = grid === "classic" ? 0.8 : 0.5,
+      // `gridColor` (a #RRGGBB hex) tints the classic grid; anything else keeps it black.
+      frameColor =
+        grid === "classic"
+          ? /^#[0-9a-f]{6}$/i.test(spec.tableStyle?.gridColor ?? "")
+            ? brandColor(spec.tableStyle?.gridColor)
+            : black
+          : border;
+    const bannerRows = spec.tableStyle?.bannerRows === true,
+      bannerFill = bannerFills[spec.tableStyle?.bannerFill ?? "grey100"];
     const headerFill =
       spec.tableStyle?.header === "solid"
         ? color
@@ -1045,11 +1642,14 @@ export async function renderPdfBytes(
           ? charcoal
           : spec.tableStyle?.header === "subtle"
             ? tint
-            : white;
+            : spec.tableStyle?.header === "black"
+              ? black
+              : white;
     const headerInk = readableInk(headerFill);
     const prefix = (items: number[], end: number) =>
         items.slice(0, end).reduce((a, b) => a + b, 0),
-      lineHeight = fontSize * 1.2;
+      lineHeight = fontSize * (bs?.lineHeight ?? 1.2),
+      headerLeading = headerFontSize * (hs?.lineHeight ?? 1.2);
     const cells = mergedCells(table),
       heights = table.rows.map((_, i) =>
         table.rowHeights?.length === table.rows.length &&
@@ -1061,7 +1661,18 @@ export async function renderPdfBytes(
     const prepared = cells
       .map((cell) => {
         let value = cell.text;
+        // A section banner (a row whose first cell spans the table) and the Subtotal row print bold.
+        const isSubtotalCell = subtotal !== null && cell.row === subtotal.index,
+          isBanner =
+            bannerRows &&
+            !isSubtotalCell &&
+            cell.column === 0 &&
+            cell.rowSpan === 1 &&
+            table.headers.length > 1 &&
+            cell.columnSpan === table.headers.length,
+          cellBold = isBanner || isSubtotalCell || !!bs?.bold;
         if (
+          !isSubtotalCell &&
           hasAutoAmount(table) &&
           cell.column === table.amountColumnIndex &&
           cell.columnSpan === 1 &&
@@ -1081,13 +1692,15 @@ export async function renderPdfBytes(
             text(value),
             cellWidth - 2 * hPadding,
             fontSize,
-            measure,
-            false,
+            bm,
+            cellBold,
             true,
           );
         if (
           lines.some(
-            (line) => measure(line, fontSize) > cellWidth - 2 * hPadding + 0.01,
+            (line) =>
+              bm(line, fontSize, cellBold) >
+              cellWidth - 2 * hPadding + 0.01,
           )
         )
           throw new DocumentEngineError(
@@ -1098,6 +1711,9 @@ export async function renderPdfBytes(
           ...cell,
           cellWidth,
           lines,
+          isBanner,
+          isSubtotalCell,
+          bold: cellBold,
           required: lines.length * lineHeight + 2 * vPadding,
         };
       })
@@ -1113,14 +1729,44 @@ export async function renderPdfBytes(
     const headerHeight = table.hideHeaders
       ? 0
       : Math.max(...layout.headerLines.map((lines) => lines.length)) *
-          lineHeight +
+          headerLeading +
         2 * headerPadding;
+    const tableWidth = widths.reduce((a, b) => a + b, 0);
     const groups = mergedRowGroups(table.rows.length, cells);
+    // The Subtotal row never stands alone on a page: it prints with the row group above it.
+    if (subtotal && groups.length > 1) {
+      const last = groups.pop()!;
+      groups[groups.length - 1] = [groups[groups.length - 1]![0], last[1]];
+    }
     const groupHeightOf = ([start, end]: [number, number]) =>
       heights.slice(start, end + 1).reduce((a, b) => a + b, 0);
+    // A banner row (a group of one banner cell) stays with the row group that follows it.
+    const isBannerGroup = ([start, end]: [number, number]) =>
+      bannerRows &&
+      start === end &&
+      table.headers.length > 1 &&
+      cells.some(
+        (c) =>
+          c.row === start &&
+          c.column === 0 &&
+          c.rowSpan === 1 &&
+          c.columnSpan === table.headers.length &&
+          !(subtotal && c.row === subtotal.index),
+      );
+    /** Height a group needs to start on a page: a banner brings the group after it. */
+    const startHeightOf = (at: number) => {
+      const group = groups[at]!;
+      return (
+        groupHeightOf(group) +
+        (isBannerGroup(group) && groups[at + 1]
+          ? groupHeightOf(groups[at + 1]!)
+          : 0)
+      );
+    };
     const header = () => {
       if (table.hideHeaders) return;
       ensure(headerHeight);
+      touch(y, y - headerHeight, colX, colX + tableWidth);
       for (let c = 0; c < widths.length; c++) {
         const x = colX + prefix(widths, c),
           w = widths[c]!;
@@ -1130,8 +1776,8 @@ export async function renderPdfBytes(
           width: w,
           height: headerHeight,
           // Only the bordered grid frames every heading cell; the others keep the fill and a rule under it.
-          ...(grid === "bordered"
-            ? { borderWidth: 0.5, borderColor: border }
+          ...(framed
+            ? { borderWidth: frameWidth, borderColor: frameColor }
             : {}),
           color: headerFill,
         });
@@ -1142,24 +1788,33 @@ export async function renderPdfBytes(
             thickness: 0.5,
             color: border,
           });
-        layout.headerLines[c]!.forEach((line, i) =>
+        layout.headerLines[c]!.forEach((line, i) => {
+          const lineWidth = hm(line, headerFontSize, true);
           draw(
             line,
-            x + (w - measure(line, fontSize, true)) / 2,
-            y - headerPadding - fontSize - i * lineHeight,
-            fontSize,
-            "bold",
-            headerInk,
-          ),
-        );
+            hs?.align === "left"
+              ? x + hPadding
+              : hs?.align === "right"
+                ? x + w - hPadding - lineWidth
+                : x + (w - lineWidth) / 2,
+            y - headerPadding - headerFontSize - i * headerLeading,
+            headerFontSize,
+            hs?.bold === false ? "regular" : "bold",
+            hs?.ink ?? headerInk,
+            false,
+            hs?.look,
+          );
+        });
       }
       y -= headerHeight;
     };
     // The label and the heading never end a page on their own: they start on the page where the first row group fits.
     const leadRoom = Math.min(
-      headerHeight + (groups.length ? groupHeightOf(groups[0]!) : 0),
+      headerHeight + (groups.length ? startHeightOf(0) : 0),
       capacity(),
     );
+    // The label above the grid belongs to its row in the layout report, not to the table's own frame.
+    blockOn = false;
     if (table.label?.trim())
       paragraph(
         {
@@ -1170,19 +1825,25 @@ export async function renderPdfBytes(
         },
         leadRoom,
       );
+    blockOn = true;
     ensure(leadRoom);
     header();
     // Row groups drawn under the current heading; the last group only moves for the totals when it is not alone.
     let groupsOnPage = 0;
-    for (const [start, end] of groups) {
+    for (const [groupIndex, [start, end]] of groups.entries()) {
       const groupHeight = groupHeightOf([start, end]);
       if (groupHeight + headerHeight > capacity())
         throw new DocumentEngineError(
           "oversized-group",
           "A merged row group is taller than a printable page. Reduce row heights/text, split the merge or choose a larger page.",
         );
+      const withNext = startHeightOf(groupIndex);
       if (
         y - groupHeight < floor ||
+        (withNext > groupHeight &&
+          groupsOnPage > 0 &&
+          y - withNext < floor &&
+          headerHeight + withNext <= capacity()) ||
         (end === table.rows.length - 1 &&
           reserveAfter > 0 &&
           groupsOnPage > 0 &&
@@ -1194,6 +1855,30 @@ export async function renderPdfBytes(
         groupsOnPage = 0;
       }
       groupsOnPage++;
+      touch(y, y - groupHeight, colX, colX + tableWidth);
+      if (current?.sourceId) {
+        let rowTop = y;
+        for (let r = start; r <= end; r++) {
+          tableRowRegions.push(
+            region(
+              "table_row",
+              current.sourceId,
+              pages.length - 1,
+              {
+                x0: colX,
+                x1: colX + tableWidth,
+                top: rowTop,
+                bottom: rowTop - heights[r]!,
+              },
+              {
+                rowIndex: r,
+                ...(current.rowId ? { rowId: current.rowId } : {}),
+              },
+            ),
+          );
+          rowTop -= heights[r]!;
+        }
+      }
       for (const cell of prepared.filter(
         (c) => c.row >= start && c.row <= end,
       )) {
@@ -1203,38 +1888,60 @@ export async function renderPdfBytes(
             .slice(cell.row, cell.row + cell.rowSpan)
             .reduce((a, b) => a + b, 0),
           merged = cell.columnSpan > 1 || cell.rowSpan > 1;
-        if (grid === "bordered")
+        if (framed)
           page.drawRectangle({
             x,
             y: cellTop - cellHeight,
             width: cell.cellWidth,
             height: cellHeight,
-            borderWidth: 0.5,
-            borderColor: border,
+            borderWidth: frameWidth,
+            borderColor: frameColor,
+            // A section banner is filled grey; every other body cell stays unfilled.
+            ...(cell.isBanner ? { color: bannerFill } : {}),
           });
-        else if (grid === "horizontal")
-          page.drawLine({
-            start: { x, y: cellTop - cellHeight },
-            end: { x: x + cell.cellWidth, y: cellTop - cellHeight },
-            thickness: 0.5,
-            color: border,
-          });
-        const centered = merged && table.centerMergedCells,
+        else {
+          if (cell.isBanner)
+            page.drawRectangle({
+              x,
+              y: cellTop - cellHeight,
+              width: cell.cellWidth,
+              height: cellHeight,
+              color: bannerFill,
+            });
+          if (grid === "horizontal")
+            page.drawLine({
+              start: { x, y: cellTop - cellHeight },
+              end: { x: x + cell.cellWidth, y: cellTop - cellHeight },
+              thickness: 0.5,
+              color: border,
+            });
+        }
+        // Banner and Subtotal cells keep their own alignment instead of centring across the merge.
+        const centered =
+            merged &&
+            table.centerMergedCells &&
+            !cell.isBanner &&
+            !cell.isSubtotalCell,
           contentTop =
             centered || cell.rowSpan === 1
               ? cellTop - (cellHeight - cell.lines.length * lineHeight) / 2
               : cellTop - vPadding;
         const header = table.headers[cell.column]!.trim().toLowerCase();
-        const alignment =
-          columnAlign?.[cell.column] ??
-          (cell.column === table.amountColumnIndex
+        const alignment = cell.isBanner
+          ? "left"
+          : cell.isSubtotalCell
             ? "right"
-            : /desc|scope|activity|details|job/.test(header) ||
-                cell.column === 0
-              ? "left"
-              : "center");
+            : (columnAlign?.[cell.column] ??
+              (bs?.align && bs.align !== "justify" ? bs.align : undefined) ??
+              (cell.column === table.amountColumnIndex
+                ? "right"
+                : /desc|scope|activity|details|job/.test(header) ||
+                    cell.column === 0
+                  ? "left"
+                  : "center"));
+        const bold = cell.bold;
         cell.lines.forEach((line, i) => {
-          const w = measure(line, fontSize),
+          const w = bm(line, fontSize, bold),
             tx = centered
               ? x + (cell.cellWidth - w) / 2
               : alignment === "right"
@@ -1242,7 +1949,16 @@ export async function renderPdfBytes(
                 : alignment === "center"
                   ? x + (cell.cellWidth - w) / 2
                   : x + hPadding;
-          draw(line, tx, contentTop - fontSize - i * lineHeight, fontSize);
+          draw(
+            line,
+            tx,
+            contentTop - fontSize - i * lineHeight,
+            fontSize,
+            bold ? "bold" : "regular",
+            bs?.ink ?? black,
+            false,
+            bs?.look,
+          );
         });
       }
       y -= groupHeight;
@@ -1254,14 +1970,149 @@ export async function renderPdfBytes(
     !next || next.type === "page-break"
       ? 0
       : next.type === "text"
-        ? (next.size ?? 10 * scale) * 1.3
+        ? (normalizeStyle(next.style)?.size ?? next.size ?? 10 * scale) * 1.3
         : next.type === "rich"
           ? richSize(next) * 1.3
-          : next.type === "money"
+          : next.type === "bullets"
+            ? (normalizeStyle(next.style)?.size ?? next.size ?? 10 * scale) * 1.3
+            : next.type === "box"
+              ? Math.min(planBox(next)?.whole ?? 0, capacity())
+              : next.type === "money"
           ? 32
           : 60;
   /** Space a money summary row takes below its top (the box is 24 high, 8 below it). */
   const moneyRowHeight = 32;
+  /** The ruled summary: a plain line is 18 pt (3 pt padding round a 10 pt line); the final line adds its rules and a 6 pt gap. */
+  const RULED_WIDTH = 240,
+    RULED_GAP = 8;
+  /**
+   * What a money line's typography (`PdfMoney.style`) changes: the size of a plain and of the final line (the final one is
+   * 10% larger, as 11 is to 10), the weight, ink and look, and how much the fixed box grows with a larger size.
+   */
+  const moneyTypo = (block: PdfMoney) => {
+    const st = normalizeStyle(block.style);
+    return {
+      st,
+      look: st?.look,
+      m: measureFor(st?.look),
+      ink: st?.ink,
+      size: (final: boolean) =>
+        st?.size !== undefined
+          ? final
+            ? st.size * 1.1
+            : st.size
+          : (final ? 11 : 10) * scale,
+      grow:
+        st?.size !== undefined ? Math.max(1, st.size / (10 * scale)) : 1,
+      bold: (usual: boolean) => st?.bold ?? usual,
+    };
+  };
+  /**
+   * A ruled line's label wrapped to the room left of its amount: a long label (a retention line with its release date)
+   * runs onto a second line, as the Flutter summary does, instead of overflowing the 240 pt box.
+   */
+  const ruledLabelLines = (block: PdfMoney, regionWidth: number) => {
+    const final = block.ruled === "final",
+      mt = moneyTypo(block),
+      size = mt.size(final),
+      weight = mt.bold(final),
+      amount = text(
+        formatMoney(block.minor, block.currency, "en-US").replaceAll(" ", " "),
+      ),
+      boxWidth = Math.min(RULED_WIDTH, regionWidth),
+      room = boxWidth - RULED_GAP - mt.m(amount, size, weight);
+    return {
+      final,
+      size,
+      amount,
+      boxWidth,
+      room,
+      lines:
+        room > 0
+          ? wrapText(text(block.label), room, size, mt.m, weight)
+          : [text(block.label)],
+    };
+  };
+  /** Space one money line takes below its top: the bold 32 pt row, or a (tighter) line of the ruled summary. */
+  const moneyHeight = (block: PdfMoney, regionWidth = available) =>
+    block.ruled
+      ? (block.ruled === "final"
+          ? 14 + moneyTypo(block).size(true) * 1.2 + 6
+          : moneyTypo(block).size(false) * 1.2 + 6) +
+        (moneyTypo(block).st?.size !== undefined
+          ? (ruledLabelLines(block, regionWidth).lines.length - 1) *
+            moneyTypo(block).size(block.ruled === "final") *
+            1.2
+          : (ruledLabelLines(block, regionWidth).lines.length - 1) *
+            (block.ruled === "final" ? 11 : 10) *
+            scale *
+            1.2)
+      : moneyRowHeight * moneyTypo(block).grow;
+  /** Height of a run of money lines (a lone line is allowed 30 pt, as it always was). */
+  const moneyRunHeight = (from: number, run: number) =>
+    run > 1
+      ? (spec.blocks.slice(from, from + run) as PdfMoney[]).reduce(
+          (sum, block) => sum + moneyHeight(block),
+          0,
+        )
+      : 30;
+  /**
+   * One line of the ruled summary at `y`: a 240 pt box at the right edge of the region. Plain lines are 10 pt grey (label
+   * left, amount right); the final line is 11 pt bold in black between two 1 pt black rules. No brand colour.
+   */
+  const drawRuledMoney = (
+    block: PdfMoney,
+    value: string,
+    x0: number,
+    regionWidth: number,
+  ) => {
+    const final = block.ruled === "final",
+      mt = moneyTypo(block),
+      size = mt.size(final),
+      weight = mt.bold(final),
+      rendered = text(value),
+      boxWidth = Math.min(RULED_WIDTH, regionWidth),
+      rowX = x0 + regionWidth - boxWidth,
+      { lines: labelLines, room } = ruledLabelLines(block, regionWidth);
+    if (
+      room <= 0 ||
+      labelLines.some((line) => mt.m(line, size, weight) > room + 0.01)
+    )
+      throw new DocumentEngineError(
+        "invalid-layout",
+        "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
+      );
+    const ink = mt.ink ?? (final ? black : grey800),
+      fontStyle = weight ? "bold" : "regular",
+      lineHeight = size * 1.2,
+      extra = (labelLines.length - 1) * lineHeight,
+      amountX = rowX + boxWidth - mt.m(rendered, size, weight);
+    if (final) {
+      const rule = (at: number) =>
+        page.drawLine({
+          start: { x: rowX, y: at },
+          end: { x: rowX + boxWidth, y: at },
+          thickness: 1,
+          color: black,
+        });
+      rule(y - 4.5);
+      const baseline = y - 9 - size,
+        bottom = y - 9 - size * 1.2 - 4.5 - extra;
+      labelLines.forEach((line, i) =>
+        draw(line, rowX, baseline - i * lineHeight, size, fontStyle, ink, false, mt.look),
+      );
+      draw(rendered, amountX, baseline, size, fontStyle, ink, false, mt.look);
+      rule(bottom);
+      touch(y, bottom - 0.5, rowX, rowX + boxWidth);
+      return;
+    }
+    touch(y, y - (size * 1.2 + 6 + extra), rowX, rowX + boxWidth);
+    const baseline = y - 3 - size;
+    labelLines.forEach((line, i) =>
+      draw(line, rowX, baseline - i * lineHeight, size, fontStyle, ink, false, mt.look),
+    );
+    draw(rendered, amountX, baseline, size, fontStyle, ink, false, mt.look);
+  };
   /** Draws one money row at `y` inside the horizontal region [x0, x0 + regionWidth]; the caller has made room. */
   const drawMoney = (block: PdfMoney, x0: number, regionWidth: number) => {
     safeMinor(block.minor);
@@ -1269,48 +2120,76 @@ export async function renderPdfBytes(
       " ",
       " ",
     );
-    const label = text(block.label),
+    if (block.ruled) {
+      drawRuledMoney(block, value, x0, regionWidth);
+      return;
+    }
+    const mt = moneyTypo(block),
+      size = mt.size(false),
+      weight = mt.bold(true),
+      fontStyle = weight ? "bold" : "regular",
+      boxHeight = 24 * mt.grow,
+      label = text(block.label),
       rendered = text(value),
       rowWidth = block.boxed ? Math.min(280, regionWidth) : regionWidth,
       padding = block.boxed ? 6 : 0,
       gap = 8,
-      labelWidth = measure(label, 10 * scale, true),
-      amountWidth = measure(rendered, 10 * scale, true),
+      labelWidth = mt.m(label, size, weight),
+      amountWidth = mt.m(rendered, size, weight),
       rowX = x0 + regionWidth - rowWidth;
     if (labelWidth + gap + amountWidth > rowWidth - 2 * padding)
       throw new DocumentEngineError(
         "invalid-layout",
         "Money summary does not fit its available width. Shorten the label or use a wider unboxed summary.",
       );
+    touch(y, y - boxHeight, rowX, rowX + rowWidth);
     if (block.boxed)
       page.drawRectangle({
         x: rowX,
-        y: y - 24,
+        y: y - boxHeight,
         width: rowWidth,
-        height: 24,
+        height: boxHeight,
         borderWidth: 1,
         borderColor: color,
       });
-    draw(label, rowX + padding, y - 16, 10 * scale, "bold");
+    draw(label, rowX + padding, y - 16 * mt.grow, size, fontStyle, mt.ink ?? black, false, mt.look);
     draw(
       rendered,
       rowX + rowWidth - padding - amountWidth,
-      y - 16,
-      10 * scale,
-      "bold",
+      y - 16 * mt.grow,
+      size,
+      fontStyle,
+      mt.ink ?? black,
+      false,
+      mt.look,
     );
   };
   /** The lines a text block takes inside `cellWidth`, and its height (same spacing as a paragraph). */
   const cellText = (block: PdfText, cellWidth: number) => {
-    const size = finite(block.size ?? 10 * scale, "font size", 6.5, 100),
-      lines = wrapText(text(block.text), cellWidth, size, measure, block.bold);
+    const t = textTypo(block),
+      { size, m } = t,
+      wrapped =
+        t.align === "justify"
+          ? wrapStretch(text(block.text), cellWidth, size, m, t.isBold, false)
+          : null,
+      lines = wrapped
+        ? wrapped.map((entry) => entry.line)
+        : wrapText(text(block.text), cellWidth, size, m, t.isBold);
     for (const line of lines)
-      if (measure(line, size, block.bold) > cellWidth + 0.01)
+      if (m(line, size, t.isBold) > cellWidth + 0.01)
         throw new DocumentEngineError(
           "invalid-layout",
           "A text word cannot fit its column.",
         );
-    return { size, lines, height: lines.length * size * 1.3 + 8 };
+    // Space above a block is not applied inside side-by-side cells (the cells share one top edge).
+    return {
+      ...t,
+      lines,
+      wrapped,
+      height:
+        (t.customLeading ? lines.length * t.lineHeight : lines.length * size * 1.3) +
+        t.gap,
+    };
   };
   /** A rich paragraph inside a side-by-side cell; a word wider than the column throws so the cells stack instead. */
   const richCell = (block: PdfRichText, cellWidth: number) => {
@@ -1328,7 +2207,27 @@ export async function renderPdfBytes(
     block: Extract<PdfBlock, { type: "table" }>,
     cellWidth: number,
   ): number => {
-    const layout = resolveTableLayout(block.table, cellWidth, measure, scale);
+    const hs = normalizeStyle(block.headerStyle),
+      bs = normalizeStyle(block.bodyStyle),
+      bm = measureFor(bs?.look),
+      headerMeasure = measureFor(hs?.look),
+      hm: Measure =
+        hs?.bold === false
+          ? (value, size) => headerMeasure(value, size, false)
+          : headerMeasure;
+    const sized =
+      bs?.size !== undefined
+        ? { ...block.table, fontSize: Math.max(6.5, bs.size) }
+        : block.table;
+    const layout = resolveTableLayout(
+      sized,
+      cellWidth,
+      bm,
+      scale,
+      hs
+        ? { measure: hm, ...(hs.size !== undefined ? { size: hs.size } : {}) }
+        : undefined,
+    );
     const { widths, fontSize, hPadding } = layout;
     const headerPadding = layout.vPadding;
     const vPadding =
@@ -1350,13 +2249,13 @@ export async function renderPdfBytes(
         text(cell.text),
         cellW - 2 * hPadding,
         fontSize,
-        measure,
+        bm,
         false,
         true,
       );
       if (
         lines.some(
-          (line) => measure(line, fontSize) > cellW - 2 * hPadding + 0.01,
+          (line) => bm(line, fontSize) > cellW - 2 * hPadding + 0.01,
         )
       ) {
         throw new DocumentEngineError(
@@ -1398,7 +2297,7 @@ export async function renderPdfBytes(
     next: PdfCellBlock | undefined,
     cellWidth: number,
   ) => {
-    if (b.type === "money") return moneyRowHeight;
+    if (b.type === "money") return moneyHeight(b, cellWidth);
     if (b.type === "text") return cellText(b, cellWidth).height;
     if (b.type === "table") return measureTableCellHeight(b, cellWidth);
     if (b.type === "image") return measureImageCellHeight(b, cellWidth);
@@ -1410,6 +2309,15 @@ export async function renderPdfBytes(
   const renderColumns = (block: Extract<PdfBlock, { type: "columns" }>) => {
     const cells = block.cells.filter((c) => c.blocks.length > 0);
     if (cells.length === 0) return;
+    /** A cell block reports under its own ids, falling back to the ids of the columns block that holds it. */
+    const sourceOfCell = (inner: PdfCellBlock): Source => {
+      const sourceId = inner.sourceId ?? block.sourceId,
+        rowId = inner.rowId ?? block.rowId;
+      return {
+        ...(sourceId ? { sourceId } : {}),
+        ...(rowId ? { rowId } : {}),
+      };
+    };
     const gutter = 12,
       usable = available - gutter * (cells.length - 1),
       total = cells.reduce((a, c) => a + Math.max(1, c.widthPct), 0),
@@ -1432,16 +2340,25 @@ export async function renderPdfBytes(
     if (!measured || tallest > capacity()) {
       for (const cell of cells)
         for (const [at, inner] of cell.blocks.entries()) {
+          beginSource(sourceOfCell(inner));
           if (inner.type === "text") paragraph(inner);
           else if (inner.type === "rich")
             richParagraph(inner, cell.blocks[at + 1]);
           else if (inner.type === "table")
-            renderTable(inner.table, inner.currency, inner.columnAlign);
+            renderTable(
+              inner.table,
+              inner.currency,
+              inner.columnAlign,
+              0,
+              false,
+              inner.headerStyle,
+              inner.bodyStyle,
+            );
           else if (inner.type === "image") renderImage(inner);
           else {
             ensure(30);
             drawMoney(inner, margin, available);
-            y -= moneyRowHeight;
+            y -= moneyHeight(inner);
           }
         }
       return;
@@ -1453,15 +2370,26 @@ export async function renderPdfBytes(
       const w = measured!.widths[i]!;
       let cy = top;
       for (const [at, inner] of cell.blocks.entries()) {
+        beginSource(sourceOfCell(inner));
         if (inner.type === "money") {
           y = cy;
           drawMoney(inner, x, w);
-          cy -= moneyRowHeight;
+          cy -= moneyHeight(inner, w);
           continue;
         }
         if (inner.type === "table") {
           y = cy;
-          renderTable(inner.table, inner.currency, inner.columnAlign, 0, x, w);
+          renderTable(
+            inner.table,
+            inner.currency,
+            inner.columnAlign,
+            0,
+            false,
+            inner.headerStyle,
+            inner.bodyStyle,
+            x,
+            w,
+          );
           cy = y;
           continue;
         }
@@ -1475,32 +2403,40 @@ export async function renderPdfBytes(
           const plan = richCell(inner, w);
           if (!plan) continue;
           plan.lines.forEach((line, i) => {
+            touch(cy, cy - plan.lineHeight, x, x + w);
             drawRichLine(plan, line, i, x, x + w, cy - plan.size);
             cy -= plan.lineHeight;
           });
           cy -= richGapAfter(inner, cell.blocks[at + 1]);
           continue;
         }
-        const { size, lines } = cellText(inner, w);
-        for (const line of lines) {
-          const lineWidth = measure(line, size, inner.bold),
+        const cellT = cellText(inner, w),
+          { size, lines } = cellT;
+        for (const [li, line] of lines.entries()) {
+          const lineWidth = cellT.m(line, size, cellT.isBold),
             lx =
-              inner.align === "right"
+              cellT.align === "right"
                 ? x + w - lineWidth
-                : inner.align === "center"
+                : cellT.align === "center"
                   ? x + (w - lineWidth) / 2
                   : x;
-          draw(
-            line,
-            lx,
-            cy - size,
-            size,
-            inner.bold ? "bold" : "regular",
-            inkOf(inner.color),
-          );
-          cy -= size * 1.3;
+          touch(cy, cy - cellT.lineHeight, x, x + w);
+          if (cellT.wrapped?.[li]?.stretch)
+            drawJustified(line, x, w, cy - size, cellT);
+          else
+            draw(
+              line,
+              lx,
+              cy - size,
+              size,
+              cellT.isBold ? "bold" : "regular",
+              cellT.ink,
+              false,
+              cellT.look,
+            );
+          cy -= cellT.lineHeight;
         }
-        cy -= 8;
+        cy -= cellT.gap;
       }
       x += w + gutter;
     });
@@ -1530,6 +2466,7 @@ export async function renderPdfBytes(
         : block.align === "center"
           ? colX + (colWidth - dims.width) / 2
           : colX;
+    touch(y, y - dims.height, x, x + dims.width);
     page.drawImage(picture, {
       x,
       y: y - dims.height,
@@ -1537,6 +2474,163 @@ export async function renderPdfBytes(
       height: dims.height,
     });
     y -= dims.height + 8;
+  };
+  /** The labelled box (Flutter bank details): 16 pt padding, 1 pt black frame, columns label 100 / ":" 15 / value rest. */
+  const BOX_PAD = 16,
+    BOX_LABEL_WIDTH = 100,
+    BOX_COLON_WIDTH = 15,
+    BOX_ROW_PAD = 2,
+    BOX_INTRO_GAP = 5;
+  const planBox = (block: PdfLabelledBox) => {
+    const st = normalizeStyle(block.style),
+      m = measureFor(st?.look),
+      valueBold = st?.bold ?? false,
+      inner = available - 2 * BOX_PAD,
+      labelWidth = Math.min(BOX_LABEL_WIDTH, inner * 0.4),
+      valueWidth = inner - labelWidth - BOX_COLON_WIDTH,
+      introSize = st?.size !== undefined ? st.size * 1.1 : 11 * scale,
+      rowSize = st?.size ?? 10 * scale,
+      introLines = block.intro?.trim()
+        ? wrapText(text(block.intro.trim()), inner, introSize, m, false, true)
+        : [];
+    const rows = block.rows
+      .filter((row) => row.value.trim() || row.label?.trim())
+      .map((row) => {
+        const label = row.label?.trim() ?? "",
+          labelLines = label
+            ? wrapText(text(label), labelWidth, rowSize, m, false, true)
+            : [],
+          valueLines = wrapText(
+            text(row.value.trim()),
+            label ? valueWidth : inner,
+            rowSize,
+            m,
+            valueBold,
+            true,
+          );
+        return {
+          label,
+          labelLines,
+          valueLines,
+          height:
+            Math.max(labelLines.length, valueLines.length) * rowSize * 1.2 +
+            2 * BOX_ROW_PAD,
+        };
+      });
+    if (!introLines.length && !rows.length) return null;
+    const introHeight = introLines.length
+      ? introLines.length * introSize * 1.3 + (rows.length ? BOX_INTRO_GAP : 0)
+      : 0;
+    return {
+      inner,
+      labelWidth,
+      introSize,
+      rowSize,
+      introLines,
+      introHeight,
+      rows,
+      look: st?.look,
+      ink: st?.ink ?? black,
+      valueBold,
+      after: st?.after ?? 8,
+      whole:
+        2 * BOX_PAD + introHeight + rows.reduce((sum, row) => sum + row.height, 0),
+    };
+  };
+  const renderBox = (block: PdfLabelledBox) => {
+    const plan = planBox(block);
+    if (!plan) return;
+    const { rows } = plan,
+      left = margin + BOX_PAD;
+    // The box stays whole: it moves to the next page when it fits one, and is split (a frame per page) only when taller.
+    if (plan.whole <= capacity()) ensure(plan.whole);
+    let at = 0,
+      first = true;
+    while (first || at < rows.length) {
+      const head = first ? plan.introHeight : 0;
+      ensure(2 * BOX_PAD + head + (rows[at]?.height ?? 0));
+      let end = at,
+        used = 2 * BOX_PAD + head;
+      while (
+        end < rows.length &&
+        (end === at || y - (used + rows[end]!.height) >= floor)
+      ) {
+        used += rows[end]!.height;
+        end++;
+      }
+      touch(y, y - used, margin, margin + available);
+      page.drawRectangle({
+        x: margin,
+        y: y - used,
+        width: available,
+        height: used,
+        borderWidth: 1,
+        borderColor: black,
+      });
+      if (first)
+        plan.introLines.forEach((line, i) =>
+          draw(line, left, y - BOX_PAD - plan.introSize - i * plan.introSize * 1.3, plan.introSize, "regular", plan.ink, false, plan.look),
+        );
+      let cursor = y - BOX_PAD - head;
+      for (const row of rows.slice(at, end)) {
+        const base = cursor - BOX_ROW_PAD - plan.rowSize,
+          lead = plan.rowSize * 1.2;
+        row.labelLines.forEach((line, i) =>
+          draw(line, left, base - i * lead, plan.rowSize, "regular", plan.ink, false, plan.look),
+        );
+        if (row.label)
+          draw(":", left + plan.labelWidth, base, plan.rowSize, "regular", plan.ink, false, plan.look);
+        row.valueLines.forEach((line, i) =>
+          draw(
+            line,
+            row.label ? left + plan.labelWidth + BOX_COLON_WIDTH : left,
+            base - i * lead,
+            plan.rowSize,
+            plan.valueBold ? "bold" : "regular",
+            plan.ink,
+            false,
+            plan.look,
+          ),
+        );
+        cursor -= row.height;
+      }
+      y -= used;
+      at = end;
+      first = false;
+    }
+    y -= plan.after;
+  };
+  /** Bullet lists: the marker at the margin, the text 12 pt (scaled) in, 2 pt between items, the usual 8 pt after. */
+  const BULLET_INDENT = 12,
+    BULLET_GAP = 2;
+  const renderBullets = (block: PdfBulletList) => {
+    const st = normalizeStyle(block.style),
+      m = measureFor(st?.look),
+      size = st?.size ?? finite(block.size ?? 10 * scale, "font size", 6.5, 100),
+      indent = BULLET_INDENT * scale,
+      marker = text(encodable("•") ? "•" : "-"),
+      lineHeight = size * (st?.lineHeight ?? 1.3),
+      fontStyle = st?.bold ? "bold" : "regular",
+      ink = st?.ink ?? black,
+      // The marker takes the family, weight and colour, but no rule under it.
+      markerLook = st?.look ? { ...st.look, underline: false } : undefined;
+    const items = block.items.map((item) => item.trim()).filter(Boolean);
+    if (!items.length) return;
+    if (st?.before && y < bodyTop - 0.5) y -= st.before;
+    for (const value of items) {
+      wrapText(text(value), available - indent, size, m, st?.bold ?? false, true).forEach(
+        (line, i) => {
+          ensure(lineHeight);
+          touch(y, y - lineHeight);
+          if (i === 0)
+            draw(marker, margin, y - size, size, fontStyle, ink, false, markerLook);
+          draw(line, margin + indent, y - size, size, fontStyle, ink, false, st?.look);
+          y -= lineHeight;
+        },
+      );
+      y -= BULLET_GAP;
+    }
+    y -= (st?.after ?? 8) - BULLET_GAP;
   };
   /**
    * Height the money summary starting at `from` (spacers between it and the table included) takes on the page, so a
@@ -1550,13 +2644,59 @@ export async function renderPdfBytes(
     let run = 0;
     while (spec.blocks[at + run]?.type === "money") run++;
     if (!run) return 0;
-    return gap + (run > 1 ? run * moneyRowHeight : 30);
+    return gap + moneyRunHeight(at, run);
+  };
+  // Position of the last table block: every table before it may end with its own Subtotal row.
+  let lastTableAt = -1;
+  for (const [index, block] of spec.blocks.entries())
+    if (block.type === "table" && !block.standalone) lastTableAt = index;
+  // Keep-together groups: where each one started, so its outcome is known when the next block is not part of it.
+  const keepOutcomes: KeepOutcome[] = [];
+  const keep: {
+    open: { id: string; page: number; y: number; bodyTop: number } | null;
+  } = { open: null };
+  const closeKeep = () => {
+    if (!keep.open) return;
+    const startedAtTop = keep.open.y >= keep.open.bodyTop - 0.5;
+    // Split across two pages although the whole of it (its part on each page, end to end) fits on one fresh page.
+    const split =
+      !startedAtTop &&
+      pages.length - 1 === keep.open.page + 1 &&
+      keep.open.y - floor + (bodyTop - y) <= capacity();
+    keepOutcomes.push({ id: keep.open.id, split });
+    keep.open = null;
   };
   for (const [index, block] of spec.blocks.entries()) {
+    if ((keep.open?.id ?? undefined) !== block.keepGroup) {
+      closeKeep();
+      if (block.keepGroup !== undefined) {
+        // A group that split on the previous pass starts on a fresh page (nothing to do when the page is still fresh).
+        if (forcedBreaks.has(block.keepGroup) && y < bodyTop - 0.5) newPage();
+        keep.open = {
+          id: block.keepGroup,
+          page: pages.length - 1,
+          y,
+          bodyTop,
+        };
+      }
+    }
     if (block.type === "page-break") {
-      newPage();
+      // With `minRemaining` the break is conditional: it happens only when less than that much room is left.
+      const breaks =
+        block.minRemaining === undefined ||
+        y - floor <
+          finite(block.minRemaining, "page break room", 0, 2000);
+      // A break that belongs to a design block gets a thin region in the layout report (nothing is drawn for it): a band at
+      // the foot of the page it breaks from, or, for a conditional break that does not happen, where it sits in the flow.
+      if (block.sourceId || block.rowId) {
+        beginSource(block);
+        if (breaks) touch(Math.min(y, floor + PAGE_BREAK_BAND), floor);
+        else touch(y, Math.max(floor, y - PAGE_BREAK_BAND));
+      }
+      if (breaks) newPage();
       continue;
     }
+    beginSource(block);
     if (block.type === "text")
       paragraph(block, leadHeight(spec.blocks[index + 1]));
     else if (block.type === "rich")
@@ -1571,38 +2711,48 @@ export async function renderPdfBytes(
         block.currency,
         block.columnAlign,
         totalsReserve(index + 1),
+        index < lastTableAt && !block.standalone,
+        block.headerStyle,
+        block.bodyStyle,
       );
     else if (block.type === "columns") renderColumns(block);
+    else if (block.type === "box") renderBox(block);
+    else if (block.type === "bullets") renderBullets(block);
     else if (block.type === "image") renderImage(block);
     else if (block.type === "spacer") {
       const h = finite(block.height, "spacer height", 0, 2000);
       // Blank space never opens a page of its own: what does not fit is dropped at the page foot.
+      const before = y;
       y = Math.max(floor, y - h);
+      touch(before, y);
     } else if (block.type === "rule") {
       const spacing = finite(block.spacing ?? 6, "rule spacing", 0, 200),
         thickness = finite(block.thickness ?? 0.5, "rule thickness", 0.1, 12);
       ensure(Math.min(2 * spacing + thickness, capacity()));
+      const ruleTop = y;
       y -= spacing;
       page.drawLine({
         start: { x: margin, y },
-        end: { x: width - margin, y },
+        end: { x: rightEdge, y },
         thickness,
         color: block.color ? inkOf(block.color) : border,
       });
       y -= spacing + thickness;
+      touch(ruleTop, y);
     } else {
       // A run of summary rows stays on one page whenever it fits on one.
       if (spec.blocks[index - 1]?.type !== "money") {
         let run = 0;
         while (spec.blocks[index + run]?.type === "money") run++;
-        if (run > 1 && run * moneyRowHeight <= capacity())
-          ensure(run * moneyRowHeight);
+        const runHeight = moneyRunHeight(index, run);
+        if (run > 1 && runHeight <= capacity()) ensure(runHeight);
       }
-      ensure(30);
+      ensure(block.ruled ? moneyHeight(block) : 30);
       drawMoney(block, margin, available);
-      y -= moneyRowHeight;
+      y -= moneyHeight(block);
     }
   }
+  closeKeep();
   const overlays = await Promise.all(
     (spec.overlays ?? []).map(async (overlay) => ({
       ...overlay,
@@ -1611,16 +2761,45 @@ export async function renderPdfBytes(
   );
   for (let index = 0; index < pages.length; index++) {
     page = pages[index]!;
-    draw(
-      `Page ${index + 1} of ${pages.length}`,
-      margin,
-      footerBaseline,
-      footerSize,
-    );
+    // The foot covers everything from its highest line (rule, note or page label) down to the page edge.
+    const noteTop = footerLines.length
+      ? footerBaseline + (footerLines.length - 1) * footerLeading + footerSize
+      : 0;
+    chromeRegion("footer", index, {
+      x0: classicFoot ? classicFoot.left : margin,
+      x1: classicFoot ? width - classicFoot.left : rightEdge,
+      top: Math.max(classicFoot ? classicFoot.top : footerBaseline + footerSize, noteTop),
+      bottom: 0,
+    });
+    const label = `Page ${index + 1}${numbers?.format === "page_only" ? "" : ` of ${pages.length}`}`;
+    if (classicFoot) {
+      classicFoot.draw(page);
+      if (numbers?.position !== "none")
+        drawClassicPageLabel({
+          width,
+          margin,
+          marginRight,
+          ...(numbers?.position ? { align: numbers.position } : {}),
+          label,
+          measure,
+          draw,
+        });
+    } else if (numbers?.position !== "none") {
+      draw(
+        label,
+        numbers?.position === "center"
+          ? mid(measure(label, footerSize))
+          : numbers?.position === "right"
+            ? rightEdge - measure(label, footerSize)
+            : margin,
+        labelBaseline,
+        footerSize,
+      );
+    }
     footerLines.forEach((line, i) =>
       draw(
         line,
-        (width - measure(line, footerSize)) / 2,
+        mid(measure(line, footerSize)),
         footerBaseline + (footerLines.length - 1 - i) * footerLeading,
         footerSize,
       ),
@@ -1678,7 +2857,8 @@ export async function renderPdfBytes(
       height: raster.height,
     });
   }
-  return doc.save();
+  const bytes = await doc.save();
+  return { bytes, layout: report(), keep: keepOutcomes };
 }
 export async function mergePdfBytes(
   sources: readonly Uint8Array[],

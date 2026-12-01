@@ -1,7 +1,7 @@
 import type { FC } from "react";
 import type { Organization } from "../../../../api/contracts";
 import type { TemplateLayoutSchema } from "../types/template-schema";
-import { type BlockRenderContext } from "./atomic-blocks";
+import { designRenderContext, type BlockRenderContext } from "./atomic-blocks";
 import { CanvasBlock } from "./canvas-block";
 import { headerLeftOutOnCanvas } from "./letterhead-in-effect";
 import { PageSheet } from "./page-sheet";
@@ -38,6 +38,7 @@ export const DocumentCanvas: FC<DocumentCanvasProps> = ({
       pdfLayout,
     ),
     kind: schema.kind,
+    ...designRenderContext(schema),
   };
   return (
     <div

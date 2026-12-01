@@ -10,7 +10,7 @@ export const moduleGroupDefs: readonly {
   {
     id: "retail",
     label: "Retail",
-    modules: ["price_book", "customer_accounts", "sales", "inventory", "goods_ledger"],
+    modules: ["price_book", "customer_accounts", "sales", "inventory", "goods_ledger", "suppliers"],
   },
   {
     id: "billing",

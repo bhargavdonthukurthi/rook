@@ -7,6 +7,7 @@ import type {
   HeaderSize,
   HeaderSlotEntry,
   HeaderSlots,
+  TextStyle,
 } from "./types/template-schema";
 
 /**
@@ -235,6 +236,8 @@ export interface ResolvedHeaderSlotItem {
   /** True when the logo item is enabled even if `logoUrl` is null (for canvas placeholder). */
   showLogoPlaceholder?: boolean;
   isArabic?: boolean;
+  /** The typography of a `text` item. */
+  textStyle?: TextStyle;
 }
 
 export interface ResolvedHeaderSlots {
@@ -340,7 +343,12 @@ function resolveSlotList(
           .map((l) => l.trimEnd())
           .filter((l) => l.trim().length > 0);
         if (lines.length > 0) {
-          out.push({ kind: "text", lines, logoUrl: null });
+          out.push({
+            kind: "text",
+            lines,
+            logoUrl: null,
+            ...(entry.textStyle ? { textStyle: entry.textStyle } : {}),
+          });
         }
         break;
       }

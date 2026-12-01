@@ -137,11 +137,16 @@ describe("previewDraft renders for every starter", () => {
       if (!starter.blank) expect(spec.blocks.length).toBeGreaterThan(0);
       expect(spec.title).toBe(applied.config.documentTitle);
       expect(spec.reference).toContain(SAMPLE_REFERENCE);
-      expect(spec.tableStyle).toEqual({
-        header: applied.config.tableHeaderStyle,
-        grid: applied.config.tableGridStyle,
-        density: applied.config.tableDensity,
-      });
+      // The classic designs print the Flutter table (black or plain heading, classic grid, banners, subtotals): their
+      // style comes from the design's own table block, not from the legacy config, so only the density is compared.
+      if (applied.layoutSchemaV2?.pageConfig.chrome === "classic")
+        expect(spec.tableStyle).toMatchObject({ density: applied.config.tableDensity });
+      else
+        expect(spec.tableStyle).toEqual({
+          header: applied.config.tableHeaderStyle,
+          grid: applied.config.tableGridStyle,
+          density: applied.config.tableDensity,
+        });
       if (applied.pdfLayout) expect(draft.pdfLayout).toBe(applied.pdfLayout);
       // the preview never copies the design by reference
       draft.metaJson.template_customization = null;
@@ -256,5 +261,103 @@ describe("a preview of a canvas design prints only that design's own blocks", ()
     const draft = previewDraft(org, "invoice", { config, pdfLayout: null }, TODAY);
     expect(draft.notes).toBe("Sample note for the customer.");
     expect(draft.paymentTerms).toBe("Net 30 days from the invoice date.");
+  });
+});
+
+describe("the preview of a classic design shows the design's own sample content", () => {
+  const org = blank("AED");
+  const specOf = (id: string, kind: TemplateKind = "invoice", forOrg = org) => {
+    const value = valueOfSchema(designSchema(id), kind);
+    return documentPdfSpec(forOrg, previewDraft(forOrg, kind, value, TODAY));
+  };
+  const tableOf = (spec: PdfDocumentSpec) => {
+    const block = spec.blocks.find((b) => b.type === "table");
+    return block && block.type === "table" ? block.table : null;
+  };
+
+  test("the banner design opens its table with the heading row, then the numbered sample lines as plain decimals", () => {
+    const table = tableOf(specOf("classic_invoice"))!;
+    expect(table.headers).toEqual(["S.No", "Scope of Job", "Quantity", "Rate per unit price", "Total"]);
+    expect(table.rows).toEqual([
+      ["A. First section", "<<", "<<", "<<", "<<"],
+      ["1", "Sample item 1", "2", "1500.00", "3000.00"],
+      ["2", "Sample item 2", "1", "800.00", "800.00"],
+      ["3", "Sample item 3", "4", "250.00", "1000.00"],
+    ]);
+  });
+
+  test("the totals still come from the sample's lines (4800.00, 5 % tax) and the design's blocks", () => {
+    const money = specOf("classic_invoice").blocks.filter((b) => b.type === "money");
+    expect(money.some((b) => b.type === "money" && b.minor === 480000)).toBe(true);
+    expect(money.some((b) => b.type === "money" && b.minor === 24000)).toBe(true);
+  });
+
+  test("a design without banner rows keeps the standard item table, with no heading row", () => {
+    const table = tableOf(specOf("quotation", "quote"))!;
+    expect(table.rows.map((row) => row[0])).toEqual(["1", "2", "3"]);
+  });
+
+  test("the notes, terms and bank blocks of the design show their sample text", () => {
+    const lines = (spec: PdfDocumentSpec) => spec.blocks;
+    const blocks = lines(specOf("classic_invoice"));
+    const bullets = blocks.filter((b) => b.type === "bullets").flatMap((b) => (b.type === "bullets" ? b.items : []));
+    expect(bullets).toContain("Sample note for the customer.");
+    expect(bullets.length).toBeGreaterThanOrEqual(2);
+    const box = blocks.find((b) => b.type === "box");
+    expect(box && box.type === "box" && box.rows).toEqual([
+      { label: "Bank name", value: "Sample Bank" },
+      { label: "Account number", value: "0000000000" },
+    ]);
+  });
+
+  test("the organization's own bank text wins over the sample's", () => {
+    const real = { ...org, bank_details: "Bank name: Real Bank\nIBAN: AE000000000000000000001" };
+    const box = specOf("classic_invoice", "invoice", real).blocks.find((b) => b.type === "box");
+    expect(box && box.type === "box" && box.rows[0]).toEqual({ label: "Bank name", value: "Real Bank" });
+  });
+
+  test("a Blank design still previews blank: no sample note, terms or bank text", () => {
+    const draft = previewDraft(org, "invoice", valueOfSchema(designSchema("blank_invoice"), "invoice"), TODAY);
+    expect(draft.notes).toBe("");
+    expect(draft.paymentTerms).toBe("");
+    expect(draft.bankDetails).toBe("");
+    expect(draft.isCustomTable).toBe(false);
+  });
+
+  test("a design with no notes or terms block prints none", () => {
+    const schema = designSchema("classic_invoice");
+    const without = {
+      ...schema,
+      rows: schema.rows.filter((row) => row.columns.every((c) => !["rich_text_section", "payment_terms", "bank_details"].includes(c.block.type))),
+    };
+    const draft = previewDraft(org, "invoice", valueOfSchema(without, "invoice"), TODAY);
+    expect(draft.notes).toBe("");
+    expect(draft.paymentTerms).toBe("");
+  });
+});
+
+describe("the preview's page layout follows the template's own letterhead setting when it has a design", () => {
+  const designValue = (preprinted: boolean, pdfLayout: string | null = null) => {
+    const schema = designSchema("quotation");
+    const value = valueOfSchema(
+      { ...schema, pageConfig: { ...schema.pageConfig, isPreprintedLetterhead: preprinted } },
+      "quote",
+    );
+    return { ...value, pdfLayout };
+  };
+  const letterheadOrg = { ...blank("AED"), default_pdf_template: "letterhead" };
+
+  test("'Print on my letterhead' off prints a plain page even when the organization's default layout is Letterhead", () => {
+    const draft = previewDraft(letterheadOrg, "quote", designValue(false), TODAY);
+    expect(draft.pdfLayout).toBe("modern");
+  });
+
+  test("'Print on my letterhead' on prints on the letterhead", () => {
+    expect(previewDraft(letterheadOrg, "quote", designValue(true), TODAY).pdfLayout).toBe("letterhead");
+  });
+
+  test("a layout the template names itself wins, and another organization default still applies to a plain page", () => {
+    expect(previewDraft(letterheadOrg, "quote", designValue(false, "compact_clean"), TODAY).pdfLayout).toBe("compact_clean");
+    expect(previewDraft({ ...blank("AED"), default_pdf_template: "compact_clean" }, "quote", designValue(false), TODAY).pdfLayout).toBe("compact_clean");
   });
 });

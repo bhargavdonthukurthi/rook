@@ -67,6 +67,24 @@ test("lists the organization's templates first, then the built-in starters, with
   expect(screen.getByText(`3 of ${MAX_TEMPLATES} templates`)).toBeVisible();
 });
 
+test("lists the Classic quotation and Classic invoice as starters, and neither is the default", async () => {
+  await setupTemplates(GALLERY, { world: worldWith() });
+  await screen.findByText("Standard quote");
+  const quote = screen.getByRole("article", { name: "Classic quotation" });
+  expect(within(quote).getByText("Starter")).toBeVisible();
+  expect(within(quote).queryByText("Default")).toBeNull();
+  expect(screen.getByRole("button", { name: "Use this starter: Classic quotation" })).toBeVisible();
+});
+
+test("the Invoices tab lists the Classic invoice as a starter", async () => {
+  await setupTemplates(`${GALLERY}?kind=invoice`, { world: worldWith() });
+  await screen.findByText("Standard invoice");
+  const invoice = screen.getByRole("article", { name: "Classic invoice" });
+  expect(within(invoice).getByText("Starter")).toBeVisible();
+  expect(within(invoice).queryByText("Default")).toBeNull();
+  expect(within(invoice).getByText(/^Contains: Company header, Title/)).toBeVisible();
+});
+
 test("the Quotes and Invoices tabs follow the kind in the URL", async () => {
   const { user } = await setupTemplates(`${GALLERY}?kind=invoice`, {
     world: worldWith(),

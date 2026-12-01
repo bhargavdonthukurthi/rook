@@ -11,6 +11,7 @@ import {
   MoveVertical,
   PenTool,
   Puzzle,
+  SeparatorHorizontal,
   Table,
   Table2,
   Type,
@@ -44,6 +45,7 @@ const ICONS: Record<string, LucideIcon> = {
   signature_matrix: PenTool,
   divider: Minus,
   spacer: MoveVertical,
+  page_break: SeparatorHorizontal,
 };
 
 const NON_LETTER_BLOCK_TYPES = new Set(["dynamic_table", "waterfall_totals"]);

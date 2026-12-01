@@ -27,7 +27,9 @@ import {
   type HeaderElement,
   type HeaderSlotKey,
 } from "./header-model";
+import { sectionOfBlock } from "./section-order";
 import { NumberField } from "./studio/number-field";
+import { BlockTextStyles, TextStyleSection } from "./text-style-section";
 import {
   Revealed,
   SettingsLink,
@@ -38,6 +40,7 @@ import { VariableField } from "./variable-field";
 import { knownVariablesForSchemaKind, variablesForSchemaKind } from "./variables";
 import {
   BLOCK_COLORS,
+  DEFAULT_BANK_INTRO,
   HEADER_ALIGNS,
   HEADER_COLORS,
   HEADER_LOGO_POSITIONS,
@@ -46,7 +49,9 @@ import {
   HEADER_SLOT_KINDS,
   IMAGE_BLOCK_SOURCES,
   type BankDetailsBlock,
+  type BankDetailsStyle,
   type BlockColor,
+  type ListStyle,
   type CompanyHeaderBlock,
   type CustomTableBlock,
   type CustomTableColumn,
@@ -65,11 +70,16 @@ import {
   type SignatureColumn,
   type SignatureMatrixBlock,
   type SpacerBlock,
+  type PageBreakBlock,
+  PAGE_BREAK_ROOM_MAX_MM,
   type TaxDisplay,
   type TemplateBlock,
   type TemplateLayoutSchema,
   type TextBlock,
   type TotalsAlign,
+  type TitleDateFormat,
+  type TitleLayoutStyle,
+  type HeaderStyleLook,
   type WaterfallItem,
   type WaterfallTotalsBlock,
 } from "./types/template-schema";
@@ -119,6 +129,7 @@ const BLOCK_LABELS: Record<TemplateBlock["type"], string> = {
   image: "Image",
   divider: "Divider",
   spacer: "Spacer",
+  page_break: "Page break",
 };
 
 const TEXT_LEVELS: { value: NonNullable<TextBlock["level"]>; label: string }[] = [
@@ -250,9 +261,36 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 type Patch<B> = (patch: Partial<B>) => void;
 
-// The title's layout style and underline are not offered: the PDF always prints the title and reference the same way,
-// so the two choices only changed the editor. Their stored values stay in the design untouched.
-function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<DocumentTitleBlock> }) {
+/**
+ * The title layout, underline and date format are offered on every page style. The first page prints the title strip
+ * (reference, title, date) for the two centred layouts on the standard page and for every layout on the classic page;
+ * on the standard page the two left layouts keep the single title line with the reference beside it.
+ */
+const TITLE_LAYOUT_OPTIONS: { value: TitleLayoutStyle; label: string }[] = [
+  { value: "left_title_badge_right", label: "Title left, reference right" },
+  { value: "center_title_ref_left_date_right", label: "Reference left, title centred, date right" },
+  { value: "center_title_only", label: "Title centred" },
+  { value: "left_title_only", label: "Title left" },
+];
+
+const DATE_FORMAT_OPTIONS: { value: TitleDateFormat; label: string }[] = [
+  { value: "iso", label: "2026-11-24" },
+  { value: "long", label: "November 24, 2026" },
+];
+
+function TitleInspector({
+  block,
+  set,
+}: {
+  block: DocumentTitleBlock;
+  set: Patch<DocumentTitleBlock>;
+}) {
+  const layout = block.layoutStyle ?? "left_title_badge_right";
+  // The three-part layout underlines the title unless told not to; every other layout only when asked.
+  const underlined =
+    layout === "center_title_ref_left_date_right"
+      ? block.underline !== false
+      : block.underline === true;
   return (
     <>
       <VariableField label="Title" value={block.title} onChange={(title) => set({ title })} />
@@ -273,18 +311,39 @@ function TitleInspector({ block, set }: { block: DocumentTitleBlock; set: Patch<
       />
       <Toggle
         label="Show date"
-        checked={block.showDate !== false}
+        // The PDF and the canvas print a date only for `showDate: true`: a block with no flag prints none.
+        checked={block.showDate === true}
         onChange={(showDate) => set({ showDate })}
       />
-      {block.showDate !== false && (
+      {block.showDate === true && (
         <Revealed>
           <TextField
             label="Date label"
             value={block.dateLabel ?? ""}
             onChange={(dateLabel) => set({ dateLabel })}
           />
+          <ChoiceSelect
+            label="Date format"
+            value={block.dateFormat ?? "iso"}
+            options={DATE_FORMAT_OPTIONS}
+            hint="How the date prints, for example 2026-11-24 or November 24, 2026."
+            onChange={(dateFormat) => set({ dateFormat })}
+          />
         </Revealed>
       )}
+      <ChoiceSelect
+        label="Title layout"
+        value={layout}
+        options={TITLE_LAYOUT_OPTIONS}
+        hint="Where the title, reference and date sit in the line at the top of the first page. Both left layouts print the title with the reference beside it, unless the page style is classic."
+        onChange={(layoutStyle) => set({ layoutStyle })}
+      />
+      <Toggle
+        label="Underline"
+        checked={underlined}
+        onChange={(underline) => set({ underline })}
+        hint="A short rule under the centred title. It also applies to the left title on the classic page style."
+      />
     </>
   );
 }
@@ -369,6 +428,15 @@ function RichTextInspector({
   return (
     <>
       <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      {(sectionOfBlock(block) === "notes" || sectionOfBlock(block) === "terms") && (
+        <ChoiceSelect
+          label="List style"
+          value={block.listStyle ?? "plain"}
+          options={LIST_STYLE_OPTIONS}
+          hint="Bullets print each line of the document's own notes or terms with a bullet, when this section has no text of its own."
+          onChange={(listStyle) => set({ listStyle })}
+        />
+      )}
       <div className="form-field">
         <p className="field-label">Content</p>
         {/* One editor per block, so undo never reaches into another block's text. */}
@@ -395,6 +463,20 @@ function RichTextInspector({
   );
 }
 
+const BANNER_SHADE_OPTIONS: { value: NonNullable<DynamicTableBlock["bannerFill"]>; label: string }[] = [
+  { value: "grey100", label: "Light" },
+  { value: "grey200", label: "Medium" },
+];
+
+/** What the totals block can print as: the two original looks, or the classic ruled box (`totalsStyle: "ruled"`). */
+type TotalsLook = "boxed" | "clean_ruled" | "ruled";
+const TOTALS_LOOK_OPTIONS: { value: TotalsLook; label: string }[] = [
+  { value: "boxed", label: "Boxed" },
+  // Prints the lines as plain, unboxed rows (no rules): the name says what the PDF does. The ruled look is "Ruled (classic)".
+  { value: "clean_ruled", label: "Plain rows" },
+  { value: "ruled", label: "Ruled (classic)" },
+];
+
 function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<DynamicTableBlock> }) {
   return (
     <>
@@ -412,7 +494,10 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
           ))}
         </Select>
       </FormField>
-      <FormField label="Header style">
+      <FormField
+        label="Header style"
+        hint={HEADER_STYLE_OPTIONS.find((o) => o.value === block.headerStyle)?.hint}
+      >
         <Select value={block.headerStyle} onChange={(e) => set({ headerStyle: e.target.value as DynamicTableBlock["headerStyle"] })}>
           {HEADER_STYLE_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -420,6 +505,28 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
         </Select>
       </FormField>
       <Toggle label="Show subtotal" checked={block.showSubtotal === true} onChange={(showSubtotal) => set({ showSubtotal })} />
+      <Toggle
+        label="Bold banner rows"
+        checked={block.bannerRows === true}
+        onChange={(bannerRows) => set({ bannerRows })}
+        hint="A row whose first cell spans the whole table prints bold on a grey band."
+      />
+      {block.bannerRows === true && (
+        <Revealed>
+          <ChoiceSelect
+            label="Banner shade"
+            value={block.bannerFill ?? "grey100"}
+            options={BANNER_SHADE_OPTIONS}
+            onChange={(bannerFill) => set({ bannerFill })}
+          />
+        </Revealed>
+      )}
+      <Toggle
+        label="Subtotal after each table"
+        checked={block.showSubtotals === true}
+        onChange={(showSubtotals) => set({ showSubtotals })}
+        hint="With several tables, every table but the last ends with a Subtotal row."
+      />
       <TableColumnManager block={block} onChange={set} />
     </>
   );
@@ -720,21 +827,34 @@ function WaterfallInspector({ block, set }: { block: WaterfallTotalsBlock; set: 
     set({ items: items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)) });
   return (
     <>
-      <FormField label="Totals style">
-        <Select value={block.layoutStyle ?? "boxed"} onChange={(e) => set({ layoutStyle: e.target.value as "boxed" | "clean_ruled" })}>
-          <option value="boxed">Boxed</option>
-          <option value="clean_ruled">Clean ruled</option>
-        </Select>
-      </FormField>
-      <FormField label="Totals alignment">
-        <Select
-          value={block.totalsAlign ?? "right_compact"}
-          onChange={(e) => set({ totalsAlign: e.target.value as TotalsAlign })}
-        >
-          <option value="right_compact">Right compact (summary card)</option>
-          <option value="full_width">Full width</option>
-        </Select>
-      </FormField>
+      <ChoiceSelect
+        label="Totals style"
+        value={block.totalsStyle === "ruled" ? "ruled" : (block.layoutStyle ?? "boxed")}
+        options={TOTALS_LOOK_OPTIONS}
+        hint={
+          block.totalsStyle === "ruled"
+            ? "A box at the right edge: plain grey lines, the final line bold between two black rules."
+            : undefined
+        }
+        onChange={(look) =>
+          set(
+            look === "ruled"
+              ? { totalsStyle: "ruled" }
+              : { layoutStyle: look, totalsStyle: undefined },
+          )
+        }
+      />
+      {block.totalsStyle !== "ruled" && (
+        <FormField label="Totals alignment">
+          <Select
+            value={block.totalsAlign ?? "right_compact"}
+            onChange={(e) => set({ totalsAlign: e.target.value as TotalsAlign })}
+          >
+            <option value="right_compact">Right compact (summary card)</option>
+            <option value="full_width">Full width</option>
+          </Select>
+        </FormField>
+      )}
       <Toggle label="Show amount in words" checked={block.showAmountInWords === true} onChange={(showAmountInWords) => set({ showAmountInWords })} />
       <FormField label="Tax display">
         <Select value={block.taxDisplay ?? "single"} onChange={(e) => set({ taxDisplay: e.target.value as TaxDisplay })}>
@@ -802,10 +922,36 @@ function SignatureInspector({ block, set }: { block: SignatureMatrixBlock; set: 
   );
 }
 
+const BANK_STYLE_OPTIONS: { value: BankDetailsStyle; label: string }[] = [
+  { value: "plain", label: "Plain lines" },
+  { value: "box", label: "Framed box" },
+];
+
+const LIST_STYLE_OPTIONS: { value: ListStyle; label: string }[] = [
+  { value: "plain", label: "Plain lines" },
+  { value: "bullets", label: "Bullets" },
+];
+
 function BankInspector({ block, set }: { block: BankDetailsBlock; set: Patch<BankDetailsBlock> }) {
   return (
     <>
       <TextField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <ChoiceSelect
+        label="Bank details style"
+        value={block.style ?? "plain"}
+        options={BANK_STYLE_OPTIONS}
+        hint="A framed box prints a sentence and the details in aligned rows inside a thin frame."
+        onChange={(style) => set({ style })}
+      />
+      {block.style === "box" && (
+        <Revealed>
+          <TextField
+            label="Sentence above the details"
+            value={block.intro ?? DEFAULT_BANK_INTRO}
+            onChange={(intro) => set({ intro })}
+          />
+        </Revealed>
+      )}
       <TextField label="Account name" value={block.accountName} onChange={(accountName) => set({ accountName })} />
       <TextField label="Account number" value={block.accountNumber} onChange={(accountNumber) => set({ accountNumber })} />
       <TextField label="IBAN" value={block.iban} onChange={(iban) => set({ iban })} />
@@ -821,6 +967,13 @@ function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<P
   return (
     <>
       <TextField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <ChoiceSelect
+        label="List style"
+        value={block.listStyle ?? "plain"}
+        options={LIST_STYLE_OPTIONS}
+        hint="Bullets print each line of the payment terms with a bullet."
+        onChange={(listStyle) => set({ listStyle })}
+      />
       {terms.map((term, i) => (
         <Group key={i} title={`Term ${i + 1}`}>
           <VariableField
@@ -1017,6 +1170,21 @@ function SpacerInspector({ block, set }: { block: SpacerBlock; set: Patch<Spacer
   );
 }
 
+/** A page break has one setting: the room below which it breaks (0 always breaks). */
+function PageBreakInspector({ block, set }: { block: PageBreakBlock; set: Patch<PageBreakBlock> }) {
+  return (
+    <NumberField
+      label="Only if less than"
+      unit="mm"
+      value={block.minRemainingMm ?? 0}
+      min={0}
+      max={PAGE_BREAK_ROOM_MAX_MM}
+      hint="Leave at 0 to always start a new page. Otherwise the break happens only when less than this much room is left on the page."
+      onChange={(next) => set({ minRemainingMm: next > 0 ? next : undefined })}
+    />
+  );
+}
+
 const HEADER_TOGGLES = [
   ["showLogo", "Show logo"],
   ["showArabicName", "Show Arabic name"],
@@ -1056,14 +1224,16 @@ function ChoiceSelect<T extends string>({
   value,
   options,
   onChange,
+  hint,
 }: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (next: T) => void;
+  hint?: string;
 }) {
   return (
-    <FormField label={label}>
+    <FormField label={label} hint={hint}>
       <Select value={value} onChange={(event) => onChange(event.target.value as T)}>
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -1177,16 +1347,24 @@ const SLOT_TITLES: Record<HeaderSlotKey, string> = {
   end: "End (Right)",
 };
 
+const HEADER_LOOK_OPTIONS: { value: HeaderStyleLook; label: string }[] = [
+  { value: "classic", label: "Classic (logo and name with a rule)" },
+  { value: "standard", label: "Standard (stacked)" },
+];
+
 function HeaderInspector({
   block,
   brand,
   organization,
   set,
+  classic,
 }: {
   block: CompanyHeaderBlock;
   brand: TemplateLayoutSchema["brandConfig"];
   organization: Organization | undefined;
   set: Patch<CompanyHeaderBlock>;
+  /** The page style is classic: the header look applies (the standard page ignores it). */
+  classic: boolean;
 }) {
   const brandFlags = brand as unknown as Record<string, boolean | undefined>;
   const settings = block.settings ?? {};
@@ -1252,16 +1430,29 @@ function HeaderInspector({
                     </Select>
                   </FormField>
                   {entry.kind === "text" && (
-                    <TextField
-                      label="Custom text"
-                      value={entry.text ?? ""}
-                      onChange={(text) =>
-                        setSlotList(
-                          slotKey,
-                          entries.map((it, j) => (j === idx ? { ...it, text } : it)),
-                        )
-                      }
-                    />
+                    <>
+                      <TextField
+                        label="Custom text"
+                        value={entry.text ?? ""}
+                        onChange={(text) =>
+                          setSlotList(
+                            slotKey,
+                            entries.map((it, j) => (j === idx ? { ...it, text } : it)),
+                          )
+                        }
+                      />
+                      <TextStyleSection
+                        scope={`${SLOT_TITLES[slotKey]} item ${idx + 1}`}
+                        value={entry.textStyle}
+                        accent={brand.accentColor}
+                        onChange={(textStyle) =>
+                          setSlotList(
+                            slotKey,
+                            entries.map((it, j) => (j === idx ? { ...it, textStyle } : it)),
+                          )
+                        }
+                      />
+                    </>
                   )}
                   <RowTools
                     noun={`${SLOT_TITLES[slotKey]} item ${idx + 1}`}
@@ -1300,6 +1491,15 @@ function HeaderInspector({
               onChange={(checked) => change({ [key]: checked })}
             />
           ))}
+        {classic && (
+          <ChoiceSelect
+            label="Header look"
+            value={settings.headerStyle ?? "classic"}
+            options={HEADER_LOOK_OPTIONS}
+            hint="Classic prints the logo beside the company name with a rule under it, on every page."
+            onChange={(headerStyle) => change({ headerStyle })}
+          />
+        )}
           <ChoiceSelect
             label="Alignment"
             value={settings.align ?? "left"}
@@ -1375,6 +1575,7 @@ export function BlockInspector({
       </p>
     );
   const set = (patch: Partial<TemplateBlock>) => onChange(patchBlock(schema, block.id, patch));
+  const classic = schema.pageConfig.chrome === "classic";
   let body: ReactNode;
   switch (block.type) {
     case "document_title":
@@ -1419,6 +1620,9 @@ export function BlockInspector({
     case "spacer":
       body = <SpacerInspector block={block} set={set} />;
       break;
+    case "page_break":
+      body = <PageBreakInspector block={block} set={set} />;
+      break;
     case "company_header":
       body = (
         <HeaderInspector
@@ -1426,6 +1630,7 @@ export function BlockInspector({
           brand={schema.brandConfig}
           organization={organization}
           set={set}
+          classic={classic}
         />
       );
       break;
@@ -1434,6 +1639,7 @@ export function BlockInspector({
     <div className="tpl-inspector">
       <p className="tpl-tab-subhead">{BLOCK_LABELS[block.type]}</p>
       {body}
+      <BlockTextStyles block={block} accent={schema.brandConfig.accentColor} set={set} />
     </div>
   );
 }

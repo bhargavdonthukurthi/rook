@@ -29,6 +29,7 @@ import {
   canReadBackOffice,
 } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { ClientDialog } from "./client-dialog";
 import { clientDisplayName, clientStatuses } from "./schemas";
 /** URL parameter that carries the status filter next to the shared `table.*` state. */
@@ -52,14 +53,7 @@ export default function ClientsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
-  useEffect(() => {
-    if (params.get("new") === "1") {
-      setEditing("new");
-      const next = new URLSearchParams(params);
-      next.delete("new");
-      setParams(next, { replace: true });
-    }
-  }, [params, setParams]);
+  useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
   const clients = useMemo(() => query.data ?? [], [query.data]);

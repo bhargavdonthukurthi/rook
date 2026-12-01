@@ -1,6 +1,8 @@
-# Rust API Incremental Migration
+# Rook Rust API
 
-This is a Rust (Axum) service designed to incrementally migrate endpoints from the FastAPI backend. It runs alongside the Python app and handles specific routes routed via Nginx.
+This is the Rook backend: a Rust (Axum 0.8, `libsql`/Turso) service. It replaced the former Python/FastAPI backend, which is archived under the git tag `archive/python-flutter-20261201`. Project-wide commands, configuration, multi-tenancy and migration rules are in the repository [`CLAUDE.md`](../CLAUDE.md); the architecture reference is [`ARCHITECTURE.md`](../ARCHITECTURE.md).
+
+Layout: `src/routes/` (HTTP handlers, router in `routes/mod.rs`), `src/db/` (domain and SQL logic), `src/migrations/` (schema migrations, latest is 48), `src/auth.rs` (JWT, `OrgContext`), `src/modules.rs` (module registry and presets), `src/worker/` and `src/bin/worker.rs` (automation and backup daemon), `tests/` (integration tests).
 
 ## Local Development
 
@@ -10,10 +12,20 @@ This is a Rust (Axum) service designed to incrementally migrate endpoints from t
    ```
 2. Set your `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
 3. Set `JWT_SECRET` to a cryptographically random value of at least 32 bytes. The service refuses to start without it. `JWT_ISSUER` and `JWT_AUDIENCE` default to `solohq-api` and `solohq-web`.
-4. Run the service:
+4. Run the service (the package has two binaries, `rust_api` and `worker`, so name the one you want; the API listens on `PORT`, default 8081, and applies migrations at startup):
    ```bash
-   cargo run
+   cargo run --bin rust_api
+   cargo run --bin worker      # optional: automation and backup daemon
    ```
+
+## Build and Test
+
+```bash
+cargo check --all-targets
+cargo test --all-targets
+```
+
+These are the commands the `rust-tests` CI job runs. The tests use temporary local libSQL files and need no Turso credentials (unverified for every test file).
 
 ## Creating a Read-Only Turso Token
 
@@ -25,26 +37,9 @@ turso db tokens create <database-name> --read-only
 
 ## Nginx Routing
 
-To route the migrated path to this Rust service while keeping the rest pointing to Python, update your `nginx.conf`:
+In the Docker Compose deployment, Nginx proxies `/api/`, `/health` and `/ready` to this service (`upstream backend_upstream` in `backend-upstream.conf`, `rust_api:8081`); see `nginx.conf` at the repository root. There is no longer a Python fallback upstream.
 
-```nginx
-location /api/v1/organizations/ {
-    proxy_pass http://localhost:8081;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_addrs;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Request-ID $request_id;
-}
-
-# Python fallback for everything else
-location /api/ {
-    proxy_pass http://localhost:8000;
-    # ...
-}
-```
-
-## Migrated Endpoints
+## Endpoints
 
 All API routes are defined in [`src/routes/mod.rs`](./src/routes/mod.rs) under `/api/v1` (plus `/health`, `/healthz`, `/ready`):
 

@@ -16,6 +16,7 @@ export const moduleDescriptions: Readonly<Record<string, string>> = {
   sales: "All your sales in one place with totals.",
   inventory: "Stock on hand; only for items where you turn on Track stock.",
   goods_ledger: "Goods you keep for customers and hand back later.",
+  suppliers: "Your suppliers, their bills and what you owe them.",
   employees: "Your staff list, contracts and what you owe them.",
   timesheets: "Daily hours worked, split by project, and their approval.",
   payroll: "Monthly salaries, deductions and pay slips.",

@@ -22,6 +22,7 @@ describe("groupModules", () => {
       "sales",
       "inventory",
       "goods_ledger",
+      "suppliers",
     ]);
   });
 

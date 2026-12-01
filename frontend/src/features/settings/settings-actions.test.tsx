@@ -84,6 +84,7 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
       "price_book",
       "customer_accounts",
       "sales",
+      "suppliers",
     ],
   });
 });

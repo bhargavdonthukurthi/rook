@@ -27,9 +27,9 @@ describe("cross-layer module contract (Rust <-> React)", () => {
   );
   const rustSrc = readFileSync(rustModulesPath, "utf8");
 
-  test("React moduleLabels and moduleRegistry match Rust CANONICAL_MODULE_IDS exactly (18 IDs)", () => {
+  test("React moduleLabels and moduleRegistry match Rust CANONICAL_MODULE_IDS exactly (19 IDs)", () => {
     const rustIds = parseRustStringArray(rustSrc, "CANONICAL_MODULE_IDS");
-    expect(rustIds).toHaveLength(18);
+    expect(rustIds).toHaveLength(19);
     expect(Object.keys(moduleLabels)).toEqual(rustIds);
     expect(moduleRegistry.map((m) => m.id)).toEqual(rustIds);
     for (const id of rustIds) {

@@ -59,8 +59,7 @@ describe("BlockInspector", () => {
     expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
   });
 
-  it("edits a document title", async () => {
-    const user = userEvent.setup();
+  it("edits a document title", () => {
     render(
       <Harness
         selected="t"
@@ -84,7 +83,26 @@ describe("BlockInspector", () => {
       underline: true,
       layoutStyle: "center_title_only",
     });
+    // A title block with no `showDate` prints no date (the PDF reads the flag as it is), so the switch is off.
+    expect(screen.getByLabelText("Show date")).not.toBeChecked();
+    expect(screen.queryByLabelText("Date label")).toBeNull();
+  });
+
+  it("shows the date switch as the PDF reads it: off without a flag, and turning it on writes true", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        selected="t"
+        initial={schemaWith({ type: "document_title", id: "t", title: "TAX INVOICE" })}
+      />,
+    );
+    expect(screen.getByLabelText("Show date")).not.toBeChecked();
     await user.click(screen.getByLabelText("Show date"));
+    expect(findBlock(current(), "t")).toMatchObject({ showDate: true });
+    expect(screen.getByLabelText("Show date")).toBeChecked();
+    expect(screen.getByLabelText("Date label")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Show date"));
+    expect(findBlock(current(), "t")).toMatchObject({ showDate: false });
     expect(screen.queryByLabelText("Date label")).toBeNull();
   });
 

@@ -9,6 +9,10 @@ import {
   splitHeaderRow,
   parseClipboardGrid,
   pasteGrid,
+  isHeaderRow,
+  addHeaderRow,
+  computedAmountForRow,
+  normalizeBannerRows,
 } from "./custom-table";
 it("preserves defaults and rounds each row once with headers excluded", () => {
   const t = defaultTable();
@@ -111,4 +115,37 @@ it("guards unsafe row sums", () => {
       0,
     ),
   ).toThrow(RangeError);
+});
+it("a pasted heading row is the heading row 'Add heading row' writes, even when the amount column is calculated", () => {
+  const t = defaultTable();
+  t.rows = [["", "", "", "", ""]];
+  expect(defaultTable().amountColumnIndex).toBe(4);
+  // the amount cell is read-only, so the paste leaves it empty
+  pasteGrid(t, "A. FIRST FLOOR\t<<\t<<\t<<\t<<\n1\tCable\t2\t3\t6", 0, 0);
+  expect(t.rows[0]).toEqual(["A. FIRST FLOOR", "<<", "<<", "<<", "<<"]);
+  expect(isHeaderRow(t, 0)).toBe(true);
+  const added = defaultTable();
+  addHeaderRow(added, "A. FIRST FLOOR");
+  expect(added.rows.at(-1)).toEqual(t.rows[0]);
+  // the heading is never computed or summed
+  expect(computedAmountForRow(t, 0)).toBe(0);
+  expect(subtotalMinor(t, 2)).toBe(subtotalMinor(customTable({ ...t, rows: [t.rows[1]!] }), 2));
+});
+it("a heading row whose calculated amount cell is empty counts as a heading row; other rows do not", () => {
+  const t = defaultTable();
+  t.rows = [
+    ["Heading", "<<", "<<", "<<", ""],
+    ["Heading", "<<", "<<", "5", ""],
+    ["", "", "", "", ""],
+    ["text", "", "", "", ""],
+  ];
+  expect([0, 1, 2, 3].map((r) => isHeaderRow(t, r))).toEqual([true, false, false, false]);
+  expect(normalizeBannerRows(t).rows[0]).toEqual(["Heading", "<<", "<<", "<<", "<<"]);
+  expect(normalizeBannerRows(t).rows.slice(1)).toEqual(t.rows.slice(1));
+  // nothing to repair: the same table comes back
+  const clean = defaultTable();
+  expect(normalizeBannerRows(clean)).toBe(clean);
+  // a table whose amount is typed (not calculated) keeps today's rule
+  const typed = customTable({ ...t, quantityColumnIndex: null, rateColumnIndex: null });
+  expect(isHeaderRow(typed, 0)).toBe(false);
 });
