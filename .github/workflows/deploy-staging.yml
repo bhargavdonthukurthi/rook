@@ -12,51 +12,28 @@ on:
     branches:
       - develop
   workflow_dispatch:
-    inputs:
-      backend_target:
-        description: 'Backend implementation to deploy (staging)'
-        required: true
-        default: 'rust'
-        type: choice
-        options:
-          - rust
-          - python
-      frontend_target:
-        description: 'Frontend framework to build & deploy (staging)'
-        required: true
-        default: 'react'
-        type: choice
-        options:
-          - react
-          - flutter
 
 jobs:
   ci:
     name: Tests
     uses: ./.github/workflows/ci.yml
-    with:
-      frontend_target: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'all' }}
 
   build-web:
     name: Build Web Frontend (staging)
     needs: ci
     runs-on: ubuntu-24.04
-    env:
-      FRONTEND_TARGET: ${{ github.event.inputs.frontend_target || vars.FRONTEND_TARGET || 'react' }}
     steps:
       - uses: actions/checkout@v4
 
       # ==========================================
-      # Option 1: React Build (Vite)
+      # React Build (Vite)
       # ==========================================
       - name: Set up pnpm (React)
-        if: env.FRONTEND_TARGET == 'react'
         uses: pnpm/action-setup@v4
         with:
           version: 11.25.0
 
       - name: Set up Node.js (React)
-        if: env.FRONTEND_TARGET == 'react'
         uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
@@ -64,7 +41,6 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
 
       - name: Build React Web (staging)
-        if: env.FRONTEND_TARGET == 'react'
         working-directory: frontend
         env:
           VITE_API_BASE_URL: ${{ secrets.STAGING_API_BASE_URL || secrets.API_BASE_URL }}
@@ -73,26 +49,6 @@ jobs:
           pnpm build
           mkdir -p ../web_out
           cp -r dist/* ../web_out/
-
-      # ==========================================
-      # Option 2: Flutter Build
-      # ==========================================
-      - name: Set up Flutter
-        if: env.FRONTEND_TARGET == 'flutter'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Build Flutter Web (staging)
-        if: env.FRONTEND_TARGET == 'flutter'
-        run: |
-          flutter pub get
-          flutter build web --release \
-            --dart-define=ROOK_API_URL="${{ secrets.STAGING_API_BASE_URL || secrets.API_BASE_URL }}" \
-            --dart-define=ROOK_OCI_PAR_URL="${{ secrets.STAGING_OCI_PAR_URL || secrets.OCI_PAR_URL }}"
-          mkdir -p web_out
-          cp -r build/web/* web_out/
 
       # ==========================================
       # Package unified artifact
@@ -107,8 +63,6 @@ jobs:
     name: Deploy staging containers
     needs: ci
     runs-on: ubuntu-latest
-    env:
-      BACKEND_TARGET: ${{ github.event.inputs.backend_target || vars.BACKEND_TARGET || 'rust' }}
     steps:
       - uses: actions/checkout@v4
       - uses: webfactory/ssh-agent@v0.9.0
@@ -142,39 +96,24 @@ jobs:
           # 1. Prepare target staging directories on VM with clean permissions for embedded replica SQLite DB
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api_staging && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
 
-          # 2. Transfer backend source code based on selected BACKEND_TARGET
-          if [ "$BACKEND_TARGET" = "rust" ]; then
-            echo "Packaging and transferring rust_api source to staging..."
-            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
-          else
-            echo "Packaging and transferring python backend source to staging..."
-            tar -czf - --exclude='.env' --exclude='.env.*' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='.venv' -C backend . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/backend"
-          fi
+          # 2. Transfer rust_api source code
+          echo "Packaging and transferring rust_api source to staging..."
+          tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
 
           # 3. Transfer compose and nginx configs
           scp -P $SSH_PORT docker-compose.staging.yml nginx.conf backend-upstream.staging.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
 
           # 4. Configure active staging upstream on VM
-          if [ "$BACKEND_TARGET" = "rust" ]; then
-            echo "Setting staging Nginx upstream to rust_api:8081..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
-          else
-            echo "Setting staging Nginx upstream to api:8000..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server api:8000;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
-          fi
+          echo "Setting staging Nginx upstream to rust_api:8081..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
 
           # 5. Safely write staging environment configuration
           B64_ENV=$(base64 -w 0 < backend/.env.staging.generated)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging && cp ~/rook/backend/.env.staging ~/rook/rust_api/.env.staging 2>/dev/null || true"
 
-          # 6. Deploy selected staging backend and stop idle alternative
-          if [ "$BACKEND_TARGET" = "rust" ]; then
-            echo "Starting staging Rust API and Web proxy..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml stop api worker 2>/dev/null || true; docker compose -f docker-compose.staging.yml up -d --build rust_api rust_worker web"
-          else
-            echo "Starting staging Python FastAPI and Web proxy..."
-            ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml stop rust_api rust_worker 2>/dev/null || true; docker compose -f docker-compose.staging.yml up -d --build api worker web"
-          fi
+          # 6. Deploy the staging Rust API, worker and web proxy
+          echo "Starting staging Rust API and Web proxy..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build rust_api rust_worker web"
 
           # 7. Staging healthcheck verification
           echo "Verifying staging backend health on VM..."
