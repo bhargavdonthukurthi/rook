@@ -1,6 +1,43 @@
 # Rook: Master Product & Architecture Specification
 ## The Modular, Business-Adaptive & AI-Ready Operating System for Small Companies
 
+## Status (2026-12-01): the backend is Rust
+
+* The backend is **`rust_api/`** (Rust, Axum 0.8, libsql/Turso, about 48k lines). It is the only backend. The client is the React web app in **`frontend/`** (React 19, Vite, TypeScript, Tailwind 4, TanStack Query, Radix; pnpm).
+* The Python/FastAPI backend and the Flutter/Dart client are **archived** under the git tag `archive/python-flutter-20261201` (their sources lived in `backup/`) and are not built or tested any more.
+* This document was written while the backend was Python and the client was Flutter, so the text below still names Python modules, Pydantic, pytest and Dart files. **The behaviour it describes (roles, module rules, money units, API shapes, events, lifecycle rules) is still the contract**; only the implementation moved. Use the table to find the Rust equivalent. Section notes marked "Implementation now in Rust" point back here. Remaining mentions of Flutter and Dart are historical.
+* Facts that changed: the latest schema migration is **48** (`rust_api/src/migrations/mod.rs`; the numbering continues the Python sequence, 44 to 48 are Rust-era: 44 module backfill for `timesheets`/`payroll`/`payment_applications`, 45 `document_templates` rebuild, 46 `users.token_version`, 47 `suppliers`, 48 `pos_shifts`); there are **19** registered modules (`rust_api/src/modules.rs`), not 15; the test command is `cargo test --all-targets` in `rust_api/`; the web client is run with `pnpm` from `frontend/` (see [`CLAUDE.md`](./CLAUDE.md)).
+
+### Python name to Rust location
+
+| Python (as named in this document) | Rust location |
+| :--- | :--- |
+| `backend/app/main.py` (routes, `PUT .../modules`, app startup) | `rust_api/src/routes/*.rs` (one file per area); router `routes::create_router` in `rust_api/src/routes/mod.rs`; startup in `rust_api/src/main.rs` |
+| `backend/app/domain.py` (domain logic) | `rust_api/src/db/*.rs` (one file per area: `documents`, `payments`, `organizations`, `clients`, `projects`, `payroll`, `retail_*`, ...) |
+| `domain.MODULE_REQUIRES`, `CURRENT_MODULE_IDS`, presets | `rust_api/src/modules.rs` (`CANONICAL_MODULE_IDS`, `module_dependencies`, `preset_modules`); `CURRENT_MODULE_IDS` is an alias in `rust_api/src/migrations/mod.rs` |
+| `backend/app/migrations.py` | `rust_api/src/migrations/mod.rs` (one `migrate()`, each step guarded by `schema_migrations`) |
+| `backend/app/schemas.py` (Pydantic) | serde request/response structs next to the handlers in `rust_api/src/routes/*.rs` |
+| `org_context` / `OrgContext`, `READ_ROLES`/`EDIT_ROLES`/`MANAGE_ROLES`, `domain.can_see_cost` | `OrgContext` extractor and `require_module`/`require_read`/`require_edit`/`require_manage`/`require_counter`/`can_see_cost` in `rust_api/src/auth.rs`; `db::verify_child` in `rust_api/src/db/mod.rs` |
+| `app/scopes.py`, API keys, `Idempotency-Key` | `rust_api/src/db/apikeys.rs`, `api_key_scopes` in `rust_api/src/auth.rs`; idempotency records in `rust_api/src/db/customer_accounts.rs` |
+| `backend/app/money.py` | `rust_api/src/db/documents.rs` (`to_minor`, `from_minor`, `pct_milli`, `percent_of`, `line_total_minor`) |
+| `app/sale_tax.py` | `rust_api/src/db/customer_accounts.rs`, `rust_api/src/db/sales.rs`; settings in `rust_api/src/db/organizations.rs` |
+| `app/org_time.py` (organization timezone) | no separate module; timezone is used in `rust_api/src/db/organizations.rs` and `rust_api/src/db/customer_accounts.rs` (unverified) |
+| `app/events.py`, `UnitOfWork` | `rust_api/src/db/events.rs` (`emit_event`), `rust_api/src/db/uow.rs` |
+| `app/automation.py`, `app/worker.py` (`python -m app.worker`) | `rust_api/src/db/automation.rs`, `rust_api/src/worker/mod.rs`, binary `rust_api/src/bin/worker.rs` (`cargo run --bin worker`; compose service `rust_worker`) |
+| `app/backup.py`, `scripts/run_backup.py`, `scripts/restore_backup.py` | `rust_api/src/backup/mod.rs` (dump, seal/unseal, run, prune); no restore script or binary found (unverified) |
+| `app/tenant.py` (export, soft delete, purge) | `rust_api/src/db/tenant.rs`, `rust_api/src/routes/tenant.rs` |
+| `routes_document_templates.py`, `document_templates.py` | `rust_api/src/routes/document_templates.rs`, `rust_api/src/db/document_templates.rs` |
+| `app/template_validation.py` | no dedicated module found in `rust_api/src` (unverified where validation now lives) |
+| PII encryption (`encrypt_employee_pii.py`, Fernet) | `rust_api/src/db/pii.rs` (`fernet` crate) |
+| object storage (OCI PAR) | `rust_api/src/storage/mod.rs` |
+| `backend/tests/` (pytest), `tests/test_libsql_integration.py` | `rust_api/tests/*.rs`; run `cargo test --all-targets` |
+| other `backend/scripts/*.py` (audit and money-fixture scripts) | not ported (unverified) |
+| `lib/` (Flutter screens, `money.dart`, `home_shell.dart`, `test/money_parity_test.dart`) | removed; the web client is `frontend/src/` (`features/`, `api/`, `design-system/`, `domain/`) |
+
+Other stale documents outside this file (not updated here): `docs/OPERATIONS.md` (Python commands), parts of `docs/retail-runbook.md` and `docs/migration/`.
+
+---
+
 ---
 
 ## 1. Executive Vision & Market Reality
@@ -23,8 +60,8 @@ Rook is an **all-in-one, modular business operating system** providing:
 ## 2. Division of Labor & Tool Ecosystem
 
 To maximize development velocity and specialized intelligence:
-* **Claude (Claude Code)**: Owns the **Backend & Data Engineering** (`backend/`). Responsible for FastAPI routers, Turso libSQL migrations, Pydantic schemas, data integrity, and AI tool contracts. Refer to [`CLAUDE.md`](./CLAUDE.md).
-* **Gemini (Antigravity CLI)**: Owns the **Frontend & UI/UX Engineering** (`lib/`). Responsible for Flutter Material 3 implementation, responsive multi-platform views, zero-overflow constraint safety, Onboarding Wizard, Settings Module Manager, and PDF generation. Refer to [`GEMINI.md`](./GEMINI.md).
+* **Claude (Claude Code)**: Owns the **Backend & Data Engineering** (`rust_api/`; originally the Python `backend/`). Responsible for Axum routes, Turso libSQL migrations, request/response structs (originally Pydantic schemas), data integrity, and AI tool contracts. Refer to [`CLAUDE.md`](./CLAUDE.md).
+* **Gemini (Antigravity CLI)**: Owns the **Frontend & UI/UX Engineering** (`frontend/`, React; originally the Flutter client in `lib/`). Responsible for the React implementation, responsive views, the design system, Onboarding Wizard, Settings Module Manager, and PDF generation. Refer to [`GEMINI.md`](./GEMINI.md).
 * **Single Source of Truth**: This document (`ARCHITECTURE.md`) governs both agents. Neither agent shall introduce schema changes, alter API contracts, or build ad-hoc abstractions without aligning with this master specification.
 
 ---
@@ -291,9 +328,11 @@ CREATE INDEX idx_documents_work_order ON documents(json_extract(meta_json, '$.wo
 | `goods_ledger` | Goods held | React only | Goods the shop holds for customers: receipts and releases with a derived held balance. Needs `clients`. |
 | `sales` | Sales | React only | One register of every sale across customers (cash sales included) with KPIs: totals, paid vs on credit, by day, by payment method, top items and customers, estimated margin. Read only: sales are still recorded in Customer accounts. Needs `customer_accounts`. |
 
-Fourteen modules are toggleable; `team` is the fifteenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
+**Status 2026-12-01:** `rust_api/src/modules.rs` registers **19** modules: the 15 above plus `suppliers`, `timesheets`, `payroll` and `payment_applications` (the table was not extended; "Screen Component" names below are the removed Flutter screens, the React equivalents live under `frontend/src/features/`). Presets (`subcontractor`, `agency`, `professional`, `retail`, `custom`) are in the same file; the retail preset also includes `suppliers`, and the subcontractor preset includes `payment_applications`.
 
-**Module dependencies** (`domain.MODULE_REQUIRES`, enforced wherever a module set is chosen, 422 otherwise): `inventory` requires `price_book`; `customer_accounts` and `goods_ledger` require `clients`; `sales` requires `customer_accounts`. Migration 29 adds the retail modules to existing orgs **switched off**, and migration 33 does the same for `sales`; owners enable them in Settings.
+Fourteen modules (of the original 15) are toggleable; `team` is the fifteenth and is force-enabled by the server on every write to `org_modules` (create, `PUT .../modules`, `apply-preset`), regardless of what the client sends.
+
+**Module dependencies** (`modules::module_dependencies` in `rust_api/src/modules.rs`, formerly `domain.MODULE_REQUIRES`; it also requires `employees` for `timesheets` and `payroll`, and `projects` plus `invoices` for `payment_applications`; enforced wherever a module set is chosen, 422 otherwise): `inventory` requires `price_book`; `customer_accounts` and `goods_ledger` require `clients`; `sales` requires `customer_accounts`. Migration 29 adds the retail modules to existing orgs **switched off**, and migration 33 does the same for `sales`; owners enable them in Settings.
 
 **Retail data and lists.** Quantities in stock and goods are integer thousandths (`*_milli`); money is `*_minor` in the org currency. The retail lists use a paged envelope `{data, total, limit, offset}` (new convention; older lists return bare arrays). Stock movements and customer-account entries are append-only; stock on hand and settlement are derived, never cached. The API contract is `docs/retail-api-contract.md`; the operator runbook is `docs/retail-runbook.md`.
 
@@ -304,6 +343,8 @@ Fourteen modules are toggleable; `team` is the fifteenth and is force-enabled by
 **Optional sales tax (retail).** An organization may switch on GST/VAT for customer-account sales (`orgs.account_sales_tax_enabled`, `account_sales_prices_include_tax`, `account_sales_tax_rate`, `account_sales_tax_label`; migration 35; changed through `PUT /organizations/{id}`). It reuses the existing representation: rates are percents as floats (`tax_rates.percent`, `items.tax_rate`), the default is the sales override else the `tax_rates` default row, the registration number is `orgs.tax_id`, and percentages use `money.percent_of`'s integer arithmetic. Tax is worked out per line (half up, exclusive or inclusive) in `app/sale_tax.py`; an entry's `amount_minor` is the total owed including tax (exclusive), so settlement is unchanged, and `account_entries.tax_minor` holds the tax part. Off by default and then byte-identical to before (no new keys, nothing written). Web screens: Settings > Taxes & VAT > Sales tax edits the settings (owners and admins), the Record sale and return dialogs have a Tax % per line, receipt and statement PDFs print the tax, and Reports > Tax and the Sales page "Tax collected" tile read it. Rules and fields: `docs/retail-api-contract.md`, "Sales tax".
 
 ### 6.2 Module State Management in Flutter
+> **Historical:** the Flutter client is removed. The React app drives navigation from `GET /api/v1/organizations/{org_id}/modules` the same way; the contract below (server toggles, instant navigation update, no reload) still applies.
+
 In `lib/screens/home_shell.dart`, navigation items are dynamically filtered using `Database.getEnabledModules()`:
 ```dart
 List<_NavItem> get _items => _allItems.where((i) => _enabledModuleIds.contains(i.moduleId)).toList();
@@ -340,7 +381,7 @@ When an administrator toggles a module in **Settings $\to$ Modules & Features**:
 ```
 
 ### 7.1 Tool-Ready API Endpoints (The "Hands")
-Every backend route adheres to strict Pydantic schemas, enabling standard Model Context Protocol (MCP) or LLM function calling:
+Every backend route adheres to strict typed request/response schemas (serde structs in `rust_api/src/routes/*.rs`; originally Pydantic), enabling standard Model Context Protocol (MCP) or LLM function calling:
 * `create_client`: `POST /api/v1/organizations/{org_id}/clients`
 * `draft_quote`: `POST /api/v1/organizations/{org_id}/documents` (`kind='quote'`)
 * `convert_quote`: `POST /api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice`
@@ -374,6 +415,8 @@ Financial integrity is strictly preserved:
 ---
 
 ## 8. Phased Implementation Roadmap
+
+> **Historical roadmap.** File names in the phase lists (`backend/app/*.py`, `lib/screens/*.dart`) refer to the archived Python/Flutter implementation; see the mapping table at the top. The phases are complete.
 
 ```mermaid
 flowchart TD
@@ -488,6 +531,8 @@ Implement §11: backups and restore drills, staging, PII encryption, tenant expo
 Each subsection is a decision record. **Status** says whether it is implemented; §12 tracks implementation.
 
 ### 10.1 Request Context (Status: implemented in Phase 7)
+> **Implementation now in Rust:** see the mapping table at the top; `OrgContext` in `rust_api/src/auth.rs`. The behaviour described here is still the contract.
+
 **Problem.** Every org-scoped route repeats `org_id`, the user and a manual `require_org` call. Module and plan checks exist on only a few routes, so disabled or non-entitled modules stay reachable through the API.
 
 **Decision.** One FastAPI dependency, `org_context(module=None, roles=READ_ROLES)`, returns an `OrgContext(org_id, user, role, plan_id, enabled_modules, actor, db)`. It resolves membership, enforces the role, module visibility and plan entitlement (§6.3), and force-includes the base `team` module. Routes that serve several modules (documents, by `kind`) call `ctx.require_module(...)` once the kind is known.
@@ -496,13 +541,15 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 1. No org-scoped route takes a bare `org_id: int` with a manual check. A test introspects every route containing `{org_id}` and fails if the dependency is missing.
 2. Queries stay tenant-scoped (`WHERE org_id = ?`, `verify_child`); the context adds a check, it does not replace one.
 3. All database access for an org goes through `ctx.db`, so a future per-tenant database router (§10.7) is a change in one place.
-4. **Module enforcement rollout.** `MODULE_ENFORCEMENT` is `log` by default: a request to a disabled or non-entitled module is logged (`module.access_denied_shadow`) but allowed, because some clients still call modules an org has switched off. Set it to `enforce` once the logs are clean. The employees routes are always enforced. `GET .../clients/{id}/overview` already returns only what the org's enabled modules cover.
+4. **Module enforcement rollout.** *(Rust: `OrgContext::require_module` always enforces and returns `ModuleNotEnabled` for a disabled module; no `MODULE_ENFORCEMENT` shadow mode was found in `rust_api/src` (unverified beyond a search). The paragraph below describes the Python-era rollout.)* `MODULE_ENFORCEMENT` is `log` by default: a request to a disabled or non-entitled module is logged (`module.access_denied_shadow`) but allowed, because some clients still call modules an org has switched off. Set it to `enforce` once the logs are clean. The employees routes are always enforced. `GET .../clients/{id}/overview` already returns only what the org's enabled modules cover.
 5. **Member management rules.** Roles rank viewer < cashier < member < admin < owner. A non-owner can manage only members ranked strictly below them and can grant only roles ranked strictly below their own; only an owner can create, promote, demote, remove or reset an owner; an organization always keeps at least one owner. A password can be reset only for an account that belongs to this organization and no other (user accounts are global, so otherwise adding someone's email as a member would hand over their account).
 6. An organization whose `status` is not `active` is invisible to the API (404), even to its members.
 7. **The cashier role** (migration 34). A counter person: it is deliberately in none of `READ_ROLES`, `EDIT_ROLES`, `MANAGE_ROLES`, so every route stays closed to it unless it opts in through the retail sets in `domain.py` (`ORG_ROLES` for the organization and module reads, `RETAIL_READ_ROLES` for retail reads, `COUNTER_ROLES` for what the counter does: sales, payments, returns by lines, goods in and out). A cashier may only record entries dated today in the organization's timezone, never refunds, amount-only returns, stock movements, item or price edits, opening balances, adjustments or voids. `domain.can_see_cost(role)` is the single rule for cost, margin and stock value: hidden (null, key kept) from the cashier and the viewer. `org_members.role` carries a CHECK constraint; migration 34 rebuilds the table to allow `cashier`. The full route table is in `docs/retail-api-contract.md` ("Roles and the cashier").
 8. **Organization timezone** (migration 34). `orgs.timezone` (IANA name, default `UTC`) decides what "today" means for every retail date (overdue, today's / this month's figures, default entry and movement dates). All retail code reads the clock through `app/org_time.py` (`org_today`, `today_for_org`); invoice and payroll dates are not affected. The web app sets it on the create-organization page (the browser's zone is the default) and in Settings > Organization Profile (Business details & regional preferences > Timezone); owners and admins see a "Set timezone" notice while it is still UTC and the browser's zone is not.
 
 ### 10.2 Domain-Owned Events & Outbox (Status: implemented in Phase 8)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/db/events.rs` and `rust_api/src/db/uow.rs`; whether the outbox/atomic-batch semantics below are identical in Rust is unverified. The behaviour described here is still the contract.
+
 **Problem.** Events were recorded by route handlers on a minority of mutating routes, in a separate call from the change, so they could be missing or disagree with the data.
 
 **Decision.**
@@ -523,6 +570,8 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 * System detectors (Phase 12): `invoice.overdue`, `retention.due`, `budget.threshold_crossed`.
 
 ### 10.3 Money Model (Status: implemented in Phase 10, expand phase)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/db/documents.rs` (`to_minor`, `pct_milli`, `percent_of`); `backend/app/money.py`, `lib/utils/money.dart`, the money-fixtures script and the Dart parity test no longer exist. The behaviour described here is still the contract.
+
 **Problem.** Amounts were floats rounded to 2 decimals by a `money()` helper, with no currency on the document; a currency with 0 or 3 decimals could not be represented, sums accumulated binary noise, and payment checks needed a one-cent tolerance.
 
 **Model (`backend/app/money.py`, mirrored by `lib/utils/money.dart`).**
@@ -544,6 +593,8 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 **Still decimal, deliberately.** Salary (sealed inside the encrypted PII blob and never summed), the org-level legacy totals on the dashboard (`total_invoiced` etc., sums of already-rounded mirrors; use `by_currency` for anything that must be exact), and the REAL mirror columns themselves, which keep being written so older app builds keep working. Stop writing them only after every client reads `*_minor`.
 
 ### 10.4 Document Lifecycle (Status: implemented in Phase 9)
+> **Implementation now in Rust:** see the mapping table at the top; `allowed_transitions` / `check_transition` in `rust_api/src/db/documents.rs`. The behaviour described here is still the contract.
+
 **Problem.** `status` was a free-form string, so any transition was accepted (a paid invoice could be reopened and edited, an invoice could be created as `paid` with nothing paid, a quote could be `overdue`), and there was no natural point for an agent to stop.
 
 **Statuses.** Invoice: `draft`, `open`, `pending_approval` (the *pre-issue* states, all editable), `approved` (issued, payable), `overdue` (a manual marker on an issued invoice), `partially_paid`, `paid`, `paid_retention` (payment-driven), `void` (terminal). Quote: `draft`, `open`, `pending_approval`, `approved` (terminal), `rejected`. `open` means sent to the client; `pending_approval` means waiting for internal approval.
@@ -571,6 +622,8 @@ Each subsection is a decision record. **Status** says whether it is implemented;
 9. Every transition emits `document.status_changed` with `from` and `to`.
 
 ### 10.5 Agent Identity & Idempotency (Status: implemented in Phase 11)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/db/apikeys.rs`, `api_key_scopes` in `rust_api/src/auth.rs`. The behaviour described here is still the contract.
+
 1. **Keys.** An owner or admin creates a key (`POST .../api-keys` with a name, scopes and an optional expiry). The plaintext `rk_live_...` value is returned once; only its SHA-256 hash is stored (`api_keys`). Keys are bound to one organization, can be revoked (`DELETE .../api-keys/{id}`), expire if given a lifetime, stop working when the person who created them leaves the organization, and are capped at 20 active per organization. A key is sent as `Authorization: Bearer rk_live_...`.
 2. **Identity.** A key request runs as `actor_type='agent'` with the key id as the actor; events, the audit log and rate limits use that identity. Records an agent creates carry the key creator's user id as the accountable person. Keys never reveal other organizations (a key used against another org gets 404) and cannot use account-level endpoints (`/auth/me`, `/organizations`).
 3. **Scopes** (`app/scopes.py`) are resource-and-action pairs: `org:read`, `dashboard:read`, `clients:read|write`, `projects:read|write`, `documents:read|draft`, `payments:read|record`. Every org route not listed there is human-only, so agents can never manage members, modules, settings, API keys, employees or letters, can never delete anything, and can never issue, void or reject a document (they create and edit drafts, and record payments on issued invoices). A test asserts that no agent-reachable route needs more than member rights.
@@ -587,6 +640,8 @@ curl -H "Authorization: Bearer rk_live_..." -H "Idempotency-Key: 9f2c-invoice-17
 ```
 
 ### 10.6 Automation Worker (Status: implemented in Phase 12)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/worker/mod.rs`, `rust_api/src/db/automation.rs`, `rust_api/src/bin/worker.rs`; the "`python -m app.worker`" command below is now `cargo run --bin worker` (compose service `rust_worker`). The behaviour described here is still the contract.
+
 **Shape.** A separate process (`python -m app.worker`, its own `worker` compose service, same image, no published port). `app/automation.py` holds the logic and `app/worker.py` the loop: one pass every `WORKER_POLL_SECONDS` (default 300), then a heartbeat file that the container healthcheck reads. A pass that raises is logged and the loop continues.
 
 **Single instance.** A row in `worker_leases` (`WORKER_LEASE_SECONDS`, default 900) is taken with a conditional update; a second worker finds the lease held and does nothing. The holder renews on every pass and releases on shutdown; a crashed worker's lease simply expires.
@@ -608,6 +663,8 @@ curl -H "Authorization: Bearer rk_live_..." -H "Idempotency-Key: 9f2c-invoice-17
 Turso supports many databases, which would give stronger isolation, trivial export and offboarding, and no noisy neighbours. The costs are running each migration across every database, cross-tenant admin queries and connection routing. Revisit at roughly 100 organizations or the first compliance requirement; §10.1's `ctx.db` is the seam that keeps that change local.
 
 ### 10.8 Document templates (Status: implemented in the React web app; the document-editor integration was still being finished when this was written)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/routes/document_templates.rs`, `rust_api/src/db/document_templates.rs`; template validation location unverified. The behaviour described here is still the contract.
+
 **Library (migration 39).** Saved templates live in their own table, `document_templates`, one row per template: `(org_id, id)` primary key (`id` is a client- or server-made string of at most 64 characters, so ids that existed in `meta_json` carried over unchanged), `kind` (`quote`, `invoice` or `letter`), `name`, `schema_json` (the canvas, `layoutSchemaV2`), `legacy_json` (the starter id and overrides of a template saved before canvas designs, until the app next saves it; the web app opens such a template as a canvas), `pdf_layout`, `is_default`, `version`, `created_at`, `updated_at`. Indexes: a name is unique per `(org_id, kind)` case-insensitively, and a partial unique index allows at most one default per `(org_id, kind)`. They used to sit in `orgs.meta_json.document_templates`, which shares the 16 KB `meta_json` cap with the rest of the organization settings (§5.3) and held only 3 to 5 full designs.
 
 Endpoints, under `/api/v1/organizations/{org_id}/document-templates` (`backend/app/routes_document_templates.py`, logic in `document_templates.py`): `GET` (list, every member role), `GET /{id}`, `POST`, `PUT /{id}`, `DELETE /{id}`, `PUT /defaults/{kind}` with `{template_id}` (`null` clears). Writes are owner and admin only (`MANAGE_ROLES`, the frontend's `editTemplates` permission), every query is scoped by `org_id` (another organization's id is a 404), and each change writes `document_template.created|updated|deleted|default_changed`. Limits: `schema` at most 64 KB serialized (422), at most 100 templates per organization (409), name 1 to 60 characters. Updates are optimistic: `PUT /{id}` carries the `version` that was read and a stale one is a 409 instead of a silent overwrite; a successful save that sends a `schema` also clears `legacy_json`. Creating or defaulting a template unsets the previous default of its kind. Document snapshots are unchanged: a document still keeps its own copy of the canvas in its 16 KB `meta_json`.
@@ -664,6 +721,8 @@ Endpoints, under `/api/v1/organizations/{org_id}/document-templates` (`backend/a
 **Known gaps.** The PDF engine has one fixed typeface, so the template's font families (still stored) are not used. Watermark and stationery picture URLs in `pageConfig` are read by the editor sheet only; the PDF prints the text watermark and the letterhead file from Branding & Assets.
 
 ### 10.9 Saved letters (Status: implemented in the backend, the API layer and the React compose screen; the compose screen has not been run in a real browser or against the real backend)
+> **Implementation now in Rust:** see the mapping table at the top; `rust_api/src/routes/letters.rs`. The behaviour described here is still the contract.
+
 
 A letter is saved by `POST /letters` (multipart: `metadata` JSON + the generated PDF `file`) and kept in the `letters` table. Letters saved the old way (a form, no body) read and write exactly as before; migration 43 only adds columns.
 
@@ -681,7 +740,7 @@ A letter is saved by `POST /letters` (multipart: `metadata` JSON + the generated
 | :--- | :--- |
 | **Backups & recovery** | Turso point-in-time recovery plus a nightly logical export to object storage (30-day retention). Targets: RPO 1 hour, RTO 4 hours. A restore drill runs quarterly against a scratch database. |
 | **Environments** | Local, staging (deployed from `develop`, its own Turso branch and compose project) and production (from `main`). Migrations always run in staging first. |
-| **CI gates** | Backend tests, Flutter analyze (no errors or warnings) and Flutter tests must pass before any deploy. |
+| **CI gates** | Rust backend tests (`cargo check --all-targets`, `cargo test --all-targets`) and the React gates (`pnpm lint`, `pnpm test`, `pnpm build`, Storybook build; Playwright on pull requests) must pass before any deploy. `cargo fmt`/`clippy` run as an advisory job. (Previously: Python tests, Flutter analyze and tests.) |
 | **Transactions** | Production runs with transactional batches enabled once verified against Turso; §10.2 atomicity depends on it. |
 | **Secrets** | Only in CI secrets and the server `.env`; nothing sensitive in the repository. A rotation runbook covers the JWT secret (invalidates sessions) and the Turso token. |
 | **Edge & network** | Traffic is proxied by Cloudflare; the origin accepts only Cloudflare ranges; the real client address comes from `CF-Connecting-IP`; the API port is never published; nginx rate-limits authentication endpoints; the API docs page is not public. |
@@ -695,7 +754,7 @@ A letter is saved by `POST /letters` (multipart: `metadata` JSON + the generated
 
 ## 12. Implementation Status (as of 2026-09-30)
 
-This table is updated at every release. "Implemented" means covered by tests in `backend/tests/`.
+This table is updated at every release. "Implemented" means covered by tests (originally `backend/tests/`; now `rust_api/tests/` and the frontend test suites). **Note 2026-12-01:** the rows were written against the Python/Flutter implementation; file names (`app/worker.py`, `app/backup.py`, `app/tenant.py`, ...) map to Rust per the table at the top, the "shadow mode" module-enforcement row does not apply to Rust (see §10.1 rule 4), and the retail rows now also exist as the Rust implementation (latest migration 48).
 
 | Capability | Status | Notes |
 | :--- | :--- | :--- |
