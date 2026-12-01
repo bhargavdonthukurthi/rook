@@ -1,7 +1,21 @@
 import { useRef, type CSSProperties, type FC, type ReactNode } from "react";
-import type { TemplateLayoutSchema } from "../types/template-schema";
+import type { Organization } from "../../../../api/contracts";
+import type {
+  CompanyHeaderBlock,
+  TemplateLayoutSchema,
+} from "../types/template-schema";
 import { SettingsLink } from "../template-controls";
+import { classicContactLine } from "../page-chrome";
+import { resolveMarginsMm } from "../page-settings";
+import { CompanyHeaderBlockView, type BlockRenderContext } from "./atomic-blocks";
 import {
+  CLASSIC_HEADER_TOP_PT,
+  CLASSIC_INSET_PT,
+  CLASSIC_PAGE_PT,
+  ptToMm,
+} from "./classic-metrics";
+import {
+  headerLeftOutOnCanvas,
   letterheadInEffect,
   type LetterheadOrganization,
 } from "./letterhead-in-effect";
@@ -34,6 +48,18 @@ const LETTERHEAD_MIN_MM = {
   side: 30 * PT_MM,
 };
 
+/** The first company header of the design that prints (a hidden row prints nothing). */
+function findHeaderBlock(
+  schema: TemplateLayoutSchema,
+): CompanyHeaderBlock | null {
+  for (const row of schema.rows) {
+    if (row.visible === false) continue;
+    for (const col of row.columns)
+      if (col.block.type === "company_header") return col.block;
+  }
+  return null;
+}
+
 /**
  * The paper: a sheet drawn at the template's real page size and orientation (A4 or Letter), with its margins as padding,
  * its fonts and brand colours, and its watermark. Zooming scales the sheet and reserves exactly the scaled space around
@@ -52,12 +78,33 @@ export const PageSheet: FC<PageSheetProps> = ({
   const zoom = scale > 0 ? scale : 1;
   const sheetRef = useRef<HTMLDivElement>(null);
   const measured = useElementSize(sheetRef);
+  // The classic sheet is kept a whole number of pages tall (see `sheetMinPx`), so its content is measured on its own.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const content = useElementSize(contentRef);
 
   // The PDF decides with the same function, so the sheet shows a letterhead exactly when the PDF prints on one.
   const letterhead = letterheadInEffect(pageConfig, organization, pdfLayout);
   const backdrop = useLetterheadBackdrop(organization, letterhead);
   const shown = letterhead && backdrop.status === "ready" && !!backdrop.url;
-  const base = pageConfig.marginsMm ?? DEFAULT_MARGINS_MM;
+
+  // The classic chrome (opt-in): the PDF prints its header on every page and its foot on every page, on the Flutter page
+  // (30 side / 120 top / 60 bottom, 105 top over a letterhead) unless the design chose margins of its own. The header
+  // and foot stay out when a letterhead or pre-printed page is in the way, decided as the PDF decides.
+  const classic = pageConfig.chrome === "classic";
+  const headerOff =
+    classic && headerLeftOutOnCanvas(pageConfig, organization, pdfLayout);
+  const classicOn = classic && !headerOff;
+  // The PDF reads classic margins side by side (`resolveMarginsMm`): a side still at the canvas default is the Flutter
+  // page's own (over a letterhead the header is left out and the top is 105 pt), any other side is the design's.
+  const designBase = pageConfig.marginsMm ?? DEFAULT_MARGINS_MM;
+  const resolved = resolveMarginsMm(designBase, classic);
+  const base =
+    classic &&
+    headerOff &&
+    shown &&
+    designBase.top === DEFAULT_MARGINS_MM.top
+      ? { ...resolved, top: ptToMm(CLASSIC_PAGE_PT.topLetterhead) }
+      : resolved;
   const margins = shown
     ? {
         top: Math.max(base.top, LETTERHEAD_MIN_MM.top),
@@ -67,20 +114,67 @@ export const PageSheet: FC<PageSheetProps> = ({
       }
     : base;
   const pagePx = mmToPx(size.height);
-  // Where the real pages break: the letterhead repeats on every page and the PDF cuts the content at these heights.
-  const pageCount = shown ? Math.max(1, Math.ceil((measured.height - 1) / pagePx)) : 1;
+  const paged = shown || classic;
+
+  // The classic header: part of the content (selectable) when a visible row holds it, otherwise only repeated.
+  const headerBlock = classic ? findHeaderBlock(schema) : null;
+  const classicLook =
+    (headerBlock?.settings?.headerStyle ?? "classic") === "classic";
+  // The classic-look header starts 20 pt from the top edge, so the sheet's own top padding is only that and the header
+  // fills the rest of the PDF's top margin; the standard-look header starts at the top margin like the PDF's.
+  const headerTopMm =
+    classicOn && classicLook
+      ? ptToMm(CLASSIC_HEADER_TOP_PT)
+      : margins.top;
+  const paddingTopMm = classicOn && headerBlock && classicLook ? headerTopMm : margins.top;
+  const sideMm = Math.max(margins.left, margins.right);
+  // Where the real pages break: the letterhead (or the classic header and foot) repeats on every page and the PDF cuts
+  // the content at these heights. The classic sheet is as tall as its content plus its own padding (the sheet is never
+  // shorter than that, so the smaller of the two is the content's), so that growing it to whole pages cannot keep it tall.
+  const naturalPx = classic
+    ? Math.min(measured.height, content.height + mmToPx(paddingTopMm + margins.bottom))
+    : measured.height;
+  const pageCount = paged ? Math.max(1, Math.ceil((naturalPx - 1) / pagePx)) : 1;
+  // A classic page ends where the PDF's page ends: the sheet is whole pages tall, so every page's foot sits at the bottom
+  // of its own page (the last one too, not at the end of the content).
+  const sheetMinPx = pagePx * (classic ? pageCount : 1);
+  const contactLine = classicOn
+    ? classicContactLine(
+        organization,
+        headerBlock?.settings?.showContactDetails ??
+          brandConfig.showContactDetails,
+      )
+    : "";
+  const repeatContext: BlockRenderContext = {
+    brand: brandConfig,
+    sampleMode: true,
+    organization: organization as Organization | undefined,
+    kind: schema.kind,
+    chrome: "classic",
+  };
+  const repeatedHeader: CompanyHeaderBlock = headerBlock ?? {
+    type: "company_header",
+    id: "classic-page-header",
+  };
+  // Pages that carry a copy of the header: every later page, and the first too when no row holds the header.
+  const headerPages = classicOn
+    ? Array.from(
+        { length: pageCount - (headerBlock ? 1 : 0) },
+        (_, index) => index + (headerBlock ? 1 : 0),
+      )
+    : [];
 
   const frameStyle: CSSProperties = {
     width: mmToPx(size.width) * zoom,
-    height: Math.max(mmToPx(size.height), measured.height) * zoom,
+    height: Math.max(sheetMinPx, measured.height) * zoom,
     // Read by the touch styles: tools inside the zoomed sheet scale themselves back up to a finger-sized target.
     ["--sheet-scale" as string]: zoom,
   };
   // The PDF keeps the top and bottom of every page clear for the letterhead; the sheet only pads its first top and its
   // last bottom, so the bands show where that space is on the later pages and at every page end.
-  const sheetHeightMm = Math.max(size.height, measured.height / PX_PER_MM);
+  const sheetHeightMm = Math.max(sheetMinPx, measured.height) / PX_PER_MM;
   const reserved: { key: string; edge: "top" | "bottom"; at: number; height: number }[] = [];
-  if (shown) {
+  if (paged) {
     for (let page = 0; page < pageCount; page += 1) {
       if (page > 0)
         reserved.push({
@@ -101,8 +195,8 @@ export const PageSheet: FC<PageSheetProps> = ({
   }
   const sheetStyle: CSSProperties = {
     width: `${size.width}mm`,
-    minHeight: `${size.height}mm`,
-    paddingTop: `${margins.top}mm`,
+    minHeight: `${classic ? pageCount * size.height : size.height}mm`,
+    paddingTop: `${paddingTopMm}mm`,
     paddingRight: `${margins.right}mm`,
     paddingBottom: `${margins.bottom}mm`,
     paddingLeft: `${margins.left}mm`,
@@ -112,7 +206,21 @@ export const PageSheet: FC<PageSheetProps> = ({
     transformOrigin: "top left",
     ["--doc-accent-color" as string]: brandConfig.accentColor,
     ["--doc-tint-color" as string]: brandConfig.secondaryTintColor,
+    // The page fill and frame colours of the design (read by the sheet's own CSS; the PDF draws them on every page).
+    ...(pageConfig.pageBackground
+      ? { ["--doc-sheet-fill" as string]: pageConfig.pageBackground }
+      : {}),
+    ...(pageConfig.pageBorder
+      ? { ["--doc-frame-color" as string]: pageConfig.pageBorder.color }
+      : {}),
     ["--doc-font-ar" as string]: `'${pageConfig.fontFamilyAr || "Cairo"}', sans-serif`,
+    // The classic header reads where the body starts (its top margin) and the side margin it is wider than.
+    ...(classic
+      ? {
+          ["--doc-classic-body-top" as string]: `${margins.top}mm`,
+          ["--doc-classic-side" as string]: `${sideMm}mm`,
+        }
+      : {}),
     // The PDF stretches the letterhead over each page and repeats it on every page.
     ...(shown
       ? {
@@ -122,6 +230,15 @@ export const PageSheet: FC<PageSheetProps> = ({
         }
       : {}),
   };
+
+  // The frame is printed on every page: one per page the sheet covers (the classic sheet counts its pages; the others
+  // are as tall as their content).
+  const frame = pageConfig.pageBorder;
+  const framePages = frame
+    ? Math.max(pageCount, Math.ceil((Math.max(sheetMinPx, measured.height) - 1) / pagePx))
+    : 0;
+  // The classic foot's label follows `pageConfig.pageNumbers` and `pageNumberFormat` as the PDF's classic foot does.
+  const numberPosition = pageConfig.pageNumbers ?? "footer_right";
 
   const watermarkUrl =
     pageConfig.watermark?.url || pageConfig.backgroundWatermarkUrl;
@@ -154,8 +271,26 @@ export const PageSheet: FC<PageSheetProps> = ({
         data-orientation={pageConfig.orientation}
         data-mode={mode}
         data-letterhead={letterhead ? backdrop.status : undefined}
+        data-chrome={classic ? "classic" : undefined}
+        data-page-fill={pageConfig.pageBackground ? "" : undefined}
         style={sheetStyle}
       >
+        {frame &&
+          Array.from({ length: framePages }, (_, index) => (
+            <div
+              key={`frame-${index}`}
+              className="doc-page-frame"
+              data-testid="page-frame"
+              aria-hidden="true"
+              style={{
+                top: `${index * size.height + frame.insetMm}mm`,
+                left: `${frame.insetMm}mm`,
+                width: `${size.width - 2 * frame.insetMm}mm`,
+                height: `${size.height - 2 * frame.insetMm}mm`,
+                borderWidth: `${frame.widthPt}pt`,
+              }}
+            />
+          ))}
         {watermarkOn && (
           <div
             className="doc-watermark-overlay"
@@ -191,11 +326,66 @@ export const PageSheet: FC<PageSheetProps> = ({
             aria-hidden="true"
             style={{ top: `${band.at}mm`, height: `${band.height}mm` }}
           >
-            <span className="studio-reserved-label">
-              Kept clear in the PDF for the letterhead
-            </span>
+            {shown && (
+              <span className="studio-reserved-label">
+                Kept clear in the PDF for the letterhead
+              </span>
+            )}
           </div>
         ))}
+        {/* The classic page repeats its header at the top of every page (the first too when no row holds it). */}
+        {headerPages.map((page) => (
+          <div
+            key={`header-${page}`}
+            className="doc-classic-page-header"
+            data-testid="classic-header-repeat"
+            aria-hidden="true"
+            style={{ top: `${page * size.height + headerTopMm}mm` }}
+          >
+            <CompanyHeaderBlockView
+              block={repeatedHeader}
+              context={repeatContext}
+              ghost
+            />
+          </div>
+        ))}
+        {/* The classic foot: brand rule and centred contact line (not over a letterhead), "Page X of Y" at the right. */}
+        {classic &&
+          Array.from({ length: pageCount }, (_, page) => {
+            return (
+              <div
+                key={`foot-${page}`}
+                className="doc-classic-foot"
+                data-testid="classic-footer"
+                aria-hidden="true"
+                style={{
+                  height: `${margins.bottom}mm`,
+                  top: `${(page + 1) * size.height - margins.bottom}mm`,
+                }}
+              >
+                {contactLine && (
+                  <div className="doc-classic-foot-contact">{contactLine}</div>
+                )}
+                {numberPosition !== "none" && (
+                  <div
+                    className="doc-classic-foot-page"
+                    data-position={numberPosition}
+                    style={
+                      numberPosition === "footer_left"
+                        ? { left: `${margins.left}mm` }
+                        : numberPosition === "footer_center"
+                          ? { left: "50%", transform: "translateX(-50%)" }
+                          : { right: `${Math.max(0, sideMm - ptToMm(CLASSIC_INSET_PT))}mm` }
+                    }
+                  >
+                    {pageConfig.pageNumberFormat === "page_only"
+                      ? `Page ${page + 1}`
+                      : `Page ${page + 1} of ${pageCount}`}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         {Array.from({ length: pageCount - 1 }, (_, index) => (
           <div
             key={index}
@@ -207,7 +397,13 @@ export const PageSheet: FC<PageSheetProps> = ({
             <span className="studio-page-break-label">{`Page ${index + 2}`}</span>
           </div>
         ))}
-        {children}
+        {classic ? (
+          <div ref={contentRef} className="studio-sheet-content">
+            {children}
+          </div>
+        ) : (
+          children
+        )}
       </div>
     </div>
     {note && (

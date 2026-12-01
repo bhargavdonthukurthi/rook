@@ -4,7 +4,7 @@ import type { Organization } from "../../../../api/contracts";
 import { splitGstTax } from "../../../../domain/discount-math";
 import { exponentForCurrency, formatMoney, toMinor } from "../../../../domain/money";
 import { amountInWords } from "../amount-in-words";
-import { calculateWaterfallTotals } from "../formula-engine";
+import { sampleBreakdown } from "../sample-data";
 import { newBlock } from "../layout-ops";
 import {
   createDefaultTemplateSchema,
@@ -114,16 +114,8 @@ describe("waterfall totals", () => {
     ],
     ...extra,
   });
-  // Tax, discount and balance lines make the canvas show its invoice sample.
-  const quoteSample = calculateWaterfallTotals({
-    subtotal: 713,
-    discountPercent: 5,
-    taxPercent: 5,
-    shippingCharges: 78,
-    adjustment: 78,
-    roundOff: 78,
-    retentionPercent: 5,
-  });
+  // The canvas shows the preview PDF's own sample document (sample-data.ts): 4800.00 and 5 % tax.
+  const sample = (exponent: number) => sampleBreakdown(exponent);
 
   it("shows no amount in words unless it is exactly true", () => {
     for (const showAmountInWords of [undefined, false])
@@ -134,15 +126,16 @@ describe("waterfall totals", () => {
 
   it("spells the sample total with the PDF's own words module", () => {
     const { container } = show(waterfall({ showAmountInWords: true, currency: "AED" }));
-    const words = amountInWords(Math.round(quoteSample.grandTotal * 100), "AED");
-    expect(words).toBe("UAE Dirhams Eight Hundred and Ninety Seven and Ninety Six Fils Only");
+    const words = amountInWords(sample(2).total, "AED");
+    expect(sample(2).total).toBe(504000);
+    expect(words).toContain("Five Thousand");
     expect(container.querySelector(".waterfall-amount-words")?.textContent).toBe(`Amount in words: ${words}`);
   });
 
   it("uses the currency's own decimal places", () => {
     const { container } = show(waterfall({ showAmountInWords: true, currency: "KWD" }));
     expect(container.querySelector(".waterfall-amount-words")?.textContent).toBe(
-      `Amount in words: ${amountInWords(897_960, "KWD")}`,
+      `Amount in words: ${amountInWords(sample(3).total, "KWD")}`,
     );
   });
 
@@ -163,14 +156,14 @@ describe("waterfall totals", () => {
       row.querySelector(".waterfall-item-label")?.textContent,
       row.querySelector(".waterfall-item-value")?.textContent,
     ]);
-    const split = splitGstTax(Math.round(quoteSample.taxAmount * 100), false);
-    // The sample tax is 33.87: CGST takes the larger half.
-    expect(split).toMatchObject({ cgstMinor: 1694, sgstMinor: 1693 });
-    expect(rows).toContainEqual(["CGST (2.5%)", "AED 16.94"]);
-    expect(rows).toContainEqual(["SGST (2.5%)", "AED 16.93"]);
+    const split = splitGstTax(sample(2).tax, false);
+    // The sample tax is 240.00: an even split.
+    expect(split).toMatchObject({ cgstMinor: 12000, sgstMinor: 12000 });
+    expect(rows).toContainEqual(["CGST (2.5%)", "AED 120.00"]);
+    expect(rows).toContainEqual(["SGST (2.5%)", "AED 120.00"]);
     expect(text(container)).not.toContain(taxLabel);
     // The two halves add up to the tax line.
-    expect(split.cgstMinor + split.sgstMinor).toBe(Math.round(quoteSample.taxAmount * 100));
+    expect(split.cgstMinor + split.sgstMinor).toBe(sample(2).tax);
   });
 
   it("an odd amount of tax gives CGST the larger half, as the PDF does", () => {

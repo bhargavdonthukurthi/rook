@@ -1,8 +1,30 @@
 import { documentDraft, type DocumentDraft } from "../../../domain/document";
+import { customTable, type CustomTable } from "../../../domain/custom-table";
+import {
+  decimalMoney,
+  exponentForCurrency,
+  lineTotalMinor,
+} from "../../../domain/money";
 import { calendarToday, newDocument } from "../model";
 import type { DocumentTemplateConfig } from "../template-customization";
 import { LAYOUT_SNAPSHOT_KEY, minimalLayout } from "./document-design";
-import type { TemplateLayoutSchema } from "./types/template-schema";
+import { wantsLetterhead } from "./letterhead-rules";
+import {
+  SAMPLE_BANK_TEXT,
+  SAMPLE_BANNER,
+  SAMPLE_LINES,
+  SAMPLE_NOTE,
+  SAMPLE_REFERENCE,
+  SAMPLE_RETENTION_PERCENT,
+  SAMPLE_TAX_PERCENT,
+  SAMPLE_TERMS,
+} from "./sample-data";
+import { sectionOfBlock } from "./section-order";
+import type {
+  DynamicTableBlock,
+  TemplateBlock,
+  TemplateLayoutSchema,
+} from "./types/template-schema";
 import { sampleVariableContext } from "./variables";
 import {
   orgDefaultLayout,
@@ -17,19 +39,12 @@ import {
  * organization side is real: its own name, address, tax number and bank details appear only when the organization has
  * set them, and a blank organization field renders nothing. Nothing about the organization is ever invented
  * (AGENTS rule 16). The currency is the organization's own.
+ *
+ * The sample values themselves (lines, tax, notes, terms, bank text) live in `sample-data.ts`, which the editor canvas
+ * reads too: one sample document for the canvas and for this preview.
  */
 
-export const SAMPLE_REFERENCE = "SAMPLE-001";
-
-/** Whole major units, so a sample total is exact in any currency exponent (JPY 0, AED 2, KWD 3). */
-const SAMPLE_LINES = [
-  { description: "Sample item 1", quantity: 2, unitPrice: 1500 },
-  { description: "Sample item 2", quantity: 1, unitPrice: 800 },
-  { description: "Sample item 3", quantity: 4, unitPrice: 250 },
-] as const;
-
-const SAMPLE_TAX_PERCENT = 5;
-const SAMPLE_RETENTION_PERCENT = 5;
+export { SAMPLE_REFERENCE };
 
 /** What `newDocument` needs from the organization (an `Organization` fits). */
 export type SampleOrg = TemplateOrg & {
@@ -59,12 +74,104 @@ export function sampleDraft(
     subject: isLetter ? "Official Notice & Handover Agreement" : "Sample subject",
     notes: isLetter
       ? "Dear Sir/Madam,\n\nWe hereby submit this official correspondence regarding the referenced project. Please review and acknowledge receipt.\n\nSincerely,\nContracts Administration"
-      : "Sample note for the customer.",
+      : SAMPLE_NOTE,
     taxPercent: isLetter ? 0 : SAMPLE_TAX_PERCENT,
     retentionPercent: isLetter ? 0 : (base.retentionPercent || SAMPLE_RETENTION_PERCENT),
     items: isLetter
       ? []
       : SAMPLE_LINES.map((line) => ({ ...line, type: "standard" as const })),
+  });
+}
+
+/** The blocks of the design that print (a hidden row prints nothing). */
+function printedBlocks(layout: TemplateLayoutSchema): TemplateBlock[] {
+  return layout.rows
+    .filter((row) => row.visible !== false)
+    .flatMap((row) => row.columns.map((column) => column.block));
+}
+
+const hasText = (html: string) => html.replace(/<[^>]*>/g, "").trim() !== "";
+
+/**
+ * A design with nothing in it but the company header and empty text sections (a Blank starter): its preview stays blank,
+ * so the sample note and terms are not printed under its empty Notes block.
+ */
+function isBlankDesign(blocks: readonly TemplateBlock[]): boolean {
+  return blocks.every(
+    (block) =>
+      block.type === "company_header" ||
+      block.type === "spacer" ||
+      block.type === "divider" ||
+      (block.type === "rich_text_section" && !hasText(block.contentHtml)),
+  );
+}
+
+/** What the canvas columns call the five columns of the standard item table (the same names `schema-to-pdf` reads). */
+const COLUMN_NAMES: Record<string, string[]> = {
+  sn: ["sn", "sno", "srno", "slno", "itemnumber", "itemno", "number", "no", "#"],
+  description: ["description", "desc", "scope", "scopeofjob", "scopeofwork", "item", "itemdescription"],
+  quantity: ["quantity", "qty"],
+  rate: ["rate", "unitprice", "unitrate", "price"],
+  amount: ["amount", "total", "linetotal"],
+};
+
+function columnRole(value: string): string | null {
+  const name = value.toLowerCase().replace(/[^a-z0-9#]/g, "");
+  return Object.keys(COLUMN_NAMES).find((role) => COLUMN_NAMES[role]!.includes(name)) ?? null;
+}
+
+/**
+ * The sample items as a table that opens with a section banner (a heading row), for a design whose table prints banners.
+ * The standard item table cannot hold a heading row, so the sample becomes a custom table with the design's own columns
+ * (headings, widths) and the same lines, serials 1..n and plain decimals as the standard table. `null` when the design's
+ * table has no quantity, rate and amount columns (the standard table is printed then).
+ */
+function bannerSampleTable(
+  block: DynamicTableBlock,
+  currency: string,
+  hideHeaders: boolean,
+): CustomTable | null {
+  const exponent = exponentForCurrency(currency);
+  const picked = block.columns
+    .filter((column) => column.visible)
+    .flatMap((column) => {
+      const role = columnRole(column.key) ?? columnRole(column.label);
+      return role ? [{ column, role }] : [];
+    });
+  const at = (role: string) => picked.findIndex((entry) => entry.role === role);
+  if (at("quantity") < 0 || at("rate") < 0 || at("amount") < 0) return null;
+  const total = picked.reduce((sum, { column }) => sum + Math.max(1, column.widthPct), 0);
+  const cell = (role: string, index: number): string => {
+    const line = SAMPLE_LINES[index]!;
+    switch (role) {
+      case "sn":
+        return String(index + 1);
+      case "description":
+        return line.description;
+      case "quantity":
+        return String(line.quantity);
+      case "rate":
+        return decimalMoney(lineTotalMinor("flatFee", 1, line.unitPrice, exponent), exponent);
+      default:
+        return decimalMoney(
+          lineTotalMinor("standard", line.quantity, line.unitPrice, exponent),
+          exponent,
+        );
+    }
+  };
+  return customTable({
+    headers: picked.map(({ column }) => column.header?.trim() || column.label),
+    rows: [
+      picked.map((_, column) => (column === 0 ? SAMPLE_BANNER : "<<")),
+      ...SAMPLE_LINES.map((_, index) => picked.map(({ role }) => cell(role, index))),
+    ],
+    columnWidths: picked.map(({ column }) => (Math.max(1, column.widthPct) / total) * 100),
+    amountColumnIndex: at("amount"),
+    quantityColumnIndex: at("quantity"),
+    rateColumnIndex: at("rate"),
+    showSubtotal: true,
+    showTotal: true,
+    hideHeaders,
   });
 }
 
@@ -84,19 +191,55 @@ export function previewDraft(
   const layout = minimalLayout(template.layoutSchemaV2);
   const samples = sampleVariableContext(kind);
   const config = structuredClone(template.config);
+  const blocks = layout ? printedBlocks(layout) : [];
+  // A document prints its notes, terms and bank text only where the design has the block (see `schema-to-pdf`), so the
+  // sample text shows exactly where the design has one. A Blank starter (header and empty text only) stays blank.
+  const filled = layout !== null && !isBlankDesign(blocks);
+  const hasNotes =
+    filled &&
+    blocks.some((block) => block.type === "rich_text_section" && sectionOfBlock(block) === "notes");
+  const hasTerms =
+    filled &&
+    blocks.some(
+      (block) =>
+        block.type === "payment_terms" ||
+        (block.type === "rich_text_section" && sectionOfBlock(block) === "terms"),
+    );
+  const hasBank = filled && blocks.some((block) => block.type === "bank_details");
+  const tableBlock = blocks.find(
+    (block): block is DynamicTableBlock => block.type === "dynamic_table",
+  );
+  const banner =
+    tableBlock?.bannerRows === true
+      ? bannerSampleTable(tableBlock, base.currencyCode, config.hideTableHeaders)
+      : null;
+  // With a design, the template's own page setting decides the letterhead: a design that does not ask for one (its
+  // "Print on my letterhead" off, no layout of its own) prints a plain page, whatever the organization's default is.
+  const designLayout = (page: TemplateLayoutSchema["pageConfig"]) => {
+    const fallback = orgDefaultLayout(org) ?? base.pdfLayout;
+    return wantsLetterhead({ pageConfig: page, pdfLayout: template.pdfLayout })
+      ? "letterhead"
+      : fallback === "letterhead"
+        ? "modern"
+        : fallback;
+  };
   return {
     ...base,
-    // A design for a letterhead page asks for it itself; otherwise the organization's default layout applies.
-    pdfLayout:
-      template.pdfLayout ??
-      (layout?.pageConfig.isPreprintedLetterhead ? "letterhead" : null) ??
-      orgDefaultLayout(org) ??
-      base.pdfLayout,
+    // A design decides its own page layout (above); a preview with no design takes the organization's default layout.
+    pdfLayout: template.pdfLayout ?? (layout ? designLayout(layout.pageConfig) : (orgDefaultLayout(org) ?? base.pdfLayout)),
     hideTableHeaders: config.hideTableHeaders,
-    // A preview of a canvas design prints ONLY that design's own blocks. The sample note and the organization's default
-    // payment terms would otherwise appear under an empty Notes or terms block (a Blank starter would not be blank).
-    // A block with its own text still prints it, and a design with no such block prints neither (see `schema-to-pdf`).
-    ...(layout ? { notes: "", paymentTerms: "" } : {}),
+    // A preview of a canvas design prints ONLY that design's own blocks: the sample note, the terms (the organization's,
+    // else the sample's) and the bank text (the organization's, else the sample's) go to the blocks the design has, and a
+    // design without such a block prints none of them. A block with its own text still prints it.
+    ...(layout
+      ? {
+          notes: hasNotes ? base.notes : "",
+          paymentTerms: hasTerms ? base.paymentTerms.trim() || SAMPLE_TERMS : "",
+          bankDetails: hasBank ? base.bankDetails.trim() || SAMPLE_BANK_TEXT : base.bankDetails,
+        }
+      : {}),
+    // A table with section banners cannot be the standard item table: the sample opens with a banner row.
+    ...(banner ? { isCustomTable: true, customTable: banner } : {}),
     // `documentPdfSpec` reads the document's own flag for the subtotal line, so the template's choice is copied into it
     // exactly as the old studio did on apply (a quote otherwise defaults to no subtotal whatever the template says).
     showSubtotal: config.showSubtotal,

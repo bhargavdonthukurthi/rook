@@ -31,7 +31,7 @@ export type RichLine = {
   stretch: boolean;
 };
 /** Width of a piece's text at the block's font size (italic is measured with the upright face). */
-export type PieceMeasure = (text: string, bold: boolean) => number;
+export type PieceMeasure = (text: string, bold: boolean, italic?: boolean) => number;
 
 const sameStyle = (a: Piece, b: Piece) =>
   a.bold === b.bold && a.italic === b.italic && a.underline === b.underline;
@@ -114,7 +114,7 @@ export function layoutRuns(
   breakLong = true,
 ): RichLine[] {
   const widthOf = (pieces: Piece[]) =>
-    pieces.reduce((sum, p) => sum + measure(p.text, p.bold), 0);
+    pieces.reduce((sum, p) => sum + measure(p.text, p.bold, p.italic), 0);
   // Hard lines: split every piece at line feeds (the "/n" and "\n" spellings count, as in `normalizeCanonical`).
   const hard: Piece[][] = [[]];
   for (const piece of source) {
@@ -176,12 +176,12 @@ function breakStyled(
       only.text,
       width,
       0,
-      (t, _size, b) => measure(t, !!b),
+      (t, _size, b) => measure(t, !!b, only.italic),
       only.bold,
     ).map((part) => [{ ...only, text: part }]);
   }
   const widthOf = (pieces: Piece[]) =>
-    pieces.reduce((sum, p) => sum + measure(p.text, p.bold), 0);
+    pieces.reduce((sum, p) => sum + measure(p.text, p.bold, p.italic), 0);
   const parts: Piece[][] = [];
   let current: Piece[] = [];
   for (const piece of word)

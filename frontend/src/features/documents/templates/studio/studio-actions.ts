@@ -113,15 +113,28 @@ export function pageOfRow(
   for (const row of schema.rows) {
     if (row.visible !== false && row.pageBreakBefore) page += 1;
     if (row.id === rowId) return page;
+    if (row.visible !== false) page += pageBreakBlocksIn(row);
   }
   return 1;
+}
+
+/** Page break blocks of a row that always break (a conditional one may not, so it is not counted). */
+function pageBreakBlocksIn(row: LayoutGridRow): number {
+  return row.columns.filter(
+    (column) =>
+      column.block.type === "page_break" && !column.block.minRemainingMm,
+  ).length;
 }
 
 export function pageCountOf(schema: TemplateLayoutSchema): number {
   return (
     1 +
     schema.rows.filter((row) => row.visible !== false && row.pageBreakBefore)
-      .length
+      .length +
+    schema.rows.reduce(
+      (sum, row) => sum + (row.visible !== false ? pageBreakBlocksIn(row) : 0),
+      0,
+    )
   );
 }
 

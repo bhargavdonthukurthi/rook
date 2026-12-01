@@ -38,6 +38,15 @@ export async function signInForTemplates(
   await request.post(`${TEMPLATES_API}/testing/retail-reset`);
   if (role !== "owner")
     await request.post(`${TEMPLATES_API}/testing/template-role`, { data: { role } });
+  // The editor opens in Page view (the real PDF). These specs drive the classic canvas, so a person who has not chosen yet
+  // starts there; a spec of Page view itself clears the stored choice and asks for it explicitly.
+  await page.addInitScript(() => {
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key: string) {
+      const stored = read.call(this, key);
+      return stored === null && key.startsWith("solohq-template-page-view:") ? "classic" : stored;
+    };
+  });
   await page.goto("/login");
   await page.getByLabel("Email or username").fill("owner");
   await page.getByLabel(/^Password/).fill("password");

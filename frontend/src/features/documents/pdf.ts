@@ -14,6 +14,7 @@ import {
   totalsGate,
 } from "./pdf-parts";
 import { readLayoutSnapshot } from "./templates/document-design";
+import { CLASSIC_MARGIN_PT, DEFAULT_MARGIN_MM } from "./templates/page-settings";
 import { wantsLetterhead } from "./templates/letterhead-rules";
 import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
 import { buildVariableContext } from "./templates/variables";
@@ -22,15 +23,19 @@ import {
   type DocumentTemplateConfig,
   type TemplateBlockId,
 } from "./template-customization";
-import { pdfImageBytes } from "../../api/pdf-image";
+import { pdfImageBytesOnce } from "../../api/pdf-image";
 import {
-  letterheadFromBlob,
+  letterheadFromBlobOnce,
   reserveLetterheadSpace,
 } from "../../api/letterhead-asset";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
-import { readBrandingAsset } from "../../api/branding-assets";
-import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { readBrandingAssetOnce } from "../../api/branding-asset-cache";
+import {
+  renderDocumentPdf,
+  renderDocumentPdfWithLayout,
+} from "../../api/render-document-pdf";
+import type { PdfLayoutReport } from "../../document-engine/layout-report";
 import { orgBrandHex } from "../../api/org-pdf-branding";
 export function documentPdfSpec(
   org: { id: number; name: string; [key: string]: unknown },
@@ -310,8 +315,11 @@ function schemaPdfSpec(
       color: printed.brandColor,
       details: printed.brandDetails,
       ...(printed.headerStyle ? { header: printed.headerStyle } : {}),
+      ...(printed.arabicName ? { arabicName: printed.arabicName } : {}),
+      ...(printed.contactLine ? { contactLine: printed.contactLine } : {}),
     },
     blocks: printed.blocks,
+    ...(printed.titleStrip ? { titleStrip: printed.titleStrip } : {}),
     // The design's own footer line wins; otherwise the template's footer note, as before.
     ...(printed.footerText
       ? { footerNote: printed.footerText }
@@ -320,15 +328,19 @@ function schemaPdfSpec(
         : {}),
     tableStyle: printed.tableStyle,
     baseFontSize: printed.baseFontSize,
+    ...(printed.fontFamily ? { fontFamily: printed.fontFamily } : {}),
     page: {
       ...documentPageMargins(d.pdfLayout || "letterhead"),
       // Margins the user set win, then margins the design carries that differ from the default; otherwise the
-      // "PDF page layout" choice sets them.
-      ...templatePageMargins(
-        tmpl.pageMarginsMm ??
-          (isDefaultMargins(printed.marginsMm) ? undefined : printed.marginsMm),
-      ),
+      // "PDF page layout" choice sets them, or the Flutter page (30 / 120 / 60) under the classic chrome.
+      ...(printed.chrome === "classic"
+        ? classicPageMargins(tmpl.pageMarginsMm ?? printed.marginsMm)
+        : templatePageMargins(chosenMargins(tmpl, printed.marginsMm))),
+      ...(printed.chrome ? { chrome: printed.chrome } : {}),
       ...(printed.pageSize ?? {}),
+      ...(printed.pageNumbers ? { pageNumbers: printed.pageNumbers } : {}),
+      ...(printed.pageBackground ? { background: printed.pageBackground } : {}),
+      ...(printed.pageBorder ? { border: printed.pageBorder } : {}),
       orientation: d.customTable?.orientation ?? printed.orientation,
       ...(printed.watermark ? { watermark: printed.watermark } : {}),
       preprinted: printed.preprinted,
@@ -368,19 +380,82 @@ const MM_TO_PT = 72 / 25.4;
 function isDefaultMargins(mm: { top: number; right: number; bottom: number; left: number }) {
   return mm.top === 15 && mm.right === 15 && mm.bottom === 15 && mm.left === 15;
 }
-/** The engine has one side margin, so the wider of left and right is used: content never enters a margin the user set. */
+/**
+ * The margins the user or the design chose on the standard page: the template's own, else the design's when they
+ * differ from the default. The classic page reads its margins side by side (`classicPageMargins`).
+ */
+function chosenMargins(
+  tmpl: DocumentTemplateConfig,
+  design: { top: number; right: number; bottom: number; left: number },
+) {
+  return tmpl.pageMarginsMm ?? (isDefaultMargins(design) ? undefined : design);
+}
+/**
+ * The margins of a classic page (the Flutter look), each side on its own: a side still at the canvas default (15 mm)
+ * was never chosen and keeps the classic page's own margin (30 pt sides, 120 pt top, 60 pt bottom); any other value is
+ * the user's and prints exactly. The top margin is a minimum (the engine starts the body below the header when the
+ * margin is smaller than the header needs) and so is the bottom (the foot zone). The editor sheet and the Document panel
+ * read the same rule (`resolveMarginsMm`). Equal sides give no `marginRight`, as for the standard page.
+ */
+function classicPageMargins(mm: {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}): { margin: number; marginRight?: number; top: number; bottom: number } {
+  const pt = (side: "top" | "right" | "bottom" | "left") =>
+    mm[side] === DEFAULT_MARGIN_MM ? CLASSIC_MARGIN_PT[side] : mm[side] * MM_TO_PT;
+  const left = pt("left"),
+    right = pt("right");
+  return {
+    margin: left,
+    ...(right !== left ? { marginRight: right } : {}),
+    top: pt("top"),
+    bottom: pt("bottom"),
+  };
+}
+/**
+ * The engine takes the left margin as `margin` and the right one as `marginRight` only when it differs, so a page with
+ * equal sides is described exactly as before and each side is honoured when the user set them apart.
+ */
 function templatePageMargins(
   mm: DocumentTemplateConfig["pageMarginsMm"],
-): { margin: number; top: number; bottom: number } | null {
+): { margin: number; marginRight?: number; top: number; bottom: number } | null {
   if (!mm) return null;
   return {
-    margin: Math.max(mm.left, mm.right) * MM_TO_PT,
+    margin: mm.left * MM_TO_PT,
+    ...(mm.right !== mm.left ? { marginRight: mm.right * MM_TO_PT } : {}),
     top: mm.top * MM_TO_PT,
     bottom: mm.bottom * MM_TO_PT,
   };
 }
+type DocumentPdfArgs = [
+  org: Organization,
+  draft: DocumentDraft,
+  context: RequestContext,
+  current: (c: RequestContext) => boolean,
+  signal?: AbortSignal,
+  saved?: DocumentRow,
+  extraContext?: Record<string, string>,
+];
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */
-export async function createDocumentPdf(
+export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob> {
+  const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
+  return renderDocumentPdf(spec, isCurrent, signal);
+}
+/**
+ * `createDocumentPdf` (same arguments, same PDF) and where the engine put every design block, row, table row, header,
+ * title strip and footer on the pages (`document-engine/layout-report.ts`): the "page" editor lays its clickable regions
+ * over the PDF from it.
+ */
+export async function createDocumentPdfWithLayout(
+  ...args: DocumentPdfArgs
+): Promise<{ blob: Blob; layout: PdfLayoutReport }> {
+  const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
+  return renderDocumentPdfWithLayout(spec, isCurrent, signal);
+}
+/** The spec with its organization pictures loaded (all org-scoped, authenticated reads), ready for the engine. */
+async function prepareDocumentPdf(
   org: Organization,
   draft: DocumentDraft,
   context: RequestContext,
@@ -401,7 +476,8 @@ export async function createDocumentPdf(
   const asset = async (url: unknown) => {
     if (typeof url !== "string" || !url) return null;
     try {
-      return await readBrandingAsset({ url, context, current, signal });
+      // The same picture is read once per upload, not on every drawing (the page view draws on every edit).
+      return await readBrandingAssetOnce({ url, context, current, signal });
     } catch {
       return null;
     }
@@ -429,16 +505,16 @@ export async function createDocumentPdf(
   for (const source of ["stamp", "signature"] as const) {
     if (!imageSources.includes(source)) continue;
     const blob = await asset(orgSnapshot[`${source}_url`]);
-    if (blob) spec.branding[source] = await pdfImageBytes(blob);
+    if (blob) spec.branding[source] = await pdfImageBytesOnce(blob);
   }
 
   if (letterhead) {
-    spec.branding.letterhead = await letterheadFromBlob(letterhead);
+    spec.branding.letterhead = await letterheadFromBlobOnce(letterhead);
     // A letterhead reserves its own space; page margins can only widen it.
     spec.page = reserveLetterheadSpace(spec.page);
   }
-  if (logo) spec.branding.logo = await pdfImageBytes(logo);
+  if (logo) spec.branding.logo = await pdfImageBytesOnce(logo);
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
-  return renderDocumentPdf(spec, () => current(context), signal);
+  return { spec, isCurrent: () => current(context), signal };
 }

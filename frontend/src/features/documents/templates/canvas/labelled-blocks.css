@@ -1,0 +1,57 @@
+/* The Flutter looks of the bank details (box) and of notes / terms (bullets). Sizes follow the PDF engine (points). */
+
+/* Bank box: 16 pt padding, a 1 pt frame, an 11 pt intro and 10 pt rows in label 100 / colon 15 / value columns. */
+.doc-bank-box {
+  border: 1px solid var(--doc-text-color);
+  padding: 16px;
+  color: var(--doc-text-color);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.doc-bank-box-intro {
+  font-size: 11px;
+  line-height: 1.3;
+  margin-bottom: 5px;
+}
+
+.doc-bank-box-rows {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.doc-bank-box-row {
+  display: grid;
+  grid-template-columns: 100px 15px 1fr;
+  padding: 2px 0;
+}
+
+.doc-bank-box-row-plain {
+  grid-template-columns: 1fr;
+}
+
+.doc-bank-box-value {
+  overflow-wrap: anywhere;
+}
+
+/* Bullets: the marker at the left edge, the text 12 pt in (wrapped lines align with the text), 2 pt between items. */
+/* Also inside a notes or terms section: .rich-text-container ul (a disc marker and 18px of indent) must not add a second bullet. */
+.doc-bullet-list,
+.rich-text-container ul.doc-bullet-list,
+.payment-terms-container ul.doc-bullet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.doc-bullet-item {
+  position: relative;
+  padding-left: 12px;
+  margin-bottom: 2px;
+}
+
+.doc-bullet-item::before {
+  content: "\2022";
+  position: absolute;
+  left: 0;
+}

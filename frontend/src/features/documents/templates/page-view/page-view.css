@@ -1,0 +1,250 @@
+/* The page view: the real PDF pages with an invisible overlay of the engine's regions. Tokens only (design standard). */
+.page-view {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.page-view > .studio-end-drop {
+  justify-self: stretch;
+}
+/* The drawing error floats over the pages, pinned to the top of the pane while scrolling, so it never pushes them down. */
+.page-view-alerts {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-sticky);
+  pointer-events: none;
+}
+.page-view-alerts > .inline-alert {
+  position: sticky;
+  top: var(--space-8);
+  margin-inline: var(--space-8);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: auto;
+}
+.page-view-page {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 100%;
+}
+.page-view-caption {
+  margin: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+/* The paper. Its size is set inline from the engine's page size and the zoom, so it is reserved before the bitmap arrives. */
+.page-view-frame {
+  position: relative;
+  flex: none;
+  max-width: none;
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+.page-view-bitmap,
+.page-view-skeleton {
+  position: absolute;
+  inset: 0;
+}
+.page-view-bitmap > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.page-view-skeleton {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Stacking inside the overlay is the engine's drawing order (inline), kept apart from the rest of the page. */
+.page-view-overlay {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+.page-region,
+.page-region-row {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.page-region-row {
+  border-radius: var(--radius-control);
+}
+.page-region:hover,
+.page-region[data-hovered] {
+  outline: 1px dashed var(--border-strong);
+  outline-offset: 0;
+}
+.page-region:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}
+.page-region[data-selected],
+.page-region-row[data-selected] {
+  outline: 2px solid var(--brand);
+  outline-offset: 0;
+}
+/* A printed table row: only a light highlight and a small row number on hover. The 2px outline is the table's alone. */
+.page-region[data-region-kind="table_row"] {
+  cursor: default;
+}
+.page-region[data-region-kind="table_row"]:hover,
+.page-region[data-region-kind="table_row"][data-hovered] {
+  outline: none;
+  background: color-mix(in srgb, var(--brand-subtle) 70%, transparent);
+}
+.page-region[data-dragging] {
+  opacity: 0.6;
+}
+/* The name tag sits inside the region's top left corner, never over the block above. */
+.page-region-tag {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  max-width: 100%;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  color: var(--surface);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.page-region[data-region-kind="table_row"] .page-region-tag {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+/* Still being redrawn after a delete: dimmed, struck through and not clickable. */
+.page-region[data-pending="removed"],
+.page-region-row[data-pending="removed"] {
+  pointer-events: none;
+}
+.page-region[data-pending="removed"] {
+  outline: none;
+  background-color: color-mix(in srgb, var(--surface) 65%, transparent);
+  background-image: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    var(--danger-fg) calc(50% - 1px),
+    var(--danger-fg) calc(50% + 1px),
+    transparent calc(50% + 1px)
+  );
+}
+/* Where a block that is still being drawn will appear. */
+.page-region-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed var(--brand);
+  border-radius: var(--radius-control);
+  background: var(--brand-subtle);
+  opacity: 0.7;
+  pointer-events: none;
+}
+/* A finger needs 44px: the engine's own regions can be smaller, so each gets invisible padding (computed per region, clipped
+   at the midpoint to its neighbours: see hitPaddings) on touch screens. */
+@media (pointer: coarse) {
+  .page-region::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--hit-top, 0px) * -1) calc(var(--hit-right, 0px) * -1)
+      calc(var(--hit-bottom, 0px) * -1) calc(var(--hit-left, 0px) * -1);
+  }
+}
+/* Where a dragged row or palette block would land: a line across the page, never in the way of the pointer. */
+.page-view-drop-line {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--space-4);
+  margin-block-start: calc(-1 * var(--space-2));
+  border-radius: var(--radius-badge);
+  background: var(--brand);
+  pointer-events: none;
+}
+.page-region-actions {
+  position: absolute;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+/* On a touch screen the touch bar (the row's blocks, previous / the quick actions / next) lives at the bottom of the screen.
+   The editor's sticky save bar (z-index 20, the form's .form-actions) is at the very bottom, so the bar sits ABOVE it:
+   the page view measures the save bar and sets --studio-save-bar-height (the safe area when there is none). */
+.page-actions-dock {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px));
+  z-index: var(--z-sticky);
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+}
+.page-actions-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+/* The four actions inside the bar are plain: the bar itself carries the border and the background. */
+.page-actions-dock .page-region-actions {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* "Blocks in this row": one scrolling line of 44px chips (the page is small on a phone, so a tap often lands on the row). */
+.page-block-chips {
+  display: flex;
+  gap: var(--space-8);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.page-block-chips .page-block-chip {
+  flex: none;
+  min-height: calc(var(--touch-target) - var(--space-4));
+  min-width: calc(var(--touch-target) - var(--space-4));
+  white-space: nowrap;
+}
+/* Room under the last page for the touch bar and the save bar below it. */
+.page-view[data-bottom-bar] {
+  padding-block-end: calc(
+    var(--page-actions-height, calc(var(--touch-target) * 2 + var(--space-16)))
+      + var(--studio-save-bar-height, env(safe-area-inset-bottom, 0px)) +
+      var(--space-16)
+  );
+}
+.page-view-status {
+  display: inline-flex;
+  min-width: var(--space-64);
+}
+.page-view-toggle {
+  flex-shrink: 0;
+}
+/* While a newer drawing is on its way the pages stay, just a little quieter: the pill says why. */
+.page-view[data-updating] .page-view-bitmap {
+  opacity: 0.92;
+}

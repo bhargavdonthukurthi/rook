@@ -22,6 +22,11 @@ export interface LabelEntry {
 export const LABELS = {
   date: { en: "Date", ar: "التاريخ" },
   retention_release: { en: "Retention release", ar: "استرداد المحتجزات" },
+  // The ruled totals box (the Flutter summary).
+  release: { en: "Release", ar: "الاسترداد" },
+  gross_total: { en: "Gross Total", ar: "الإجمالي الكلي" },
+  balance_due_now: { en: "Balance Due Now", ar: "الرصيد المستحق الآن" },
+  payable_now: { en: "Payable Now", ar: "المبلغ المستحق الآن" },
   additional_details: { en: "Additional details", ar: "تفاصيل إضافية" },
   // Bank details block.
   bank_details: { en: "Bank Details", ar: "التفاصيل المصرفية" },

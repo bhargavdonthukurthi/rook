@@ -42,3 +42,20 @@ export async function pdfImageBytes(blob: Blob): Promise<PdfImage> {
     canvas.height = 0;
   }
 }
+const decoded = new WeakMap<Blob, Promise<PdfImage>>();
+/**
+ * `pdfImageBytes`, once per blob: the same blob (a picture read from the branding cache) is decoded one time, so a WebP or
+ * GIF is not drawn onto a canvas and re-encoded on every render. Only for callers that never change or transfer the
+ * returned bytes (the PDF engine copies them into the worker and reads them). A failure is not remembered.
+ */
+export function pdfImageBytesOnce(blob: Blob): Promise<PdfImage> {
+  let known = decoded.get(blob);
+  if (!known) {
+    known = pdfImageBytes(blob);
+    decoded.set(blob, known);
+    known.catch(() => {
+      if (decoded.get(blob) === known) decoded.delete(blob);
+    });
+  }
+  return known;
+}

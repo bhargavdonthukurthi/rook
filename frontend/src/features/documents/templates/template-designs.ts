@@ -7,6 +7,7 @@ import type {
   DocumentTitleBlock,
   GridColumn,
   KeyValuePair,
+  ListStyle,
   LayoutGridRow,
   PageConfig,
   PartyCardBlock,
@@ -136,12 +137,13 @@ const facts = (id: string, ...pairs: [string, string][]): TemplateBlock => ({
   pairs: pairs.map(([label, value]): KeyValuePair => ({ label, value })),
 });
 
-const richNotes = (heading = "Notes"): LayoutGridRow =>
+const richNotes = (heading = "Notes", listStyle?: ListStyle): LayoutGridRow =>
   full("notes", {
     type: "rich_text_section",
     id: "rich_text_notes",
     title: heading,
     contentHtml: "",
+    ...(listStyle ? { listStyle } : {}),
   });
 
 const text = (id: string, html: string, heading?: string): TemplateBlock => {
@@ -154,14 +156,15 @@ const text = (id: string, html: string, heading?: string): TemplateBlock => {
   return block;
 };
 
-const terms = (heading = "Payment terms"): TemplateBlock => ({
+const terms = (heading = "Payment terms", listStyle?: ListStyle): TemplateBlock => ({
   type: "payment_terms",
   id: "payment_terms_1",
   title: heading,
   terms: ["{{doc.payment_terms}}"],
+  ...(listStyle ? { listStyle } : {}),
 });
 
-const bank = (heading = "Bank details"): TemplateBlock => {
+const bank = (heading = "Bank details"): BankDetailsBlock => {
   const block: BankDetailsBlock = {
     type: "bank_details",
     id: "bank_details_1",
@@ -259,6 +262,72 @@ function schema(
   return { version: 2, kind, pageConfig, brandConfig, rows };
 }
 
+/** A free line of text (a `text` block), one row; `{{variables}}` fill in when the document prints. */
+const textRow = (id: string, value: string, bold = false): LayoutGridRow =>
+  full(id, { type: "text", id: `text_${id}`, text: value, ...(bold ? { bold: true } : {}) });
+
+/**
+ * The classic (Flutter) look shared by the two classic designs: the classic page chrome, a logo-and-name header with a
+ * rule, the centred title strip with a long date, no extra company details in the header (they print in the foot).
+ */
+const classicBrand = (): BrandConfig =>
+  brand("#0F3284", "#F8FAFC", "minimal_left", {
+    showTagline: false,
+    showTrn: false,
+    showCrn: false,
+  });
+const classicHeader = (): LayoutGridRow =>
+  full("header", {
+    type: "company_header",
+    id: "company_header_1",
+    settings: { headerStyle: "classic" },
+  });
+const classicTitle = (heading: string): LayoutGridRow =>
+  title(heading, {
+    layoutStyle: "center_title_ref_left_date_right",
+    underline: true,
+    referenceLabel: "Ref:",
+    showDate: true,
+    dateLabel: "Date:",
+    dateFormat: "long",
+  });
+/** The classic recipient: a plain, boxless card with the name and address (no e-mail, as the Flutter documents print). */
+const classicRecipient = (heading?: string): LayoutGridRow =>
+  full("recipient", client(heading ?? "", { showEmail: false, title: heading }));
+const classicTable = (
+  columns: TableColumnDef[],
+  headerStyle: "black" | "plain",
+  bannerFill: "grey100" | "grey200",
+  gridColor?: string,
+): TemplateBlock => ({
+  type: "dynamic_table",
+  id: "items_table_1",
+  columns,
+  density: "standard",
+  gridStyle: "classic",
+  ...(gridColor ? { gridColor } : {}),
+  headerStyle,
+  showSubtotal: true,
+  bannerRows: true,
+  bannerFill,
+  showSubtotals: true,
+});
+/** The Flutter bank box: a framed intro sentence and label : value rows, with no heading of its own. */
+const classicBank = (): LayoutGridRow =>
+  full("bank", {
+    ...bank(""),
+    style: "box",
+    intro: "Direct Transfer of funds can also be made to our account which is furnished below.",
+  });
+const classicTotals = (...items: WaterfallItem[]): LayoutGridRow =>
+  full("totals", {
+    type: "waterfall_totals",
+    id: "waterfall_totals_1",
+    layoutStyle: "clean_ruled",
+    totalsStyle: "ruled",
+    items,
+  });
+
 const ISSUE = "{{doc.issue_date}}";
 const DUE = "{{doc.due_date}}";
 const PROJECT = "{{project.name}}";
@@ -321,6 +390,47 @@ function quotation(): TemplateLayoutSchema {
     ),
     richNotes(),
     signatures(signer("Prepared by"), signer("Customer acceptance")),
+  ]);
+}
+
+/** The Flutter quotation: black table heading, ruled totals, terms before notes, no signatures. */
+function classicQuote(): TemplateLayoutSchema {
+  return schema("quote", page({ chrome: "classic" }), classicBrand(), [
+    classicHeader(),
+    classicTitle("QUOTATION"),
+    textRow("to", "To,"),
+    textRow("salutation", "{{doc.salutation}}", true),
+    classicRecipient(),
+    textRow("project", "Project: {{project.name}}", true),
+    textRow("subject", "Subject: {{project.subject}}", true),
+    full(
+      "items",
+      classicTable(
+        [
+          column("c_sn", "#", "sn", 7, "center"),
+          column("c_desc", "Description", "description", 52),
+          column("c_qty", "Qty", "quantity", 11, "center"),
+          column("c_rate", "Rate", "rate", 14, "right"),
+          column("c_amt", "Amount", "amount", 16, "right", "quantity * rate"),
+        ],
+        "black",
+        "grey200",
+        // The Flutter quote grid is grey 9E9E9E (the invoice's is black).
+        "#9E9E9E",
+      ),
+    ),
+    classicTotals(
+      line("subtotal", "Subtotal", "subtotal"),
+      line("discount", "Discount", "discount"),
+      line("tax", "Tax", "tax"),
+      line("shipping", "Shipping Charges", "shipping"),
+      line("adjustment", "Adjustment", "adjustment"),
+      line("round_off", "Round Off", "round_off"),
+      line("retention", "Retention", "retention"),
+      line("total", "Total", "grand_total"),
+    ),
+    full("terms", terms("Payment Terms:", "bullets")),
+    richNotes("Notes:", "bullets"),
   ]);
 }
 
@@ -696,6 +806,44 @@ function taxInvoice(): TemplateLayoutSchema {
       signatures(signer("Authorised signatory")),
     ],
   );
+}
+
+/** The Flutter invoice: plain table heading, ruled totals, notes then terms then a boxed bank block, no signatures. */
+function classicInvoice(): TemplateLayoutSchema {
+  return schema("tax_invoice", page({ chrome: "classic" }), classicBrand(), [
+    classicHeader(),
+    classicTitle("INVOICE"),
+    classicRecipient("To:"),
+    textRow("project", "Project: {{project.name}}", true),
+    textRow("subject", "Subject: {{project.subject}}", true),
+    full(
+      "items",
+      classicTable(
+        [
+          column("c_sn", "S.No", "sn", 8, "center"),
+          column("c_desc", "Scope of Job", "description", 50),
+          column("c_qty", "Quantity", "quantity", 12, "center"),
+          column("c_rate", "Rate per unit price", "rate", 15, "right"),
+          column("c_amt", "Total", "amount", 15, "right", "quantity * rate"),
+        ],
+        "plain",
+        "grey100",
+      ),
+    ),
+    classicTotals(
+      line("subtotal", "Subtotal", "subtotal"),
+      line("discount", "Discount", "discount"),
+      line("tax", "Tax", "tax"),
+      line("shipping", "Shipping Charges", "shipping"),
+      line("adjustment", "Adjustment", "adjustment"),
+      line("round_off", "Round Off", "round_off"),
+      line("retention", "Retention", "retention"),
+      line("balance", "Balance Due", "balance_due"),
+    ),
+    richNotes("Notes:", "bullets"),
+    full("terms", terms("Payment Terms:", "bullets")),
+    classicBank(),
+  ]);
 }
 
 function commercialInvoice(): TemplateLayoutSchema {
@@ -1538,6 +1686,16 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     build: quotation,
   },
   {
+    id: "classic_quote",
+    name: "Classic quotation",
+    description:
+      "Classic quotation: black table header, ruled totals, header and footer on every page.",
+    icon: "FileText",
+    kind: "quote",
+    schemaKind: "quote",
+    build: classicQuote,
+  },
+  {
     id: "proposal",
     name: "Proposal",
     description: "Airy proposal with an overview, scope and investment, and next steps.",
@@ -1605,6 +1763,16 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     kind: "invoice",
     schemaKind: "tax_invoice",
     build: taxInvoice,
+  },
+  {
+    id: "classic_invoice",
+    name: "Classic invoice",
+    description:
+      "Classic invoice: plain table header, ruled totals, notes, payment terms and a bank box, header and footer on every page.",
+    icon: "Receipt",
+    kind: "invoice",
+    schemaKind: "tax_invoice",
+    build: classicInvoice,
   },
   {
     id: "commercial_invoice",

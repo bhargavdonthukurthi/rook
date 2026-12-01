@@ -33,10 +33,33 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
+/* The side panels share the width with the pages: they are 320px on a big screen but give way (20vw, 224px at least), so
+   the centre pane (minmax(0, 1fr)) takes what is left instead of being squeezed to a sliver at a 1440px window. */
+.studio-shell {
+  --studio-side-width: clamp(
+    calc(var(--space-64) * 3 + var(--space-32)),
+    20vw,
+    calc(var(--space-64) * 5)
+  );
+}
 .studio-shell[data-wide] {
   grid-template-columns:
-    calc(var(--space-64) * 5) minmax(0, 1fr)
-    calc(var(--space-64) * 5);
+    var(--studio-side-width) minmax(0, 1fr)
+    var(--studio-side-width);
+}
+/* Page view: a side panel can be hidden (the toolbar's Tools / Inspector / Focus buttons); the columns follow. */
+.studio-shell[data-wide][data-tools-hidden] {
+  grid-template-columns: minmax(0, 1fr) var(--studio-side-width);
+}
+.studio-shell[data-wide][data-inspector-hidden] {
+  grid-template-columns: var(--studio-side-width) minmax(0, 1fr);
+}
+.studio-shell[data-wide][data-tools-hidden][data-inspector-hidden] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.studio-shell[data-tools-hidden] > .studio-pane-tools,
+.studio-shell[data-inspector-hidden] > .studio-pane-inspector {
+  display: none;
 }
 /* The live preview pane takes a column beside the sheet; the tool and inspector columns give up a little room. */
 .studio-shell[data-wide][data-preview] {

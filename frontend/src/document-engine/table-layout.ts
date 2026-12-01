@@ -7,6 +7,8 @@ export type TableLayout = {
   hPadding: number;
   vPadding: number;
   headerLines: string[][];
+  /** The size the heading row prints at: `fontSize` unless the caller asked for its own heading size. */
+  headerFontSize: number;
 };
 export function normalizeCanonical(value: string): string {
   return value
@@ -175,6 +177,8 @@ export function resolveTableLayout(
   measure: Measure,
   /** Base font size relative to the 10pt design size; scales the automatic table font only. */
   fontScale = 1,
+  /** Optional own size and measurer of the heading row (a heading style); absent measures the heading like the body. */
+  header?: { size?: number; measure?: Measure },
 ): TableLayout {
   const n = table.headers.length;
   if (!n || !Number.isFinite(availableWidth) || availableWidth <= 0)
@@ -188,6 +192,9 @@ export function resolveTableLayout(
     table.fontSize >= 6.5
       ? table.fontSize
       : (n >= 10 ? 7.5 : n >= 7 ? 8.5 : 9.5) * fontScale;
+  const fontSize0 = fontSize,
+    headerMeasure = header?.measure ?? measure,
+    headerSize0 = header?.size ?? fontSize;
   const hPadding =
       table.cellPadding ?? (fontSize <= 7.5 ? 2.5 : fontSize <= 8.5 ? 3.5 : 5),
     vPadding =
@@ -214,7 +221,9 @@ export function resolveTableLayout(
         ...lines.flatMap((line) =>
           line
             .split(/\s+/)
-            .map((word) => Math.min(measure(word, fontSize, true), wordCap)),
+            .map((word) =>
+              Math.min(headerMeasure(word, headerSize0, true), wordCap),
+            ),
         ),
       );
       for (const row of table.rows.slice(0, 50)) {
@@ -236,7 +245,7 @@ export function resolveTableLayout(
         (lines.length > 1
           ? Math.max(
               ...lines.map((line) =>
-                Math.min(measure(line, fontSize, true), wordCap),
+                Math.min(headerMeasure(line, headerSize0, true), wordCap),
               ),
             )
           : maxWord) +
@@ -301,22 +310,33 @@ export function resolveTableLayout(
     }
   }
   // Headings shrink with the table down to the font floor; a word that still does not fit is then broken by character.
+  const headerFontSize = header?.size
+    ? header.size * (fontSize / fontSize0)
+    : fontSize;
   const headerLines = headers.map((h, i) =>
-    wrapText(h, widths[i]! - 2 * hPadding, fontSize, measure, true, true),
+    wrapText(
+      h,
+      widths[i]! - 2 * hPadding,
+      headerFontSize,
+      headerMeasure,
+      true,
+      true,
+    ),
   );
   for (let i = 0; i < n; i++)
     if (
       widths[i]! <= 2 * hPadding ||
       headerLines[i]!.some(
         (line) =>
-          measure(line, fontSize, true) > widths[i]! - 2 * hPadding + 0.01,
+          headerMeasure(line, headerFontSize, true) >
+          widths[i]! - 2 * hPadding + 0.01,
       )
     )
       throw new DocumentEngineError(
         "invalid-layout",
         "A column heading cannot fit at the minimum font size. Widen the column, add a line break or use landscape.",
       );
-  return { widths, fontSize, hPadding, vPadding, headerLines };
+  return { widths, fontSize, hPadding, vPadding, headerLines, headerFontSize };
 }
 export type MergedCell = {
   row: number;
