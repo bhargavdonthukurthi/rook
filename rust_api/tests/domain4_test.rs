@@ -805,7 +805,7 @@ async fn test_customer_accounts_sales_fifo_and_stock_deduction() {
         .header("Content-Type", "application/json")
         .body(Body::from(
             json!({
-                "entry_date": "2026-11-22",
+                "entry_date": chrono::Utc::now().format("%Y-%m-%d").to_string(),
                 "lines": [{
                     "description": "Headphones",
                     "quantity": 2.0,
