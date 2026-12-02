@@ -18,6 +18,102 @@ use tokio::sync::RwLock;
 
 use crate::{db::row_to_json, error::AppError, state::AppState};
 
+const ORG_CONTEXT_CACHE_TTL: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone)]
+pub(crate) struct OrgContextCache {
+    entries: std::sync::Arc<std::sync::RwLock<HashMap<(usize, i64, i64, i64), (OrgContext, Instant)>>>,
+    ttl: Duration,
+}
+
+impl OrgContextCache {
+    pub fn new(ttl: Duration) -> Self {
+        Self {
+            entries: std::sync::Arc::new(std::sync::RwLock::new(HashMap::new())),
+            ttl,
+        }
+    }
+
+    pub fn get(
+        &self,
+        db_ptr: usize,
+        user_id: i64,
+        org_id: i64,
+        token_version: i64,
+        now: Instant,
+    ) -> Option<OrgContext> {
+        if self.ttl.is_zero() {
+            return None;
+        }
+        let guard = self.entries.read().ok()?;
+        let (ctx, expires_at) = guard.get(&(db_ptr, user_id, org_id, token_version))?;
+        if now < *expires_at {
+            Some(ctx.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn insert(
+        &self,
+        db_ptr: usize,
+        user_id: i64,
+        org_id: i64,
+        token_version: i64,
+        ctx: OrgContext,
+        now: Instant,
+    ) {
+        if self.ttl.is_zero() {
+            return;
+        }
+        if let Ok(mut guard) = self.entries.write() {
+            if guard.len() > 4096 {
+                guard.retain(|_, (_, exp)| *exp > now);
+            }
+            guard.insert(
+                (db_ptr, user_id, org_id, token_version),
+                (ctx, now + self.ttl),
+            );
+        }
+    }
+
+    pub fn invalidate_org(&self, org_id: i64) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|k, _| k.2 != org_id);
+        }
+    }
+
+    pub fn invalidate_user(&self, user_id: i64) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|k, _| k.1 != user_id);
+        }
+    }
+}
+
+static ORG_CONTEXT_CACHE: OnceLock<OrgContextCache> = OnceLock::new();
+static ORG_CONTEXT_CACHE_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn enable_org_context_cache() {
+    ORG_CONTEXT_CACHE_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn org_context_cache_enabled() -> bool {
+    ORG_CONTEXT_CACHE_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn org_context_cache() -> &'static OrgContextCache {
+    ORG_CONTEXT_CACHE.get_or_init(|| OrgContextCache::new(ORG_CONTEXT_CACHE_TTL))
+}
+
+pub fn invalidate_org_context_for_org(org_id: i64) {
+    org_context_cache().invalidate_org(org_id);
+}
+
+pub fn invalidate_org_context_for_user(user_id: i64) {
+    org_context_cache().invalidate_user(user_id);
+}
+
 #[derive(Debug, Clone)]
 struct CachedJwks {
     jwks: JwkSet,
@@ -1406,6 +1502,16 @@ where
                 .into_response()
         })?;
 
+        let cache_enabled = org_context_cache_enabled();
+        let db_ptr = std::sync::Arc::as_ptr(&app_state.db) as usize;
+        let now = Instant::now();
+        if cache_enabled
+            && let Some(cached) =
+                org_context_cache().get(db_ptr, user_id, org_id, claims.token_version, now)
+        {
+            return Ok(cached);
+        }
+
         let conn_err = |label: &'static str, err: libsql::Error| {
             tracing::error!("Database connect error {}: {:?}", label, err);
             (
@@ -1468,8 +1574,8 @@ where
                 .into_response());
         };
 
-        if is_super_admin {
-            return Ok(OrgContext {
+        let ctx = if is_super_admin {
+            OrgContext {
                 org_id,
                 user_id,
                 role: "owner".to_string(),
@@ -1477,11 +1583,9 @@ where
                 is_super_admin: true,
                 enabled_modules,
                 api_key_scopes: None,
-            });
-        }
-
-        match role {
-            Some(r) => Ok(OrgContext {
+            }
+        } else if let Some(r) = role {
+            OrgContext {
                 org_id,
                 user_id,
                 role: r,
@@ -1489,13 +1593,27 @@ where
                 is_super_admin: false,
                 enabled_modules,
                 api_key_scopes: None,
-            }),
-            None => Err((
+            }
+        } else {
+            return Err((
                 StatusCode::NOT_FOUND,
                 Json(json!({"detail": "Organization not found"})),
             )
-                .into_response()),
+                .into_response());
+        };
+
+        if cache_enabled {
+            org_context_cache().insert(
+                db_ptr,
+                user_id,
+                org_id,
+                claims.token_version,
+                ctx.clone(),
+                Instant::now(),
+            );
         }
+
+        Ok(ctx)
     }
 }
 
@@ -1691,5 +1809,32 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[test]
+    fn test_org_context_cache_ttl_and_invalidation() {
+        let cache = OrgContextCache::new(Duration::from_secs(15));
+        let t0 = Instant::now();
+        let ctx = OrgContext::new(
+            1,
+            42,
+            "owner".to_string(),
+            "pro".to_string(),
+            false,
+            HashSet::from(["dashboard".to_string()]),
+        );
+
+        cache.insert(100, 42, 1, 3, ctx.clone(), t0);
+        assert!(cache.get(100, 42, 1, 3, t0 + Duration::from_secs(10)).is_some());
+        assert!(cache.get(100, 42, 1, 4, t0 + Duration::from_secs(10)).is_none());
+        assert!(cache.get(100, 42, 1, 3, t0 + Duration::from_secs(16)).is_none());
+
+        cache.insert(100, 42, 1, 3, ctx.clone(), t0);
+        cache.invalidate_org(1);
+        assert!(cache.get(100, 42, 1, 3, t0).is_none());
+
+        cache.insert(100, 42, 2, 3, ctx, t0);
+        cache.invalidate_user(42);
+        assert!(cache.get(100, 42, 2, 3, t0).is_none());
     }
 }

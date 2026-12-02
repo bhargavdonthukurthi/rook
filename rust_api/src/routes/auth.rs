@@ -187,6 +187,7 @@ pub async fn logout(
 ) -> Result<impl IntoResponse, AppError> {
     let conn = state.conn()?;
     revoke_session(&conn, user.user_id, &payload.session_id).await?;
+    crate::auth::invalidate_org_context_for_user(user.user_id);
     let _ = emit_event_full(
         &conn,
         None,

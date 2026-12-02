@@ -134,6 +134,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer().json())
         .init();
 
+    if !config.is_dev_or_test_env() {
+        auth::enable_org_context_cache();
+    }
     let bind_host = config.bind_host();
     info!("Starting Rust API service on {}:{}", bind_host, config.port);
 

@@ -331,7 +331,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
       meta: { align: "right" },
       cell: ({ row }) => {
         const currency = effectiveCurrency(row.original, orgCurrency);
-        return isRatesOnly(row.original.kind, row.original.meta_json) ? (
+        return isRatesOnly(row.original.kind, row.original.meta_json ?? {}) ? (
           "Rates only"
         ) : (
           <MoneyText

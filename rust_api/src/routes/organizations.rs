@@ -282,6 +282,7 @@ pub async fn update_organization(
     }
     let input = payload.to_org_input();
     let org = db_update_organization(&conn, ctx.org_id, &input).await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(org))
 }
 
@@ -325,6 +326,7 @@ pub async fn add_member(
         payload.salary,
     )
     .await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(res))
 }
 
@@ -339,6 +341,7 @@ pub async fn update_member_role(
         return Err(AppError::Forbidden);
     }
     let res = db_set_member_role(&conn, ctx.org_id, &ctx.role, user_id, &payload.role).await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(res))
 }
 
@@ -362,6 +365,7 @@ pub async fn reset_member_password(
         user.is_super_admin,
     )
     .await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(res))
 }
 
@@ -375,6 +379,7 @@ pub async fn remove_member(
         return Err(AppError::Forbidden);
     }
     db_remove_member(&conn, ctx.org_id, &ctx.role, user_id).await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -401,6 +406,7 @@ pub async fn update_org_modules(
         return Err(AppError::Forbidden);
     }
     let modules = db_update_org_modules(&conn, ctx.org_id, &payload.enabled_modules).await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(modules))
 }
 
@@ -421,5 +427,6 @@ pub async fn apply_preset(
         payload.dry_run,
     )
     .await?;
+    crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(res))
 }

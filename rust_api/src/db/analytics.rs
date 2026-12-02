@@ -31,42 +31,64 @@ const DASHBOARD_DOCUMENT_COLUMNS: &str = "id, org_id, client_id, project_id, kin
     retention_amount, retention_amount_minor, retention_release_date, retention_status, \
     discount_value, discount_is_percent, shipping_charges, adjustment, round_off, currency, \
     total, total_minor, balance_due, balance_due_minor, subtotal_minor, discount_amount_minor, \
-    tax_amount_minor, meta_json, created_at, updated_at";
+    tax_amount_minor, created_at, updated_at";
 
 pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
-    let currency_fut = org_currency(conn, org_id);
-
-    let stats_fut = async {
-        let mut stats_rows = conn
+    let scalars_fut = async {
+        let mut scalar_rows = conn
             .query(
                 "SELECT \
-                 (SELECT COUNT(*) FROM employees WHERE org_id = ?) AS employees, \
-                 (SELECT COUNT(*) FROM documents WHERE org_id = ? AND kind = 'quote') AS quotes, \
-                 (SELECT COUNT(*) FROM documents WHERE org_id = ? AND kind = 'invoice') AS invoices",
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(org_id),
-                ],
+                 COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AS currency, \
+                 (SELECT COUNT(*) FROM employees WHERE org_id = ?1) AS employees, \
+                 (SELECT COUNT(*) FROM documents WHERE org_id = ?1 AND kind = 'quote') AS quotes, \
+                 (SELECT COUNT(*) FROM documents WHERE org_id = ?1 AND kind = 'invoice') AS invoices, \
+                 (SELECT COALESCE(SUM(e.amount_minor), 0) FROM project_expenses e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?1) AS total_expenses_minor, \
+                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
+                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
+                 COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
+                 COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
+                 FROM documents WHERE org_id = ?1 AND kind = 'invoice'",
+                [LibsqlValue::Integer(org_id)],
             )
             .await?;
 
-        let stats = if let Some(r) = stats_rows.next().await? {
-            json!({
-                "employees": r.get_value(0)?.as_integer().copied().unwrap_or(0),
-                "quotes": r.get_value(1)?.as_integer().copied().unwrap_or(0),
-                "invoices": r.get_value(2)?.as_integer().copied().unwrap_or(0),
-            })
+        let result = if let Some(r) = scalar_rows.next().await? {
+            let currency = r
+                .get_value(0)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "USD".to_string());
+            let stats = json!({
+                "employees": r.get_value(1)?.as_integer().copied().unwrap_or(0),
+                "quotes": r.get_value(2)?.as_integer().copied().unwrap_or(0),
+                "invoices": r.get_value(3)?.as_integer().copied().unwrap_or(0),
+            });
+            let total_expenses_minor = r.get_value(4)?.as_integer().copied().unwrap_or(0);
+            let tot_inv_m = r.get_value(5)?.as_integer().copied().unwrap_or(0);
+            let tot_out_m = r.get_value(6)?.as_integer().copied().unwrap_or(0);
+            let tot_ret_m = r.get_value(7)?.as_integer().copied().unwrap_or(0);
+            let month_bill_m = r.get_value(8)?.as_integer().copied().unwrap_or(0);
+            (
+                currency,
+                stats,
+                total_expenses_minor,
+                (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m),
+            )
         } else {
-            json!({ "employees": 0, "quotes": 0, "invoices": 0 })
+            (
+                "USD".to_string(),
+                json!({ "employees": 0, "quotes": 0, "invoices": 0 }),
+                0,
+                (0, 0, 0, 0),
+            )
         };
-        Ok::<JsonValue, AppError>(stats)
+        Ok::<(String, JsonValue, i64, (i64, i64, i64, i64)), AppError>(result)
     };
 
     let retentions_fut = async {
         let sql = format!(
             "SELECT {} FROM documents WHERE org_id = ? AND kind = 'invoice' AND retention_percent > 0 \
-             AND retention_status = 'held' AND status != 'void' ORDER BY retention_release_date",
+             AND retention_status = 'held' AND status != 'void' ORDER BY retention_release_date LIMIT 20",
             DASHBOARD_DOCUMENT_COLUMNS
         );
         let mut ret_rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
@@ -76,23 +98,6 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
             upcoming_retentions.push(row_to_json(&r)?);
         }
         Ok::<Vec<JsonValue>, AppError>(upcoming_retentions)
-    };
-
-    let expenses_fut = async {
-        let mut exp_rows = conn
-            .query(
-                "SELECT COALESCE(SUM(e.amount_minor), 0) AS total \
-                 FROM project_expenses e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?",
-                [LibsqlValue::Integer(org_id)],
-            )
-            .await?;
-
-        let total_expenses_minor = if let Some(r) = exp_rows.next().await? {
-            r.get_value(0)?.as_integer().copied().unwrap_or(0)
-        } else {
-            0
-        };
-        Ok::<i64, AppError>(total_expenses_minor)
     };
 
     let profitability_fut = async {
@@ -136,32 +141,6 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
             rows_out.push((pid, name, cv_m, status, rev_m, cost_m));
         }
         Ok::<Vec<(i64, String, i64, String, i64, i64)>, AppError>(rows_out)
-    };
-
-    let aggregates_fut = async {
-        let mut agg_rows = conn
-            .query(
-                "SELECT \
-                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
-                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
-                 COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
-                 COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
-                 FROM documents WHERE org_id = ? AND kind = 'invoice'",
-                [LibsqlValue::Integer(org_id)],
-            )
-            .await?;
-
-        let totals = if let Some(r) = agg_rows.next().await? {
-            (
-                r.get_value(0)?.as_integer().copied().unwrap_or(0),
-                r.get_value(1)?.as_integer().copied().unwrap_or(0),
-                r.get_value(2)?.as_integer().copied().unwrap_or(0),
-                r.get_value(3)?.as_integer().copied().unwrap_or(0),
-            )
-        } else {
-            (0, 0, 0, 0)
-        };
-        Ok::<(i64, i64, i64, i64), AppError>(totals)
     };
 
     let by_currency_fut = async {
@@ -215,22 +194,16 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     };
 
     let (
-        currency,
-        stats,
+        (currency, stats, total_expenses_minor, (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m)),
         upcoming_retentions,
-        total_expenses_minor,
         profitability_rows,
-        (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m),
         by_currency,
         recent_documents,
         invoice_summaries,
     ) = tokio::try_join!(
-        currency_fut,
-        stats_fut,
+        scalars_fut,
         retentions_fut,
-        expenses_fut,
         profitability_fut,
-        aggregates_fut,
         by_currency_fut,
         recent_fut,
         invoice_summaries_fut,

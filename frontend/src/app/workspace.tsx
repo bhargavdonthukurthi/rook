@@ -24,6 +24,7 @@ import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
+import type { Organization } from "../api/contracts";
 import type { RequestContext } from "../api/client";
 import { canEditNonRetail, canUseCounter, effectiveRole } from "../auth/permissions";
 import {
@@ -130,15 +131,28 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (org) => org.id === context.orgId,
   )!;
   const role = effectiveRole(session.user, membership.role);
+  const fallbackOrganization: Organization = useMemo(
+    () => ({
+      id: membership.id,
+      name: membership.name,
+      slug: membership.slug,
+      currency: "USD",
+      business_type: "custom",
+      plan_id: "starter",
+      meta_json: {},
+    }),
+    [membership.id, membership.name, membership.slug],
+  );
+  const resolvedOrganization = profile.data ?? fallbackOrganization;
   const workspaceValue = useMemo(() => {
-    if (!profile.data || !modules.data) return null;
+    if (!modules.data) return null;
     return {
       context,
-      organization: profile.data,
+      organization: resolvedOrganization,
       modules: modules.data,
       role,
     };
-  }, [context, profile.data, modules.data, role]);
+  }, [context, resolvedOrganization, modules.data, role]);
   const items = navigation(
     context.orgId!,
     modules.data ?? [],
@@ -233,7 +247,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
           onSignOut: () => void store.logout(),
         }}
       >
-        {profile.isPending || modules.isPending ? (
+        {modules.isPending ? (
           <DashboardPage title="Loading workspace">
             <LoadingState />
           </DashboardPage>
