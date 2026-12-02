@@ -29,13 +29,8 @@ export function isChunkLoadError(error: unknown): boolean {
   return CHUNK_ERROR_PATTERN.test(errorMessage(error));
 }
 
-/**
- * Triggers a single hard reload when a chunk-load error occurs, guarded by a
- * short sessionStorage cooldown so an offline/broken server never loops.
- */
-export function tryRecoverChunkError(
+export function canRecoverChunkError(
   error: unknown,
-  reload: () => void = () => window.location.reload(),
   now: number = Date.now(),
 ): boolean {
   if (!isChunkLoadError(error)) return false;
@@ -53,6 +48,25 @@ export function tryRecoverChunkError(
     ) {
       return false;
     }
+  } catch {
+    // Ignore storage errors (private browsing / restricted storage); still allow one reload.
+  }
+
+  return true;
+}
+
+/**
+ * Triggers a single hard reload when a chunk-load error occurs, guarded by a
+ * short sessionStorage cooldown so an offline/broken server never loops.
+ */
+export function tryRecoverChunkError(
+  error: unknown,
+  reload: () => void = () => window.location.reload(),
+  now: number = Date.now(),
+): boolean {
+  if (!canRecoverChunkError(error, now)) return false;
+
+  try {
     window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
   } catch {
     // Ignore storage errors (private browsing / restricted storage); still attempt one reload.

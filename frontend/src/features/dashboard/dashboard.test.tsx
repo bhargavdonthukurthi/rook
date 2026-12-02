@@ -92,6 +92,7 @@ function handlers(serverInvoicedMinor = 12345) {
         ],
         upcoming_retentions: [rows[0]],
         recent_documents: allRows,
+        invoice_summaries: allRows,
         projects_profitability: [
           {
             id: 5,
@@ -351,15 +352,39 @@ test("viewer quick actions never offer writes", async () => {
   ).not.toBeInTheDocument();
 });
 
-test("failed full invoice load leaves authoritative all-time KPIs usable and period/held values unavailable", async () => {
+test("corrupt invoice summary leaves authoritative all-time KPIs usable and period/held values unavailable", async () => {
   handlers();
   const { user } = await coreSetup("/org/21/dashboard", "owner", [
     "dashboard",
     "invoices",
   ]);
   server.use(
-    http.get(`${base}/organizations/:id/documents`, () =>
-      HttpResponse.json({ detail: "Offline" }, { status: 503 }),
+    http.get(`${base}/organizations/:id/dashboard`, () =>
+      HttpResponse.json({
+        stats: { employees: 3, quotes: 2, invoices: 3 },
+        total_expenses_minor: 1234,
+        by_currency: [
+          {
+            currency: "KWD",
+            total_invoiced_minor: 12345,
+            total_outstanding_minor: 345,
+          },
+        ],
+        upcoming_retentions: [rows[0]],
+        recent_documents: allRows,
+        invoice_summaries: [
+          {
+            id: 99,
+            status: "issued",
+            issue_date: rows[0]!.issue_date,
+            total_minor: null,
+            retention_status: "held",
+            retention_amount_minor: 0,
+            currency: "KWD",
+          },
+        ],
+        projects_profitability: [],
+      }),
     ),
   );
   await user.click(
@@ -367,10 +392,10 @@ test("failed full invoice load leaves authoritative all-time KPIs usable and per
   );
   const panel = await findPanel("Invoiced this period");
   expect(
-    await within(panel).findByRole("button", { name: /Try again|Retry/i }),
+    await within(panel).findByRole("alert"),
   ).toBeVisible();
   expect(within(panel).queryByText(/invoices? issued/)).not.toBeInTheDocument();
-  // A period total needs the invoice list, so it says so instead of showing a made-up zero.
+  // A period total needs valid invoice summaries, so it says so instead of showing a made-up zero.
   expect(
     within(screen.getByRole("region", { name: "Invoiced KWD" })).getByText(
       "Unavailable",

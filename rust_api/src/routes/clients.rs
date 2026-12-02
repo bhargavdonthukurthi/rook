@@ -1,16 +1,22 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
     auth::OrgContext,
-    db::clients::{list_by_org, save_client},
+    db::clients::{list_by_org_paginated, save_client},
     error::AppError,
     state::AppState,
 };
+
+#[derive(Deserialize)]
+pub struct ClientListQuery {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
 
 // Pydantic matching schema
 #[derive(Deserialize, Serialize, Clone)]
@@ -43,10 +49,11 @@ fn default_status() -> String {
 pub async fn list_clients(
     State(state): State<AppState>,
     ctx: OrgContext,
+    Query(query): Query<ClientListQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "clients").await?;
-    let clients = list_by_org(&conn, ctx.org_id).await?;
+    let clients = list_by_org_paginated(&conn, ctx.org_id, query.limit, query.offset).await?;
     Ok(Json(clients))
 }
 

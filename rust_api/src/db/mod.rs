@@ -116,6 +116,26 @@ pub async fn verify_child(
 use crate::error::AppError;
 use tracing::{info, warn};
 
+pub fn append_pagination(
+    sql: &mut String,
+    args: &mut Vec<libsql::Value>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) {
+    if let Some(lim) = limit {
+        sql.push_str(" LIMIT ?");
+        args.push(libsql::Value::Integer(lim.clamp(1, 500)));
+        if let Some(off) = offset {
+            sql.push_str(" OFFSET ?");
+            args.push(libsql::Value::Integer(off.max(0)));
+        }
+    } else if let Some(off) = offset {
+        // SQLite requires LIMIT before OFFSET; -1 means unlimited rows.
+        sql.push_str(" LIMIT -1 OFFSET ?");
+        args.push(libsql::Value::Integer(off.max(0)));
+    }
+}
+
 pub async fn init_db(
     config: &crate::config::Config,
 ) -> Result<libsql::Database, Box<dyn std::error::Error>> {

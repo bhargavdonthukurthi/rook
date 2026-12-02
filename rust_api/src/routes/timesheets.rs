@@ -11,7 +11,8 @@ use crate::{
     auth::OrgContext,
     db::timesheets::{
         approve_timesheets, delete_timesheet, get_timesheet, get_timesheets_summary,
-        list_timesheets, lock_timesheets, reject_timesheets, save_timesheet, submit_timesheets,
+        list_timesheets_paginated, lock_timesheets, reject_timesheets, save_timesheet,
+        submit_timesheets,
     },
     error::AppError,
     state::AppState,
@@ -24,6 +25,8 @@ pub struct TimesheetFilterQuery {
     pub start_date: Option<String>,
     pub end_date: Option<String>,
     pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,7 +53,7 @@ pub async fn list_timesheets_handler(
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
-    let rows = list_timesheets(
+    let rows = list_timesheets_paginated(
         &conn,
         ctx.org_id,
         query.employee_id,
@@ -59,6 +62,8 @@ pub async fn list_timesheets_handler(
         query.end_date.as_deref(),
         query.status.as_deref(),
         is_admin,
+        query.limit,
+        query.offset,
     )
     .await?;
     Ok(Json(rows))

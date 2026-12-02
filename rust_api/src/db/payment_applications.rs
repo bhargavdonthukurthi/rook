@@ -334,6 +334,17 @@ pub async fn list_payment_applications(
     project_id: Option<i64>,
     contract_id: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
+    list_payment_applications_paginated(db, org_id, project_id, contract_id, None, None).await
+}
+
+pub async fn list_payment_applications_paginated(
+    db: &Connection,
+    org_id: i64,
+    project_id: Option<i64>,
+    contract_id: Option<i64>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Value>, AppError> {
     let mut sql = "SELECT * FROM payment_applications WHERE org_id = ?".to_string();
     let mut args = vec![LibsqlValue::Integer(org_id)];
 
@@ -346,6 +357,7 @@ pub async fn list_payment_applications(
         args.push(LibsqlValue::Integer(cid));
     }
     sql.push_str(" ORDER BY application_number ASC, id ASC");
+    crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(args).await?;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import {
   Navigate,
   Outlet,
@@ -15,7 +15,7 @@ import {
 import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
 import { useAuth } from "../auth/provider";
 import { moduleVisible } from "./module-registry";
-import { tryRecoverChunkError } from "./route-error";
+import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 import { useWorkspace } from "./workspace-context";
 import {
   BackOfficeBoundary,
@@ -100,13 +100,11 @@ function UnknownPage() {
 }
 function RouteError() {
   const error = useRouteError();
-  const [reloading, setReloading] = useState(false);
+  const reloading = canRecoverChunkError(error);
 
   useEffect(() => {
     console.error("[route-error]", error);
-    if (tryRecoverChunkError(error)) {
-      setReloading(true);
-    }
+    tryRecoverChunkError(error);
   }, [error]);
 
   if (reloading) {

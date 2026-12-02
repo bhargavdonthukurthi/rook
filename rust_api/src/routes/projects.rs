@@ -5,11 +5,13 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{auth::OrgContext, db::projects::list_by_org, error::AppError, state::AppState};
+use crate::{auth::OrgContext, db::projects::list_by_org_paginated, error::AppError, state::AppState};
 
 #[derive(Deserialize)]
 pub struct ProjectQuery {
     client_id: Option<i64>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 }
 
 pub async fn list_projects(
@@ -19,7 +21,9 @@ pub async fn list_projects(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
-    let projects = list_by_org(&conn, ctx.org_id, query.client_id).await?;
+    let projects =
+        list_by_org_paginated(&conn, ctx.org_id, query.client_id, query.limit, query.offset)
+            .await?;
     Ok(Json(projects))
 }
 

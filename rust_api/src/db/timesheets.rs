@@ -476,6 +476,7 @@ pub fn shape_timesheet(row: Value, is_admin: bool) -> Value {
     Value::Object(map)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn list_timesheets(
     db: &Connection,
     org_id: i64,
@@ -485,6 +486,34 @@ pub async fn list_timesheets(
     end_date: Option<&str>,
     status: Option<&str>,
     is_admin: bool,
+) -> Result<Vec<Value>, AppError> {
+    list_timesheets_paginated(
+        db,
+        org_id,
+        employee_id,
+        project_id,
+        start_date,
+        end_date,
+        status,
+        is_admin,
+        None,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_timesheets_paginated(
+    db: &Connection,
+    org_id: i64,
+    employee_id: Option<i64>,
+    project_id: Option<i64>,
+    start_date: Option<&str>,
+    end_date: Option<&str>,
+    status: Option<&str>,
+    is_admin: bool,
+    limit: Option<i64>,
+    offset: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
     let mut sql = String::from(
         "SELECT t.*, e.name AS employee_name, e.employee_code, e.worker_type, \
@@ -517,6 +546,7 @@ pub async fn list_timesheets(
         params.push(libsql::Value::Text(st.to_string()));
     }
     sql.push_str(" ORDER BY t.work_date DESC, t.id DESC");
+    crate::db::append_pagination(&mut sql, &mut params, limit, offset);
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(params).await?;

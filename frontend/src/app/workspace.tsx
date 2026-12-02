@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
@@ -37,7 +37,7 @@ import { useWorkspace, WorkspaceContext } from "./workspace-context";
 import { matchesCapability, type CapabilitySpec } from "./capabilities";
 import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
-import { tryRecoverChunkError } from "./route-error";
+import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 const noModules: readonly string[] = [];
 /**
  * Shell for pages that exist outside an organization (unknown address, route crash, foreign
@@ -369,13 +369,11 @@ export function PendingFeature({
 export function WorkspaceRouteError() {
   const { context } = useWorkspace();
   const error = useRouteError();
-  const [reloading, setReloading] = useState(false);
+  const reloading = canRecoverChunkError(error);
 
   useEffect(() => {
     console.error("[route-error]", error);
-    if (tryRecoverChunkError(error)) {
-      setReloading(true);
-    }
+    tryRecoverChunkError(error);
   }, [error]);
 
   if (reloading) {

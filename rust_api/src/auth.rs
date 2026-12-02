@@ -626,6 +626,111 @@ pub struct CurrentUser {
     pub api_key_scopes: Option<HashSet<String>>,
 }
 
+fn extract_bearer_token(parts: &Parts) -> Result<&str, Response> {
+    let auth_header = parts
+        .headers
+        .get("Authorization")
+        .and_then(|header| header.to_str().ok());
+
+    let token = match auth_header {
+        Some(header) if header.len() > 7 && header[..7].eq_ignore_ascii_case("bearer ") => {
+            header[7..].trim()
+        }
+        _ => {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "Authentication is required"})),
+            )
+                .into_response());
+        }
+    };
+
+    if token.is_empty() {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail": "Authentication is required"})),
+        )
+            .into_response());
+    }
+
+    Ok(token)
+}
+
+async fn verify_jwt_user(
+    conn: &Connection,
+    user_id: i64,
+    expected_token_version: i64,
+) -> Result<bool, Response> {
+    let mut rows = conn
+        .query(
+            "SELECT is_super_admin, status, token_version FROM users WHERE id = ?1",
+            [LibsqlValue::Integer(user_id)],
+        )
+        .await
+        .map_err(|err| {
+            tracing::error!("Database query error verifying user account: {:?}", err);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"detail": "Internal server error"})),
+            )
+                .into_response()
+        })?;
+
+    let (is_super_admin, status, live_token_version) = match rows.next().await {
+        Ok(Some(row)) => {
+            let user_json = row_to_json(&row).map_err(|err| {
+                tracing::error!("Error mapping user row to json: {:?}", err);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
+            let is_super_admin = user_json
+                .get("is_super_admin")
+                .and_then(|v| v.as_i64())
+                .map(|i| i == 1)
+                .unwrap_or(false);
+            let status = user_json
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let live_token_version = user_json
+                .get("token_version")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            (is_super_admin, status, live_token_version)
+        }
+        Ok(None) => {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "User account is unavailable"})),
+            )
+                .into_response());
+        }
+        Err(err) => {
+            tracing::error!("Database row read error verifying user account: {:?}", err);
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"detail": "Internal server error"})),
+            )
+                .into_response());
+        }
+    };
+    drop(rows);
+
+    if status != "active" || expected_token_version != live_token_version {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail": "User account is unavailable"})),
+        )
+            .into_response());
+    }
+
+    Ok(is_super_admin)
+}
+
 impl<S> FromRequestParts<S> for CurrentUser
 where
     S: Send + Sync,
@@ -635,31 +740,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let app_state = AppState::from_ref(state);
-        let auth_header = parts
-            .headers
-            .get("Authorization")
-            .and_then(|header| header.to_str().ok());
-
-        let token = match auth_header {
-            Some(header) if header.len() > 7 && header[..7].eq_ignore_ascii_case("bearer ") => {
-                header[7..].trim()
-            }
-            _ => {
-                return Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({"detail": "Authentication is required"})),
-                )
-                    .into_response());
-            }
-        };
-
-        if token.is_empty() {
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "Authentication is required"})),
-            )
-                .into_response());
-        }
+        let token = extract_bearer_token(parts)?;
 
         if token.starts_with("rk_live_") {
             let conn = app_state.conn().map_err(|_| {
@@ -796,72 +877,7 @@ where
                 .into_response()
         })?;
 
-        let mut rows = conn
-            .query(
-                "SELECT is_super_admin, status, token_version FROM users WHERE id = ?1",
-                [LibsqlValue::Integer(user_id)],
-            )
-            .await
-            .map_err(|err| {
-                tracing::error!("Database query error verifying user account: {:?}", err);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response()
-            })?;
-
-        let (is_super_admin, status, live_token_version) = match rows.next().await {
-            Ok(Some(row)) => {
-                let user_json = row_to_json(&row).map_err(|err| {
-                    tracing::error!("Error mapping user row to json: {:?}", err);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"detail": "Internal server error"})),
-                    )
-                        .into_response()
-                })?;
-                let is_super_admin = user_json
-                    .get("is_super_admin")
-                    .and_then(|v| v.as_i64())
-                    .map(|i| i == 1)
-                    .unwrap_or(false);
-                let status = user_json
-                    .get("status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let live_token_version = user_json
-                    .get("token_version")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                (is_super_admin, status, live_token_version)
-            }
-            Ok(None) => {
-                return Err((
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({"detail": "User account is unavailable"})),
-                )
-                    .into_response());
-            }
-            Err(err) => {
-                tracing::error!("Database row read error verifying user account: {:?}", err);
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response());
-            }
-        };
-        drop(rows);
-
-        if status != "active" || claims.token_version != live_token_version {
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "User account is unavailable"})),
-            )
-                .into_response());
-        }
+        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version).await?;
 
         Ok(CurrentUser {
             user_id,
@@ -1186,53 +1202,59 @@ pub fn extract_org_id(params: &HashMap<String, String>, uri_path: &str) -> Optio
     None
 }
 
+async fn query_org_membership_raw(
+    db: &Connection,
+    user_id: i64,
+    org_id: i64,
+) -> Result<(Option<String>, Option<String>), libsql::Error> {
+    // Query org status and membership
+    let query_with_plan = "SELECT m.role, o.plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
+    let query_fallback = "SELECT m.role, 'trial' AS plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
+
+    let mut rows = match db
+        .query(
+            query_with_plan,
+            [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => {
+            db.query(
+                query_fallback,
+                [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
+            )
+            .await?
+        }
+    };
+
+    if let Some(row) = rows.next().await? {
+        let row_json = row_to_json(&row).map_err(|e| {
+            tracing::error!("Error mapping membership row to json: {:?}", e);
+            libsql::Error::Misuse(e.to_string())
+        })?;
+        let plan_id = row_json
+            .get("plan_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("trial")
+            .to_string();
+        let role = row_json
+            .get("role")
+            .and_then(|r| if r.is_null() { None } else { r.as_str() })
+            .map(|s| s.to_string());
+        Ok((role, Some(plan_id)))
+    } else {
+        Ok((None, None))
+    }
+}
+
 pub async fn check_org_membership(
     db: &Connection,
     user_id: i64,
     is_super_admin: bool,
     org_id: i64,
 ) -> Result<Option<OrgMembership>, libsql::Error> {
-    // Query org status and membership
-    let query_with_plan = "SELECT m.role, o.plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
-    let query_fallback = "SELECT m.role, 'trial' AS plan_id FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ?1 WHERE o.id = ?2 AND o.status = 'active'";
-
-    let (role, plan_id) = {
-        let mut rows = match db
-            .query(
-                query_with_plan,
-                [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
-            )
-            .await
-        {
-            Ok(r) => r,
-            Err(_) => {
-                db.query(
-                    query_fallback,
-                    [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
-                )
-                .await?
-            }
-        };
-
-        if let Some(row) = rows.next().await? {
-            let row_json = row_to_json(&row).map_err(|e| {
-                tracing::error!("Error mapping membership row to json: {:?}", e);
-                libsql::Error::Misuse(e.to_string())
-            })?;
-            let plan_id = row_json
-                .get("plan_id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("trial")
-                .to_string();
-            let role = row_json
-                .get("role")
-                .and_then(|r| if r.is_null() { None } else { r.as_str() })
-                .map(|s| s.to_string());
-            (role, Some(plan_id))
-        } else {
-            (None, None)
-        }
-    };
+    let (role, plan_id) = query_org_membership_raw(db, user_id, org_id).await?;
 
     if let Some(plan_id) = plan_id {
         if is_super_admin {
@@ -1289,9 +1311,9 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let app_state = AppState::from_ref(state);
-        let user = CurrentUser::from_request_parts(parts, state).await?;
+        let token = extract_bearer_token(parts)?.to_string();
 
-        // Extract org_id from path
+        // Extract org_id from path before awaiting DB calls
         let path_params =
             match Path::<HashMap<String, String>>::from_request_parts(parts, state).await {
                 Ok(Path(params)) => params,
@@ -1309,95 +1331,165 @@ where
             }
         };
 
-        let conn = app_state.conn().map_err(|err| {
-            tracing::error!("Database connect error checking org membership: {:?}", err);
+        if token.starts_with("rk_") || token.starts_with("ro_") {
+            let user = CurrentUser::from_request_parts(parts, state).await?;
+            let conn = app_state.conn().map_err(|err| {
+                tracing::error!("Database connect error checking org membership: {:?}", err);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
+            if let Some(key_org_id) = user.api_key_org_id {
+                if key_org_id != org_id {
+                    return Err((
+                        StatusCode::FORBIDDEN,
+                        Json(json!({"detail": "API key does not belong to this organization"})),
+                    )
+                        .into_response());
+                }
+                let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| {
+                    tracing::error!("Database error loading org modules: {:?}", err);
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"detail": "Internal server error"})),
+                    )
+                        .into_response()
+                })?;
+                let scopes = user.api_key_scopes.unwrap_or_default();
+                let derived_role = if scopes.iter().any(|s| {
+                    matches!(
+                        s.as_str(),
+                        "documents:manage"
+                            | "customer_accounts:manage"
+                            | "inventory:adjust"
+                            | "settings:write"
+                    )
+                }) {
+                    "admin"
+                } else if scopes.iter().any(|s| {
+                    s.ends_with(":write")
+                        || s.ends_with(":draft")
+                        || s.ends_with(":record")
+                        || s.ends_with(":price")
+                }) {
+                    "member"
+                } else {
+                    "viewer"
+                };
+                return Ok(OrgContext {
+                    org_id,
+                    user_id: user.user_id,
+                    role: derived_role.to_string(),
+                    plan_id: "starter".to_string(),
+                    is_super_admin: false,
+                    enabled_modules,
+                    api_key_scopes: Some(scopes),
+                });
+            }
+        }
+
+        let claims = decode_token(&app_state.config, &token, "access").map_err(|_| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "Invalid or expired access token"})),
+            )
+                .into_response()
+        })?;
+
+        let user_id = claims.sub.parse::<i64>().map_err(|_| {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "Invalid or expired access token"})),
+            )
+                .into_response()
+        })?;
+
+        let conn_err = |label: &'static str, err: libsql::Error| {
+            tracing::error!("Database connect error {}: {:?}", label, err);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"detail": "Internal server error"})),
             )
                 .into_response()
-        })?;
+        };
+        let conn_user = app_state
+            .conn()
+            .map_err(|e| conn_err("verifying user account", e))?;
+        let conn_member = app_state
+            .conn()
+            .map_err(|e| conn_err("checking org membership", e))?;
+        let conn_modules = app_state
+            .conn()
+            .map_err(|e| conn_err("loading org modules", e))?;
 
-        if let Some(key_org_id) = user.api_key_org_id {
-            if key_org_id != org_id {
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    Json(json!({"detail": "API key does not belong to this organization"})),
-                )
-                    .into_response());
-            }
-            let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| {
-                tracing::error!("Database error loading org modules: {:?}", err);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response()
-            })?;
-            let scopes = user.api_key_scopes.unwrap_or_default();
-            let derived_role = if scopes.iter().any(|s| {
-                matches!(
-                    s.as_str(),
-                    "documents:manage"
-                        | "customer_accounts:manage"
-                        | "inventory:adjust"
-                        | "settings:write"
-                )
-            }) {
-                "admin"
-            } else if scopes.iter().any(|s| {
-                s.ends_with(":write")
-                    || s.ends_with(":draft")
-                    || s.ends_with(":record")
-                    || s.ends_with(":price")
-            }) {
-                "member"
-            } else {
-                "viewer"
-            };
-            return Ok(OrgContext {
-                org_id,
-                user_id: user.user_id,
-                role: derived_role.to_string(),
-                plan_id: "starter".to_string(),
-                is_super_admin: false,
-                enabled_modules,
-                api_key_scopes: Some(scopes),
-            });
-        }
-
-        let membership = check_org_membership(&conn, user.user_id, user.is_super_admin, org_id)
-            .await
-            .map_err(|err| {
-                tracing::error!("Database error checking org membership: {:?}", err);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response()
-            })?;
-
-        match membership {
-            Some(m) => {
-                let enabled_modules =
-                    active_modules_for_org(&conn, org_id).await.map_err(|err| {
-                        tracing::error!("Database error loading org modules: {:?}", err);
+        let user_fut = verify_jwt_user(&conn_user, user_id, claims.token_version);
+        let member_fut = async {
+            query_org_membership_raw(&conn_member, user_id, org_id)
+                .await
+                .map_err(|err| {
+                    tracing::error!("Database error checking org membership: {:?}", err);
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"detail": "Internal server error"})),
+                    )
+                        .into_response()
+                })
+        };
+        let modules_fut = async {
+            active_modules_for_org(&conn_modules, org_id)
+                .await
+                .map_err(|err| match err {
+                    AppError::NotFound => (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({"detail": "Organization not found"})),
+                    )
+                        .into_response(),
+                    other => {
+                        tracing::error!("Database error loading org modules: {:?}", other);
                         (
                             StatusCode::INTERNAL_SERVER_ERROR,
                             Json(json!({"detail": "Internal server error"})),
                         )
                             .into_response()
-                    })?;
-                Ok(OrgContext {
-                    org_id,
-                    user_id: user.user_id,
-                    role: m.role,
-                    plan_id: m.plan_id,
-                    is_super_admin: m.is_super_admin,
-                    enabled_modules,
-                    api_key_scopes: None,
+                    }
                 })
-            }
+        };
+
+        let (is_super_admin, (role, plan_id), enabled_modules) =
+            tokio::try_join!(user_fut, member_fut, modules_fut)?;
+
+        let Some(plan_id) = plan_id else {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({"detail": "Organization not found"})),
+            )
+                .into_response());
+        };
+
+        if is_super_admin {
+            return Ok(OrgContext {
+                org_id,
+                user_id,
+                role: "owner".to_string(),
+                plan_id,
+                is_super_admin: true,
+                enabled_modules,
+                api_key_scopes: None,
+            });
+        }
+
+        match role {
+            Some(r) => Ok(OrgContext {
+                org_id,
+                user_id,
+                role: r,
+                plan_id,
+                is_super_admin: false,
+                enabled_modules,
+                api_key_scopes: None,
+            }),
             None => Err((
                 StatusCode::NOT_FOUND,
                 Json(json!({"detail": "Organization not found"})),

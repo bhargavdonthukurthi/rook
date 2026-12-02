@@ -3299,6 +3299,24 @@ pub async fn list_account_payments(
     }))
 }
 
+fn row_to_summary_entry(row: &Value) -> Value {
+    let entry_date = row.get("entry_date").and_then(|v| v.as_str()).unwrap_or("");
+    let entry_day: String = entry_date.chars().take(10).collect();
+    json!({
+        "id": row.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+        "client_id": row.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0),
+        "entry_type": row.get("entry_type").and_then(|v| v.as_str()).unwrap_or(""),
+        "direction": row.get("direction").and_then(|v| v.as_str()).unwrap_or(""),
+        "amount_minor": row.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0),
+        "currency": row.get("currency").and_then(|v| v.as_str()).unwrap_or(""),
+        "entry_date": entry_day,
+        "due_date": row.get("due_date").and_then(|v| v.as_str()),
+        "reference_no": row.get("reference_no").and_then(|v| v.as_str()).unwrap_or(""),
+        "related_entry_id": row.get("related_entry_id").and_then(|v| v.as_i64()),
+        "status": row.get("status").and_then(|v| v.as_str()).unwrap_or("active"),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn list_customer_accounts(
     db: &Connection,
@@ -3311,29 +3329,39 @@ pub async fn list_customer_accounts(
     offset: i64,
     over_limit: bool,
 ) -> Result<Value, AppError> {
-    let (currency, _) = org_settings(db, org_id).await?;
-    let today = org_today(db, org_id).await?;
+    let clients_fut = async {
+        let clients_sql = "SELECT id, name, phone, contact_name, meta_json, credit_days, credit_limit_minor FROM clients WHERE org_id = ?";
+        let c_stmt = db.prepare(clients_sql).await?;
+        let mut c_rows = c_stmt.query([LibsqlValue::Integer(org_id)]).await?;
 
-    let clients_sql = "SELECT id, name, phone, contact_name, meta_json, credit_days, credit_limit_minor FROM clients WHERE org_id = ?";
-    let c_stmt = db.prepare(clients_sql).await?;
-    let mut c_rows = c_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let mut clients = Vec::new();
+        while let Some(r) = c_rows.next().await? {
+            clients.push(row_to_json(&r)?);
+        }
+        Ok::<Vec<Value>, AppError>(clients)
+    };
 
-    let mut clients = Vec::new();
-    while let Some(r) = c_rows.next().await? {
-        clients.push(row_to_json(&r)?);
-    }
+    let entries_fut = async {
+        let entries_sql = "SELECT id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, reference_no, related_entry_id, status FROM account_entries WHERE org_id = ? AND status = 'active'";
+        let e_stmt = db.prepare(entries_sql).await?;
+        let mut e_rows = e_stmt.query([LibsqlValue::Integer(org_id)]).await?;
 
-    let entries_sql = "SELECT * FROM account_entries WHERE org_id = ? AND status = 'active'";
-    let e_stmt = db.prepare(entries_sql).await?;
-    let mut e_rows = e_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let mut by_client: std::collections::HashMap<i64, Vec<Value>> =
+            std::collections::HashMap::new();
+        while let Some(r) = e_rows.next().await? {
+            let entry = row_to_summary_entry(&row_to_json(&r)?);
+            let cid = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            by_client.entry(cid).or_default().push(entry);
+        }
+        Ok::<std::collections::HashMap<i64, Vec<Value>>, AppError>(by_client)
+    };
 
-    let mut by_client: std::collections::HashMap<i64, Vec<Value>> =
-        std::collections::HashMap::new();
-    while let Some(r) = e_rows.next().await? {
-        let entry = row_to_entry(&row_to_json(&r)?);
-        let cid = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
-        by_client.entry(cid).or_default().push(entry);
-    }
+    let ((currency, _), today, clients, by_client) = tokio::try_join!(
+        org_settings(db, org_id),
+        org_today(db, org_id),
+        clients_fut,
+        entries_fut,
+    )?;
 
     let mut accounts = Vec::new();
     let mut total_owed_minor = 0i64;
@@ -3485,53 +3513,149 @@ pub async fn get_customer_accounts_overview(
     org_id: i64,
     days: i64,
 ) -> Result<Value, AppError> {
-    let (currency, _) = org_settings(db, org_id).await?;
-    let as_of = org_today(db, org_id).await?;
-
-    let list_res =
-        list_customer_accounts(db, org_id, None, false, false, true, 10000, 0, false).await?;
-    let summary = list_res["summary"].clone();
-    let accounts = list_res["data"].as_array().cloned().unwrap_or_default();
+    let ((currency, _), as_of) = tokio::try_join!(org_settings(db, org_id), org_today(db, org_id))?;
 
     let start_date = add_days(&as_of, -(days - 1));
     let next_day = add_days(&as_of, 1);
 
-    let trend_sql = r#"
-        SELECT SUBSTR(entry_date, 1, 10) AS day, entry_type, SUM(amount_minor) AS total
-        FROM account_entries
-        WHERE org_id = ? AND status = 'active' AND currency = ? AND entry_type IN ('SALE', 'PAYMENT')
-          AND entry_date >= ? AND entry_date < ?
-        GROUP BY day, entry_type
-    "#;
-    let t_stmt = db.prepare(trend_sql).await?;
-    let mut t_rows = t_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(currency.clone()),
-            LibsqlValue::Text(start_date.clone()),
-            LibsqlValue::Text(next_day),
-        ])
-        .await?;
+    let as_of_ym: String = as_of.chars().take(7).collect();
+    let month_start = format!("{}-01", as_of_ym);
+    let next_ym: String = add_days(&month_start, 31).chars().take(7).collect();
+    let next_month_start = format!("{}-01", next_ym);
 
-    let mut trend_by_day: std::collections::BTreeMap<String, (i64, i64)> =
-        std::collections::BTreeMap::new();
-    for i in 0..days {
-        let d = add_days(&start_date, i);
-        trend_by_day.insert(d, (0, 0));
-    }
+    let accounts_fut = list_customer_accounts(db, org_id, None, false, false, true, 10000, 0, false);
 
-    while let Some(r) = t_rows.next().await? {
-        let day: String = r.get(0)?;
-        let etype: String = r.get(1)?;
-        let total: i64 = r.get(2)?;
-        if let Some(slot) = trend_by_day.get_mut(&day) {
-            if etype == "SALE" {
-                slot.0 += total;
-            } else {
-                slot.1 += total;
+    let trend_fut = async {
+        let trend_sql = r#"
+            SELECT SUBSTR(entry_date, 1, 10) AS day, entry_type, SUM(amount_minor) AS total
+            FROM account_entries
+            WHERE org_id = ? AND status = 'active' AND currency = ? AND entry_type IN ('SALE', 'PAYMENT')
+              AND entry_date >= ? AND entry_date < ?
+            GROUP BY day, entry_type
+        "#;
+        let t_stmt = db.prepare(trend_sql).await?;
+        let mut t_rows = t_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(start_date.clone()),
+                LibsqlValue::Text(next_day),
+            ])
+            .await?;
+
+        let mut trend_by_day: std::collections::BTreeMap<String, (i64, i64)> =
+            std::collections::BTreeMap::new();
+        for i in 0..days {
+            let d = add_days(&start_date, i);
+            trend_by_day.insert(d, (0, 0));
+        }
+
+        while let Some(r) = t_rows.next().await? {
+            let day: String = r.get(0)?;
+            let etype: String = r.get(1)?;
+            let total: i64 = r.get(2)?;
+            if let Some(slot) = trend_by_day.get_mut(&day) {
+                if etype == "SALE" {
+                    slot.0 += total;
+                } else {
+                    slot.1 += total;
+                }
             }
         }
-    }
+        Ok::<std::collections::BTreeMap<String, (i64, i64)>, AppError>(trend_by_day)
+    };
+
+    let month_fut = async {
+        let month_sql = r#"
+            SELECT entry_type, SUM(amount_minor) AS total, COUNT(*) AS n
+            FROM account_entries
+            WHERE org_id = ? AND status = 'active' AND currency = ? AND entry_type IN ('SALE', 'PAYMENT')
+              AND entry_date >= ? AND entry_date < ?
+            GROUP BY entry_type
+        "#;
+        let m_stmt = db.prepare(month_sql).await?;
+        let mut m_rows = m_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(month_start),
+                LibsqlValue::Text(next_month_start),
+            ])
+            .await?;
+
+        let mut month_sales = 0i64;
+        let mut month_sales_count = 0i64;
+        let mut month_received = 0i64;
+        let mut month_pay_count = 0i64;
+
+        while let Some(r) = m_rows.next().await? {
+            let etype: String = r.get(0)?;
+            let tot: i64 = r.get(1)?;
+            let cnt: i64 = r.get(2)?;
+            if etype == "SALE" {
+                month_sales = tot;
+                month_sales_count = cnt;
+            } else {
+                month_received = tot;
+                month_pay_count = cnt;
+            }
+        }
+        Ok::<(i64, i64, i64, i64), AppError>((
+            month_sales,
+            month_sales_count,
+            month_received,
+            month_pay_count,
+        ))
+    };
+
+    let recent_fut = async {
+        let recent_sql = r#"
+            SELECT e.id, e.client_id, c.name AS client_name, e.entry_type, e.direction,
+                   e.amount_minor, e.entry_date, e.reference_no, e.status
+            FROM account_entries e
+            JOIN clients c ON c.id = e.client_id AND c.org_id = e.org_id
+            WHERE e.org_id = ?
+            ORDER BY e.entry_date DESC, e.id DESC
+            LIMIT 8
+        "#;
+        let rec_stmt = db.prepare(recent_sql).await?;
+        let mut rec_rows = rec_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let mut recent = Vec::new();
+        while let Some(r) = rec_rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let cid: i64 = r.get(1)?;
+            let cname: String = r.get(2)?;
+            let etype: String = r.get(3)?;
+            let dir: String = r.get(4)?;
+            let amt: i64 = r.get(5)?;
+            let edate: String = r.get(6)?;
+            let ref_no: Option<String> = r.get(7)?;
+            let st: Option<String> = r.get(8)?;
+
+            recent.push(json!({
+                "id": id,
+                "client_id": cid,
+                "client_name": cname,
+                "entry_type": etype,
+                "direction": dir,
+                "amount_minor": amt,
+                "entry_date": edate.chars().take(10).collect::<String>(),
+                "reference_no": ref_no.unwrap_or_default(),
+                "status": st.unwrap_or_else(|| "active".to_string()),
+            }));
+        }
+        Ok::<Vec<Value>, AppError>(recent)
+    };
+
+    let (
+        list_res,
+        trend_by_day,
+        (month_sales, month_sales_count, month_received, month_pay_count),
+        recent,
+    ) = tokio::try_join!(accounts_fut, trend_fut, month_fut, recent_fut)?;
+
+    let summary = list_res["summary"].clone();
+    let accounts = list_res["data"].as_array().cloned().unwrap_or_default();
 
     let trend: Vec<Value> = trend_by_day
         .iter()
@@ -3545,46 +3669,6 @@ pub async fn get_customer_accounts_overview(
         .collect();
 
     let today_slot = trend_by_day.get(&as_of).cloned().unwrap_or((0, 0));
-
-    let as_of_ym: String = as_of.chars().take(7).collect();
-    let month_start = format!("{}-01", as_of_ym);
-    let next_ym: String = add_days(&month_start, 31).chars().take(7).collect();
-    let next_month_start = format!("{}-01", next_ym);
-
-    let month_sql = r#"
-        SELECT entry_type, SUM(amount_minor) AS total, COUNT(*) AS n
-        FROM account_entries
-        WHERE org_id = ? AND status = 'active' AND currency = ? AND entry_type IN ('SALE', 'PAYMENT')
-          AND entry_date >= ? AND entry_date < ?
-        GROUP BY entry_type
-    "#;
-    let m_stmt = db.prepare(month_sql).await?;
-    let mut m_rows = m_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(currency.clone()),
-            LibsqlValue::Text(month_start),
-            LibsqlValue::Text(next_month_start),
-        ])
-        .await?;
-
-    let mut month_sales = 0i64;
-    let mut month_sales_count = 0i64;
-    let mut month_received = 0i64;
-    let mut month_pay_count = 0i64;
-
-    while let Some(r) = m_rows.next().await? {
-        let etype: String = r.get(0)?;
-        let tot: i64 = r.get(1)?;
-        let cnt: i64 = r.get(2)?;
-        if etype == "SALE" {
-            month_sales = tot;
-            month_sales_count = cnt;
-        } else {
-            month_received = tot;
-            month_pay_count = cnt;
-        }
-    }
 
     let mut debtors: Vec<&Value> = accounts
         .iter()
@@ -3608,42 +3692,6 @@ pub async fn get_customer_accounts_overview(
             "oldest_overdue_days": if ov > 0 { a["oldest_overdue_days"].clone() } else { Value::Null },
         })
     }).collect();
-
-    let recent_sql = r#"
-        SELECT e.id, e.client_id, c.name AS client_name, e.entry_type, e.direction,
-               e.amount_minor, e.entry_date, e.reference_no, e.status
-        FROM account_entries e
-        JOIN clients c ON c.id = e.client_id AND c.org_id = e.org_id
-        WHERE e.org_id = ?
-        ORDER BY e.entry_date DESC, e.id DESC
-        LIMIT 8
-    "#;
-    let rec_stmt = db.prepare(recent_sql).await?;
-    let mut rec_rows = rec_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let mut recent = Vec::new();
-    while let Some(r) = rec_rows.next().await? {
-        let id: i64 = r.get(0)?;
-        let cid: i64 = r.get(1)?;
-        let cname: String = r.get(2)?;
-        let etype: String = r.get(3)?;
-        let dir: String = r.get(4)?;
-        let amt: i64 = r.get(5)?;
-        let edate: String = r.get(6)?;
-        let ref_no: Option<String> = r.get(7)?;
-        let st: Option<String> = r.get(8)?;
-
-        recent.push(json!({
-            "id": id,
-            "client_id": cid,
-            "client_name": cname,
-            "entry_type": etype,
-            "direction": dir,
-            "amount_minor": amt,
-            "entry_date": edate.chars().take(10).collect::<String>(),
-            "reference_no": ref_no.unwrap_or_default(),
-            "status": st.unwrap_or_else(|| "active".to_string()),
-        }));
-    }
 
     Ok(json!({
         "currency": currency,

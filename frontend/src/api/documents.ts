@@ -16,7 +16,7 @@ export const documentsApi = {
   ) =>
     api.request(`${orgPath(context)}/documents`, {
       context,
-      query: { kind },
+      query: { kind, summary: true },
       signal,
       schema: z.array(documentRowSchema),
     }),

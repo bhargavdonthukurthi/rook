@@ -15,7 +15,7 @@ use crate::{
         documents::{
             DocumentPayload, convert_quote_to_invoice as db_convert_quote,
             document_transitions as db_document_transitions, find_by_id, find_by_id_with_client,
-            list_by_org_and_kind, save_document_with_opts, set_document_status,
+            list_by_org_and_kind_paginated, save_document_with_modules, set_document_status,
         },
         uow::UnitOfWork,
     },
@@ -28,6 +28,9 @@ use crate::{
 pub struct DocumentQueryWithKind {
     pub kind: Option<String>,
     pub client_id: Option<i64>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub summary: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +114,16 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    let documents = list_by_org_and_kind(&conn, ctx.org_id, kind, query.client_id).await?;
+    let documents = list_by_org_and_kind_paginated(
+        &conn,
+        ctx.org_id,
+        kind,
+        query.client_id,
+        query.limit,
+        query.offset,
+        query.summary.unwrap_or(false),
+    )
+    .await?;
     Ok(Json(documents))
 }
 
@@ -160,13 +172,14 @@ pub async fn create_document(
     ctx.require_module(&conn, document_module(&payload.kind))
         .await?;
 
-    let doc = save_document_with_opts(
+    let doc = save_document_with_modules(
         &conn,
         ctx.org_id,
         payload,
         None,
         ctx.user_id,
         ctx.can_manage(),
+        Some(&ctx.enabled_modules),
     )
     .await?;
 
@@ -197,13 +210,14 @@ pub async fn update_document(
 
     let payload = value_to_payload(raw)?;
 
-    let doc = save_document_with_opts(
+    let doc = save_document_with_modules(
         &conn,
         ctx.org_id,
         payload,
         Some(document_id),
         ctx.user_id,
         ctx.can_manage(),
+        Some(&ctx.enabled_modules),
     )
     .await?;
 

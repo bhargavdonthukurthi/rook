@@ -743,13 +743,37 @@ pub async fn get_document_columns(db: &Connection) -> Result<HashSet<String>, Ap
     Ok(cols)
 }
 
+const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, kind, reference, \
+    recipient, client_email, status, issue_date, due_date, tax_percent, project, pdf_layout, \
+    retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
+    retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
+    round_off, currency, total, total_minor, balance_due, balance_due_minor, subtotal_minor, \
+    discount_amount_minor, tax_amount_minor, meta_json, created_at, updated_at";
+
 pub async fn list_by_org_and_kind(
     db: &Connection,
     org_id: i64,
     kind: &str,
     client_id: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
-    let mut sql = "SELECT * FROM documents WHERE org_id = ? AND kind = ?".to_string();
+    list_by_org_and_kind_paginated(db, org_id, kind, client_id, None, None, false).await
+}
+
+pub async fn list_by_org_and_kind_paginated(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    client_id: Option<i64>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    summary: bool,
+) -> Result<Vec<Value>, AppError> {
+    let cols = if summary {
+        DOCUMENT_LIST_SUMMARY_COLUMNS
+    } else {
+        "*"
+    };
+    let mut sql = format!("SELECT {} FROM documents WHERE org_id = ? AND kind = ?", cols);
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Text(kind.to_string()),
@@ -764,6 +788,7 @@ pub async fn list_by_org_and_kind(
     }
 
     sql.push_str(" ORDER BY created_at DESC, id DESC");
+    crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(args).await?;
@@ -868,6 +893,36 @@ pub async fn save_document_with_opts(
     user_id: i64,
     may_manage: bool,
 ) -> Result<Value, AppError> {
+    save_document_with_modules(db, org_id, payload, document_id, user_id, may_manage, None).await
+}
+
+async fn has_module_cached(
+    db: &Connection,
+    org_id: i64,
+    enabled_modules: Option<&std::collections::HashSet<String>>,
+    loaded: &mut Option<std::collections::HashSet<String>>,
+    module: &str,
+) -> Result<bool, AppError> {
+    let canonical = crate::modules::normalize_module_id(module);
+    if let Some(mods) = enabled_modules {
+        return Ok(mods.contains(canonical));
+    }
+    if loaded.is_none() {
+        *loaded = Some(crate::auth::active_modules_for_org(db, org_id).await?);
+    }
+    Ok(loaded.as_ref().is_some_and(|mods| mods.contains(canonical)))
+}
+
+pub async fn save_document_with_modules(
+    db: &Connection,
+    org_id: i64,
+    payload: DocumentPayload,
+    document_id: Option<i64>,
+    user_id: i64,
+    may_manage: bool,
+    enabled_modules: Option<&std::collections::HashSet<String>>,
+) -> Result<Value, AppError> {
+    let mut loaded_modules: Option<std::collections::HashSet<String>> = None;
     if payload.kind != "quote" && payload.kind != "invoice" {
         return Err(AppError::UnprocessableEntity(
             "kind must be quote or invoice".to_string(),
@@ -944,7 +999,7 @@ pub async fn save_document_with_opts(
         .and_then(|v| v.as_i64());
     if let Some(cid) = payload.client_id
         && Some(cid) != prev_client_id
-        && !crate::auth::is_module_enabled_for_org(db, org_id, "clients").await?
+        && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "clients").await?
     {
         return Err(AppError::ModuleNotEnabled("clients".to_string()));
     }
@@ -955,7 +1010,7 @@ pub async fn save_document_with_opts(
         .and_then(|v| v.as_i64());
     if let Some(pid) = payload.project_id
         && Some(pid) != prev_project_id
-        && !crate::auth::is_module_enabled_for_org(db, org_id, "projects").await?
+        && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await?
     {
         return Err(AppError::ModuleNotEnabled("projects".to_string()));
     }
@@ -976,7 +1031,7 @@ pub async fn save_document_with_opts(
         .and_then(|m| m.get("payment_application_id").and_then(|v| v.as_i64()));
     if next_pa_id.is_some() && next_pa_id != prev_pa_id {
         for m in ["payment_applications", "projects", "invoices"] {
-            if !crate::auth::is_module_enabled_for_org(db, org_id, m).await? {
+            if !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, m).await? {
                 return Err(AppError::ModuleNotEnabled(m.to_string()));
             }
         }
@@ -1214,7 +1269,14 @@ pub async fn save_document_with_opts(
     let prev_item_ids = extract_item_ids(&prev_items_parsed);
     let next_item_ids = extract_item_ids(&items_json_val);
     if next_item_ids.difference(&prev_item_ids).next().is_some()
-        && !crate::auth::is_module_enabled_for_org(db, org_id, "price_book").await?
+        && !has_module_cached(
+            db,
+            org_id,
+            enabled_modules,
+            &mut loaded_modules,
+            "price_book",
+        )
+        .await?
     {
         return Err(AppError::ModuleNotEnabled("price_book".to_string()));
     }
@@ -1253,7 +1315,8 @@ pub async fn save_document_with_opts(
     let construction_layout_added = next_pdf_layout == "construction_subcontractor"
         && prev_pdf_layout != "construction_subcontractor";
     if retention_added_or_changed || boq_added || construction_layout_added {
-        if !crate::auth::is_module_enabled_for_org(db, org_id, "projects").await? {
+        if !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await?
+        {
             return Err(AppError::ModuleNotEnabled("projects".to_string()));
         }
         if !crate::capabilities::org_has_feature(db, org_id, "milestone_billing").await? {

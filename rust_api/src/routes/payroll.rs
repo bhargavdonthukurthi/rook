@@ -12,7 +12,8 @@ use crate::{
     db::payroll::{
         approve_payroll_run, calculate_payroll_run, cancel_payroll_run, delete_pay_group,
         delete_pay_rate_rule, delete_payroll_run, get_pay_group, get_payroll_run, get_payslip,
-        list_pay_groups, list_pay_rate_rules, list_payroll_runs, list_payslips, pay_payroll_run,
+        list_pay_groups, list_pay_rate_rules, list_payroll_runs_paginated, list_payslips,
+        pay_payroll_run,
         save_pay_group, save_pay_rate_rule, save_payroll_run, update_payslip,
     },
     error::AppError,
@@ -22,6 +23,8 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct PayrollRunFilterQuery {
     pub status: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,7 +65,14 @@ pub async fn list_payroll_runs_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_payroll(&conn).await?;
-    let runs = list_payroll_runs(&conn, ctx.org_id, query.status.as_deref()).await?;
+    let runs = list_payroll_runs_paginated(
+        &conn,
+        ctx.org_id,
+        query.status.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await?;
     Ok(Json(runs))
 }
 

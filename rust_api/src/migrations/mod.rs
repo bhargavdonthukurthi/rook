@@ -2184,5 +2184,48 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 49: Composite indexes for dashboard & document-list hot paths
+    if !versions.contains(&49) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_kind_created ON documents(org_id, kind, created_at DESC, id DESC)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_kind_status_date ON documents(org_id, kind, status, issue_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_retention ON documents(org_id, kind, retention_status, retention_release_date) WHERE retention_percent > 0",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (49)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 50: Composite indexes on account_entries for retail dashboard & customer accounts
+    if !versions.contains(&50) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_org_status ON account_entries(org_id, status, client_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_account_entries_org_status_date ON account_entries(org_id, status, entry_date)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (50)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

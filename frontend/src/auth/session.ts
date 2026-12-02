@@ -309,15 +309,22 @@ export class SessionStore {
     this.publish({ status: "bootstrapping" });
     const epoch = this.epoch;
     try {
-      await this.rotate(epoch, saved);
+      const rotated = await this.rotate(epoch, saved);
       this.assertEpoch(epoch);
-      const identity = await this.authApi.request("/auth/me", {
-        bearer: this.tokens?.access_token,
-        schema: identitySchema,
-        refresh: false,
-      });
-      this.assertEpoch(epoch);
-      this.applyIdentity(identity);
+      if (rotated.user && rotated.organizations) {
+        this.applyIdentity({
+          user: rotated.user,
+          organizations: rotated.organizations,
+        });
+      } else {
+        const identity = await this.authApi.request("/auth/me", {
+          bearer: this.tokens?.access_token,
+          schema: identitySchema,
+          refresh: false,
+        });
+        this.assertEpoch(epoch);
+        this.applyIdentity(identity);
+      }
     } catch (error) {
       if (epoch !== this.epoch || isAbort(error)) return;
       if (error instanceof ApiError && [401, 403].includes(error.status))
@@ -325,7 +332,10 @@ export class SessionStore {
       else this.publish({ status: "error", error: safeMessage(error) });
     }
   }
-  private async rotate(epoch: number, initial: StoredSession): Promise<string> {
+  private async rotate(
+    epoch: number,
+    initial: StoredSession,
+  ): Promise<z.infer<typeof refreshSchema>> {
     const work = async () => {
       this.assertEpoch(epoch);
       const latest = this.stored();
@@ -345,7 +355,7 @@ export class SessionStore {
       this.assertEpoch(epoch);
       this.tokens = response.tokens;
       this.persist(response.tokens);
-      return response.tokens.access_token;
+      return response;
     };
     return this.options.lock ? this.options.lock(work) : work();
   }
@@ -364,7 +374,9 @@ export class SessionStore {
         this.clear(true);
         throw new ApiError(401);
       }
-      const promise = this.rotate(epoch, saved).catch((error) => {
+      const promise = this.rotate(epoch, saved)
+        .then((response) => response.tokens.access_token)
+        .catch((error) => {
         if (
           epoch === this.epoch &&
           error instanceof ApiError &&

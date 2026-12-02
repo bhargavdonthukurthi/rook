@@ -9,6 +9,16 @@ pub async fn list_by_org(
     org_id: i64,
     client_id: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
+    list_by_org_paginated(db, org_id, client_id, None, None).await
+}
+
+pub async fn list_by_org_paginated(
+    db: &Connection,
+    org_id: i64,
+    client_id: Option<i64>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Value>, AppError> {
     let mut sql = "SELECT * FROM projects WHERE org_id = ?".to_string();
     let mut args = vec![LibsqlValue::Integer(org_id)];
 
@@ -18,6 +28,7 @@ pub async fn list_by_org(
     }
 
     sql.push_str(" ORDER BY created_at DESC, id DESC");
+    crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
     let mut rows = db.query(&sql, args).await?;
     let mut projects = Vec::new();

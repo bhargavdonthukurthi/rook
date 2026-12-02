@@ -46,7 +46,11 @@ export const tokenSchema = z.object({
   expires_in: z.number().positive(),
 });
 export const loginSchema = identitySchema.extend({ tokens: tokenSchema });
-export const refreshSchema = z.object({ tokens: tokenSchema });
+export const refreshSchema = z.object({
+  tokens: tokenSchema,
+  user: userSchema.optional(),
+  organizations: z.array(orgRefSchema).optional(),
+});
 export const orgSchema = z
   .object({
     id: idSchema,

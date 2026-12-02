@@ -50,7 +50,6 @@ import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
-import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { localCalendarDate } from "../../domain/dates";
 import { normalizeCurrency } from "../../domain/money";
@@ -120,20 +119,11 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
     retry: false,
   });
 
-  const invoices = useQuery({
-    queryKey: queryKey(context, "documents", "invoice"),
-    queryFn: ({ signal }) =>
-      documentsApi.list(store.api, context, "invoice", signal),
-    enabled: invoicesEnabled,
-    retry: false,
-  });
-
   const orgCurrency = normalizeCurrency(organization.currency);
   const base = `/org/${context.orgId}`;
 
   const refresh = () => {
     void query.refetch();
-    if (invoicesEnabled) void invoices.refetch();
   };
 
   const quickActions: {
@@ -293,19 +283,25 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
     ? maturedRetentions(data.upcoming_retentions, now)
     : [];
 
+  const invoiceSummaries = invoicesEnabled ? data.invoice_summaries : [];
   let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
     periodTotals: ReturnType<typeof periodInvoiced> = [],
     monthly: ReturnType<typeof monthlyInvoiced> = [],
     metricError = "";
-  if (invoices.data)
+  if (invoicesEnabled)
     try {
-      groups = groupedInvoiceMetrics(invoices.data, orgCurrency, now);
-      periodTotals = periodInvoiced(invoices.data, orgCurrency, period, today);
-      monthly = monthlyInvoiced(invoices.data, orgCurrency, today);
+      groups = groupedInvoiceMetrics(invoiceSummaries, orgCurrency, now);
+      periodTotals = periodInvoiced(
+        invoiceSummaries,
+        orgCurrency,
+        period,
+        today,
+      );
+      monthly = monthlyInvoiced(invoiceSummaries, orgCurrency, today);
     } catch (e) {
       metricError = safeMessage(e);
     }
-  const readError = invoices.isError || !!metricError;
+  const readError = !!metricError;
 
   const activityColumns: ColumnDef<DocumentRow>[] = [
     {
@@ -429,7 +425,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
                 ? g.total_invoiced_minor
                 : (periodTotals.find((p) => p.currency === g.currency)
                     ?.invoiced ?? 0);
-            const periodPending = period !== "all" && invoices.isPending;
+            const periodPending = false;
             return [
               <StatCard
                 key={`${g.currency}:invoiced`}
@@ -465,7 +461,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
                 scope="Settled invoices · held retention · all time"
                 icon={LockKeyhole}
                 tone="neutral"
-                pending={invoices.isPending}
+                pending={false}
                 value={
                   readError ? (
                     "Unavailable"
@@ -610,18 +606,16 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               <RelatedList
                 title="Invoiced by month"
                 state={
-                  invoices.isPending
-                    ? "loading"
-                    : invoices.isError || metricError
-                      ? "error"
-                      : monthly.length === 0
-                        ? "empty"
-                        : "ready"
+                  metricError
+                    ? "error"
+                    : monthly.length === 0
+                      ? "empty"
+                      : "ready"
                 }
                 errorText={
                   metricError || "Could not load invoices for the chart."
                 }
-                onRetry={() => void invoices.refetch()}
+                onRetry={refresh}
                 emptyText="No invoices were issued in the last 6 months."
               >
                 <Suspense
@@ -666,14 +660,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           <div className="page-content">
             {invoicesEnabled && (
               <DetailPanel title="Invoiced this period">
-                {invoices.isPending ? (
-                  <SkeletonCard lines={3} label="Loading invoiced totals" />
-                ) : invoices.isError ? (
-                  <ErrorState
-                    description={safeMessage(invoices.error)}
-                    onRetry={() => void invoices.refetch()}
-                  />
-                ) : metricError ? (
+                {metricError ? (
                   <InlineAlert tone="error">{metricError}</InlineAlert>
                 ) : (
                   <div className="dashboard-period-summary">

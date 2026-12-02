@@ -1,8 +1,30 @@
-import type { DocumentRow } from "../documents/model";
-import { effectiveCurrency, savedMinor } from "../documents/model";
-import { sumMinor } from "../../domain/money";
+import { savedMinor, type DocumentRow } from "../documents/model";
+import { normalizeCurrency, sumMinor } from "../../domain/money";
+
+export type DashboardInvoiceInput = {
+  kind?: "quote" | "invoice";
+  status: string;
+  issue_date: string;
+  created_at?: string;
+  total_minor?: number | null;
+  total?: number;
+  retention_status: string;
+  retention_amount_minor?: number | null;
+  retention_amount?: number;
+  currency: string;
+  currency_code?: string;
+};
+
+function summaryCurrency(row: DashboardInvoiceInput, fallback: string): string {
+  return (
+    normalizeCurrency(row.currency_code) ??
+    normalizeCurrency(row.currency) ??
+    fallback
+  );
+}
+
 export function groupedInvoiceMetrics(
-  rows: readonly DocumentRow[],
+  rows: readonly DashboardInvoiceInput[],
   fallback: string,
   now: Date,
 ) {
@@ -12,15 +34,16 @@ export function groupedInvoiceMetrics(
   >();
   const month = now.toISOString().slice(0, 7); // SQLite strftime('now') is UTC.
   for (const row of rows) {
-    if (row.kind !== "invoice") continue;
-    const currency = effectiveCurrency(row, fallback);
+    if ((row.kind ?? "invoice") !== "invoice") continue;
+    const currency = summaryCurrency(row, fallback);
     const group = groups.get(currency) ?? { currency, month: [], held: [] };
     // Match domain.dashboard, including pre-issue invoices in monthly billing.
-    const created = row.created_at
+    const rawDate = row.created_at || row.issue_date;
+    const created = rawDate
       ? new Date(
-          row.created_at.endsWith("Z") || /[+-]\d\d:\d\d$/.test(row.created_at)
-            ? row.created_at
-            : `${row.created_at.replace(" ", "T")}Z`,
+          rawDate.endsWith("Z") || /[+-]\d\d:\d\d$/.test(rawDate)
+            ? rawDate
+            : `${rawDate.replace(" ", "T")}Z`,
         )
       : null;
     if (
@@ -29,10 +52,16 @@ export function groupedInvoiceMetrics(
       Number.isFinite(created.getTime()) &&
       created.toISOString().slice(0, 7) === month
     )
-      group.month.push(savedMinor(row.total_minor, row.total, currency));
+      group.month.push(
+        savedMinor(row.total_minor, row.total ?? Number.NaN, currency),
+      );
     if (row.status === "paid_retention" && row.retention_status === "held")
       group.held.push(
-        savedMinor(row.retention_amount_minor, row.retention_amount, currency),
+        savedMinor(
+          row.retention_amount_minor,
+          row.retention_amount ?? Number.NaN,
+          currency,
+        ),
       );
     groups.set(currency, group);
   }
@@ -114,7 +143,7 @@ export type PeriodTotals = {
 };
 /** Per-currency invoiced totals for invoices issued in the period. Currencies are never combined. */
 export function periodInvoiced(
-  rows: readonly DocumentRow[],
+  rows: readonly DashboardInvoiceInput[],
   fallback: string,
   period: Period,
   today: string,
@@ -126,10 +155,11 @@ export function periodInvoiced(
     return found;
   };
   for (const row of rows) {
-    if (row.kind !== "invoice" || row.status === "void") continue;
+    if ((row.kind ?? "invoice") !== "invoice" || row.status === "void")
+      continue;
     if (!inPeriod(row.issue_date, period, today)) continue;
-    const currency = effectiveCurrency(row, fallback);
-    const minor = savedMinor(row.total_minor, row.total, currency);
+    const currency = summaryCurrency(row, fallback);
+    const minor = savedMinor(row.total_minor, row.total ?? Number.NaN, currency);
     group(currency)[row.status === "draft" ? "draft" : "invoiced"].push(minor);
   }
   group(fallback);
@@ -148,7 +178,7 @@ export type MonthlyPoint = { month: string; minor: number };
 export type MonthlySeries = { currency: string; points: MonthlyPoint[] };
 /** Issued invoices per calendar month for the last `count` months, one series per currency that has any. */
 export function monthlyInvoiced(
-  rows: readonly DocumentRow[],
+  rows: readonly DashboardInvoiceInput[],
   fallback: string,
   today: string,
   count = 6,
@@ -159,7 +189,7 @@ export function monthlyInvoiced(
   const buckets = new Map<string, Map<string, number[]>>();
   for (const row of rows) {
     if (
-      row.kind !== "invoice" ||
+      (row.kind ?? "invoice") !== "invoice" ||
       row.status === "void" ||
       row.status === "draft" ||
       !DAY.test(row.issue_date)
@@ -167,10 +197,10 @@ export function monthlyInvoiced(
       continue;
     const month = row.issue_date.slice(0, 7);
     if (!months.includes(month)) continue;
-    const currency = effectiveCurrency(row, fallback);
+    const currency = summaryCurrency(row, fallback);
     const byMonth = buckets.get(currency) ?? new Map<string, number[]>();
     const list = byMonth.get(month) ?? [];
-    list.push(savedMinor(row.total_minor, row.total, currency));
+    list.push(savedMinor(row.total_minor, row.total ?? Number.NaN, currency));
     byMonth.set(month, list);
     buckets.set(currency, byMonth);
   }

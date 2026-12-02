@@ -26,7 +26,14 @@ window.addEventListener("vite:preloadError", (event) => {
   }
 });
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  defaultOptions: {
+    queries: {
+      retry: false,
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+    },
+    mutations: { retry: false },
+  },
 });
 function App() {
   return (

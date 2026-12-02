@@ -102,6 +102,50 @@ pub async fn login(
     })))
 }
 
+async fn load_active_identity(
+    conn: &libsql::Connection,
+    user_id: i64,
+    is_super_admin_override: Option<bool>,
+) -> Result<(Value, Value), AppError> {
+    let user_row = {
+        let mut rows = conn
+            .query(
+                "SELECT * FROM users WHERE id = ?",
+                [LibsqlValue::Integer(user_id)],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(r) => row_to_json(&r)?,
+            None => {
+                return Err(AppError::Unauthorized(
+                    "User account is unavailable".to_string(),
+                ));
+            }
+        }
+    };
+
+    let status = user_row
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status != "active" {
+        return Err(AppError::Unauthorized(
+            "User account is unavailable".to_string(),
+        ));
+    }
+
+    let is_super_admin = is_super_admin_override.unwrap_or_else(|| {
+        user_row
+            .get("is_super_admin")
+            .and_then(|v| v.as_i64())
+            .map(|i| i == 1)
+            .unwrap_or(false)
+    });
+    let organizations = organizations_for_user(conn, user_id, is_super_admin).await?;
+
+    Ok((serialize_user(&user_row), Value::Array(organizations)))
+}
+
 pub async fn refresh(
     State(state): State<AppState>,
     Json(payload): Json<RefreshRequest>,
@@ -115,19 +159,24 @@ pub async fn refresh(
     )
     .await?;
 
-    let _ = emit_event_full(
-        &conn,
-        None,
-        "auth.token_refreshed",
-        None,
-        None,
-        None,
-        Some(user_id),
-    )
-    .await;
+    let (identity_res, _) = tokio::join!(
+        load_active_identity(&conn, user_id, None),
+        emit_event_full(
+            &conn,
+            None,
+            "auth.token_refreshed",
+            None,
+            None,
+            None,
+            Some(user_id),
+        ),
+    );
+    let (user_json, organizations) = identity_res?;
 
     Ok(Json(json!({
-        "tokens": tokens
+        "tokens": tokens,
+        "user": user_json,
+        "organizations": organizations
     })))
 }
 
@@ -154,37 +203,11 @@ pub async fn logout(
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    let user_row = {
-        let mut rows = conn
-            .query(
-                "SELECT * FROM users WHERE id = ?",
-                [LibsqlValue::Integer(user.user_id)],
-            )
-            .await?;
-        match rows.next().await? {
-            Some(r) => row_to_json(&r)?,
-            None => {
-                return Err(AppError::Unauthorized(
-                    "User account is unavailable".to_string(),
-                ));
-            }
-        }
-    };
-
-    let status = user_row
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if status != "active" {
-        return Err(AppError::Unauthorized(
-            "User account is unavailable".to_string(),
-        ));
-    }
-
-    let organizations = organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
+    let (user_json, organizations) =
+        load_active_identity(&conn, user.user_id, Some(user.is_super_admin)).await?;
 
     Ok(Json(json!({
-        "user": serialize_user(&user_row),
+        "user": user_json,
         "organizations": organizations
     })))
 }

@@ -12,7 +12,8 @@ use crate::{
         PaymentApplicationPayload, PaymentApplicationStatusPayload,
         convert_payment_application_to_invoice as db_convert_pay_app,
         get_next_payment_application_baseline as db_get_baseline,
-        get_payment_application as db_get_pay_app, list_payment_applications as db_list_pay_apps,
+        get_payment_application as db_get_pay_app,
+        list_payment_applications_paginated as db_list_pay_apps,
         save_payment_application as db_save_pay_app,
         update_payment_application as db_update_pay_app,
         update_payment_application_status as db_update_status,
@@ -25,6 +26,8 @@ use crate::{
 pub struct PaymentApplicationQuery {
     pub project_id: Option<i64>,
     pub contract_id: Option<i64>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 pub async fn list_payment_applications(
@@ -34,7 +37,15 @@ pub async fn list_payment_applications(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_payment_applications(&conn).await?;
-    let items = db_list_pay_apps(&conn, ctx.org_id, query.project_id, query.contract_id).await?;
+    let items = db_list_pay_apps(
+        &conn,
+        ctx.org_id,
+        query.project_id,
+        query.contract_id,
+        query.limit,
+        query.offset,
+    )
+    .await?;
     Ok(Json(items))
 }
 

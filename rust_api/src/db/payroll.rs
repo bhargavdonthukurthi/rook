@@ -487,6 +487,16 @@ pub async fn list_payroll_runs(
     org_id: i64,
     status: Option<&str>,
 ) -> Result<Vec<Value>, AppError> {
+    list_payroll_runs_paginated(db, org_id, status, None, None).await
+}
+
+pub async fn list_payroll_runs_paginated(
+    db: &Connection,
+    org_id: i64,
+    status: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> Result<Vec<Value>, AppError> {
     let mut sql = String::from("SELECT * FROM payroll_runs WHERE org_id = ?");
     let mut params = vec![libsql::Value::Integer(org_id)];
 
@@ -497,6 +507,7 @@ pub async fn list_payroll_runs(
         }
     }
     sql.push_str(" ORDER BY period_end DESC, id DESC");
+    crate::db::append_pagination(&mut sql, &mut params, limit, offset);
 
     let stmt = db.prepare(&sql).await?;
     let mut rows = stmt.query(params).await?;
