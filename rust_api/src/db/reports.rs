@@ -1230,7 +1230,10 @@ pub async fn profit_margin(
     limit: Option<usize>,
     offset: usize,
 ) -> Result<JsonValue, AppError> {
-    let mut res = sales_by(conn, org_id, "item", date_from, date_to, limit, offset, true).await?;
+    let mut res = sales_by(
+        conn, org_id, "item", date_from, date_to, limit, offset, true,
+    )
+    .await?;
     if let JsonValue::Object(ref mut map) = res
         && let Some(JsonValue::Object(totals)) = map.get_mut("totals")
     {

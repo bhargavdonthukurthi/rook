@@ -53,11 +53,7 @@ async fn cash_activity_since(
     Ok((cash_in, cash_out))
 }
 
-pub async fn list_shifts(
-    db: &Connection,
-    org_id: i64,
-    user_id: i64,
-) -> Result<Value, AppError> {
+pub async fn list_shifts(db: &Connection, org_id: i64, user_id: i64) -> Result<Value, AppError> {
     let active_stmt = db
         .prepare(
             "SELECT * FROM pos_shifts WHERE org_id = ? AND user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1",
@@ -80,9 +76,7 @@ pub async fn list_shifts(
     while active_rows.next().await?.is_some() {}
 
     let hist_stmt = db
-        .prepare(
-            "SELECT * FROM pos_shifts WHERE org_id = ? ORDER BY id DESC LIMIT 25",
-        )
+        .prepare("SELECT * FROM pos_shifts WHERE org_id = ? ORDER BY id DESC LIMIT 25")
         .await?;
     let mut hist_rows = hist_stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let mut history = Vec::new();

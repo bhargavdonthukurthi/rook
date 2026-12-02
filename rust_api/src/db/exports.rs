@@ -350,7 +350,11 @@ pub async fn export_customer_statement(
         let lines_str = lines_arr
             .iter()
             .filter_map(|l| {
-                let desc = l.get("description").and_then(|d| d.as_str()).unwrap_or("").trim();
+                let desc = l
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .trim();
                 let sku = l.get("sku").and_then(|s| s.as_str()).unwrap_or("").trim();
                 if desc.is_empty() && sku.is_empty() {
                     None

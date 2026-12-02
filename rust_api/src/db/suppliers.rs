@@ -92,9 +92,7 @@ fn opt_text(s: Option<&str>) -> LibsqlValue {
 }
 
 async fn org_currency(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT currency FROM orgs WHERE id = ?")
-        .await?;
+    let stmt = db.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let cur = if let Some(row) = rows.next().await? {
         row.get::<String>(0).unwrap_or_else(|_| "INR".to_string())
@@ -245,12 +243,19 @@ pub async fn create_supplier(
     get_supplier_row(db, org_id, id).await
 }
 
-async fn get_supplier_row(db: &Connection, org_id: i64, supplier_id: i64) -> Result<Value, AppError> {
+async fn get_supplier_row(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+) -> Result<Value, AppError> {
     let stmt = db
         .prepare("SELECT * FROM suppliers WHERE org_id = ? AND id = ?")
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
     let row = rows.next().await?.ok_or(AppError::NotFound)?;
     let val = row_to_json(&row)?;
@@ -270,7 +275,10 @@ pub async fn get_supplier_statement(
         )
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
 
     let mut entries = Vec::new();
@@ -377,7 +385,10 @@ pub async fn delete_supplier(
         .prepare("SELECT COUNT(*) FROM purchase_entries WHERE org_id = ? AND supplier_id = ?")
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
     let count = if let Some(row) = rows.next().await? {
         row.get::<i64>(0).unwrap_or(0)
@@ -392,7 +403,10 @@ pub async fn delete_supplier(
     }
     db.execute(
         "DELETE FROM suppliers WHERE org_id = ? AND id = ?",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)],
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ],
     )
     .await?;
     Ok(())
@@ -561,7 +575,9 @@ pub async fn record_purchase_bill(
                 LibsqlValue::Integer(unit_cost_minor),
                 LibsqlValue::Text(format!("Purchase bill {}", bill_ref)),
                 LibsqlValue::Text(entry_date.clone()),
-                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
             ],
         )
         .await?;
@@ -601,7 +617,9 @@ pub async fn record_purchase_bill(
                 LibsqlValue::Text(pay_ref),
                 LibsqlValue::Text(method.to_string()),
                 LibsqlValue::Text(format!("Payment on {}", bill_ref)),
-                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
             ],
         )
         .await?;
@@ -672,7 +690,9 @@ pub async fn record_supplier_payment(
             LibsqlValue::Text(pay_ref.clone()),
             LibsqlValue::Text(method.to_string()),
             LibsqlValue::Text(payload.note.trim().to_string()),
-            user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
         ],
     )
     .await?;

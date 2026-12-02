@@ -1,5 +1,7 @@
 use crate::auth::OrgContext;
-use crate::db::shifts::{CloseShiftPayload, OpenShiftPayload, close_shift, list_shifts, open_shift};
+use crate::db::shifts::{
+    CloseShiftPayload, OpenShiftPayload, close_shift, list_shifts, open_shift,
+};
 use crate::error::AppError;
 use crate::state::AppState;
 use axum::{

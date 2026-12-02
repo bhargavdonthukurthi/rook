@@ -988,12 +988,12 @@ pub async fn create_item(
         }
     }
 
-    let is_service = payload
-        .meta_json
-        .get("item_type")
-        .and_then(|v| v.as_str())
-        == Some("service");
-    let eff_track_stock = if is_service { false } else { payload.track_stock };
+    let is_service = payload.meta_json.get("item_type").and_then(|v| v.as_str()) == Some("service");
+    let eff_track_stock = if is_service {
+        false
+    } else {
+        payload.track_stock
+    };
     let eff_reorder = if is_service {
         None
     } else {
@@ -1108,12 +1108,12 @@ pub async fn update_item(
         }
     }
 
-    let is_service = payload
-        .meta_json
-        .get("item_type")
-        .and_then(|v| v.as_str())
-        == Some("service");
-    let eff_track_stock = if is_service { false } else { payload.track_stock };
+    let is_service = payload.meta_json.get("item_type").and_then(|v| v.as_str()) == Some("service");
+    let eff_track_stock = if is_service {
+        false
+    } else {
+        payload.track_stock
+    };
     let eff_reorder = if is_service {
         None
     } else {
