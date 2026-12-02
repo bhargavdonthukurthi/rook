@@ -84,13 +84,21 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: 12.15.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Cache TypeScript incremental build info
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules/.tmp/tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
+            ${{ runner.os }}-tsbuildinfo-
       - run: pnpm lint
       - run: node --test scripts/benchmark-inputs.test.mjs
       - run: node scripts/check-fixture-cors.mjs
@@ -111,13 +119,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: 12.15.0
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: Cache TypeScript incremental build info
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules/.tmp/tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
+            ${{ runner.os }}-tsbuildinfo-
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - name: Existing shared foundation browser checks

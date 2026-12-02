@@ -6,6 +6,7 @@
 mod auth;
 mod backup;
 mod capabilities;
+mod client_ip;
 mod config;
 mod db;
 mod error;
@@ -17,9 +18,11 @@ mod state;
 mod storage;
 mod worker;
 
-use axum::http::{HeaderName, HeaderValue, Method, header, request::Parts as RequestParts};
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderName, HeaderValue, Method, Request, header, request::Parts as RequestParts};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
@@ -87,12 +90,15 @@ fn build_cors_layer(config: &config::Config) -> CorsLayer {
     ];
     let expose_headers = [HeaderName::from_static("x-request-id")];
 
+    let max_age = Duration::from_secs(86400);
+
     if configured.iter().any(|o| o == "*") {
         return CorsLayer::new()
             .allow_origin(AllowOrigin::any())
             .allow_methods(allow_methods)
             .allow_headers(allow_headers)
-            .expose_headers(expose_headers);
+            .expose_headers(expose_headers)
+            .max_age(max_age);
     }
 
     CorsLayer::new()
@@ -108,6 +114,7 @@ fn build_cors_layer(config: &config::Config) -> CorsLayer {
         .allow_methods(allow_methods)
         .allow_headers(allow_headers)
         .expose_headers(expose_headers)
+        .max_age(max_age)
 }
 
 #[tokio::main]
@@ -127,7 +134,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer().json())
         .init();
 
-    info!("Starting Rust API service on port {}", config.port);
+    let bind_host = config.bind_host();
+    info!("Starting Rust API service on {}:{}", bind_host, config.port);
 
     // 3. Connect to Turso DB (embedded replica or direct remote)
     let db = db::init_db(&config).await?;
@@ -162,20 +170,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(PropagateRequestIdLayer::new(x_request_id))
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(tower_http::trace::DefaultMakeSpan::new().level(Level::INFO))
+                .make_span_with(|request: &Request<_>| {
+                    let peer = request
+                        .extensions()
+                        .get::<ConnectInfo<SocketAddr>>()
+                        .map(|info| info.0);
+                    let resolved_ip = client_ip::extract_client_ip(request.headers(), peer)
+                        .map(|ip| ip.to_string());
+                    tracing::info_span!(
+                        "http_request",
+                        method = %request.method(),
+                        uri = %request.uri(),
+                        client_ip = resolved_ip.as_deref().unwrap_or("-"),
+                    )
+                })
                 .on_response(tower_http::trace::DefaultOnResponse::new().level(Level::INFO)),
         )
         .layer(cors_layer);
 
     // 5. Serve with graceful shutdown
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::new(bind_host, port);
 
     // Using tokio::net::TcpListener for axum 0.7+
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     Ok(())
 }

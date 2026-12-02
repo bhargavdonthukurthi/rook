@@ -94,33 +94,29 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
           # 1. Prepare target staging directories on VM with clean permissions for embedded replica SQLite DB
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api_staging && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api_staging && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
 
           # 2. Transfer rust_api source code
           echo "Packaging and transferring rust_api source to staging..."
           tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
 
-          # 3. Transfer compose and nginx configs
-          scp -P $SSH_PORT docker-compose.staging.yml nginx.conf backend-upstream.staging.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+          # 3. Transfer staging compose config
+          scp -P $SSH_PORT docker-compose.staging.yml $SSH_USER@$SSH_HOST:~/rook/
 
-          # 4. Configure active staging upstream on VM
-          echo "Setting staging Nginx upstream to rust_api:8081..."
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.staging.conf'
-
-          # 5. Safely write staging environment configuration
+          # 4. Safely write staging environment configuration
           B64_ENV=$(base64 -w 0 < backend/.env.staging.generated)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env.staging && cp ~/rook/backend/.env.staging ~/rook/rust_api/.env.staging 2>/dev/null || true"
 
-          # 6. Deploy the staging Rust API, worker and web proxy
-          echo "Starting staging Rust API and Web proxy..."
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml up -d --build rust_api rust_worker web"
+          # 5. Deploy the staging Rust API and worker (stop legacy nginx container if present)
+          echo "Starting staging Rust API and worker..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose -f docker-compose.staging.yml rm -sf web 2>/dev/null || true && docker compose -f docker-compose.staging.yml up -d --build --remove-orphans rust_api rust_worker"
 
-          # 7. Staging healthcheck verification
+          # 6. Staging healthcheck verification
           echo "Verifying staging backend health on VM..."
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST '
             cd ~/rook
             for i in $(seq 1 30); do
-              if curl -sf -k https://127.0.0.1:8443/ready >/dev/null 2>&1 || curl -sf -k https://127.0.0.1:8443/health >/dev/null 2>&1 || curl -sf http://127.0.0.1:8080/ready >/dev/null 2>&1; then
+              if curl -sf http://127.0.0.1:8082/ready >/dev/null 2>&1 || curl -sf http://127.0.0.1:8082/health >/dev/null 2>&1; then
                 echo "Staging backend is healthy and serving traffic!"
                 exit 0
               fi

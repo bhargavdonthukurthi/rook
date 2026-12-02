@@ -1,5 +1,6 @@
 use dotenvy::dotenv;
 use std::env;
+use std::net::{IpAddr, Ipv4Addr};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -56,6 +57,18 @@ impl Config {
             .ok()
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(30)
+    }
+
+    pub fn bind_host(&self) -> IpAddr {
+        env::var("HOST")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.parse::<IpAddr>()
+                    .expect("HOST must be a valid IPv4 or IPv6 address")
+            })
+            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 
     pub fn environment(&self) -> String {

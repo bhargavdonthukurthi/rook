@@ -75,7 +75,7 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
           # 1. Prepare target app directories on VM with clean permissions for embedded replica SQLite DB
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/certs ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
 
           # 2. Transfer rust_api source code
           echo "Packaging and transferring rust_api source..."
@@ -84,30 +84,23 @@ jobs:
           # 3. Transfer scripts directory
           tar -czf - -C scripts . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/scripts"
 
-          # 4. Transfer docker-compose.yml, nginx.conf, backend-upstream.conf and cloudflare-real-ip.conf
-          scp -P $SSH_PORT docker-compose.yml nginx.conf backend-upstream.conf cloudflare-real-ip.conf $SSH_USER@$SSH_HOST:~/rook/
+          # 4. Transfer docker-compose.yml
+          scp -P $SSH_PORT docker-compose.yml $SSH_USER@$SSH_HOST:~/rook/
 
-          # 5. Configure active upstream on VM
-          echo "Setting Nginx upstream to rust_api:8081..."
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'printf "%s\n" "upstream backend_upstream {" "    server rust_api:8081;" "    keepalive 32;" "}" > ~/rook/backend-upstream.conf'
-
-          # 6. Safely write production environment configuration
+          # 5. Safely write production environment configuration
           B64_ENV=$(base64 -w 0 < backend/.env.production)
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "echo '$B64_ENV' | base64 -d > ~/rook/backend/.env && cp ~/rook/backend/.env ~/rook/rust_api/.env 2>/dev/null || true"
 
-          # 7. Ensure SSL certs exist on VM (generate self-signed certs if missing)
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && if [ ! -f certs/rook.crt ]; then bash scripts/generate-certs.sh; fi"
+          # 6. Deploy the Rust API and worker (stop legacy nginx container if present)
+          echo "Starting Rust API and worker..."
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose rm -sf web 2>/dev/null || true && docker compose up -d --build --remove-orphans rust_api rust_worker"
 
-          # 8. Deploy the Rust API, worker and web proxy
-          echo "Starting Rust API and Web proxy..."
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose up -d --build rust_api rust_worker web"
-
-          # 9. Healthcheck verification on VM
+          # 7. Healthcheck verification on VM
           echo "Verifying backend health on VM..."
           ssh -p $SSH_PORT $SSH_USER@$SSH_HOST '
             cd ~/rook
             for i in $(seq 1 30); do
-              if curl -sf -k https://127.0.0.1/ready >/dev/null 2>&1 || curl -sf -k https://127.0.0.1/health >/dev/null 2>&1; then
+              if curl -sf http://127.0.0.1:8081/ready >/dev/null 2>&1 || curl -sf http://127.0.0.1:8081/health >/dev/null 2>&1; then
                 echo "Backend is healthy and serving traffic!"
                 exit 0
               fi
@@ -135,7 +128,7 @@ jobs:
       - name: Set up pnpm (React)
         uses: pnpm/action-setup@v4
         with:
-          version: 11.25.0
+          version: 12.15.0
 
       - name: Set up Node.js (React)
         uses: actions/setup-node@v4
@@ -144,12 +137,24 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache TypeScript incremental build info
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules/.tmp/tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
+            ${{ runner.os }}-tsbuildinfo-
+
       - name: Build React Web
         working-directory: frontend
         env:
           VITE_API_BASE_URL: ${{ secrets.API_BASE_URL }}
         run: |
-          pnpm install --frozen-lockfile
           pnpm build
           mkdir -p ../web_out
           cp -r dist/* ../web_out/
