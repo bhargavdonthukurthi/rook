@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
@@ -7,6 +7,7 @@ import {
   useLocation,
   useNavigate,
   useParams,
+  useRouteError,
 } from "react-router-dom";
 import { Building2, LogIn } from "lucide-react";
 import { ErrorState, LoadingState, ThemeProvider } from "../design-system";
@@ -36,6 +37,7 @@ import { useWorkspace, WorkspaceContext } from "./workspace-context";
 import { matchesCapability, type CapabilitySpec } from "./capabilities";
 import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
+import { tryRecoverChunkError } from "./route-error";
 const noModules: readonly string[] = [];
 /**
  * Shell for pages that exist outside an organization (unknown address, route crash, foreign
@@ -366,6 +368,24 @@ export function PendingFeature({
 /** Route-level crash inside an organization: keeps the shell, navigation and focus target. */
 export function WorkspaceRouteError() {
   const { context } = useWorkspace();
+  const error = useRouteError();
+  const [reloading, setReloading] = useState(false);
+
+  useEffect(() => {
+    console.error("[route-error]", error);
+    if (tryRecoverChunkError(error)) {
+      setReloading(true);
+    }
+  }, [error]);
+
+  if (reloading) {
+    return (
+      <DashboardPage title="Refreshing page">
+        <LoadingState label="Updating workspace" />
+      </DashboardPage>
+    );
+  }
+
   return (
     <RouteCrashPage
       returnTo={{ to: `/org/${context.orgId}`, label: "Return to workspace" }}

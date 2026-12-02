@@ -202,11 +202,12 @@ export function QuickCreateMenu({
         <Button
           type="button"
           variant="primary"
-          size="sm"
+          size="md"
+          className="header-quick-create w-9 px-0 sm:w-auto sm:px-3"
           aria-label="Quick create"
           title="Quick create"
         >
-          <Plus size={16} aria-hidden="true" />
+          <Plus size={16} strokeWidth={2.25} aria-hidden="true" />
           <span className="hidden sm:inline">New</span>
         </Button>
       </DropdownMenuTrigger>

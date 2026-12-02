@@ -13,7 +13,18 @@ import { AuthProvider, browserPersistence } from "../auth/provider";
 import { SessionStore } from "../auth/session";
 import { apiBase } from "../api/client";
 import { createAppRoutes } from "./router";
+import { tryRecoverChunkError } from "./route-error";
 import "../design-system/tokens.css";
+
+window.addEventListener("vite:preloadError", (event) => {
+  const preloadEvent = event as Event & { payload?: unknown };
+  const err =
+    preloadEvent.payload ??
+    new Error("Failed to fetch dynamically imported module");
+  if (tryRecoverChunkError(err)) {
+    event.preventDefault();
+  }
+});
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 });

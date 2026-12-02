@@ -1582,6 +1582,18 @@ object.document-preview > iframe {
 .app-shell .header-actions select {
   min-height: var(--touch-target);
 }
+.app-shell .header-actions .button.header-quick-create {
+  position: relative;
+  min-height: var(--control-md);
+  height: var(--control-md);
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .app-shell .header-actions .button.header-quick-create::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+}
 .app-shell .header-actions {
   min-width: 0;
   flex-wrap: wrap;
