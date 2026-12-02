@@ -1221,13 +1221,19 @@ export const WaterfallTotalsBlockView: FC<{
     }
   };
 
-  // As in the PDF, a discount, shipping, adjustment or round off line with nothing to show is not printed.
+  // As in the PDF, a discount, shipping, adjustment or round off line with nothing to show is not printed,
+  // and gross_total is omitted when retention is not active alongside a closing total line.
+  const hasVisibleRetention = visibleItems.some((i) => i.kind === "retention");
+  const hasClosingTotal = visibleItems.some(
+    (i) => i.kind === "balance_due" || i.kind === "grand_total",
+  );
   const shownItems = visibleItems.filter(
     (item) =>
-      certificate ||
-      typeof item.customValue === "number" ||
-      !OMITTED_WHEN_ZERO.has(item.kind) ||
-      getAmount(item).val !== 0,
+      !(item.kind === "gross_total" && !hasVisibleRetention && hasClosingTotal) &&
+      (certificate ||
+        typeof item.customValue === "number" ||
+        !OMITTED_WHEN_ZERO.has(item.kind) ||
+        getAmount(item).val !== 0),
   );
 
   // The ruled look (opt-in, the Flutter totals): a 240 pt box, plain grey lines, and the last total line bold between two

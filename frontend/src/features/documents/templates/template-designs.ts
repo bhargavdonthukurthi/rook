@@ -229,7 +229,8 @@ const line = (
   id: string,
   label: string,
   kind: WaterfallItemKind,
-): WaterfallItem => ({ id, label, kind, visible: true });
+  visible = true,
+): WaterfallItem => ({ id, label, kind, visible });
 
 const totals = (
   layoutStyle: "boxed" | "clean_ruled",
@@ -832,12 +833,12 @@ function classicInvoice(): TemplateLayoutSchema {
     ),
     classicTotals(
       line("subtotal", "Subtotal", "subtotal"),
-      line("discount", "Discount", "discount"),
+      line("discount", "Discount", "discount", false),
       line("tax", "Tax", "tax"),
-      line("shipping", "Shipping Charges", "shipping"),
-      line("adjustment", "Adjustment", "adjustment"),
-      line("round_off", "Round Off", "round_off"),
-      line("retention", "Retention", "retention"),
+      line("shipping", "Shipping Charges", "shipping", false),
+      line("adjustment", "Adjustment", "adjustment", false),
+      line("round_off", "Round Off", "round_off", false),
+      line("retention", "Retention", "retention", false),
       line("balance", "Balance Due", "balance_due"),
     ),
     richNotes("Notes:", "bullets"),

@@ -620,6 +620,14 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "gross_total":
         case "grand_total":
+          if (
+            item.kind === "gross_total" &&
+            !d.retentionPercent &&
+            block.items.some(
+              (i) => i.visible && (i.kind === "balance_due" || i.kind === "grand_total"),
+            )
+          )
+            break;
           if (once("total")) money(label, b.total, boxTotal, true);
           break;
         case "retention":
