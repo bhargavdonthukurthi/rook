@@ -528,6 +528,32 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
         onChange={(showSubtotals) => set({ showSubtotals })}
         hint="With several tables, every table but the last ends with a Subtotal row."
       />
+      <Toggle
+        label="Hide subtotal & total from table"
+        checked={
+          block.showSubtotal !== true &&
+          block.showSubtotals !== true &&
+          !block.columns.some(
+            (c) =>
+              c.visible &&
+              (/^(amount|total|certified_current_amount)$/i.test(c.key) ||
+                Boolean(c.formula)),
+          )
+        }
+        onChange={(hide) =>
+          set({
+            showSubtotal: !hide,
+            ...(hide ? { showSubtotals: false } : {}),
+            columns: block.columns.map((c) =>
+              /^(amount|total|certified_current_amount)$/i.test(c.key) ||
+              Boolean(c.formula)
+                ? { ...c, visible: !hide }
+                : c,
+            ),
+          })
+        }
+        hint="Hides the subtotal row(s) and total column on this table so you can show them in a custom table."
+      />
       <TableColumnManager block={block} onChange={set} />
     </>
   );
