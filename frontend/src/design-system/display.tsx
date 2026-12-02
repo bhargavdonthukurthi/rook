@@ -393,6 +393,8 @@ export function sanitizeErrorDetails(details: string): string {
 export function ErrorState({
   title = "Something went wrong",
   description = "Please try again.",
+  note,
+  icon: Icon = TriangleAlert,
   onRetry,
   action,
   details,
@@ -400,6 +402,8 @@ export function ErrorState({
 }: {
   title?: string;
   description?: string;
+  note?: ReactNode;
+  icon?: LucideIcon;
   onRetry?: () => void;
   action?: ReactNode;
   /** Server/technical message shown in a collapsed section. Stack traces are stripped. */
@@ -409,17 +413,23 @@ export function ErrorState({
 }) {
   const safeDetails = details ? sanitizeErrorDetails(details) : "";
   const hasDetails = safeDetails.length > 0 || !!code;
+  const hasActions = Boolean(onRetry || action);
   return (
     <div role="alert" className="state-panel state-panel-error">
-      <TriangleAlert aria-hidden="true" />
+      <Icon aria-hidden="true" />
       <h2>{title}</h2>
       <p>{description}</p>
-      {onRetry && (
-        <Button variant="secondary" onClick={onRetry}>
-          Try again
-        </Button>
+      {note && <p className="text-secondary">{note}</p>}
+      {hasActions && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {onRetry && (
+            <Button variant="secondary" onClick={onRetry}>
+              Try again
+            </Button>
+          )}
+          {action}
+        </div>
       )}
-      {action}
       {hasDetails && (
         <details className="error-details">
           <summary>Technical details</summary>

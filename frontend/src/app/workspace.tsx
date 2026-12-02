@@ -2,6 +2,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
+  Link,
   Outlet,
   matchPath,
   useLocation,
@@ -10,7 +11,12 @@ import {
   useRouteError,
 } from "react-router-dom";
 import { Building2, LogIn } from "lucide-react";
-import { ErrorState, LoadingState, ThemeProvider } from "../design-system";
+import {
+  ErrorState,
+  LoadingState,
+  ThemeProvider,
+  buttonVariants,
+} from "../design-system";
 import {
   AppShell,
   DashboardPage,
@@ -26,7 +32,12 @@ import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
 import type { Organization } from "../api/contracts";
 import type { RequestContext } from "../api/client";
-import { canEditNonRetail, canUseCounter, effectiveRole } from "../auth/permissions";
+import {
+  canEditNonRetail,
+  canManage,
+  canUseCounter,
+  effectiveRole,
+} from "../auth/permissions";
 import {
   moduleAllowedFor,
   moduleRegistry,
@@ -358,24 +369,36 @@ export function PendingFeature({
 }: {
   reason?: "disabled" | "forbidden" | "not-found";
 }) {
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
   const returnTo = {
     to: `/org/${context.orgId}`,
     label: "Return to workspace",
   };
-  if (reason === "disabled")
+  if (reason === "disabled") {
+    const canConfigureModules = canManage(role);
     return (
       <UnavailablePage
         // Wording kept: existing unit and browser specs assert this exact sentence.
         description="This page is unavailable in your workspace."
+        note={
+          canConfigureModules
+            ? "This module is turned off for your organization."
+            : "This module is turned off for your organization. An owner or admin can turn it on in Settings."
+        }
+        primaryAction={
+          canConfigureModules ? (
+            <Link
+              className={buttonVariants({ variant: "primary" })}
+              to={`/org/${context.orgId}/settings/modules`}
+            >
+              Open Module Settings
+            </Link>
+          ) : undefined
+        }
         returnTo={returnTo}
-      >
-        <p className="text-secondary">
-          This module is turned off for your organization. An owner or admin can
-          turn it on in Settings.
-        </p>
-      </UnavailablePage>
+      />
     );
+  }
   if (reason === "forbidden") return <ForbiddenPage returnTo={returnTo} />;
   return <NotFoundPage returnTo={returnTo} />;
 }

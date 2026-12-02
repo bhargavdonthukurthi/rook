@@ -47,8 +47,26 @@ test("a switched-off module is Page unavailable, distinct from 404 and 403", asy
   expect(
     screen.getByText("This page is unavailable in your workspace."),
   ).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "Open Module Settings" }),
+  ).toHaveAttribute("href", "/org/21/settings/modules");
+  expect(
+    screen.getByRole("link", { name: "Return to workspace" }),
+  ).toHaveAttribute("href", "/org/21");
   expect(screen.queryByText("Page not found")).toBeNull();
   expect(screen.queryByText("You do not have access")).toBeNull();
+});
+
+test("non-admin member on a switched-off module sees Settings guidance without the settings shortcut", async () => {
+  await coreSetup("/org/21/payments", "member", ["clients"]);
+  await screen.findByRole("heading", { level: 1, name: "Page unavailable" });
+  expectInsideShell("Page unavailable");
+  expect(
+    screen.getByText(/An owner or admin can turn it on in Settings/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("link", { name: "Open Module Settings" }),
+  ).toBeNull();
 });
 
 test("an organization outside the account is a 403 inside the shell, with no organization data", async () => {

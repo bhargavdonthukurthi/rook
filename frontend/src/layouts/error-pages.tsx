@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Compass, Lock, SlidersHorizontal } from "lucide-react";
 import { ErrorState, buttonVariants } from "../design-system";
 import { DashboardPage } from "./page-templates";
 
@@ -28,6 +29,7 @@ export function ForbiddenPage({
   return (
     <DashboardPage title="You do not have access">
       <ErrorState
+        icon={Lock}
         title="Access denied"
         description={description}
         action={<ReturnLink link={returnTo} />}
@@ -47,6 +49,7 @@ export function NotFoundPage({
   return (
     <DashboardPage title="Page not found">
       <ErrorState
+        icon={Compass}
         title="Nothing here"
         description={description}
         action={<ReturnLink link={returnTo} />}
@@ -58,19 +61,30 @@ export function NotFoundPage({
 /** A feature that exists but is switched off for the organization (not an access problem). */
 export function UnavailablePage({
   description,
+  note,
+  primaryAction,
   returnTo,
   children,
 }: {
   description: string;
+  note?: ReactNode;
+  primaryAction?: ReactNode;
   returnTo: ErrorPageLink;
   children?: ReactNode;
 }) {
   return (
     <DashboardPage title="Page unavailable">
       <ErrorState
+        icon={SlidersHorizontal}
         title="Turned off"
         description={description}
-        action={<ReturnLink link={returnTo} />}
+        note={note}
+        action={
+          <>
+            {primaryAction}
+            <ReturnLink link={returnTo} />
+          </>
+        }
       />
       {children}
     </DashboardPage>
