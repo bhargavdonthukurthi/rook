@@ -173,6 +173,7 @@ fn default_value(placeholder: &str) -> &'static str {
         "kind" => "invoice",
         "asset_type" => "logo",
         "template_id" => "tpl-none",
+        "job_id" => "job-none",
         _ => "1",
     }
 }

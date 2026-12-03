@@ -258,6 +258,10 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/tax-rates"),
     ("PUT", "/tax-rates/{tax_rate_id}"),
     ("DELETE", "/tax-rates/{tax_rate_id}"),
+    ("GET", "/document-imports"),
+    ("POST", "/document-imports"),
+    ("GET", "/document-imports/{job_id}"),
+    ("POST", "/document-imports/{job_id}/commit"),
     ("GET", "/document-templates"),
     ("POST", "/document-templates"),
     ("GET", "/document-templates/usage"),
@@ -471,6 +475,9 @@ pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
     ("GET", "/document-templates/{template_id}", None, Expect::NotFound),
     ("GET", "/document-templates/{template_id}/versions", None, Expect::NotFound),
     ("DELETE", "/document-templates/{template_id}", None, Expect::NotFound),
+    // document import jobs (string ids)
+    ("GET", "/document-imports/{job_id}", None, Expect::NotFound),
+    ("POST", "/document-imports/{job_id}/commit", Some("{}"), Expect::NotFound),
     // sales and customer accounts
     ("GET", "/sales/{entry_id}", None, Expect::NotFound),
     ("GET", "/customer-accounts/{client_id}/statement", None, Expect::NotFound),
@@ -544,6 +551,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         "POST",
         "/tax-rates",
         Some(r#"{"name":"x","percent":1.0}"#),
+        &["viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/document-imports/{job_id}/commit",
+        Some("{}"),
         &["viewer", "cashier"],
     ),
     // Manage floor (owner/admin): member, viewer and cashier are refused
