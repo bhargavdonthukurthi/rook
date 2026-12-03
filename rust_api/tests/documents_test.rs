@@ -1638,3 +1638,139 @@ async fn test_custom_table_and_additional_tables_round_trip_and_compute_totals()
     assert_eq!(updated_items["isCustomTable"], true);
     assert_eq!(updated_items["additionalTables"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn test_draft_switches_between_standard_items_and_custom_tables_preserving_hide_headers() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Start with a standard line-item draft.
+    let create_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "currency": "AED",
+        "tax_percent": 0.0,
+        "items": [
+            { "description": "Initial scope", "quantity": 2.0, "unit_price": 100.0 }
+        ]
+    });
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let created: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = created["id"].as_i64().unwrap();
+    assert_eq!(created["total"], 200.0);
+
+    // 2. Switch to multi-table BOQ mode with `hide_headers` and expression qty cell (`22+17`).
+    let custom_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "currency": "AED",
+        "tax_percent": 0.0,
+        "items": [],
+        "custom_table": {
+            "label": "Table 1",
+            "headers": ["SN", "Scope", "Qty", "Amount"],
+            "rows": [["1", "Base", "22+17", "1,250.00"]],
+            "amount_column_index": 3,
+            "quantity_column_index": null,
+            "rate_column_index": null,
+            "hide_headers": false,
+            "show_subtotal": true,
+            "show_total": false
+        },
+        "additional_tables": [
+            {
+                "label": "Table 2",
+                "headers": ["SN", "Scope", "Qty", "Amount"],
+                "rows": [["2", "Cont", "1", "750.50"]],
+                "amount_column_index": 3,
+                "quantity_column_index": null,
+                "rate_column_index": null,
+                "hide_headers": true,
+                "show_subtotal": true,
+                "show_total": true
+            }
+        ]
+    });
+    let to_custom_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&custom_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(to_custom_resp.status(), StatusCode::OK);
+    let custom_doc: Value = serde_json::from_slice(
+        &to_custom_resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(custom_doc["total"], 2000.5);
+    let parse_items = |v: &Value| -> Value {
+        v.as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or_else(|| v.clone())
+    };
+    let custom_items = parse_items(&custom_doc["items_json"]);
+    assert_eq!(custom_items["isCustomTable"], true);
+    assert_eq!(custom_items["hideHeaders"], false);
+    assert_eq!(custom_items["amountColumnIndex"], 3);
+    assert_eq!(custom_items["additionalTables"][0]["hideHeaders"], true);
+    assert_eq!(
+        custom_items["additionalTables"][0]["amountColumnIndex"],
+        3
+    );
+
+    // 3. Switch back to standard line items.
+    let standard_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "currency": "AED",
+        "tax_percent": 0.0,
+        "items": [
+            { "description": "Standard item", "quantity": 1.0, "unit_price": 450.0 }
+        ],
+        "custom_table": null,
+        "additional_tables": []
+    });
+    let to_std_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&standard_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(to_std_resp.status(), StatusCode::OK);
+    let std_doc: Value =
+        serde_json::from_slice(&to_std_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(std_doc["total"], 450.0);
+    let std_items = parse_items(&std_doc["items_json"]);
+    assert!(std_items.is_array());
+    assert_eq!(std_items[0]["description"], "Standard item");
+}

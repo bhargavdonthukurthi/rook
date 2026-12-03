@@ -38,7 +38,7 @@ pub struct StatusPayload {
     pub status: String,
 }
 
-fn document_module(kind: &str) -> &'static str {
+pub(crate) fn document_module(kind: &str) -> &'static str {
     if kind == "quote" {
         "quotes"
     } else {
@@ -91,7 +91,7 @@ fn normalize_custom_table_object(
     Value::Object(table)
 }
 
-fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
+pub(crate) fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
     let mut meta = match val.get("meta_json").cloned() {
         Some(Value::Object(m)) => m,
         _ => serde_json::Map::new(),

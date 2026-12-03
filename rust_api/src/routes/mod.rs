@@ -5,6 +5,7 @@ pub mod branding;
 pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
+pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
 pub mod employee_financials;
@@ -710,6 +711,18 @@ pub fn create_router(state: AppState) -> Router {
             put(tax_rates::update_tax_rate).delete(tax_rates::delete_tax_rate),
         )
         // Document templates
+        .route(
+            "/api/v1/organizations/{org_id}/document-imports",
+            get(document_imports::list_import_jobs).post(document_imports::create_import_job),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-imports/{job_id}",
+            get(document_imports::get_import_job),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/document-imports/{job_id}/commit",
+            post(document_imports::commit_import_job),
+        )
         .route(
             "/api/v1/organizations/{org_id}/document-templates",
             get(document_templates::list_document_templates)

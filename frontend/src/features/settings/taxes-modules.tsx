@@ -579,6 +579,7 @@ type ModuleChange =
   | { kind: "hide"; id: string; label: string; enabled: string[] }
   | {
       kind: "preset";
+      id: string;
       label: string;
       enabled: string[];
       hide: string[];
@@ -635,18 +636,44 @@ export function ModulesSection() {
     }
   }
 
+  async function savePreset(businessType: string, enabled_modules: string[]) {
+    saving.current = undefined;
+    setRuleNotice(null);
+    const deduped = [...new Set([...enabled_modules, ...CORE_MODULES])];
+    setOptimisticModules(deduped);
+    try {
+      const success = await action.run(
+        () =>
+          organizationsApi.applyPreset(store.api, context, {
+            business_type: businessType,
+            enabled_modules: deduped,
+          }),
+        ["modules", "organization"],
+        "Preset applied.",
+      );
+      return success;
+    } finally {
+      setOptimisticModules(null);
+    }
+  }
+
   /** Hiding modules is confirmed first (data stays); turning modules on needs no confirmation. */
-  function applyPreset(label: string, presetModules: readonly string[]) {
+  function applyPreset(
+    id: string,
+    label: string,
+    presetModules: readonly string[],
+  ) {
     const next = new Set([...presetModules, ...CORE_MODULES]);
     const ids = Object.keys(moduleLabels);
-    const hide = ids.filter((id) => isOn(id) && !next.has(id));
-    const show = ids.filter((id) => !isOn(id) && next.has(id));
+    const hide = ids.filter((moduleId) => isOn(moduleId) && !next.has(moduleId));
+    const show = ids.filter((moduleId) => !isOn(moduleId) && next.has(moduleId));
     if (hide.length === 0) {
-      void save([...presetModules]);
+      void savePreset(id, [...presetModules]);
       return;
     }
     setChange({
       kind: "preset",
+      id,
       label,
       enabled: [...presetModules],
       hide,
@@ -807,7 +834,7 @@ export function ModulesSection() {
                       aria-label={`Apply preset: ${preset.label}`}
                       variant={isMatch ? "secondary" : "ghost"}
                       disabled={action.pending || isMatch}
-                      onClick={() => applyPreset(preset.label, preset.modules)}
+                      onClick={() => applyPreset(id, preset.label, preset.modules)}
                     >
                       {isMatch ? "Current preset" : "Apply preset"}
                     </Button>
@@ -817,9 +844,9 @@ export function ModulesSection() {
             })}
           </div>
           <p className="settings-muted">
-            Applying a preset configures the enabled module list. Saved
-            currency, terms, branding, and existing document records are safely
-            preserved.
+            Applying a preset updates active modules, default due days, payment
+            terms, and workflow capabilities. Saved currency, branding, and
+            existing document records are safely preserved.
           </p>
         </SettingsSection>
       )}
@@ -863,17 +890,18 @@ export function ModulesSection() {
                   change.show.length > 0
                     ? ` and turns on ${change.show.map(moduleName).join(", ")}`
                     : ""
-                }. Nothing is deleted: data in hidden modules is kept and returns when you turn them back on.`
+                }, and updates default terms and workflow capabilities. Nothing is deleted: data in hidden modules is kept and returns when you turn them back on.`
           }
           confirmLabel={change.kind === "hide" ? "Hide module" : "Apply preset"}
           onOpenChange={(open) => {
             if (!open) setChange(null);
           }}
           onConfirm={async () => {
-            await save(
-              change.enabled,
-              change.kind === "hide" ? change.id : undefined,
-            );
+            if (change.kind === "preset") {
+              await savePreset(change.id, change.enabled);
+            } else {
+              await save(change.enabled, change.id);
+            }
             setChange(null);
           }}
         />

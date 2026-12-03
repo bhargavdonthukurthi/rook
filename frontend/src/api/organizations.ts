@@ -50,4 +50,24 @@ export const organizationsApi = {
       body,
       schema: z.array(z.string()),
     }),
+  applyPreset: (
+    api: ApiClient,
+    context: RequestContext,
+    body: {
+      business_type: string;
+      enabled_modules?: string[];
+      dry_run?: boolean;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/apply-preset`, {
+      context,
+      method: "POST",
+      body,
+      schema: z
+        .object({
+          business_type: z.string(),
+          enabled_modules: z.array(z.string()),
+        })
+        .passthrough(),
+    }),
 };

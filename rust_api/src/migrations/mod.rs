@@ -2227,5 +2227,39 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 51: Asynchronous document import jobs for multi-format upload -> review -> draft creation
+    if !versions.contains(&51) {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS document_import_jobs (
+                id TEXT PRIMARY KEY,
+                org_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                source_name TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                storage_key TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','processing','ready','committed','failed')),
+                document_kind TEXT NOT NULL DEFAULT 'invoice' CHECK(document_kind IN ('invoice','quote')),
+                parsed_payload_json TEXT,
+                error_message TEXT,
+                committed_document_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_import_jobs_org_status ON document_import_jobs(org_id, status, created_at)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (51)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

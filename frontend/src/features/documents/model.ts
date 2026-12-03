@@ -279,6 +279,7 @@ export function tablePayload(t: CustomTable) {
     column_widths: t.columnWidths ?? null,
     row_heights: t.rowHeights ?? null,
     label: t.label,
+    hide_headers: t.hideHeaders,
     show_subtotal: t.showSubtotal,
     show_total: t.showTotal,
     boxed_total: t.boxedTotal,

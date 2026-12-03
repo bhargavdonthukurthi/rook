@@ -3,7 +3,11 @@ import { expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { parseSpreadsheet } from "./parser";
-import { buildCustomTable, detectColumns } from "./table-import";
+import {
+  buildCustomTable,
+  buildCustomTablesFromWorkbook,
+  detectColumns,
+} from "./table-import";
 import { customTable, subtotalMinor } from "../domain/custom-table";
 const csv = (text: string) =>
   parseSpreadsheet("items.csv", new TextEncoder().encode(text));
@@ -233,4 +237,49 @@ it("detects exact synonyms and append preserves styles/amounts/sizes without mut
       appendOnly: true,
     }),
   ).toThrow(/automatic/i);
+
+  // Guard: expression quantity ("22+17") or merged rate ("^^") clears auto qty/rate while keeping amountIndex.
+  expect(
+    detectColumns(
+      ["Scope", "Qty", "Rate", "Amount"],
+      [
+        ["22. SECTION", "<<", "<<", "<<"],
+        ["GI Box", "22+17", "^^", "1560.50"],
+      ],
+    ),
+  ).toEqual({ amountIndex: 3, quantityIndex: null, rateIndex: null });
+
+  const multi = buildCustomTablesFromWorkbook(
+    {
+      "Section 1": [
+        ["Desc", "Qty", "Rate", "Amount"],
+        ["22. SECTION", "<<", "<<", "<<"],
+        ["Item A", "22+17", "^^", "1,250.25"],
+      ],
+      "Section 2": [
+        ["Desc", "Amount"],
+        ["Item B", "750.00"],
+      ],
+    },
+    { currency: "AED" },
+  );
+  expect(multi.tables).toHaveLength(2);
+  expect(multi.tables[0]?.showTotal).toBe(false);
+  expect(multi.tables[1]?.showTotal).toBe(true);
+  expect(multi.reconciliation).toEqual([
+    {
+      index: 0,
+      label: "Section 1",
+      rowCount: 2,
+      amountColumnIndex: 3,
+      subtotalMinor: 125_025,
+    },
+    {
+      index: 1,
+      label: "Section 2",
+      rowCount: 1,
+      amountColumnIndex: 1,
+      subtotalMinor: 75_000,
+    },
+  ]);
 });

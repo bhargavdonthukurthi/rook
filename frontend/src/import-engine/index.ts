@@ -2,8 +2,10 @@ import type { SpreadsheetSheets } from "./parser";
 import { ImportError, importLimits } from "./limits";
 export {
   buildCustomTable,
+  buildCustomTablesFromWorkbook,
   detectColumns,
   hasMergedFirstRow,
+  type SheetSectionCheck,
 } from "./table-import";
 export { importLimits, ImportError } from "./limits";
 export type { SpreadsheetSheets } from "./parser";

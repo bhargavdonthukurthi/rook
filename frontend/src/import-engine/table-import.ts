@@ -1,16 +1,34 @@
 import {
   customTable,
   hasAutoAmount,
+  subtotalMinor,
   type CustomTable,
 } from "../domain/custom-table";
+import { exponentForCurrency } from "../domain/money";
 import { ImportError, rectangular } from "./limits";
+import type { SpreadsheetSheets } from "./parser";
+
+const STRICT_NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
+
+const isStrictNumericCell = (raw: string) => {
+  const cleaned = raw.replace(/[\s,]+/g, "");
+  return cleaned !== "" && STRICT_NUMBER.test(cleaned);
+};
+
+const isBannerRow = (row: string[]) =>
+  row.length > 1 && row.slice(1).every((cell) => cell.trim() === "<<");
+
 const header = (value: string) =>
   value
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-export function detectColumns(headers: string[]): {
+
+export function detectColumns(
+  headers: string[],
+  rows?: string[][],
+): {
   amountIndex: number | null;
   quantityIndex: number | null;
   rateIndex: number | null;
@@ -45,6 +63,26 @@ export function detectColumns(headers: string[]): {
     else if (["qty", "quantity", "count", "nos", "units", "pcs"].includes(h))
       quantityIndex ??= i;
   });
+
+  if (rows && quantityIndex !== null && rateIndex !== null && amountIndex !== null) {
+    for (const row of rows) {
+      if (isBannerRow(row)) continue;
+      const qtyCell = row[quantityIndex]?.trim() ?? "";
+      const rateCell = row[rateIndex]?.trim() ?? "";
+      const invalidQty =
+        qtyCell !== "" &&
+        qtyCell !== "^^" &&
+        qtyCell !== "<<" &&
+        !isStrictNumericCell(qtyCell);
+      const mergedOrInvalidRate =
+        rateCell === "^^" ||
+        (rateCell !== "" && rateCell !== "<<" && !isStrictNumericCell(rateCell));
+      if (invalidQty || mergedOrInvalidRate) {
+        return { amountIndex, quantityIndex: null, rateIndex: null };
+      }
+    }
+  }
+
   return { amountIndex, quantityIndex, rateIndex };
 }
 export function hasMergedFirstRow(rows: string[][]): boolean {
@@ -106,7 +144,7 @@ export function buildCustomTable({
     rows: combined,
     amountColumnIndex: append
       ? existingTable.amountColumnIndex
-      : detectColumns(headers).amountIndex,
+      : detectColumns(headers, data).amountIndex,
     quantityColumnIndex: null,
     rateColumnIndex: null,
     label: label === undefined ? existingTable?.label : label.trim() || null,
@@ -126,4 +164,52 @@ export function buildCustomTable({
     orientation: existingTable?.orientation,
     centerMergedCells: existingTable?.centerMergedCells ?? true,
   });
+}
+
+export interface SheetSectionCheck {
+  index: number;
+  label: string;
+  rowCount: number;
+  amountColumnIndex: number | null;
+  subtotalMinor: number;
+}
+
+export function buildCustomTablesFromWorkbook(
+  sheets: SpreadsheetSheets,
+  options: {
+    firstRowIsHeader?: boolean;
+    currency?: string;
+  } = {},
+): { tables: CustomTable[]; reconciliation: SheetSectionCheck[] } {
+  const { firstRowIsHeader = true, currency = "AED" } = options;
+  const entries = Object.entries(sheets).filter(([, rows]) => rows.length > 0);
+  if (!entries.length) {
+    throw new ImportError("The selected workbook has no non-empty sheets.");
+  }
+  const exponent = exponentForCurrency(currency);
+  const tables: CustomTable[] = [];
+  const reconciliation: SheetSectionCheck[] = [];
+
+  entries.forEach(([sheetName, rawRows], index) => {
+    const built = buildCustomTable({
+      rawRows,
+      firstRowIsHeader,
+      label: sheetName,
+    });
+    const table: CustomTable = {
+      ...built,
+      showSubtotal: true,
+      showTotal: index === entries.length - 1,
+    };
+    tables.push(table);
+    reconciliation.push({
+      index,
+      label: table.label ?? sheetName,
+      rowCount: table.rows.length,
+      amountColumnIndex: table.amountColumnIndex,
+      subtotalMinor: subtotalMinor(table, exponent),
+    });
+  });
+
+  return { tables, reconciliation };
 }

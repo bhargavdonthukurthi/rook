@@ -241,14 +241,48 @@ pub fn line_total_minor(item_type: &str, quantity: f64, unit_price: f64, exponen
 }
 
 fn parse_table_number(raw: &str) -> f64 {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
-        .collect();
-    if cleaned.is_empty() || cleaned == "-" || cleaned == "." || cleaned == "-." {
+    let mut s = raw.trim();
+    if s.is_empty() {
         return 0.0;
     }
-    match cleaned.parse::<f64>() {
+    for sym in ['$', '€', '£', '¥', '₹'] {
+        if let Some(rest) = s.strip_prefix(sym) {
+            s = rest.trim_start();
+            break;
+        }
+    }
+    if s.len() > 3
+        && s.as_bytes()[..3].iter().all(|b| b.is_ascii_uppercase())
+        && s.as_bytes()[3].is_ascii_whitespace()
+    {
+        s = s[3..].trim_start();
+    }
+    let normalized: String = s
+        .chars()
+        .filter(|&c| c != ',' && !c.is_ascii_whitespace())
+        .collect();
+    let unsigned = normalized.strip_prefix('-').unwrap_or(&normalized);
+    if unsigned.is_empty() {
+        return 0.0;
+    }
+    let mut dot_count = 0usize;
+    let mut digit_count = 0usize;
+    for b in unsigned.bytes() {
+        if b.is_ascii_digit() {
+            digit_count += 1;
+        } else if b == b'.' {
+            dot_count += 1;
+            if dot_count > 1 {
+                return 0.0;
+            }
+        } else {
+            return 0.0;
+        }
+    }
+    if digit_count == 0 {
+        return 0.0;
+    }
+    match normalized.parse::<f64>() {
         Ok(v) if v.is_finite() => v,
         _ => 0.0,
     }
@@ -2210,4 +2244,52 @@ pub async fn delete_document(
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_table_number_rejects_expressions_and_labels() {
+        assert_eq!(parse_table_number("22+17"), 0.0);
+        assert_eq!(parse_table_number("TH-03"), 0.0);
+        assert_eq!(parse_table_number("^^"), 0.0);
+        assert_eq!(parse_table_number("<<"), 0.0);
+        assert_eq!(parse_table_number("1,234.56"), 1234.56);
+        assert_eq!(parse_table_number("AED 2,500.25"), 2500.25);
+        assert_eq!(parse_table_number("-45.5"), -45.5);
+    }
+
+    #[test]
+    fn custom_table_subtotal_minor_handles_decimals_banners_and_explicit_amounts() {
+        // 3-decimal currency (KWD) with banner row and explicit amounts despite "22+17" qty cell
+        let table = json!({
+            "headers": ["Desc", "Qty", "Rate", "Amount"],
+            "rows": [
+                ["22. SECTION HEADER", "<<", "<<", "<<"],
+                ["Item A", "22+17", "^^", "1,100.250"],
+                ["Item B", "2", "100", "200.125"]
+            ],
+            "amountColumnIndex": 3,
+            "quantityColumnIndex": null,
+            "rateColumnIndex": null,
+            "additionalTables": [
+                {
+                    "headers": ["Desc", "Qty", "Rate", "Amount"],
+                    "rows": [
+                        ["Item C", "3", "50.5", "0"]
+                    ],
+                    "amount_column_index": 3,
+                    "quantity_column_index": 1,
+                    "rate_column_index": 2
+                }
+            ]
+        });
+        // (1100.250 + 200.125 + 151.500) KWD = 1451.875 -> 1_451_875 minor
+        assert_eq!(custom_table_subtotal_minor(&table, 3), 1_451_875);
+        // 2-decimal currency (AED)
+        assert_eq!(custom_table_subtotal_minor(&table, 2), 145_188);
+    }
 }

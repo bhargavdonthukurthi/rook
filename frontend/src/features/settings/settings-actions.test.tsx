@@ -12,13 +12,15 @@ afterEach(() => {
   server.resetHandlers();
 });
 afterAll(() => server.close());
-test("tax CRUD uses server rows, modules preset sends explicit soft list and never apply-preset", async () => {
+test("tax CRUD uses server rows, modules preset applies preset endpoint and refreshes org capabilities", async () => {
   let taxes = [{ id: 3, name: "VAT", percent: 5, is_default: false }],
     removed = false;
   const bodies: unknown[] = [];
   let modules = ["clients", "projects", "invoices", "quotes"];
+  let org: Record<string, unknown> = { ...coreOrg };
   const { user, router } = await coreSetup("/org/21/settings/taxes");
   server.use(
+    http.get(`${base}/organizations/21`, () => HttpResponse.json(org)),
     http.get(`${base}/organizations/21/tax-rates`, () =>
       HttpResponse.json(taxes),
     ),
@@ -36,11 +38,27 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
     http.get(`${base}/organizations/21/modules`, () =>
       HttpResponse.json(modules),
     ),
-    http.put(`${base}/organizations/21/modules`, async ({ request }) => {
-      const body = (await request.json()) as { enabled_modules: string[] };
+    http.post(`${base}/organizations/21/apply-preset`, async ({ request }) => {
+      const body = (await request.json()) as {
+        business_type: string;
+        enabled_modules: string[];
+      };
       bodies.push(body);
       modules = body.enabled_modules;
-      return HttpResponse.json(modules);
+      org = {
+        ...org,
+        business_type: body.business_type,
+        meta_json: {
+          features:
+            body.business_type === "subcontractor"
+              ? { milestone_billing: true, seal_stamping: true }
+              : { milestone_billing: false, seal_stamping: false },
+        },
+      };
+      return HttpResponse.json({
+        ...org,
+        enabled_modules: modules,
+      });
     }),
   );
   await screen.findByText("VAT");
@@ -73,8 +91,9 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
   await user.click(
     within(confirm).getByRole("button", { name: "Apply preset" }),
   );
-  await screen.findByText("Modules updated.");
+  await screen.findByText("Preset applied.");
   expect(bodies[1]).toEqual({
+    business_type: "retail",
     enabled_modules: [
       "dashboard",
       "clients",
@@ -87,6 +106,64 @@ test("tax CRUD uses server rows, modules preset sends explicit soft list and nev
       "suppliers",
     ],
   });
+  expect(org.business_type).toBe("retail");
+});
+
+test("applying Subcontracting preset triggers POST /apply-preset with business_type subcontractor", async () => {
+  const bodies: unknown[] = [];
+  let modules = ["dashboard", "clients", "invoices", "team"];
+  let org: Record<string, unknown> = {
+    ...coreOrg,
+    business_type: "agency",
+    meta_json: { features: { milestone_billing: false } },
+  };
+  const { user } = await coreSetup("/org/21/settings/modules", "owner", modules, org);
+  server.use(
+    http.get(`${base}/organizations/21`, () => HttpResponse.json(org)),
+    http.get(`${base}/organizations/21/modules`, () =>
+      HttpResponse.json(modules),
+    ),
+    http.post(`${base}/organizations/21/apply-preset`, async ({ request }) => {
+      const body = (await request.json()) as {
+        business_type: string;
+        enabled_modules: string[];
+      };
+      bodies.push(body);
+      modules = body.enabled_modules;
+      org = {
+        ...org,
+        business_type: body.business_type,
+        meta_json: { features: { milestone_billing: true, seal_stamping: true } },
+      };
+      return HttpResponse.json({
+        ...org,
+        enabled_modules: modules,
+      });
+    }),
+  );
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Apply preset: Subcontracting & Construction",
+    }),
+  );
+  await screen.findByText("Preset applied.");
+  expect(bodies).toEqual([
+    {
+      business_type: "subcontractor",
+      enabled_modules: [
+        "dashboard",
+        "projects",
+        "clients",
+        "quotes",
+        "invoices",
+        "payments",
+        "payment_applications",
+        "doc_stamper",
+        "team",
+      ],
+    },
+  ]);
+  expect((org.meta_json as { features: Record<string, boolean> }).features.milestone_billing).toBe(true);
 });
 test("notification approval records decision and handoff stays explicit; member has read-only decision access", async () => {
   let drafts = [

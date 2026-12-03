@@ -5,6 +5,7 @@ pub mod clients;
 pub mod contracts;
 pub mod customer_accounts;
 pub mod day_close;
+pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
 pub mod employee_financials;
