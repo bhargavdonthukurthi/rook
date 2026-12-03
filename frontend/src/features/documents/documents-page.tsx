@@ -1,9 +1,10 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Copy, FileText, Pencil, Plus, Receipt } from "lucide-react";
+import { Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
 import {
+  Button,
   buttonVariants,
   DataTable,
   DateField,
@@ -39,6 +40,7 @@ import {
   type DocumentRow,
 } from "./model";
 import { safeMessage } from "../../api/errors";
+import { DraftImportDialog } from "./draft-import-dialog";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
@@ -105,6 +107,7 @@ export default function DocumentsPage() {
   const noun = kind === "quote" ? "quote" : "invoice";
   const { context, organization, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
+  const [importOpen, setImportOpen] = useState(false);
   const query = useDocuments(kind);
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
@@ -340,6 +343,14 @@ export default function DocumentsPage() {
           Recurring
         </Link>
       )}
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => setImportOpen(true)}
+      >
+        <Upload aria-hidden="true" />
+        Import draft
+      </Button>
       <Link to={`${path}/new`} className={buttonVariants()}>
         <Plus aria-hidden="true" />
         New {noun}
@@ -544,6 +555,12 @@ export default function DocumentsPage() {
           />
         </TabsContent>
       </ListPage>
+      {importOpen && (
+        <DraftImportDialog
+          kind={kind}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </Tabs>
   );
 }
