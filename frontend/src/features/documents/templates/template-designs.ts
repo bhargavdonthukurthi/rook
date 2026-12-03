@@ -809,11 +809,14 @@ function taxInvoice(): TemplateLayoutSchema {
   );
 }
 
-/** The Flutter invoice: plain table heading, ruled totals, notes then terms then a boxed bank block, no signatures. */
-function classicInvoice(): TemplateLayoutSchema {
+/** The Flutter invoice: plain table heading, ruled totals, notes then optional terms then a boxed bank block, no signatures. */
+function classicInvoiceLayout(
+  titleText = "INVOICE",
+  includeTerms = true,
+): TemplateLayoutSchema {
   return schema("tax_invoice", page({ chrome: "classic" }), classicBrand(), [
     classicHeader(),
-    classicTitle("INVOICE"),
+    classicTitle(titleText),
     classicRecipient("To:"),
     textRow("project", "Project: {{project.name}}", true),
     textRow("subject", "Subject: {{project.subject}}", true),
@@ -842,9 +845,17 @@ function classicInvoice(): TemplateLayoutSchema {
       line("balance", "Balance Due", "balance_due"),
     ),
     richNotes("Notes:", "bullets"),
-    full("terms", terms("Payment Terms:", "bullets")),
+    ...(includeTerms ? [full("terms", terms("Payment Terms:", "bullets"))] : []),
     classicBank(),
   ]);
+}
+
+function classicInvoice(): TemplateLayoutSchema {
+  return classicInvoiceLayout("INVOICE", true);
+}
+
+function classicPaymentApplication(): TemplateLayoutSchema {
+  return classicInvoiceLayout("PAYMENT APPLICATION", false);
 }
 
 function commercialInvoice(): TemplateLayoutSchema {
@@ -1774,6 +1785,16 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
     kind: "invoice",
     schemaKind: "tax_invoice",
     build: classicInvoice,
+  },
+  {
+    id: "classic_payment_application",
+    name: "Payment application",
+    description:
+      "Portrait payment application using the classic layout, ruled totals, notes and a bank box.",
+    icon: "ClipboardList",
+    kind: "invoice",
+    schemaKind: "tax_invoice",
+    build: classicPaymentApplication,
   },
   {
     id: "commercial_invoice",

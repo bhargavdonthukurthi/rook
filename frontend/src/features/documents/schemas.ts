@@ -36,6 +36,7 @@ export const documentFormSchema = z.object({
   notes: z.string(),
   subject: z.string(),
   salutation: z.string(),
+  documentTitle: z.string().max(80, "Use 80 characters or fewer"),
   paymentTerms: z.string(),
   bankDetails: z.string(),
   pdfLayout: z.string(),
@@ -86,6 +87,10 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     projectId: d.projectId?.toString() ?? "",
     dueDate: d.dueDate ?? "",
     retentionReleaseDate: d.retentionReleaseDate ?? "",
+    documentTitle:
+      typeof d.metaJson.document_title === "string"
+        ? d.metaJson.document_title
+        : "",
     tableLabel:
       typeof d.metaJson.table_label === "string" ? d.metaJson.table_label : "",
     taxPercent: String(d.taxPercent),
@@ -155,6 +160,9 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
   const clientTaxId = (v.clientTaxId ?? "").trim();
   if (clientTaxId) metaJson.client_tax_id = clientTaxId;
   else delete metaJson.client_tax_id;
+  const documentTitle = (v.documentTitle ?? "").trim();
+  if (documentTitle) metaJson.document_title = documentTitle;
+  else delete metaJson.document_title;
   if (v.templateRef) metaJson[TEMPLATE_REF_KEY] = v.templateRef;
   else delete metaJson[TEMPLATE_REF_KEY];
   // A design copied into the document is written as is; a form that holds none removes any stored one.

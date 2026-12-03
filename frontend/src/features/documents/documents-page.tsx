@@ -326,6 +326,12 @@ export default function DocumentsPage() {
 
   const newDocument = canEdit ? (
     <div className="flex flex-wrap items-center gap-2">
+      <Link
+        to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
+        className={buttonVariants({ variant: "secondary" })}
+      >
+        Templates
+      </Link>
       {kind === "invoice" && (
         <Link
           to={`${path}/recurring`}

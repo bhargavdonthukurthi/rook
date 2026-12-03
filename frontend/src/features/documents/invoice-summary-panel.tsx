@@ -1,5 +1,7 @@
+import { useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
+  Input,
   RHFField,
   RHFTextarea,
   RHFBankDetails,
@@ -180,7 +182,15 @@ export function DocumentMetadata({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
+  const paymentAppToggleId = useId();
   const currentCurrency = form.watch("currencyCode") || "";
+  const documentTitle = form.watch("documentTitle") || "";
+  const [headerFieldOpen, setHeaderFieldOpen] = useState(
+    () => documentTitle.trim() !== "",
+  );
+  const isPaymentApplication =
+    /payment\s+application/i.test(documentTitle) ||
+    (headerFieldOpen && documentTitle.trim() === "");
   const currencies = Array.from(
     new Set([
       ...SUPPORTED_CURRENCIES,
@@ -238,6 +248,49 @@ export function DocumentMetadata({
           </div>
         </div>
         <DocumentDateFields form={form} locked={locked} kind={kind} />
+        {kind === "invoice" && (
+          <div className="pt-2 border-t border-border space-y-2">
+            <label
+              htmlFor={paymentAppToggleId}
+              className="flex items-center gap-2 text-sm font-medium cursor-pointer"
+            >
+              <Input
+                id={paymentAppToggleId}
+                type="checkbox"
+                className="h-4 w-4 shrink-0"
+                checked={isPaymentApplication}
+                disabled={locked}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setHeaderFieldOpen(checked);
+                  form.setValue(
+                    "documentTitle",
+                    checked
+                      ? /payment\s+application/i.test(documentTitle)
+                        ? documentTitle
+                        : "PAYMENT APPLICATION"
+                      : "",
+                    { shouldDirty: true, shouldValidate: true },
+                  );
+                }}
+              />
+              <span>Mark header as Payment Application</span>
+            </label>
+            {(headerFieldOpen || documentTitle.trim() !== "") && (
+              <RHFField
+                control={form.control}
+                name="documentTitle"
+                label="Invoice header text"
+                hint="Overrides the template heading on the PDF (for example PAYMENT APPLICATION #1)."
+                inputProps={{
+                  disabled: locked,
+                  placeholder: "PAYMENT APPLICATION",
+                  maxLength: 80,
+                }}
+              />
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

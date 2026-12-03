@@ -239,8 +239,12 @@ export function documentPdfSpec(
 
   const pageMargins = documentPageMargins(layout);
 
-  // Blank titles and prefixes already fell back to the defaults in getTemplateConfig, as the preview does.
-  const title = tmpl.documentTitle.trim();
+  // Per-document heading override (e.g. "PAYMENT APPLICATION") takes precedence over template default.
+  const metaTitle =
+    typeof d.metaJson.document_title === "string"
+      ? d.metaJson.document_title.trim()
+      : "";
+  const title = metaTitle || tmpl.documentTitle.trim();
   const reference = `${tmpl.referencePrefix.trim()} ${d.reference}`;
   const brandColor = orgBrandHex({ brand_color: tmpl.accentColor });
   const brandDetails = [

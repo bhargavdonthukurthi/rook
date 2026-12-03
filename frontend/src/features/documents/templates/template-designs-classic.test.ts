@@ -296,4 +296,26 @@ describe.each([
     // unchanged: the heading, then the field, in the same block (not one bold 11 pt line per field)
     expect(at(printed, "PO Number: PO-4521")).toBe(at(printed, "Additional details") + 1);
   });
+
+  it("lets per-document meta_json.document_title override the PDF heading", () => {
+    const d = documentFor(kind, schema);
+    d.metaJson = { ...d.metaJson, document_title: "PAYMENT APPLICATION #1" };
+    const spec = documentPdfSpec(org, d);
+    expect(spec.title).toBe("PAYMENT APPLICATION #1");
+    expect(spec.titleStrip?.title).toBe("PAYMENT APPLICATION #1");
+  });
+});
+
+describe("classic payment application design", () => {
+  it("is registered under invoice designs and prints PAYMENT APPLICATION", () => {
+    const def = designDefById("classic_payment_application");
+    expect(def).toBeDefined();
+    expect(def?.name).toBe("Payment application");
+    expect(def?.kind).toBe("invoice");
+    expect(designsForKind("invoice").map((d) => d.id)).toContain("classic_payment_application");
+    const schema = designSchema("classic_payment_application");
+    const spec = documentPdfSpec(org, documentFor("invoice", schema));
+    expect(spec.title).toBe("PAYMENT APPLICATION");
+    expect(spec.titleStrip?.title).toBe("PAYMENT APPLICATION");
+  });
 });

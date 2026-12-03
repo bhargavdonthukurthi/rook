@@ -1244,9 +1244,15 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
   }
 
   const titleBlock = title as DocumentTitleBlock | null;
-  const titleText = titleBlock
-    ? resolveVariables(titleBlock.title, ctx).trim()
-    : tmpl.documentTitle.trim();
+  const docTitleOverride =
+    typeof d.metaJson.document_title === "string"
+      ? d.metaJson.document_title.trim()
+      : "";
+  const titleText =
+    docTitleOverride ||
+    (titleBlock
+      ? resolveVariables(titleBlock.title, ctx).trim()
+      : tmpl.documentTitle.trim());
   const referenceLabel = titleBlock
     ? titleBlock.showReferenceBadge === false
       ? null

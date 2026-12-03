@@ -87,5 +87,34 @@ describe("document metadata and bottom adjustments", () => {
     expect(
       screen.getByRole("button", { name: "Add retention" }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Mark header as Payment Application",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("lets an invoice mark its header as Payment Application and customise the header text", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const toggle = screen.getByRole("checkbox", {
+      name: "Mark header as Payment Application",
+    });
+    expect(toggle).not.toBeChecked();
+    expect(screen.queryByLabelText("Invoice header text")).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    const headerInput = screen.getByLabelText("Invoice header text");
+    expect(headerInput).toHaveValue("PAYMENT APPLICATION");
+
+    await user.clear(headerInput);
+    await user.type(headerInput, "PAYMENT APPLICATION #3");
+    expect(headerInput).toHaveValue("PAYMENT APPLICATION #3");
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(screen.queryByLabelText("Invoice header text")).toBeNull();
   });
 });
