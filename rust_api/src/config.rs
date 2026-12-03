@@ -111,6 +111,29 @@ impl Config {
             })
     }
 
+    pub fn gemini_api_key(&self) -> Option<String> {
+        env::var("GEMINI_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn gemini_model(&self) -> String {
+        env::var("GEMINI_MODEL")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "gemini-2.5-flash".to_string())
+    }
+
+    pub fn gemini_api_base_url(&self) -> String {
+        env::var("GEMINI_API_BASE_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_string())
+    }
+
     pub fn cors_origins(&self) -> Vec<String> {
         env::var("CORS_ORIGINS")
             .ok()

@@ -342,3 +342,125 @@ test("shows server job error cleanly and hides Import draft button from viewers"
   );
   expect(screen.queryByRole("button", { name: "Import draft" })).toBeNull();
 });
+
+test("prefills reference, currency, matched client, Payment Application toggle, and shows reconciliation warning on AI PDF extraction", async () => {
+  await useNativeMultipart();
+  let committedBody: Record<string, unknown> | undefined;
+
+  server.use(
+    ...stubEditorFollowUpRoutes(101, "invoice"),
+    http.post(`${base}/organizations/21/document-imports`, () =>
+      HttpResponse.json(
+        {
+          id: "job-ai-1",
+          org_id: 21,
+          source_name: "payapp02.pdf",
+          mime_type: "application/pdf",
+          file_size_bytes: 256,
+          status: "ready",
+          document_kind: "invoice",
+          parsed_payload: {
+            kind: "invoice",
+            extraction_status: "extracted_ai",
+            reference_hint: "PAY-APP-02",
+            client_name_hint: "Legal Client",
+            currency: "AED",
+            document_title: "PAYMENT APPLICATION",
+            reconciliation: {
+              computed_total_minor: 75000,
+              reported_total_minor: 80000,
+              matches: false,
+            },
+            custom_table: {
+              label: "22. GI BOX FIXING",
+              headers: ["Item", "Amount"],
+              rows: [["1", "750.00"]],
+              amount_column_index: 1,
+            },
+          },
+        },
+        { status: 202 },
+      ),
+    ),
+    http.post(
+      `${base}/organizations/21/document-imports/job-ai-1/commit`,
+      async ({ request }) => {
+        committedBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            job: {
+              id: "job-ai-1",
+              org_id: 21,
+              source_name: "payapp02.pdf",
+              mime_type: "application/pdf",
+              file_size_bytes: 256,
+              status: "committed",
+              document_kind: "invoice",
+              committed_document_id: 101,
+            },
+            document: {
+              id: 101,
+              org_id: 21,
+              kind: "invoice",
+              reference: "PAY-APP-02",
+              recipient: coreClient.name,
+              client_id: coreClient.id,
+              client_email: coreClient.email,
+              client_address: coreClient.address,
+              status: "draft",
+              issue_date: "2026-12-03",
+              currency: "AED",
+              items_json: "[]",
+              total_minor: 75000,
+              balance_due_minor: 75000,
+              meta_json: committedBody.meta_json ?? {},
+              updated_at: "v1",
+            },
+          },
+          { status: 201 },
+        );
+      },
+    ),
+  );
+
+  const { user, router } = await coreSetup(
+    "/org/21/invoices",
+    "owner",
+    ["clients", "projects", "invoices", "quotes", "payment_applications"],
+    subcontractorOrg,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Import draft" }));
+  const dialog = await screen.findByRole("dialog");
+
+  const pdf = new NodeFile(["%PDF-1.7"], "payapp02.pdf", {
+    type: "application/pdf",
+  });
+  await user.upload(
+    within(dialog).getByLabelText(/Source file/i),
+    pdf as unknown as File,
+  );
+
+  await within(dialog).findByText("22. GI BOX FIXING");
+  expect(
+    within(dialog).getByText(/Extracted sections sum to/i),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByText(/Detected bill-to: Legal Client/i)).toBeInTheDocument();
+  expect(
+    within(dialog).getByLabelText("Mark header as Payment Application"),
+  ).toBeChecked();
+
+  await user.click(
+    within(dialog).getByRole("button", { name: "Create invoice draft" }),
+  );
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/invoices/101/edit"),
+  );
+  if (!committedBody) throw new Error("Expected committedBody");
+  expect(committedBody.status).toBe("draft");
+  expect(committedBody.reference).toBe("PAY-APP-02");
+  expect(committedBody.client_id).toBe(coreClient.id);
+  expect(
+    (committedBody.meta_json as Record<string, unknown>)?.document_title,
+  ).toBe("PAYMENT APPLICATION");
+});

@@ -152,10 +152,20 @@ pub async fn create_import_job(
     let bg_state = state.clone();
     let bg_job_id = job_id.clone();
     let bg_name = file_name.clone();
+    let bg_mime = mime_type.clone();
     let bg_kind = document_kind.clone();
     let org_id = ctx.org_id;
     tokio::spawn(async move {
-        process_job_bytes(&bg_state, org_id, &bg_job_id, &bg_name, &bg_kind, bytes).await;
+        process_job_bytes(
+            &bg_state,
+            org_id,
+            &bg_job_id,
+            &bg_name,
+            &bg_mime,
+            &bg_kind,
+            bytes,
+        )
+        .await;
     });
 
     Ok((StatusCode::ACCEPTED, Json(job)))

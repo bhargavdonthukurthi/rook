@@ -299,3 +299,207 @@ async fn test_csv_import_job_lifecycle_tenant_isolation_and_draft_commit() {
         .unwrap();
     assert_eq!(recommit_resp.status(), StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn test_gemini_extractor_populates_multi_table_job_and_commits_draft() {
+    use axum::{Router, extract::Request as AxumRequest, routing::post};
+    use rust_api::{
+        ai_extract::GeminiExtractorConfig,
+        db::document_imports::{create_job, find_job, process_job_bytes_with_extractor},
+    };
+
+    let mock_router = Router::new().route(
+        "/v1beta/models/gemini-2.5-flash:generateContent",
+        post(|req: AxumRequest| async move {
+            let api_key = req
+                .headers()
+                .get("x-goog-api-key")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if api_key != "test-gemini-key" {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    axum::Json(json!({ "error": "invalid api key" })),
+                );
+            }
+            let body_bytes = req.into_body().collect().await.unwrap().to_bytes();
+            let body_json: Value = serde_json::from_slice(&body_bytes).unwrap();
+            let inline_mime =
+                body_json["contents"][0]["parts"][0]["inlineData"]["mimeType"]
+                    .as_str()
+                    .unwrap_or("");
+            assert_eq!(inline_mime, "application/pdf");
+
+            let extracted = json!({
+                "reference_hint": "PAY-APP-02",
+                "client_name_hint": "Carwan LLC",
+                "currency": "AED",
+                "document_title": "PAYMENT APPLICATION",
+                "reported_grand_total": 2000.50,
+                "tables": [
+                    {
+                        "label": "22. GI BOX FIXING",
+                        "headers": ["SN", "Scope", "Qty", "Rate", "Amount"],
+                        "rows": [
+                            ["22. SECTION", "<<", "<<", "<<", "<<"],
+                            ["1", "Ground Floor", "22+17", "^^", "1,500.50"]
+                        ],
+                        "amount_column_index": 4,
+                        "hide_headers": false
+                    },
+                    {
+                        "label": "23. TRUNKING",
+                        "headers": ["SN", "Scope", "Qty", "Rate", "Amount"],
+                        "rows": [
+                            ["2", "First Floor", "1", "500", "500.00"]
+                        ],
+                        "amount_column_index": 4,
+                        "hide_headers": true
+                    }
+                ]
+            });
+
+            (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    { "text": serde_json::to_string(&extracted).unwrap() }
+                                ]
+                            }
+                        }
+                    ]
+                })),
+            )
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        axum::serve(listener, mock_router).await.unwrap();
+    });
+
+    let state = setup_import_test_state().await;
+    let conn = state.conn().unwrap();
+    let job_id = uuid::Uuid::new_v4().to_string();
+    create_job(
+        &conn,
+        1,
+        1,
+        &job_id,
+        "villa_pc03.pdf",
+        "application/pdf",
+        10,
+        "orgs/1/imports/villa_pc03.pdf",
+        "invoice",
+    )
+    .await
+    .unwrap();
+
+    let cfg = GeminiExtractorConfig {
+        api_key: "test-gemini-key".to_string(),
+        model: "gemini-2.5-flash".to_string(),
+        base_url: format!("http://{}/v1beta", addr),
+    };
+
+    process_job_bytes_with_extractor(
+        &conn,
+        Some(&cfg),
+        1,
+        &job_id,
+        "villa_pc03.pdf",
+        "application/pdf",
+        "invoice",
+        b"%PDF-1.7".to_vec(),
+    )
+    .await;
+
+    let ready_job = find_job(&conn, 1, &job_id).await.unwrap().unwrap();
+    assert_eq!(ready_job["status"], "ready");
+    assert_eq!(
+        ready_job["parsed_payload"]["extraction_status"],
+        "extracted_ai"
+    );
+    assert_eq!(ready_job["parsed_payload"]["reference_hint"], "PAY-APP-02");
+    assert_eq!(ready_job["parsed_payload"]["reconciliation"]["matches"], true);
+    assert_eq!(
+        ready_job["parsed_payload"]["additional_tables"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Commit extracted job via HTTP route -> creates draft invoice preserving total & additional tables.
+    let app = create_router(state.clone());
+    let owner1 = token_for(&state, 1);
+    let commit_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/organizations/1/document-imports/{}/commit", job_id))
+                .header("Authorization", format!("Bearer {}", owner1))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&json!({
+                        "client_id": 10,
+                        "currency": "AED",
+                        "tax_percent": 0.0
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(commit_resp.status(), StatusCode::CREATED);
+    let committed: Value =
+        serde_json::from_slice(&commit_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(committed["document"]["status"], "draft");
+    assert_eq!(committed["document"]["total"], 2000.5);
+
+    // Verify failed upstream API marks job as failed with a clear message.
+    let bad_job_id = uuid::Uuid::new_v4().to_string();
+    create_job(
+        &conn,
+        1,
+        1,
+        &bad_job_id,
+        "bad.pdf",
+        "application/pdf",
+        10,
+        "orgs/1/imports/bad.pdf",
+        "invoice",
+    )
+    .await
+    .unwrap();
+    let bad_cfg = GeminiExtractorConfig {
+        api_key: "wrong-key".to_string(),
+        ..cfg
+    };
+    process_job_bytes_with_extractor(
+        &conn,
+        Some(&bad_cfg),
+        1,
+        &bad_job_id,
+        "bad.pdf",
+        "application/pdf",
+        "invoice",
+        b"%PDF-1.7".to_vec(),
+    )
+    .await;
+    let failed_job = find_job(&conn, 1, &bad_job_id).await.unwrap().unwrap();
+    assert_eq!(failed_job["status"], "failed");
+    assert!(
+        failed_job["error_message"]
+            .as_str()
+            .unwrap()
+            .contains("401")
+    );
+
+    server_handle.abort();
+}

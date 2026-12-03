@@ -85,6 +85,8 @@ jobs:
           AXIOM_EDGE_URL: ${{ secrets.STAGING_AXIOM_EDGE_URL || secrets.AXIOM_EDGE_URL }}
           TURSO_URL: ${{ secrets.STAGING_TURSO_URL || secrets.TURSO_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.STAGING_TURSO_AUTH_TOKEN || secrets.TURSO_AUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.STAGING_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.STAGING_GEMINI_MODEL || secrets.GEMINI_MODEL }}
         run: |
           python3 scripts/generate_env.py --output backend/.env.staging.generated
       - name: Deploy to the staging compose project

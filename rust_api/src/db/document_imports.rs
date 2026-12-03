@@ -1,3 +1,4 @@
+use crate::ai_extract::{GeminiExtractorConfig, canonical_media_mime, extract_with_gemini};
 use crate::db::{events::emit_event_full, row::row_to_json_map};
 use crate::error::AppError;
 use crate::state::AppState;
@@ -98,7 +99,7 @@ fn normalize_header(raw: &str) -> String {
         .join(" ")
 }
 
-fn detect_amount_column(headers: &[String]) -> Option<usize> {
+pub(crate) fn detect_amount_column(headers: &[String]) -> Option<usize> {
     headers.iter().position(|h| {
         matches!(
             normalize_header(h).as_str(),
@@ -351,27 +352,68 @@ pub async fn mark_committed(
         .ok_or(AppError::ResourceNotFound)
 }
 
-/// Immediately dispatches deterministic extraction in an in-process Tokio task without waiting
-/// for background worker polling.
+/// Immediately dispatches extraction in an in-process Tokio task without waiting
+/// for background worker polling. Uses deterministic CSV parsing when `.csv`, Gemini AI
+/// PDF/Vision extraction when configured for `.pdf`/images, and staging metadata otherwise.
 pub async fn process_job_bytes(
     state: &AppState,
     org_id: i64,
     job_id: &str,
     source_name: &str,
+    mime_type: &str,
     document_kind: &str,
     bytes: Vec<u8>,
 ) {
     let Ok(conn) = state.conn() else {
         return;
     };
-    let _ = mark_processing(&conn, org_id, job_id).await;
+    let gemini_cfg = GeminiExtractorConfig::from_config(&state.config);
+    process_job_bytes_with_extractor(
+        &conn,
+        gemini_cfg.as_ref(),
+        org_id,
+        job_id,
+        source_name,
+        mime_type,
+        document_kind,
+        bytes,
+    )
+    .await;
+}
 
-    match extract_deterministic_payload(source_name, document_kind, &bytes) {
+pub async fn process_job_bytes_with_extractor(
+    conn: &Connection,
+    gemini_cfg: Option<&GeminiExtractorConfig>,
+    org_id: i64,
+    job_id: &str,
+    source_name: &str,
+    mime_type: &str,
+    document_kind: &str,
+    bytes: Vec<u8>,
+) {
+    let _ = mark_processing(conn, org_id, job_id).await;
+
+    let ext = source_name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let result = if ext != "csv"
+        && canonical_media_mime(source_name, mime_type).is_some()
+        && let Some(cfg) = gemini_cfg
+    {
+        extract_with_gemini(cfg, source_name, mime_type, document_kind, &bytes).await
+    } else {
+        extract_deterministic_payload(source_name, document_kind, &bytes)
+    };
+
+    match result {
         Ok(payload) => {
-            let _ = mark_ready(&conn, org_id, job_id, &payload).await;
+            let _ = mark_ready(conn, org_id, job_id, &payload).await;
         }
         Err(msg) => {
-            let _ = mark_failed(&conn, org_id, job_id, &msg).await;
+            let _ = mark_failed(conn, org_id, job_id, &msg).await;
         }
     }
 }

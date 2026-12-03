@@ -87,6 +87,27 @@ function tablesFromJobPayload(
   return [primary, ...additional];
 }
 
+function matchClientByName(
+  clients: readonly { id: number; name: string; meta_json?: Record<string, unknown> }[],
+  hint: string,
+): string | null {
+  const needle = hint.trim().toLowerCase();
+  if (!needle) return null;
+  const exact = clients.find(
+    (c) =>
+      c.name.trim().toLowerCase() === needle ||
+      clientDisplayName(c as Parameters<typeof clientDisplayName>[0])
+        .trim()
+        .toLowerCase() === needle,
+  );
+  if (exact) return String(exact.id);
+  const partial = clients.filter((c) => {
+    const name = c.name.trim().toLowerCase();
+    return name.includes(needle) || needle.includes(name);
+  });
+  return partial.length === 1 ? String(partial[0]!.id) : null;
+}
+
 function waitMs(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -179,6 +200,20 @@ export function DraftImportDialog({
   const extractionStatus =
     typeof job?.parsed_payload?.extraction_status === "string"
       ? job.parsed_payload.extraction_status
+      : null;
+  const clientNameHint =
+    typeof job?.parsed_payload?.client_name_hint === "string"
+      ? job.parsed_payload.client_name_hint
+      : null;
+  const reportedTotalMinor = (() => {
+    const rec = job?.parsed_payload?.reconciliation;
+    if (!rec || typeof rec !== "object") return null;
+    const raw = (rec as Record<string, unknown>).reported_total_minor;
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  })();
+  const matchesSource =
+    reportedTotalMinor !== null && reconciliation.length > 0
+      ? reportedTotalMinor === grandTotalMinor
       : null;
 
   async function recomputeSpreadsheet(
@@ -286,9 +321,42 @@ export function DraftImportDialog({
         return;
       }
 
-      const extracted = tablesFromJobPayload(current.parsed_payload);
+      const payload = current.parsed_payload;
+      let effectiveCurrency = currency;
+      if (payload) {
+        const refHint = payload.reference_hint;
+        if (typeof refHint === "string" && refHint.trim()) {
+          setReference((prev) => (prev.trim() ? prev : refHint.trim()));
+        }
+        const currHint = payload.currency;
+        if (
+          typeof currHint === "string" &&
+          currencyCodes.includes(currHint.trim().toUpperCase())
+        ) {
+          effectiveCurrency = currHint.trim().toUpperCase();
+          setCurrency(effectiveCurrency);
+        }
+        const titleHint = payload.document_title;
+        if (
+          typeof titleHint === "string" &&
+          /payment\s+application/i.test(titleHint) &&
+          kind === "invoice" &&
+          capabilities.progressiveInvoices
+        ) {
+          setMarkPaymentApp(true);
+        }
+        const clientHint = payload.client_name_hint;
+        if (typeof clientHint === "string" && clientHint.trim()) {
+          const matchedId = matchClientByName(clients, clientHint);
+          if (matchedId) {
+            setClientId((prev) => prev ?? matchedId);
+          }
+        }
+      }
+
+      const extracted = tablesFromJobPayload(payload);
       setTables(extracted);
-      setReconciliation(buildChecksFromTables(extracted, currency));
+      setReconciliation(buildChecksFromTables(extracted, effectiveCurrency));
       setPhase("ready");
     } catch (err) {
       if (owner.signal.aborted) return;
@@ -488,9 +556,19 @@ export function DraftImportDialog({
             {extractionStatus === "awaiting_extractor" && tables.length === 0 && (
               <InlineAlert tone="info">
                 Source document uploaded and staged (job {job?.id.slice(0, 8)}).
-                Automatic PDF/image table extraction is awaiting an extractor
-                integration; creating a draft will save a starter {noun} linked
+                Configure GEMINI_API_KEY on the API server to enable automatic
+                PDF/image extraction, or create a starter {noun} draft linked
                 to this import job.
+              </InlineAlert>
+            )}
+
+            {matchesSource === false && reportedTotalMinor !== null && (
+              <InlineAlert tone="warning">
+                Extracted sections sum to{" "}
+                <MoneyText minor={grandTotalMinor} currency={currency} />, while
+                the source document prints{" "}
+                <MoneyText minor={reportedTotalMinor} currency={currency} />.
+                Review the rows in the editor after creating the draft.
               </InlineAlert>
             )}
 
@@ -500,11 +578,14 @@ export function DraftImportDialog({
                 className="overflow-x-auto rounded-md border border-border"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold">
+                  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                     <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
                     <span>
                       Extracted sections ({reconciliation.length})
                     </span>
+                    {matchesSource === true && (
+                      <Badge tone="success">Matches source total</Badge>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <CheckCircle2
@@ -550,7 +631,14 @@ export function DraftImportDialog({
             <Separator />
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <FormField label="Client (optional)">
+              <FormField
+                label="Client (optional)"
+                hint={
+                  clientNameHint
+                    ? `Detected bill-to: ${clientNameHint}`
+                    : undefined
+                }
+              >
                 <Combobox
                   options={clientOptions}
                   value={clientId}

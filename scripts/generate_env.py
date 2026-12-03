@@ -49,6 +49,8 @@ KNOWN_SETTINGS_KEYS: List[str] = [
     "AXIOM_TOKEN",
     "AXIOM_DATASET",
     "AXIOM_EDGE_URL",
+    "GEMINI_API_KEY",
+    "GEMINI_MODEL",
 ]
 
 

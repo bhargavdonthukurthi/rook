@@ -3,6 +3,7 @@
 #![allow(clippy::type_complexity)]
 #![allow(dead_code)]
 
+mod ai_extract;
 mod auth;
 mod backup;
 mod capabilities;
