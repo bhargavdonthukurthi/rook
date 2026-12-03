@@ -240,6 +240,98 @@ pub fn line_total_minor(item_type: &str, quantity: f64, unit_price: f64, exponen
     to_minor(quantity * unit_price, exponent)
 }
 
+fn parse_table_number(raw: &str) -> f64 {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+        .collect();
+    if cleaned.is_empty() || cleaned == "-" || cleaned == "." || cleaned == "-." {
+        return 0.0;
+    }
+    match cleaned.parse::<f64>() {
+        Ok(v) if v.is_finite() => v,
+        _ => 0.0,
+    }
+}
+
+fn single_custom_table_subtotal_minor(table: &serde_json::Map<String, Value>, exponent: i32) -> i64 {
+    let headers_len = table
+        .get("headers")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let col_idx = |camel: &str, snake: &str| -> Option<usize> {
+        table
+            .get(camel)
+            .or_else(|| table.get(snake))
+            .and_then(|v| v.as_i64())
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&i| i < headers_len)
+    };
+    let amount_col = col_idx("amountColumnIndex", "amount_column_index");
+    let Some(amt_idx) = amount_col else {
+        return 0;
+    };
+    let qty_col = col_idx("quantityColumnIndex", "quantity_column_index");
+    let rate_col = col_idx("rateColumnIndex", "rate_column_index");
+    let auto_amount = matches!((qty_col, rate_col), (Some(q), Some(r)) if q != r);
+
+    let Some(rows) = table.get("rows").and_then(|v| v.as_array()) else {
+        return 0;
+    };
+    let mut sum = 0i64;
+    for row_val in rows {
+        let Some(row) = row_val.as_array() else {
+            continue;
+        };
+        let cell = |idx: usize| -> &str { row.get(idx).and_then(|v| v.as_str()).unwrap_or("") };
+        // Skip merged section banner rows (`["Section", "<<", "<<", ...]`).
+        let is_banner = row.len() > 1
+            && (row[1..].iter().all(|c| c.as_str() == Some("<<"))
+                || (auto_amount
+                    && amt_idx > 0
+                    && amt_idx < row.len()
+                    && cell(amt_idx).is_empty()
+                    && row.len() > 2
+                    && row
+                        .iter()
+                        .enumerate()
+                        .all(|(i, c)| i == 0 || i == amt_idx || c.as_str() == Some("<<"))));
+        if is_banner {
+            continue;
+        }
+        let amount = if let (Some(q), Some(r)) = (qty_col, rate_col)
+            && q != r
+        {
+            parse_table_number(cell(q)) * parse_table_number(cell(r))
+        } else {
+            parse_table_number(cell(amt_idx))
+        };
+        sum += to_minor(amount, exponent);
+    }
+    sum
+}
+
+/// Sums rows across a `CustomTable` root object and its `additionalTables` (or `additional_tables`).
+pub fn custom_table_subtotal_minor(val: &Value, exponent: i32) -> i64 {
+    let Some(obj) = val.as_object() else {
+        return 0;
+    };
+    let mut total = single_custom_table_subtotal_minor(obj, exponent);
+    if let Some(extra) = obj
+        .get("additionalTables")
+        .or_else(|| obj.get("additional_tables"))
+        .and_then(|v| v.as_array())
+    {
+        for table_val in extra {
+            if let Some(t) = table_val.as_object() {
+                total += single_custom_table_subtotal_minor(t, exponent);
+            }
+        }
+    }
+    total
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
 pub struct Breakdown {
@@ -1209,15 +1301,21 @@ pub async fn save_document_with_modules(
             }
             (json!(list), subtotal)
         } else if let Some(s) = payload.items_json.as_str() {
-            let subtotal = if payload.total > 0.0 {
+            let val = serde_json::from_str::<Value>(s).unwrap_or(json!([]));
+            let computed = custom_table_subtotal_minor(&val, exponent);
+            let subtotal = if computed != 0 {
+                computed
+            } else if payload.total > 0.0 {
                 to_minor(payload.total, exponent)
             } else {
                 0i64
             };
-            let val = serde_json::from_str::<Value>(s).unwrap_or(json!([]));
             (val, subtotal)
         } else {
-            let subtotal = if payload.total > 0.0 {
+            let computed = custom_table_subtotal_minor(&payload.items_json, exponent);
+            let subtotal = if computed != 0 {
+                computed
+            } else if payload.total > 0.0 {
                 to_minor(payload.total, exponent)
             } else {
                 0i64

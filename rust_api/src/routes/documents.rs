@@ -46,6 +46,51 @@ fn document_module(kind: &str) -> &'static str {
     }
 }
 
+fn normalize_custom_table_object(
+    mut table: serde_json::Map<String, Value>,
+    is_root: bool,
+) -> Value {
+    // Frontend `tablePayload()` sends snake_case fields while DB `items_json` stores camelCase (`CustomTable`).
+    const KEY_ALIASES: [(&str, &str); 12] = [
+        ("amount_column_index", "amountColumnIndex"),
+        ("quantity_column_index", "quantityColumnIndex"),
+        ("rate_column_index", "rateColumnIndex"),
+        ("column_widths", "columnWidths"),
+        ("row_heights", "rowHeights"),
+        ("show_subtotal", "showSubtotal"),
+        ("show_total", "showTotal"),
+        ("boxed_total", "boxedTotal"),
+        ("font_size", "fontSize"),
+        ("cell_padding", "cellPadding"),
+        ("center_merged_cells", "centerMergedCells"),
+        ("hide_headers", "hideHeaders"),
+    ];
+    for (snake, camel) in KEY_ALIASES {
+        if let Some(val) = table.remove(snake)
+            && !table.contains_key(camel)
+        {
+            table.insert(camel.to_string(), val);
+        }
+    }
+    if is_root {
+        table.insert("isCustomTable".to_string(), Value::Bool(true));
+        if let Some(Value::Array(extra)) = table
+            .remove("additional_tables")
+            .or_else(|| table.remove("additionalTables"))
+        {
+            let normalized_extra: Vec<Value> = extra
+                .into_iter()
+                .filter_map(|v| match v {
+                    Value::Object(m) => Some(normalize_custom_table_object(m, false)),
+                    _ => None,
+                })
+                .collect();
+            table.insert("additionalTables".to_string(), Value::Array(normalized_extra));
+        }
+    }
+    Value::Object(table)
+}
+
 fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
     let mut meta = match val.get("meta_json").cloned() {
         Some(Value::Object(m)) => m,
@@ -83,10 +128,27 @@ fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
 
     if let Some(obj) = val.as_object_mut() {
         obj.insert("meta_json".to_string(), Value::Object(meta));
-        if let Some(items) = obj.remove("items").or_else(|| obj.remove("lines"))
-            && !obj.contains_key("items_json")
-        {
-            obj.insert("items_json".to_string(), items);
+        // Frontend sends `{ items: [], custom_table: {...}, additional_tables: [...] }` for BOQ tables;
+        // folding `custom_table` + `additional_tables` into `items_json` prevents `items: []` from wiping them.
+        let custom_table = obj
+            .remove("custom_table")
+            .or_else(|| obj.remove("customTable"));
+        let additional_tables = obj
+            .remove("additional_tables")
+            .or_else(|| obj.remove("additionalTables"));
+        let items = obj.remove("items").or_else(|| obj.remove("lines"));
+        if !obj.contains_key("items_json") {
+            if let Some(Value::Object(mut table_obj)) = custom_table {
+                if let Some(Value::Array(extra)) = additional_tables {
+                    table_obj.insert("additionalTables".to_string(), Value::Array(extra));
+                }
+                obj.insert(
+                    "items_json".to_string(),
+                    normalize_custom_table_object(table_obj, true),
+                );
+            } else if let Some(items) = items {
+                obj.insert("items_json".to_string(), items);
+            }
         }
     }
 

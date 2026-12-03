@@ -1533,3 +1533,108 @@ async fn test_document_save_optimistic_concurrency_conflict() {
         .unwrap();
     assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn test_custom_table_and_additional_tables_round_trip_and_compute_totals() {
+    let state = setup_doc_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // Replicates `frontend/src/features/documents/model.ts` (`documentPayload`) sending `items: []`
+    // alongside snake_case `custom_table` + `additional_tables`.
+    let create_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "currency": "AED",
+        "tax_percent": 5.0,
+        "items": [],
+        "custom_table": {
+            "label": "Section 1",
+            "headers": ["SN", "Scope", "Qty", "Rate", "Amount (AED)"],
+            "rows": [
+                ["Banner", "<<", "<<", "<<", "<<"],
+                ["1", "Raft", "2", "550", "1100"],
+                ["^^", "Raft extra", "1", "550", "550"]
+            ],
+            "amount_column_index": 4,
+            "quantity_column_index": null,
+            "rate_column_index": null,
+            "show_subtotal": true,
+            "show_total": false
+        },
+        "additional_tables": [
+            {
+                "label": "Section 2",
+                "headers": ["SN", "Scope", "QTY OF BOXES", "Rate", "Amount (AED)"],
+                "rows": [
+                    ["1", "GI Box", "22+17", "40", "1560"]
+                ],
+                "amount_column_index": 4,
+                "quantity_column_index": null,
+                "rate_column_index": null,
+                "show_subtotal": true,
+                "show_total": true
+            }
+        ]
+    });
+
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let created: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = created["id"].as_i64().unwrap();
+
+    // 1100 + 550 + 1560 = 3210 AED subtotal; + 5% VAT (160.50) = 3370.50 AED
+    assert_eq!(created["total"], 3370.5);
+    assert_eq!(created["balance_due"], 3370.5);
+
+    let parse_items = |v: &Value| -> Value {
+        v.as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or_else(|| v.clone())
+    };
+    let stored_items = parse_items(&created["items_json"]);
+    assert_eq!(stored_items["isCustomTable"], true);
+    assert_eq!(stored_items["amountColumnIndex"], 4);
+    assert_eq!(stored_items["additionalTables"].as_array().unwrap().len(), 1);
+    assert_eq!(stored_items["additionalTables"][0]["showTotal"], true);
+
+    // Updating metadata/template while re-sending `items: []` + `custom_table` must preserve tables and totals.
+    let mut update_payload = create_payload.clone();
+    update_payload["notes"] = json!("Template updated");
+    let update_resp = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&update_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_resp.status(), StatusCode::OK);
+    let updated: Value =
+        serde_json::from_slice(&update_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(updated["notes"], "Template updated");
+    assert_eq!(updated["total"], 3370.5);
+    assert_eq!(updated["balance_due"], 3370.5);
+    let updated_items = parse_items(&updated["items_json"]);
+    assert_eq!(updated_items["isCustomTable"], true);
+    assert_eq!(updated_items["additionalTables"].as_array().unwrap().len(), 1);
+}
