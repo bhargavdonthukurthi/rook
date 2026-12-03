@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Ellipsis, Eye, Redo2, Undo2 } from "lucide-react";
+import { ChevronDown, Ellipsis, Eye, Redo2, Undo2 } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
@@ -120,7 +120,6 @@ import {
   focusInspectorEditor,
 } from "./page-view/focus-inspector";
 import { PageView } from "./page-view/page-view";
-import { PageViewToggle } from "./page-view/page-view-toggle";
 import { PageViewToolbar } from "./page-view/page-view-toolbar";
 import { usePageViewPreference } from "./page-view/use-page-view-preference";
 import { usePanelVisibility } from "./page-view/use-panel-visibility";
@@ -223,6 +222,7 @@ function TemplateEditor({
   const [pane, setPane] = useState<Pane>("canvas");
   const [leftTab, setLeftTab] = useState<LeftTab>("add");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [studioMode, setStudioMode] = useState<"edit" | "preview">("edit");
   const [selection, setSelection] = useState<StudioSelection>(NO_SELECTION);
   const [insertAt, setInsertAt] = useState<number | null>(null);
   const [zoom, setZoom] = useState<Zoom>("fit");
@@ -285,12 +285,12 @@ function TemplateEditor({
   // The live preview pane sits beside the sheet on wide screens; narrow ones keep the PDF Preview dialog.
   // The page view IS the real PDF, so the pane beside the sheet would draw the same thing twice.
   const pageViewOn = pageViewChoice && !!schema;
-  const showLive = wide && !!schema && livePreview && !pageViewOn;
+  const showLive = wide && !!schema && livePreview && !pageViewOn && studioMode === "edit";
   const preview = useTemplatePreview({
     org: organization,
     kind,
     value,
-    active: previewOpen || !schema || showLive,
+    active: previewOpen || !schema || showLive || studioMode === "preview",
   });
   const hasLogo =
     typeof organization.logo_url === "string" && organization.logo_url !== "";
@@ -664,11 +664,12 @@ function TemplateEditor({
         ?.closest(".page-view-page") ?? null,
     );
   };
-  // A click or Enter on the page footer opens the Document tab, at its footer text.
+  // A click or Enter on the page footer clears selection so the right inspector opens Document & Letterhead settings.
   const openDocumentSettings = () => {
-    setLeftTab("document");
-    if (!wide) setPane("tools");
-    else if (!sidePanels.panels.tools) sidePanels.setTools(true);
+    setStudioMode("edit");
+    setSelection(NO_SELECTION);
+    if (!wide) setPane("inspector");
+    else if (!sidePanels.panels.inspector) sidePanels.setInspector(true);
     focusDocumentFooter();
   };
 
@@ -676,13 +677,7 @@ function TemplateEditor({
   const itemType = item ? categoryOf(item) : null;
   const status = dirty ? "Unsaved changes" : "All changes saved";
 
-  const saveActions = readOnly ? (
-    starter && canEdit ? (
-      <Button onClick={() => void customise()} pending={busy}>
-        Customise this starter
-      </Button>
-    ) : null
-  ) : phone ? (
+  const saveActions = readOnly ? null : phone ? (
     // One compact row under 640px: status, a "More actions" menu (nothing is dropped) and Save.
     <div className="tpl-save-compact">
       <span role="status" className="tpl-status">
@@ -804,7 +799,16 @@ function TemplateEditor({
       saveActions={saveActions}
     >
       {starter && (
-        <InlineAlert tone="info">
+        <InlineAlert
+          tone="info"
+          action={
+            canEdit ? (
+              <Button size="sm" onClick={() => void customise()} pending={busy}>
+                Customise this starter
+              </Button>
+            ) : undefined
+          }
+        >
           {canEdit
             ? "This is a starter. Starters are built in and cannot be changed. Customise it to make a template of your own."
             : "This is a starter. Starters are built in and cannot be changed."}
@@ -834,17 +838,18 @@ function TemplateEditor({
       <div className="studio-keys" role="presentation" onKeyDown={studioEnterKey}>
       <div className="studio-topbar">
         <div className="tpl-name-row">
-          <FormField
-            label="Template name"
-            error={nameError ?? undefined}
-            hint={starter ? "Starters cannot be renamed." : undefined}
-          >
+          <div className="flex flex-col gap-1 min-w-0">
             <Input
               type="text"
+              aria-label="Template name"
+              placeholder="Template name"
+              title={starter ? "Starters cannot be renamed." : undefined}
               value={name}
               maxLength={TEMPLATE_TEXT_LIMITS.name}
               disabled={readOnly}
               autoComplete="off"
+              aria-invalid={nameError ? true : undefined}
+              aria-describedby={nameError ? "tpl-name-error" : undefined}
               onChange={(event) =>
                 setEdits(
                   (previous) => ({ ...previous, name: event.target.value }),
@@ -852,7 +857,12 @@ function TemplateEditor({
                 )
               }
             />
-          </FormField>
+            {nameError && (
+              <p id="tpl-name-error" className="text-xs text-destructive m-0" role="alert">
+                {nameError}
+              </p>
+            )}
+          </div>
           {kind === "letter" && item && (
             <FormField
               label="Letter type"
@@ -881,6 +891,7 @@ function TemplateEditor({
             <>
               <Button
                 variant="secondary"
+                size="sm"
                 disabled={!history.canUndo}
                 onClick={history.undo}
                 title="Undo (Ctrl+Z)"
@@ -890,6 +901,7 @@ function TemplateEditor({
               </Button>
               <Button
                 variant="secondary"
+                size="sm"
                 disabled={!history.canRedo}
                 onClick={history.redo}
                 title="Redo (Ctrl+Shift+Z)"
@@ -899,23 +911,80 @@ function TemplateEditor({
               </Button>
             </>
           )}
-          <Button variant="secondary" onClick={() => setPreviewOpen(true)}>
-            <Eye aria-hidden="true" />
-            PDF Preview
-          </Button>
-          {schema && (
-            <PageViewToggle
-              pageView={pageViewOn}
-              onChange={setPageViewChoice}
-            />
-          )}
-          {wide && schema && !pageViewOn && (
-            <Button
-              variant={livePreview ? "primary" : "secondary"}
-              aria-pressed={livePreview}
-              onClick={() => setLivePreview(!livePreview)}
-            >
-              Live preview
+          {schema ? (
+            <>
+              <ButtonGroup label="Studio mode" className="studio-mode-switch">
+                <Button
+                  size="sm"
+                  variant={studioMode === "edit" ? "primary" : "secondary"}
+                  aria-pressed={studioMode === "edit"}
+                  onClick={() => setStudioMode("edit")}
+                >
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  variant={studioMode === "preview" ? "primary" : "secondary"}
+                  aria-pressed={studioMode === "preview"}
+                  onClick={() => {
+                    setStudioMode("preview");
+                    if (!wide) setPane("canvas");
+                  }}
+                >
+                  <Eye aria-hidden="true" />
+                  Preview
+                </Button>
+              </ButtonGroup>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="sm">
+                    View
+                    <ChevronDown aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    description={!pageViewOn ? "Active. Interactive block editor." : "Switch to interactive block editor."}
+                    onSelect={() => {
+                      setPageViewChoice(false);
+                      setStudioMode("edit");
+                    }}
+                  >
+                    Interactive canvas
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    description={pageViewOn ? "Active. Edit regions on real PDF pages." : "Edit directly on rendered PDF pages."}
+                    onSelect={() => {
+                      setPageViewChoice(true);
+                      setStudioMode("edit");
+                    }}
+                  >
+                    Page view
+                  </DropdownMenuItem>
+                  {wide && !pageViewOn && (
+                    <DropdownMenuItem
+                      description={livePreview ? "Showing PDF beside sheet." : "Show PDF beside the sheet."}
+                      onSelect={() => {
+                        setStudioMode("edit");
+                        setLivePreview(!livePreview);
+                      }}
+                    >
+                      {livePreview ? "Hide side-by-side Live preview" : "Show side-by-side Live preview"}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => setPreviewOpen(true)}>
+                    Open PDF Preview dialog
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={openDocumentSettings}>
+                    Page &amp; Letterhead settings
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => setPreviewOpen(true)}>
+              <Eye aria-hidden="true" />
+              PDF Preview
             </Button>
           )}
           {item && (
@@ -931,11 +1000,12 @@ function TemplateEditor({
           )}
           {schema && (
             <Button
+              size="sm"
               variant={showSignersDrawer ? "primary" : "secondary"}
               aria-pressed={showSignersDrawer}
               onClick={() => setShowSignersDrawer((prev) => !prev)}
             >
-              Signers & Fields
+              Signers &amp; Fields
             </Button>
           )}
         </div>
@@ -995,18 +1065,18 @@ function TemplateEditor({
                 selection={live}
                 readOnly={readOnly}
                 insertAt={insertAt}
-                organization={organization}
-                hasLogo={hasLogo}
                 outline={outlineActions}
                 onAdd={(picked) => addItem(picked)}
                 onPageBreak={() => live.rowId && togglePageBreakOf(live.rowId)}
                 onCancelInsert={() => setInsertAt(null)}
-                onPageConfig={editPageConfig}
-                onBrandConfig={editBrandConfig}
               />
             </div>
             <div className="studio-pane studio-pane-canvas">
-              {pageViewOn ? (
+              {studioMode === "preview" ? (
+                <div className="studio-stage-preview-wrap" data-testid="studio-stage-preview">
+                  <PdfPreviewFrame preview={preview} className="studio-stage-preview" />
+                </div>
+              ) : pageViewOn ? (
                 <PageViewToolbar
                   scale={pageScale}
                   fitting={zoom === "fit"}
@@ -1043,7 +1113,8 @@ function TemplateEditor({
                 />
               )}
               {/* Focusable so a click on the sheet puts the keyboard here: Delete, Ctrl+D and Alt+Arrows act on the row. */}
-              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+              {studioMode === "edit" && (
+              /* eslint-disable-next-line jsx-a11y/no-static-element-interactions */
               <div
                 ref={scroller}
                 className="studio-canvas-scroll"
@@ -1131,6 +1202,7 @@ function TemplateEditor({
                   )}
                 </div>
               </div>
+              )}
             </div>
             {showLive && (
               <div className="studio-pane studio-pane-preview">
@@ -1168,6 +1240,9 @@ function TemplateEditor({
                     readOnly={readOnly}
                     onEdit={editSchema}
                     organization={organization}
+                    hasLogo={hasLogo}
+                    onPageConfig={editPageConfig}
+                    onBrandConfig={editBrandConfig}
                     onBlockChange={(next: TemplateLayoutSchema) =>
                       editSchema(() => next, {
                         source: `block:${live.blockId ?? ""}`,

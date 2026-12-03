@@ -93,6 +93,9 @@ export async function createFromStarter(
     : page.getByRole("button", { name: /^Use this starter: / }).nth(options.nth ?? 0);
   await expect(button).toBeVisible();
   await button.click();
+  const setupDialog = page.getByRole("dialog", { name: "New template" });
+  await expect(setupDialog).toBeVisible();
+  await setupDialog.getByRole("button", { name: "Create template", exact: true }).click();
   await expectEditor(page);
   return page.getByLabel("Template name", { exact: true }).inputValue();
 }

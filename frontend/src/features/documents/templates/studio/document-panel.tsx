@@ -94,7 +94,7 @@ export function watermarkTextProblem(value: string): string | undefined {
     : WATERMARK_SCRIPT_MESSAGE;
 }
 
-function orgHas(org: Organization, key: string): boolean {
+export function orgHas(org: Organization, key: string): boolean {
   const field = (org as Record<string, unknown>)[key];
   return typeof field === "string" && field.trim() !== "";
 }

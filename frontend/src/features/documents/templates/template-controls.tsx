@@ -57,15 +57,22 @@ export type SettingsSection = "profile" | "branding";
 export function SettingsLink({
   orgId,
   section,
+  external = false,
   children,
 }: {
   orgId: number;
   section: SettingsSection;
+  external?: boolean;
   children: ReactNode;
 }) {
   const inRouter = useInRouterContext();
+  const targetProps = external
+    ? { target: "_blank", rel: "noopener noreferrer" }
+    : {};
   return inRouter ? (
-    <Link to={`/org/${orgId}/settings/${section}`}>{children}</Link>
+    <Link to={`/org/${orgId}/settings/${section}`} {...targetProps}>
+      {children}
+    </Link>
   ) : (
     <>{children}</>
   );

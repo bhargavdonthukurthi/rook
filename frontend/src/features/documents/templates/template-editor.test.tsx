@@ -92,12 +92,19 @@ const lastSpec = (): PdfDocumentSpec => drawn.mock.calls.at(-1)![0];
 async function ready() {
   await screen.findByRole("heading", { name: /^(Edit|View) template$/ });
 }
-/** Opens a tab of the left pane: Add, Outline or Document. */
-async function openTab(user: UserEvent, name: "Add" | "Outline" | "Document") {
+/** Opens a tab of the left pane: Add or Outline. */
+async function openTab(user: UserEvent, name: "Add" | "Outline") {
   await user.click(screen.getByRole("tab", { name }));
 }
+/** Ensures the right-hand inspector shows Document & Letterhead settings. */
+async function openDocumentPanel(user: UserEvent) {
+  await user.click(screen.getByRole("button", { name: "View" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Page & Letterhead settings" }),
+  );
+}
 async function setAccent(user: UserEvent, hexCode: string) {
-  await openTab(user, "Document");
+  await openDocumentPanel(user);
   const hex = screen.getByRole("textbox", { name: "Accent colour hex code" });
   await user.clear(hex);
   await user.type(hex, hexCode);
@@ -107,12 +114,15 @@ const rowTags = () =>
   screen
     .getAllByRole("button", { name: /^Row \d+:/ })
     .map((tag) => tag.textContent ?? "");
-/** Opens the PDF Preview dialog, which draws the sample, and waits for a spec that satisfies `check`. */
+/** Opens the PDF Preview dialog via View, which draws the sample, and waits for a spec that satisfies `check`. */
 async function pdfPreview(
   user: UserEvent,
   check?: (spec: PdfDocumentSpec) => void,
 ) {
-  await user.click(screen.getByRole("button", { name: "PDF Preview" }));
+  await user.click(screen.getByRole("button", { name: "View" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Open PDF Preview dialog" }),
+  );
   const dialog = await screen.findByRole("dialog", {
     name: "Template preview",
   });
@@ -154,21 +164,19 @@ test("the studio shows the template, its kind, three panes and no legacy setting
   ).toBeNull();
   expect(screen.getByText("All changes saved")).toBeVisible();
 
-  // Left: Add, Outline, Document. Centre: the sheet. Right: the inspector.
+  // Left: Add, Outline. Centre: the sheet. Right: the inspector (Document & Letterhead by default).
   const tabs = screen.getByRole("tablist", { name: "Studio tools" });
   expect(
     within(tabs)
       .getAllByRole("tab")
       .map((tab) => tab.textContent),
-  ).toEqual(["Add", "Outline", "Document"]);
+  ).toEqual(["Add", "Outline"]);
   expect(
     screen.getByRole("tab", { name: "Add", selected: true }),
   ).toBeVisible();
   expect(screen.getByTestId("page-sheet")).toBeVisible();
   expect(screen.getByRole("region", { name: "Inspector" })).toBeVisible();
-  expect(screen.getByTestId("inspector-empty")).toHaveTextContent(
-    "Select a row or a block on the page to edit it here.",
-  );
+  expect(screen.getByTestId("inspector-document")).toBeVisible();
 
   // None of the old controls exist any more.
   for (const legacy of ["Brand", "Page", "Content", "Table", "Layout", "Block"])
@@ -213,7 +221,7 @@ test("page size and orientation resize the drawn sheet", async () => {
   const sheet = screen.getByTestId("page-sheet");
   expect(sheet).toHaveAttribute("data-page-size", "A4");
   expect(sheet.style.width).toBe("210mm");
-  await openTab(user, "Document");
+  await openDocumentPanel(user);
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Page size" }),
@@ -320,7 +328,7 @@ test("Save as new copies what is on screen under '<name> copy', opens it, and le
     "#445566",
   );
   expect(copy.kind).toBe("quote");
-  await openTab(user, "Document");
+  await openDocumentPanel(user);
   expect(
     screen.getByRole("textbox", { name: "Accent colour hex code" }),
   ).toHaveValue("#445566");
@@ -402,7 +410,7 @@ test("an invoice template says invoices and previews as a tax invoice", async ()
 test("the logo switch is disabled with a hint until the organization has a logo", async () => {
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
-  await openTab(user, "Document");
+  await openDocumentPanel(user);
   const box = screen.getByRole("checkbox", { name: "Show logo" });
   expect(box).toBeDisabled();
   expect(box).toHaveAccessibleDescription(
@@ -414,7 +422,7 @@ test("the logo switch is disabled with a hint until the organization has a logo"
   world.extra = { logo_url: "logos/alpha.png" };
   const again = await setupTemplates(`${EDITOR}/q1`, { world });
   await ready();
-  await openTab(again.user, "Document");
+  await openDocumentPanel(again.user);
   expect(screen.getByRole("checkbox", { name: "Show logo" })).toBeEnabled();
 });
 
@@ -434,7 +442,7 @@ test("a starter opens read-only; Customise this starter makes a template of your
   // Read-only: the sheet is the view-only sheet, and nothing can be changed.
   expect(screen.getByTestId("page-sheet")).toHaveAttribute("data-mode", "view");
   expect(screen.queryByRole("button", { name: "Drag to reorder" })).toBeNull();
-  await user.click(screen.getByRole("tab", { name: "Document" }));
+  await openDocumentPanel(user);
   expect(
     screen.getByRole("textbox", { name: "Accent colour hex code" }),
   ).toBeDisabled();
@@ -472,7 +480,7 @@ test("a viewer sees the template with every control disabled and no way to save"
   ).toBeVisible();
   expect(screen.getByLabelText("Template name")).toBeDisabled();
   expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
-  await user.click(screen.getByRole("tab", { name: "Document" }));
+  await openDocumentPanel(user);
   expect(
     screen.getByRole("textbox", { name: "Accent colour hex code" }),
   ).toBeDisabled();
@@ -568,7 +576,7 @@ test("a block picked in the Add tab goes after the selected row and becomes the 
   expect(after[3]).toBe(before[2]!.replace("Row 3", "Row 4"));
   // The new block is selected: the inspector is showing it, and the change is unsaved and announced.
   expect(screen.getByRole("group", { name: "Inspector view" })).toBeVisible();
-  expect(screen.queryByTestId("inspector-empty")).toBeNull();
+  expect(screen.queryByTestId("inspector-document")).toBeNull();
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   expect(
     document.querySelector('[aria-live="polite"][aria-atomic]'),
@@ -594,7 +602,7 @@ test("the 2-column row item adds a row with two columns", async () => {
 test("a + handle between rows opens the Add tab for that position", async () => {
   const { user } = await setupTemplates(`${EDITOR}/q1`, { world: worldWith() });
   await ready();
-  await openTab(user, "Document");
+  await openTab(user, "Outline");
   await user.click(
     screen.getByRole("button", { name: "Insert block above row 1" }),
   );
@@ -662,7 +670,7 @@ test("selecting in the Outline selects on the sheet and opens the inspector", as
       pressed: true,
     }),
   ).toBeVisible();
-  expect(screen.queryByTestId("inspector-empty")).toBeNull();
+  expect(screen.queryByTestId("inspector-document")).toBeNull();
 });
 
 test("Add page appends a page and says so", async () => {
@@ -817,7 +825,8 @@ test("on a wide screen the three panes sit side by side with no pane switch", as
   expect(screen.getByRole("tablist", { name: "Studio tools" })).toBeVisible();
   expect(screen.getByTestId("page-sheet")).toBeVisible();
   expect(screen.getByRole("region", { name: "Inspector" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "PDF Preview" })).toBeVisible();
+  expect(screen.getByRole("group", { name: "Studio mode" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "View" })).toBeVisible();
   expect(drawn).not.toHaveBeenCalled();
   await pdfPreview(user);
 });

@@ -2,18 +2,22 @@ import { useState } from "react";
 import { Button, ButtonGroup } from "../../../../design-system";
 import type { Organization } from "../../../../api/contracts";
 import { BlockInspector } from "../block-inspector";
-import type { TemplateLayoutSchema } from "../types/template-schema";
+import type {
+  BrandConfig,
+  PageConfig,
+  TemplateLayoutSchema,
+} from "../types/template-schema";
 import { BlockActions } from "./block-actions";
+import { DocumentPanel } from "./document-panel";
 import type { RowCommands } from "./row-commands";
 import { RowInspector, type EditSchema } from "./row-inspector";
-import { findRow, type StudioSelection } from "./studio-actions";
+import { findRow, NO_SELECTION, type StudioSelection } from "./studio-actions";
 
 type View = "block" | "row";
 
 /**
- * The right pane. Nothing selected: a hint. A block selected: its inspector (the block's own settings) and, one switch
- * away, the row that holds it. A row selected on its own: the row inspector. Both start with the Block (or Row)
- * actions: Move up, Move down, Duplicate and Delete.
+ * The right pane. Nothing selected: Document & Letterhead settings (when document handlers are provided), else a hint.
+ * A block selected: its sticky action strip, Block/Row switcher, and inspector controls.
  */
 export function InspectorPane({
   schema,
@@ -21,6 +25,9 @@ export function InspectorPane({
   readOnly,
   onEdit,
   organization,
+  hasLogo,
+  onPageConfig,
+  onBrandConfig,
   onBlockChange,
   onSelect,
   commands,
@@ -30,6 +37,9 @@ export function InspectorPane({
   readOnly: boolean;
   onEdit: EditSchema;
   organization?: Organization;
+  hasLogo?: boolean;
+  onPageConfig?: (patch: Partial<PageConfig>, source?: string) => void;
+  onBrandConfig?: (patch: Partial<BrandConfig>, source?: string) => void;
   onBlockChange: (next: TemplateLayoutSchema) => void;
   onSelect: (selection: StudioSelection) => void;
   /** The shared row and block commands; without them the actions group is left out. */
@@ -45,6 +55,20 @@ export function InspectorPane({
   }
   const row = findRow(schema, selection.rowId);
   if (!row) {
+    if (organization && onPageConfig && onBrandConfig) {
+      return (
+        <div className="studio-panel" data-testid="inspector-document">
+          <DocumentPanel
+            schema={schema}
+            readOnly={readOnly}
+            organization={organization}
+            hasLogo={hasLogo ?? false}
+            onPageConfig={onPageConfig}
+            onBrandConfig={onBrandConfig}
+          />
+        </div>
+      );
+    }
     return (
       <div className="studio-panel" data-testid="inspector-empty">
         <p className="field-hint">
@@ -56,24 +80,35 @@ export function InspectorPane({
   const effective: View = selection.blockId ? view : "row";
   return (
     <div className="studio-panel">
-      {selection.blockId && (
-        <ButtonGroup label="Inspector view" className="studio-view-switch">
+      <div className="studio-inspector-crumbs">
+        {organization && onPageConfig && (
           <Button
-            variant="secondary"
-            aria-pressed={effective === "block"}
-            onClick={() => setView("block")}
+            variant="ghost"
+            size="xs"
+            onClick={() => onSelect(NO_SELECTION)}
           >
-            Block
+            &larr; Document &amp; Letterhead
           </Button>
-          <Button
-            variant="secondary"
-            aria-pressed={effective === "row"}
-            onClick={() => setView("row")}
-          >
-            Row
-          </Button>
-        </ButtonGroup>
-      )}
+        )}
+        {selection.blockId && (
+          <ButtonGroup label="Inspector view" className="studio-view-switch">
+            <Button
+              variant="secondary"
+              aria-pressed={effective === "block"}
+              onClick={() => setView("block")}
+            >
+              Block
+            </Button>
+            <Button
+              variant="secondary"
+              aria-pressed={effective === "row"}
+              onClick={() => setView("row")}
+            >
+              Row
+            </Button>
+          </ButtonGroup>
+        )}
+      </div>
       {commands && (
         <BlockActions
           mode={effective}

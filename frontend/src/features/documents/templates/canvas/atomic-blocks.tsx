@@ -297,6 +297,29 @@ export const CompanyHeaderBlockView: FC<{
   const notPrinted = context.headerNotPrinted === true;
   const offsetMm = block.settings?.offsetTopMm ?? 0;
 
+  if (notPrinted && !ghost) {
+    return (
+      <div
+        className="doc-header doc-header-safe-zone"
+        data-testid="company-header"
+        data-not-printed="true"
+        style={{
+          paddingTop: offsetMm > 0 ? `${offsetMm}mm` : undefined,
+        }}
+      >
+        <div
+          className="doc-header-notice"
+          data-editor-only="true"
+          data-testid="letterhead-safe-zone"
+        >
+          <Badge tone="neutral">
+            Letterhead header zone — managed by your letterhead
+          </Badge>
+        </div>
+      </div>
+    );
+  }
+
   if (block.settings?.layoutMode === "slots") {
     const resolved = resolveHeaderSlots({
       organization: context.organization,

@@ -213,33 +213,38 @@ describe("the company header on the canvas", () => {
     expect(ink({ color: "muted" })).toBe("var(--doc-muted-color)");
   });
 
-  it("is full strength when it prints, and dimmed with a plain note when the letterhead provides it", () => {
+  it("is full strength when it prints, and shows a clean letterhead safe zone without overlapping details when replaced", () => {
     const printed = view(header(), full);
     expect(screen.getByTestId("company-header")).not.toHaveAttribute("data-not-printed");
-    expect(screen.queryByText("Not printed: your letterhead provides these")).toBeNull();
+    expect(screen.queryByTestId("letterhead-safe-zone")).toBeNull();
     printed.unmount();
     view(header(), full, { headerNotPrinted: true });
-    const dimmed = screen.getByTestId("company-header");
-    expect(dimmed).toHaveAttribute("data-not-printed", "true");
-    expect(dimmed.style.opacity).toBe("0.45");
+    const safeZone = screen.getByTestId("company-header");
+    expect(safeZone).toHaveAttribute("data-not-printed", "true");
     expect(
-      within(dimmed).getByText("Not printed: your letterhead provides these"),
-    ).toBeInTheDocument();
-    // Still shows what it would hold, so the user can see what the letterhead replaces.
-    expect(within(dimmed).getByText("Alpha Trading LLC")).toBeInTheDocument();
+      within(safeZone).getByTestId("letterhead-safe-zone"),
+    ).toHaveTextContent("Letterhead header zone");
+    expect(within(safeZone).queryByText("Alpha Trading LLC")).toBeNull();
   });
 });
 
 function Harness({
   block,
   organization,
+  isPreprintedLetterhead = false,
 }: {
   block: CompanyHeaderBlock;
   organization: Organization;
+  isPreprintedLetterhead?: boolean;
 }) {
   const base = createDefaultTemplateSchema("quote");
   const [schema, setSchema] = useState<TemplateLayoutSchema>({
     ...base,
+    pageConfig: {
+      ...base.pageConfig,
+      isPreprintedLetterhead,
+      ...(isPreprintedLetterhead ? { headerOnLetterhead: "hide" as const } : {}),
+    },
     rows: [{ id: "r", visible: true, columns: [{ id: "c", widthPct: 100, block }] }],
   });
   return (
@@ -361,5 +366,30 @@ describe("the company header inspector", () => {
       expect(
         within(list.querySelector<HTMLElement>(`li[data-element="${element}"]`)!).getByRole("link"),
       ).toHaveAttribute("href", "/org/21/settings/branding");
+  });
+
+  it("hides dead header toggles when letterhead provides the header, and binds safe margins directly to pageConfig", async () => {
+    const user = userEvent.setup();
+    render(
+      <Harness
+        block={header()}
+        organization={org({ letterhead_url: "" })}
+        isPreprintedLetterhead
+      />,
+    );
+    expect(screen.queryByRole("checkbox", { name: "Show logo" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Header layout" })).toBeNull();
+    const topSafe = screen.getByLabelText(/^Top safe margin/);
+    const bottomSafe = screen.getByLabelText(/^Bottom safe margin/);
+    expect(topSafe).toHaveValue("15");
+    expect(bottomSafe).toHaveValue("15");
+    await user.clear(topSafe);
+    await user.type(topSafe, "40");
+    await user.tab();
+    const updated = JSON.parse(screen.getByTestId("json").textContent ?? "{}") as TemplateLayoutSchema;
+    expect(updated.pageConfig.marginsMm.top).toBe(40);
+    // Switching on overlay details reveals the header controls.
+    await user.click(screen.getByRole("checkbox", { name: "Print company details over letterhead" }));
+    expect(await screen.findByRole("checkbox", { name: "Show logo" })).toBeVisible();
   });
 });

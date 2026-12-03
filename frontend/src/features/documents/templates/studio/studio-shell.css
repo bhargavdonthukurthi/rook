@@ -7,25 +7,26 @@
 .studio-topbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-12) var(--space-16);
+  gap: var(--space-8) var(--space-12);
 }
 .studio-topbar .tpl-name-row {
-  flex: 1 1 calc(var(--space-64) * 4);
+  flex: 1 1 calc(var(--space-64) * 3.5);
   min-width: 0;
+  max-width: calc(var(--space-64) * 6);
 }
 .studio-topbar-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-6);
 }
 
 .studio-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  height: calc(100vh - var(--header-height) - var(--space-64) * 3);
+  height: calc(100vh - var(--header-height) - var(--space-64) * 2 - var(--space-16));
   min-height: calc(var(--space-64) * 8);
   margin-top: var(--space-8);
   overflow: hidden;
@@ -33,13 +34,12 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
-/* The side panels share the width with the pages: they are 320px on a big screen but give way (20vw, 224px at least), so
-   the centre pane (minmax(0, 1fr)) takes what is left instead of being squeezed to a sliver at a 1440px window. */
+/* Side panels stay trim (208px-272px) so the center canvas gets comfortable 85%-100% editing width. */
 .studio-shell {
   --studio-side-width: clamp(
-    calc(var(--space-64) * 3 + var(--space-32)),
-    20vw,
-    calc(var(--space-64) * 5)
+    calc(var(--space-64) * 3 + var(--space-16)),
+    18vw,
+    calc(var(--space-64) * 4 + var(--space-16))
   );
 }
 .studio-shell[data-wide] {
@@ -178,6 +178,26 @@
 .studio-margin-grid .form-field {
   min-width: 0;
 }
+.studio-inspector-crumbs {
+  display: grid;
+  gap: var(--space-8);
+}
+.studio-actions-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: var(--space-6);
+  padding-block-end: var(--space-8);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.studio-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
 .studio-view-switch {
   display: flex;
 }
@@ -185,12 +205,24 @@
   flex: 1;
 }
 .studio-block-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-8);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-4);
 }
-.studio-block-actions > .button {
-  justify-content: flex-start;
+.studio-stage-preview-wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-12);
+}
+.studio-stage-preview {
+  flex: 1;
+  min-height: 0;
+}
+.studio-stage-preview .tpl-preview-frame {
+  height: calc(100vh - var(--header-height) - var(--space-64) * 4);
 }
 
 /* Add tab */
@@ -573,13 +605,16 @@
 }
 .studio-row-toolbar {
   position: absolute;
-  inset-inline: 0;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
   inset-block-start: 0;
   z-index: var(--z-sticky);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--space-4);
+  width: max-content;
+  max-width: 100%;
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -629,18 +664,17 @@
   height: var(--space-12);
 }
 
-/* Block selection chip: the keyboard way to select a block, and a label on hover */
+/* Block selection chip: the keyboard way to select a block; hidden when row toolbar already names the row on pointer hover. */
 .studio-sheet .doc-block-wrapper {
   cursor: default;
 }
 .button.studio-block-chip {
   position: absolute;
   inset-block-start: calc(-1 * var(--space-12));
-  inset-inline-start: var(--space-4);
+  inset-inline-start: 0;
   z-index: var(--z-sticky);
   opacity: 0;
 }
-.doc-block-wrapper:hover > .studio-block-chip,
 .doc-block-wrapper:focus-within > .studio-block-chip,
 .doc-block-wrapper.is-selected > .studio-block-chip {
   opacity: 1;

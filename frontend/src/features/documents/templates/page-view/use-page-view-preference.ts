@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
  * Whether the page view (the real PDF as the editing surface) is on when a person has not chosen yet. It is the default
  * since the browser checks (rounds 1 to 3); the classic canvas stays one click away in the Editing view toggle.
  */
-export const PAGE_VIEW_DEFAULT = true;
+export const PAGE_VIEW_DEFAULT = false;
 
 /** One choice per person, kept in this browser only. Stored as "page" or "classic"; absent means the default. */
 export const pageViewKey = (userId: number | null): string =>

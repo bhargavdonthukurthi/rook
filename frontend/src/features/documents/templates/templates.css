@@ -442,6 +442,51 @@ object.tpl-preview-frame > iframe {
 .tpl-margin-grid .form-field {
   min-width: 0;
 }
+.tpl-choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.tpl-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.tpl-choice-card:hover {
+  background: var(--surface-subtle);
+}
+.tpl-choice-card[data-selected="true"] {
+  border-color: var(--brand);
+  background: var(--surface-subtle);
+}
+.input.tpl-choice-radio {
+  width: auto;
+  height: auto;
+  margin-block-start: var(--space-2);
+  padding: 0;
+  accent-color: var(--brand);
+  flex-shrink: 0;
+}
+.tpl-choice-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.tpl-choice-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.tpl-choice-desc {
+  font-size: var(--font-small);
+  color: var(--text-secondary);
+}
 .tpl-tab-sep {
   height: 1px;
   background: var(--border);

@@ -125,10 +125,10 @@ export async function setupTemplates(
     pageView = false,
   }: { world?: TemplateWorld; role?: Role; modules?: string[]; pageView?: boolean } = {},
 ) {
-  // The editor opens in Page view by default. Most editor tests drive the classic canvas, so they start there; a test of the
-  // default itself (or of Page view) passes `pageView: true` and leaves the stored choice alone.
-  if (!pageView && window.localStorage.getItem("solohq-template-page-view:7") === null)
-    window.localStorage.setItem("solohq-template-page-view:7", "classic");
+  // The editor opens on the interactive canvas by default. Tests specifically verifying Page view
+  // opt in via `pageView: true` when no user choice has been saved yet.
+  if (pageView && window.localStorage.getItem("solohq-template-page-view:7") === null)
+    window.localStorage.setItem("solohq-template-page-view:7", "page");
   const root = `${base}/organizations/:id/document-templates`;
   const refuse = () =>
     HttpResponse.json({ detail: "schema must be at most 65536 bytes" }, { status: world.putStatus });

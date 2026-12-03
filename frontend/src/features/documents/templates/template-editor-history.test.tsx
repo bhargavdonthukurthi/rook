@@ -135,7 +135,7 @@ describe("Template editor studio flows", () => {
   it("selecting a block opens its inspector, and deleting its row selects the row that takes its place", async () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    expect(screen.getByTestId("inspector-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-document")).toBeInTheDocument();
     const wrapper = document.querySelector<HTMLElement>(
       ".dnd-row-item .doc-block-wrapper",
     )!;
@@ -143,10 +143,10 @@ describe("Template editor studio flows", () => {
     expect(
       screen.getByRole("group", { name: "Inspector view" }),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("inspector-empty")).toBeNull();
+    expect(screen.queryByTestId("inspector-document")).toBeNull();
     await user.click(screen.getAllByRole("button", { name: "Delete row" })[0]!);
     // Nothing is lost to an empty inspector: the next row is selected and shows its Row actions.
-    expect(screen.queryByTestId("inspector-empty")).toBeNull();
+    expect(screen.queryByTestId("inspector-document")).toBeNull();
     expect(screen.getByTestId("row-inspector")).toBeInTheDocument();
     expect(
       screen.getByRole("group", { name: "Row actions" }),
@@ -180,7 +180,6 @@ describe("Template editor studio flows", () => {
   it("a document setting is undoable and merges rapid typing into one step", async () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    await user.click(screen.getByRole("tab", { name: "Document" }));
     const label = screen.getByRole("textbox", { name: "Tax number label" });
     const original = (label as HTMLInputElement).value;
     await user.clear(label);

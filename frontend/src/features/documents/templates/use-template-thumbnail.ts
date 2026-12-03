@@ -323,14 +323,15 @@ export function useTemplateThumbnail({
 
   // The newest inputs, so a render started for an older card state reads the design it was asked for at start time.
   const latest = useRef<{
+    id: string;
     org: Organization;
     kind: TemplateKind;
     value: TemplateValue;
     context: RequestContext;
     store: typeof store;
-  }>({ org, kind, value, context, store });
+  }>({ id, org, kind, value, context, store });
   useEffect(() => {
-    latest.current = { org, kind, value, context, store };
+    latest.current = { id, org, kind, value, context, store };
   });
 
   const key = useMemo(
@@ -388,6 +389,7 @@ export function useTemplateThumbnail({
         setOutcome({ key, status: "ready", url: made });
       } catch (error) {
         if (stopped || isAbort(error)) return;
+        console.warn("[template-thumbnail]", latest.current.id, error);
         setOutcome({ key, status: "failed", url: null });
       }
     })();

@@ -107,6 +107,8 @@ test("the Letters tab lists a starter per letter type in groups, and 'Use this s
   const experience = screen.getByRole("group", { name: "Experience letter" });
   expect(within(experience).getByRole("heading", { name: "Experience certificate" })).toBeVisible();
   await user.click(within(experience).getByRole("button", { name: "Use this starter: Experience certificate" }));
+  const dialog = await screen.findByRole("dialog", { name: "New template" });
+  await user.click(within(dialog).getByRole("button", { name: "Create template" }));
   await waitFor(() => expect(w.puts.some((put) => put.method === "POST")).toBe(true));
   expect(w.puts.find((put) => put.method === "POST")?.body).toMatchObject({
     kind: "letter",

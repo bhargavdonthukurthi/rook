@@ -29,6 +29,7 @@ import {
 } from "./header-model";
 import { sectionOfBlock } from "./section-order";
 import { NumberField } from "./studio/number-field";
+import { marginLabelMm, resolveMarginsMm } from "./page-settings";
 import { BlockTextStyles, TextStyleSection } from "./text-style-section";
 import {
   Revealed,
@@ -72,6 +73,7 @@ import {
   type SpacerBlock,
   type PageBreakBlock,
   PAGE_BREAK_ROOM_MAX_MM,
+  type PageConfig,
   type TaxDisplay,
   type TemplateBlock,
   type TemplateLayoutSchema,
@@ -1477,14 +1479,18 @@ const HEADER_LOOK_OPTIONS: { value: HeaderStyleLook; label: string }[] = [
 function HeaderInspector({
   block,
   brand,
+  pageConfig,
   organization,
   set,
+  onPageConfig,
   classic,
 }: {
   block: CompanyHeaderBlock;
   brand: TemplateLayoutSchema["brandConfig"];
+  pageConfig: PageConfig;
   organization: Organization | undefined;
   set: Patch<CompanyHeaderBlock>;
+  onPageConfig: (patch: Partial<PageConfig>) => void;
   /** The page style is classic: the header look applies (the standard page ignores it). */
   classic: boolean;
 }) {
@@ -1493,6 +1499,95 @@ function HeaderInspector({
   const layoutMode = settings.layoutMode ?? "standard";
   const change = (patch: Partial<NonNullable<CompanyHeaderBlock["settings"]>>) =>
     set({ settings: { ...block.settings, ...patch } });
+
+  const handledByLetterhead =
+    pageConfig.isPreprintedLetterhead &&
+    pageConfig.headerOnLetterhead !== "print";
+
+  if (handledByLetterhead) {
+    const resolvedMargins = resolveMarginsMm(pageConfig.marginsMm, classic);
+    const hasLetterhead =
+      typeof organization?.letterhead_url === "string" &&
+      organization.letterhead_url.trim() !== "";
+    return (
+      <>
+        <Group title="Letterhead header">
+          <p className="field-hint">
+            Your letterhead background provides the company header on exported PDFs.
+          </p>
+          {!hasLetterhead && organization && (
+            <p className="field-hint">
+              No letterhead uploaded yet —{" "}
+              <SettingsLink orgId={organization.id} section="branding" external>
+                upload one in Settings ↗
+              </SettingsLink>
+            </p>
+          )}
+          <div className="tpl-margin-grid">
+            <NumberField
+              label="Top safe margin"
+              unit="mm"
+              min={15}
+              max={120}
+              value={marginLabelMm(resolvedMargins.top)}
+              onChange={(top) =>
+                onPageConfig({
+                  marginsMm: {
+                    ...(pageConfig.marginsMm ?? {
+                      top: 15,
+                      right: 15,
+                      bottom: 15,
+                      left: 15,
+                    }),
+                    top,
+                  },
+                })
+              }
+            />
+            <NumberField
+              label="Bottom safe margin"
+              unit="mm"
+              min={15}
+              max={90}
+              value={marginLabelMm(resolvedMargins.bottom)}
+              onChange={(bottom) =>
+                onPageConfig({
+                  marginsMm: {
+                    ...(pageConfig.marginsMm ?? {
+                      top: 15,
+                      right: 15,
+                      bottom: 15,
+                      left: 15,
+                    }),
+                    bottom,
+                  },
+                })
+              }
+            />
+          </div>
+          <Toggle
+            label="Print company details over letterhead"
+            checked={false}
+            onChange={(checked) =>
+              onPageConfig({ headerOnLetterhead: checked ? "print" : "hide" })
+            }
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onPageConfig({
+                isPreprintedLetterhead: false,
+                headerOnLetterhead: undefined,
+              })
+            }
+          >
+            Turn off letterhead background
+          </Button>
+        </Group>
+      </>
+    );
+  }
 
   const currentSlots: HeaderSlots = settings.slots ?? seedHeaderSlots(settings, brand);
   const setSlotList = (slotKey: HeaderSlotKey, entries: HeaderSlotEntry[]) =>
@@ -1750,8 +1845,15 @@ export function BlockInspector({
         <HeaderInspector
           block={block}
           brand={schema.brandConfig}
+          pageConfig={schema.pageConfig}
           organization={organization}
           set={set}
+          onPageConfig={(patch) =>
+            onChange({
+              ...schema,
+              pageConfig: { ...schema.pageConfig, ...patch },
+            })
+          }
           classic={classic}
         />
       );

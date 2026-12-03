@@ -41,8 +41,11 @@ import {
   ImportTemplateDialog,
   NewTemplateDialog,
   RenameTemplateDialog,
+  applyNewTemplateSetup,
+  type NewTemplateSetup,
   type StartFrom,
 } from "./template-dialogs";
+import { orgHas } from "./studio/document-panel";
 import { TemplateCard } from "./template-card";
 import {
   KIND_LABEL,
@@ -140,7 +143,7 @@ const usageText = (count: number) =>
 
 type DialogState =
   | { type: "import" }
-  | { type: "new"; start?: StartFrom }
+  | { type: "new"; start?: StartFrom; suggestedName?: string }
   | { type: "rename"; item: TemplateItem }
   | null;
 
@@ -288,7 +291,12 @@ export default function TemplateGalleryPage() {
     </Button>
   );
 
-  function create(name: string, from: StartFrom, category: string | null) {
+  function create(
+    name: string,
+    from: StartFrom,
+    category: string | null,
+    setup: NewTemplateSetup,
+  ) {
     if (from.type === "template") {
       const source = library.items.find(
         (item) => item.id === from.id && item.kind === kind,
@@ -296,16 +304,18 @@ export default function TemplateGalleryPage() {
       if (!source) return Promise.reject(new Error("That template no longer exists."));
       return add(
         createTemplate(name, kind, "", {
-          layoutSchemaV2: source.layoutSchemaV2,
+          layoutSchemaV2: applyNewTemplateSetup(source.layoutSchemaV2, setup),
           pdfLayout: source.pdfLayout ?? null,
           category: kind === "letter" ? category : null,
         }),
       );
     }
-    if (!designById(from.id))
+    const starter = designById(from.id);
+    if (!starter)
       return Promise.reject(new Error("That starter does not exist."));
     return add(
       createTemplate(name, kind, from.id, {
+        layoutSchemaV2: applyNewTemplateSetup(designSchema(starter), setup),
         category: kind === "letter" ? category : null,
       }),
     );
@@ -342,24 +352,18 @@ export default function TemplateGalleryPage() {
       setProblem("The template file could not be saved. Try again.");
     }
   }
-  /** "Use this design" and "Start from blank": a template of its own from the design, opened for editing. */
-  async function createFromDesign(design: Design) {
-    const item = createTemplate(
-      freeName(design.blank ? "Blank template" : design.name, kind, library),
-      kind,
-      design.id,
-      // A letter starter files the template under its letter type; every other design has no category.
-      design.category ? { category: design.category } : {},
-    );
-    const error = await commit(
-      addTemplate(library, item),
-      "Template created.",
-    );
-    if (error) setProblem(error);
-    else {
-      setProblem("");
-      openEditor(item.id);
-    }
+  /** Opens the Letterhead & Page Setup modal pre-filled from the chosen starter or blank design. */
+  function openSetupFromDesign(design: Design) {
+    setProblem("");
+    setDialog({
+      type: "new",
+      start: { type: "design", id: design.id },
+      suggestedName: freeName(
+        design.blank ? "Blank template" : design.name,
+        kind,
+        library,
+      ),
+    });
   }
 
   /** One built-in starter: its picture, what it holds, "Use this starter" (the new template keeps its letter type) and "View". */
@@ -388,7 +392,7 @@ export default function TemplateGalleryPage() {
                 size="sm"
                 aria-label={`Use this starter: ${design.name}`}
                 disabled={busy}
-                onClick={() => void createFromDesign(design)}
+                onClick={() => openSetupFromDesign(design)}
               >
                 <Pencil aria-hidden="true" />
                 Use this starter
@@ -423,7 +427,7 @@ export default function TemplateGalleryPage() {
       </Button>
       <Button
         variant="secondary"
-        onClick={() => void createFromDesign(blankDesignForKind(kind))}
+        onClick={() => openSetupFromDesign(blankDesignForKind(kind))}
         disabled={busy}
       >
         <FilePlus aria-hidden="true" />
@@ -530,7 +534,7 @@ export default function TemplateGalleryPage() {
             action={
               canEdit ? (
                 <Button
-                  onClick={() => void createFromDesign(blankDesignForKind(kind))}
+                  onClick={() => openSetupFromDesign(blankDesignForKind(kind))}
                   disabled={busy}
                 >
                   Start from blank
@@ -754,6 +758,9 @@ export default function TemplateGalleryPage() {
           library={library}
           capabilityContext={capabilityContext}
           initialStart={dialog.start}
+          suggestedName={dialog.suggestedName}
+          orgId={organization.id}
+          hasLetterhead={orgHas(organization, "letterhead_url")}
           onCreate={create}
           close={() => setDialog(null)}
         />

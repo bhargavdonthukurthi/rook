@@ -10,6 +10,7 @@ import { useAuth } from "../../../auth/provider";
 import { useWorkspace } from "../../../app/workspace-context";
 import type { Organization } from "../../../api/contracts";
 import { isAbort } from "../../../api/errors";
+import { shutdownRenderWorker } from "../../../document-engine/render-client";
 import { DocumentEngineError } from "../../../document-engine/types";
 import { previewDraft } from "./sample";
 import type { TemplateKind } from "./template-model";
@@ -29,6 +30,8 @@ export interface TemplatePreview {
   rendering: boolean;
   /** Why the newest design could not be drawn; empty when it could. */
   error: string;
+  /** True when the error indicates a stale worker or chunk mismatch from a fresh deploy. */
+  needsReload?: boolean;
   retry: () => void;
 }
 
@@ -41,7 +44,36 @@ export interface UseTemplatePreviewOptions {
   debounceMs?: number;
 }
 
-type Outcome = { token: string; error: string };
+type Outcome = { token: string; error: string; needsReload?: boolean };
+
+const STALE_WORKER_OR_CHUNK_RE =
+  /older than the page|dynamically imported module|importing a module script failed|failed to fetch/i;
+
+function classifyPreviewError(error: unknown): { error: string; needsReload: boolean } {
+  console.error("[template-preview]", error);
+  if (error instanceof DocumentEngineError) {
+    return { error: error.message, needsReload: false };
+  }
+  if (error instanceof Error) {
+    if (STALE_WORKER_OR_CHUNK_RE.test(error.message)) {
+      return {
+        error: "A newer version of SoloHQ was deployed. Reload the page to draw the preview.",
+        needsReload: true,
+      };
+    }
+    const detail = error.message.trim();
+    return {
+      error: detail
+        ? `The sample page could not be drawn (${detail}). Try again.`
+        : "The sample page could not be drawn. Try again.",
+      needsReload: false,
+    };
+  }
+  return {
+    error: "The sample page could not be drawn. Try again.",
+    needsReload: false,
+  };
+}
 
 /**
  * Draws the template on the sample document with the real PDF engine: `createDocumentPdf` over
@@ -102,13 +134,11 @@ export function useTemplatePreview({
           } catch (error) {
             if (owner.signal.aborted || isAbort(error)) return;
             finished.current = token;
+            const classified = classifyPreviewError(error);
             setOutcome({
               token,
-              // The engine words its own refusals for people ("a table word cannot fit"); anything else stays generic.
-              error:
-                error instanceof DocumentEngineError
-                  ? error.message
-                  : "The sample page could not be drawn. Try again.",
+              error: classified.error,
+              needsReload: classified.needsReload,
             });
           }
         })();
@@ -133,7 +163,10 @@ export function useTemplatePreview({
     url,
     rendering: active && outcome?.token !== token,
     error: outcome?.token === token ? outcome.error : "",
+    needsReload: outcome?.token === token ? outcome.needsReload : false,
     retry: () => {
+      // Restart any wedged or stale worker before attempting a fresh draw.
+      shutdownRenderWorker();
       // "Try again" is a request, not an edit: it draws at once.
       retried.current = true;
       setAttempt((count) => count + 1);
@@ -159,9 +192,20 @@ export function PdfPreviewFrame({
           tone="error"
           title="The preview could not be drawn"
           action={
-            <Button variant="secondary" size="sm" onClick={preview.retry}>
-              Try again
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {preview.needsReload && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => window.location.reload()}
+                >
+                  Reload page
+                </Button>
+              )}
+              <Button variant="secondary" size="sm" onClick={preview.retry}>
+                Try again
+              </Button>
+            </div>
           }
         >
           {preview.error}

@@ -297,6 +297,24 @@ describe("PdfPreviewFrame", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  test("a stale-worker or chunk error offers Reload page alongside Try again", async () => {
+    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render_.mockRejectedValueOnce(
+      new Error("The render worker is older than the page that asked for this render."),
+    );
+    const view = hook({ org, kind: "quote", value: classic() });
+    await settle();
+    expect(consoleErr).toHaveBeenCalled();
+    expect(view.result.current.needsReload).toBe(true);
+    expect(view.result.current.error).toContain("Reload the page");
+    render(
+      <PdfPreviewFrame preview={view.result.current} />,
+    );
+    expect(screen.getByRole("button", { name: "Reload page" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+    consoleErr.mockRestore();
+  });
+
   test("before the first frame a placeholder reports that the preview is being prepared", () => {
     render(<PdfPreviewFrame preview={{ url: null, rendering: true, error: "", retry: vi.fn() }} />);
     expect(screen.queryByTitle(PREVIEW_FRAME_TITLE)).toBeNull();

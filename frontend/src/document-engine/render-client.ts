@@ -315,6 +315,11 @@ function onWorkerMessage(reply: WorkerReply) {
       // This worker cannot shape Arabic: the spec (and later ones like it) render here instead.
       state.shaperSupported = false;
       runOnMainThread(job);
+    } else if (/render worker is older/i.test(reply.error.message)) {
+      logOnce("Stale render worker detected; rendering on the main thread.");
+      state.disabled = true;
+      shutdownRenderWorker();
+      runOnMainThread(job);
     } else fail(job, fromWireError(reply.error));
   }
   pump();

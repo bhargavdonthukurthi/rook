@@ -5,10 +5,19 @@ import { z } from "zod";
 import {
   FileUpload,
   FormDialog,
+  FormField,
+  Input,
   RHFField,
   RHFSelect,
+  Select,
 } from "../../../design-system";
 import { LETTER_TYPE_OPTIONS } from "./letter-types";
+import {
+  PAPERS,
+  resolveMarginsMm,
+  resolvePaper,
+} from "./page-settings";
+import { SettingsLink } from "./template-controls";
 import { KIND_LABEL, KIND_TYPE_LABEL } from "./template-labels";
 import {
   MAX_TEMPLATE_FILE_BYTES,
@@ -19,11 +28,136 @@ import { nameTaken } from "./template-names";
 import {
   TEMPLATE_TEXT_LIMITS,
   blankDesignForKind,
+  designById,
+  designSchema,
   designsForKind,
   type TemplateCapabilityContext,
   type TemplateKind,
   type TemplateLibrary,
 } from "./template-model";
+import type {
+  PageConfig,
+  PaperSize,
+  TemplateLayoutSchema,
+} from "./types/template-schema";
+
+export type HeaderSetupMode = "letterhead" | "letterhead_overlay" | "branded";
+
+export interface NewTemplateSetup {
+  headerMode: HeaderSetupMode;
+  topMarginMm: number;
+  bottomMarginMm: number;
+  paperSize: PaperSize;
+  orientation: PageConfig["orientation"];
+}
+
+/** Default top/bottom safe zone in mm aligned with `reserveLetterheadSpace` (>= 105pt / >= 60pt). */
+export const LETTERHEAD_DEFAULT_SAFE_TOP_MM = 38;
+export const LETTERHEAD_DEFAULT_SAFE_BOTTOM_MM = 22;
+
+export function applyNewTemplateSetup(
+  schema: TemplateLayoutSchema,
+  setup: NewTemplateSetup,
+): TemplateLayoutSchema {
+  const basePage = schema.pageConfig;
+  const classic = basePage.chrome === "classic";
+  const currentMargins = basePage.marginsMm ?? {
+    top: 15,
+    right: 15,
+    bottom: 15,
+    left: 15,
+  };
+  const currentHeaderMode: HeaderSetupMode = basePage.isPreprintedLetterhead
+    ? basePage.headerOnLetterhead === "print"
+      ? "letterhead_overlay"
+      : "letterhead"
+    : "branded";
+  const currentPaper = resolvePaper(basePage).id;
+  const currentOrientation = basePage.orientation ?? "portrait";
+
+  // When nothing about header mode, margins, paper or orientation differs from the starter's defaults,
+  // return the starter schema untouched so its snapshot remains exact.
+  const currentSafeTop = currentMargins.top;
+  const currentSafeBottom = currentMargins.bottom;
+  if (
+    setup.headerMode === currentHeaderMode &&
+    setup.paperSize === currentPaper &&
+    setup.orientation === currentOrientation &&
+    setup.topMarginMm === currentSafeTop &&
+    setup.bottomMarginMm === currentSafeBottom
+  ) {
+    return schema;
+  }
+
+  const nextMargins =
+    setup.headerMode === "branded" && classic && setup.topMarginMm === currentSafeTop
+      ? currentMargins
+      : {
+          ...currentMargins,
+          top: setup.topMarginMm,
+          bottom: setup.bottomMarginMm,
+        };
+
+  const nextPageConfig: PageConfig = {
+    ...basePage,
+    size: setup.paperSize === "letter" ? "LETTER" : "A4",
+    paperSize: setup.paperSize,
+    orientation: setup.orientation,
+    isPreprintedLetterhead: setup.headerMode !== "branded",
+    marginsMm: nextMargins,
+    ...(setup.headerMode === "letterhead"
+      ? { headerOnLetterhead: "hide" as const }
+      : setup.headerMode === "letterhead_overlay"
+        ? { headerOnLetterhead: "print" as const }
+        : {}),
+  };
+  if (setup.headerMode === "branded") {
+    delete nextPageConfig.headerOnLetterhead;
+  }
+
+  return {
+    ...schema,
+    pageConfig: nextPageConfig,
+  };
+}
+
+function resolveStartSchema(
+  from: StartFrom,
+  library: TemplateLibrary,
+  kind: TemplateKind,
+): { schema: TemplateLayoutSchema; category?: string } | null {
+  if (from.type === "template") {
+    const item = library.items.find(
+      (candidate) => candidate.id === from.id && candidate.kind === kind,
+    );
+    return item
+      ? { schema: item.layoutSchemaV2, category: item.category ?? undefined }
+      : null;
+  }
+  const design = designById(from.id);
+  return design ? { schema: designSchema(design), category: design.category } : null;
+}
+
+function setupDefaultsForSchema(schema: TemplateLayoutSchema): NewTemplateSetup {
+  const p = schema.pageConfig;
+  const headerMode: HeaderSetupMode = p.isPreprintedLetterhead
+    ? p.headerOnLetterhead === "print"
+      ? "letterhead_overlay"
+      : "letterhead"
+    : "branded";
+  const resolved = resolveMarginsMm(p.marginsMm, p.chrome === "classic");
+  return {
+    headerMode,
+    topMarginMm: p.isPreprintedLetterhead
+      ? Math.max(Math.round(resolved.top), LETTERHEAD_DEFAULT_SAFE_TOP_MM)
+      : p.marginsMm.top,
+    bottomMarginMm: p.isPreprintedLetterhead
+      ? Math.max(Math.round(resolved.bottom), LETTERHEAD_DEFAULT_SAFE_BOTTOM_MM)
+      : p.marginsMm.bottom,
+    paperSize: resolvePaper(p).id,
+    orientation: p.orientation ?? "portrait",
+  };
+}
 
 function nameSchema(
   library: TemplateLibrary,
@@ -62,6 +196,9 @@ export function NewTemplateDialog({
   library,
   capabilityContext,
   initialStart,
+  suggestedName,
+  orgId,
+  hasLetterhead = false,
   onCreate,
   close,
 }: {
@@ -69,11 +206,16 @@ export function NewTemplateDialog({
   library: TemplateLibrary;
   capabilityContext?: TemplateCapabilityContext;
   initialStart?: StartFrom;
+  /** Pre-filled free template name when opening from a starter or "Start from blank". */
+  suggestedName?: string;
+  orgId?: number;
+  hasLetterhead?: boolean;
   /** Resolves when the template was created; a rejection keeps the dialog open and shows its message. */
   onCreate: (
     name: string,
     from: StartFrom,
     category: string | null,
+    setup: NewTemplateSetup,
   ) => Promise<void>;
   close: () => void;
 }) {
@@ -87,8 +229,48 @@ export function NewTemplateDialog({
     [library, kind],
   );
   type Values = z.infer<typeof schema>;
+  const defaultStart: StartFrom = initialStart ?? {
+    type: "design",
+    id: blankDesignForKind(kind).id,
+  };
+  const initialResolved = useMemo(
+    () => resolveStartSchema(defaultStart, library, kind),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- initialStart & kind initialize dialog defaults once per mount
+    [kind],
+  );
+  const initialSetup = useMemo(
+    () =>
+      initialResolved
+        ? setupDefaultsForSchema(initialResolved.schema)
+        : ({
+            headerMode: "branded",
+            topMarginMm: 15,
+            bottomMarginMm: 15,
+            paperSize: "a4",
+            orientation: "portrait",
+          } satisfies NewTemplateSetup),
+    [initialResolved],
+  );
+  const [setup, setSetup] = useState<NewTemplateSetup>(initialSetup);
+  const [setupDirty, setSetupDirty] = useState(false);
+
+  const starterDesigns = designsForKind(kind, capabilityContext);
+  const initialDesignMissing =
+    defaultStart.type === "design" &&
+    !starterDesigns.some((design) => design.id === defaultStart.id)
+      ? designById(defaultStart.id)
+      : undefined;
+
   const options = [
-    ...designsForKind(kind, capabilityContext).map((design) => ({
+    ...(initialDesignMissing
+      ? [
+          {
+            value: startValue({ type: "design", id: initialDesignMissing.id }),
+            label: `${initialDesignMissing.name} (starter)`,
+          },
+        ]
+      : []),
+    ...starterDesigns.map((design) => ({
       value: startValue({ type: "design", id: design.id }),
       label: design.blank ? "Blank" : `${design.name} (starter)`,
     })),
@@ -102,28 +284,74 @@ export function NewTemplateDialog({
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      name: "",
-      start: startValue(
-        initialStart ?? { type: "design", id: blankDesignForKind(kind).id },
-      ),
-      letterType: "",
+      name: suggestedName ?? "",
+      start: startValue(defaultStart),
+      letterType:
+        kind === "letter" && initialResolved?.category
+          ? initialResolved.category
+          : "",
     },
   });
+
+  const handleHeaderModeChange = (mode: HeaderSetupMode) => {
+    setSetupDirty(true);
+    setSetup((prev) => {
+      if (mode === "branded") {
+        const startFrom = parseStart(form.getValues("start"));
+        const base = startFrom
+          ? resolveStartSchema(startFrom, library, kind)?.schema.pageConfig
+              .marginsMm
+          : undefined;
+        return {
+          ...prev,
+          headerMode: mode,
+          topMarginMm: base?.top ?? 15,
+          bottomMarginMm: base?.bottom ?? 15,
+        };
+      }
+      return {
+        ...prev,
+        headerMode: mode,
+        topMarginMm: Math.max(prev.topMarginMm, LETTERHEAD_DEFAULT_SAFE_TOP_MM),
+        bottomMarginMm: Math.max(
+          prev.bottomMarginMm,
+          LETTERHEAD_DEFAULT_SAFE_BOTTOM_MM,
+        ),
+      };
+    });
+  };
+
+  const handleStartChange = (nextStartValue: string) => {
+    form.setValue("start", nextStartValue, { shouldDirty: true });
+    const parsed = parseStart(nextStartValue);
+    if (!parsed) return;
+    const resolved = resolveStartSchema(parsed, library, kind);
+    if (!resolved) return;
+    if (kind === "letter") {
+      form.setValue("letterType", resolved.category ?? "", {
+        shouldDirty: true,
+      });
+    }
+    if (!setupDirty) {
+      setSetup(setupDefaultsForSchema(resolved.schema));
+    }
+  };
+
   const noun = KIND_LABEL[kind].one;
   return (
     <FormDialog
       open
       title="New template"
-      description={`A template sets how your ${KIND_LABEL[kind].many} look. Start from a starter or copy one of your own templates, then change what you need.`}
+      description={`Configure letterhead background, paper size and starting layout for your ${noun} template.`}
       submitLabel="Create template"
-      dirty={form.formState.isDirty}
+      dirty={form.formState.isDirty || setupDirty}
       onOpenChange={(open) => {
         if (!open) close();
       }}
       onSubmit={form.handleSubmit(async (values) => {
         const from = parseStart(values.start);
         if (!from) return;
-        await onCreate(values.name, from, values.letterType || null);
+        await onCreate(values.name, from, values.letterType || null, setup);
         close();
       })}
     >
@@ -141,6 +369,7 @@ export function NewTemplateDialog({
           name="start"
           label="Start from"
           options={options}
+          onValueChange={(value) => handleStartChange(value)}
         />
         {kind === "letter" && (
           <RHFSelect
@@ -151,6 +380,171 @@ export function NewTemplateDialog({
             hint="Each letter type can have its own default template."
           />
         )}
+
+        <fieldset className="border-0 p-0 m-0">
+          <legend className="text-sm font-medium text-foreground mb-2">
+            Header &amp; letterhead
+          </legend>
+          <div className="tpl-choice-group" role="radiogroup" aria-label="Header and letterhead">
+            <label
+              htmlFor="tpl-header-letterhead"
+              className="tpl-choice-card"
+              data-selected={setup.headerMode === "letterhead"}
+            >
+              <Input
+                id="tpl-header-letterhead"
+                type="radio"
+                name="headerMode"
+                value="letterhead"
+                checked={setup.headerMode === "letterhead"}
+                onChange={() => handleHeaderModeChange("letterhead")}
+                className="tpl-choice-radio"
+              />
+              <span className="tpl-choice-body">
+                <span className="tpl-choice-title">Use my letterhead background</span>
+                <span className="tpl-choice-desc">
+                  Reserves top &amp; bottom space for your letterhead file and leaves the built-in company header out.
+                </span>
+                {!hasLetterhead && orgId !== undefined && (
+                  <span className="tpl-choice-desc">
+                    No letterhead uploaded yet —{" "}
+                    <SettingsLink orgId={orgId} section="branding" external>
+                      upload one in Settings ↗
+                    </SettingsLink>
+                  </span>
+                )}
+              </span>
+            </label>
+
+            <label
+              htmlFor="tpl-header-overlay"
+              className="tpl-choice-card"
+              data-selected={setup.headerMode === "letterhead_overlay"}
+            >
+              <Input
+                id="tpl-header-overlay"
+                type="radio"
+                name="headerMode"
+                value="letterhead_overlay"
+                checked={setup.headerMode === "letterhead_overlay"}
+                onChange={() => handleHeaderModeChange("letterhead_overlay")}
+                className="tpl-choice-radio"
+              />
+              <span className="tpl-choice-body">
+                <span className="tpl-choice-title">Letterhead + company details on top</span>
+                <span className="tpl-choice-desc">
+                  Uses your letterhead background and also prints your company header details over it.
+                </span>
+              </span>
+            </label>
+
+            <label
+              htmlFor="tpl-header-branded"
+              className="tpl-choice-card"
+              data-selected={setup.headerMode === "branded"}
+            >
+              <Input
+                id="tpl-header-branded"
+                type="radio"
+                name="headerMode"
+                value="branded"
+                checked={setup.headerMode === "branded"}
+                onChange={() => handleHeaderModeChange("branded")}
+                className="tpl-choice-radio"
+              />
+              <span className="tpl-choice-body">
+                <span className="tpl-choice-title">Company details header (plain paper)</span>
+                <span className="tpl-choice-desc">
+                  Draws your logo, company name, address, and TRN directly on a clean page.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        {setup.headerMode !== "branded" && (
+          <div className="tpl-margin-grid">
+            <FormField
+              label="Top safe margin (mm)"
+              hint="Space reserved for your letterhead header."
+            >
+              <Input
+                type="number"
+                min={15}
+                max={120}
+                value={setup.topMarginMm}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (!Number.isNaN(val)) {
+                    setSetupDirty(true);
+                    setSetup((prev) => ({
+                      ...prev,
+                      topMarginMm: Math.min(120, Math.max(15, val)),
+                    }));
+                  }
+                }}
+              />
+            </FormField>
+            <FormField
+              label="Bottom safe margin (mm)"
+              hint="Space reserved for your letterhead footer."
+            >
+              <Input
+                type="number"
+                min={15}
+                max={90}
+                value={setup.bottomMarginMm}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (!Number.isNaN(val)) {
+                    setSetupDirty(true);
+                    setSetup((prev) => ({
+                      ...prev,
+                      bottomMarginMm: Math.min(90, Math.max(15, val)),
+                    }));
+                  }
+                }}
+              />
+            </FormField>
+          </div>
+        )}
+
+        <div className="tpl-margin-grid">
+          <FormField label="Paper size">
+            <Select
+              value={setup.paperSize}
+              onChange={(e) => {
+                setSetupDirty(true);
+                setSetup((prev) => ({
+                  ...prev,
+                  paperSize: e.target.value as PaperSize,
+                }));
+              }}
+            >
+              {PAPERS.map((paper) => (
+                <option key={paper.id} value={paper.id}>
+                  {paper.label}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Orientation">
+            <Select
+              value={setup.orientation}
+              onChange={(e) => {
+                setSetupDirty(true);
+                setSetup((prev) => ({
+                  ...prev,
+                  orientation: e.target.value as PageConfig["orientation"],
+                }));
+              }}
+            >
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </Select>
+          </FormField>
+        </div>
+
         <p className="text-secondary">
           This template is for {KIND_LABEL[kind].many}. The type cannot be
           changed later.

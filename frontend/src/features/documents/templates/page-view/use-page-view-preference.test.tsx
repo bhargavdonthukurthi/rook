@@ -15,23 +15,23 @@ afterEach(() => {
 });
 
 describe("the editing view preference", () => {
-  it("defaults to the page view", () => {
-    expect(PAGE_VIEW_DEFAULT).toBe(true);
+  it("defaults to the interactive canvas view", () => {
+    expect(PAGE_VIEW_DEFAULT).toBe(false);
     const { result } = renderHook(() => usePageViewPreference(7));
-    expect(result.current[0]).toBe(true);
+    expect(result.current[0]).toBe(false);
   });
 
   it("is remembered per user and read back by the next visit", () => {
     const first = renderHook(() => usePageViewPreference(7));
-    act(() => first.result.current[1](false));
-    expect(window.localStorage.getItem(pageViewKey(7))).toBe("classic");
-    first.unmount();
-    expect(renderHook(() => usePageViewPreference(7)).result.current[0]).toBe(false);
-    // Another person on the same browser has their own choice (the default).
-    expect(renderHook(() => usePageViewPreference(8)).result.current[0]).toBe(true);
-    const again = renderHook(() => usePageViewPreference(7));
-    act(() => again.result.current[1](true));
+    act(() => first.result.current[1](true));
     expect(window.localStorage.getItem(pageViewKey(7))).toBe("page");
+    first.unmount();
+    expect(renderHook(() => usePageViewPreference(7)).result.current[0]).toBe(true);
+    // Another person on the same browser has their own choice (the default).
+    expect(renderHook(() => usePageViewPreference(8)).result.current[0]).toBe(false);
+    const again = renderHook(() => usePageViewPreference(7));
+    act(() => again.result.current[1](false));
+    expect(window.localStorage.getItem(pageViewKey(7))).toBe("classic");
   });
 
   it("keeps working for the visit when storage is blocked", () => {
@@ -42,14 +42,14 @@ describe("the editing view preference", () => {
       throw new Error("blocked");
     });
     const { result } = renderHook(() => usePageViewPreference(7));
-    expect(result.current[0]).toBe(true);
-    act(() => result.current[1](false));
     expect(result.current[0]).toBe(false);
+    act(() => result.current[1](true));
+    expect(result.current[0]).toBe(true);
   });
 
   it("ignores a stored value it does not know", () => {
     window.localStorage.setItem(pageViewKey(7), "sideways");
-    expect(renderHook(() => usePageViewPreference(7)).result.current[0]).toBe(true);
+    expect(renderHook(() => usePageViewPreference(7)).result.current[0]).toBe(false);
   });
 });
 

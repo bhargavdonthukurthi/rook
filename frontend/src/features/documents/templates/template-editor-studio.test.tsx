@@ -271,22 +271,42 @@ describe("Signers and fields", () => {
   });
 });
 
-describe("Live preview beside the sheet", () => {
-  it("is off until chosen, draws the real preview in its own pane and remembers the choice", async () => {
+describe("Preview mode and side-by-side Live preview", () => {
+  it("switches cleanly between Edit and Preview via Studio mode, and offers side-by-side Live preview in View menu", async () => {
     const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    const toggle = screen.getByRole("button", { name: "Live preview" });
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    const modeGroup = screen.getByRole("group", { name: "Studio mode" });
+    expect(within(modeGroup).getByRole("button", { name: "Edit" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     expect(document.querySelector(".studio-pane-preview")).toBeNull();
     expect(drawn).not.toHaveBeenCalled();
 
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(document.querySelector(".studio-shell")).toHaveAttribute("data-preview");
+    // 1-click switch to full-stage Preview and back to Edit.
+    await user.click(within(modeGroup).getByRole("button", { name: "Preview" }));
+    expect(within(modeGroup).getByRole("button", { name: "Preview" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("studio-stage-preview")).toBeVisible();
     expect(
       await screen.findByTitle("Template preview (sample data)"),
     ).toBeVisible();
     expect(drawn).toHaveBeenCalled();
+
+    await user.click(within(modeGroup).getByRole("button", { name: "Edit" }));
+    expect(screen.queryByTestId("studio-stage-preview")).toBeNull();
+
+    // Side-by-side Live preview in View menu remembers the preference per user.
+    await user.click(screen.getByRole("button", { name: "View" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /^Show side-by-side Live preview/ }),
+    );
+    expect(document.querySelector(".studio-shell")).toHaveAttribute("data-preview");
+    expect(
+      await screen.findByTitle("Template preview (sample data)"),
+    ).toBeVisible();
     expect(
       Object.keys(window.localStorage).some((key) =>
         key.startsWith(KEY_PREFIX),
@@ -295,13 +315,13 @@ describe("Live preview beside the sheet", () => {
 
     // The choice is per person and survives a new visit.
     cleanup();
-    await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    const nextVisit = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    expect(screen.getByRole("button", { name: "Live preview" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    expect(document.querySelector(".studio-shell")).toHaveAttribute("data-preview");
+    await nextVisit.user.click(screen.getByRole("button", { name: "View" }));
+    await nextVisit.user.click(
+      screen.getByRole("menuitem", { name: /^Hide side-by-side Live preview/ }),
     );
-    await user.click(screen.getByRole("button", { name: "Live preview" }));
     expect(
       Object.keys(window.localStorage).some((key) =>
         key.startsWith(KEY_PREFIX),
@@ -309,11 +329,16 @@ describe("Live preview beside the sheet", () => {
     ).toBe(false);
   });
 
-  it("is not offered on a narrow screen, which keeps the PDF Preview dialog", async () => {
+  it("omits side-by-side Live preview on a narrow screen while keeping Open PDF Preview dialog", async () => {
     setViewport(900);
-    await setupTemplates(`${EDITOR}/q1`, { world: world() });
+    const { user } = await setupTemplates(`${EDITOR}/q1`, { world: world() });
     await ready();
-    expect(screen.queryByRole("button", { name: "Live preview" })).toBeNull();
-    expect(screen.getByRole("button", { name: "PDF Preview" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View" }));
+    expect(
+      screen.queryByRole("menuitem", { name: /side-by-side Live preview/i }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("menuitem", { name: /^Open PDF Preview dialog/ }),
+    ).toBeVisible();
   });
 });

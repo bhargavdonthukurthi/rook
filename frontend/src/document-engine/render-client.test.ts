@@ -231,6 +231,26 @@ describe("protocol", () => {
     // An error is the render's answer, not a reason to give up on the worker.
     expect(canUseRenderWorker()).toBe(true);
   });
+
+  test("a stale render worker error disables the worker and falls back to the main thread", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const worker = manualWorker();
+    setRenderWorkerFactory(() => worker);
+    const job = renderPdf(specOf("stale"), {}, { mainThread });
+    worker.reply({
+      type: "error",
+      id: worker.posted[0]!.id,
+      error: {
+        name: "Error",
+        message: "The render worker is older than the page that asked for this render. Reload the page.",
+      },
+    });
+    expect(text(await job)).toBe("main:stale");
+    expect(worker.terminated).toBe(true);
+    expect(canUseRenderWorker()).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
 });
 
 describe("coalescing and cancellation", () => {

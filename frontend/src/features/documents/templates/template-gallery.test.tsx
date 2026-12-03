@@ -271,23 +271,40 @@ test("a large design shows no size warning: templates have their own storage", a
   expect(screen.queryByText(/close to the size limit/)).toBeNull();
 });
 
-test("with no templates of its own the page explains, and a design becomes a template in one step", async () => {
+test("with no templates of its own the page explains, and a starter opens setup pre-filled to create in one click", async () => {
   const { user, world } = await setupTemplates(GALLERY);
   expect(await screen.findByText("No quote templates of your own yet")).toBeVisible();
   expect(screen.getByText(`0 of ${MAX_TEMPLATES} templates`)).toBeVisible();
-  // One step from a design: named like the design, saved as its canvas.
   await user.click(screen.getByRole("button", { name: "Use this starter: Proposal" }));
+  const dialog = await screen.findByRole("dialog", { name: "New template" });
+  expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Proposal");
+  await user.click(within(dialog).getByRole("button", { name: "Create template" }));
   await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
   expect(savedLibrary(world).items[0]).toMatchObject({ name: "Proposal", kind: "quote" });
   expect(savedLibrary(world).items[0]!.layoutSchemaV2.rows.length).toBeGreaterThan(3);
 });
 
-test("Start from blank makes a blank template of the page's kind", async () => {
+test("Start from blank opens the setup modal and configures letterhead safe margins when selected", async () => {
   const { user, world } = await setupTemplates(`${GALLERY}?kind=invoice`);
   await user.click((await screen.findAllByRole("button", { name: "Start from blank" }))[0]!);
+  const dialog = await screen.findByRole("dialog", { name: "New template" });
+  expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Blank template");
+  // Even without a letterhead file uploaded yet, user can choose letterhead background and get a non-blocking Settings link.
+  const letterheadRadio = within(dialog).getByRole("radio", { name: /Use my letterhead background/i });
+  await user.click(letterheadRadio);
+  const uploadLink = within(dialog).getByRole("link", { name: /upload one in Settings/i });
+  expect(uploadLink).toHaveAttribute("target", "_blank");
+  expect(within(dialog).getByLabelText("Top safe margin (mm)")).toHaveValue(38);
+  expect(within(dialog).getByLabelText("Bottom safe margin (mm)")).toHaveValue(22);
+  await user.click(within(dialog).getByRole("button", { name: "Create template" }));
   await waitFor(() => expect(savedLibrary(world).items).toHaveLength(1));
   const [blank] = savedLibrary(world).items;
   expect(blank).toMatchObject({ name: "Blank template", kind: "invoice" });
+  expect(blank!.layoutSchemaV2.pageConfig).toMatchObject({
+    isPreprintedLetterhead: true,
+    headerOnLetterhead: "hide",
+    marginsMm: { top: 38, bottom: 22 },
+  });
   expect(blank!.layoutSchemaV2.rows.length).toBeLessThanOrEqual(3);
 });
 
