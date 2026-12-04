@@ -7,7 +7,6 @@ use crate::db::events::emit_event_full;
 use crate::error::AppError;
 
 pub const MAX_TEMPLATES_PER_ORG: usize = 100;
-pub const MAX_VERSIONS_PER_TEMPLATE: usize = 50;
 pub const SCHEMA_MAX_BYTES: usize = 64 * 1024;
 pub const NAME_MAX: usize = 60;
 
@@ -15,8 +14,6 @@ pub const NAME_TAKEN: &str = "A template with this name already exists";
 pub const LIMIT_REACHED: &str = "You can keep up to 100 templates. Delete one to add another.";
 pub const STALE: &str = "This template was changed elsewhere; reload it and try again";
 pub const KIND_MISMATCH: &str = "This template is for the other document type";
-#[allow(dead_code)]
-pub const NOT_FOUND: &str = "Resource not found";
 pub const CLIENT_KINDS: [&str; 4] = ["quote", "invoice", "letter", "receipt"];
 
 fn deserialize_optional_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>

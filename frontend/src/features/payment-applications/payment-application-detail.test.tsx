@@ -344,4 +344,41 @@ describe("PaymentApplicationDetailPage", () => {
     const downloadBtn = screen.getByRole("button", { name: /Download PDF/i });
     await user.click(downloadBtn);
   });
+
+  test("clicking Void Claim confirms and transitions status to void", async () => {
+    let sentStatus = "";
+    const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      onStatusUpdate: (st) => {
+        sentStatus = st;
+      },
+    });
+
+    const voidBtn = await screen.findByRole("button", { name: /Void Claim/i });
+    await user.click(voidBtn);
+
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      dialog.querySelector("button:last-child") ??
+        screen.getByRole("button", { name: /Void payment application/i }),
+    );
+
+    await waitFor(() => {
+      expect(sentStatus).toBe("void");
+    });
+  });
+
+  test("disables certification and invoicing and hides void/edit actions when voided", async () => {
+    await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      app: { ...mockApp, status: "void" },
+    });
+
+    await screen.findByRole("heading", { name: /PAYMENT APPLICATION #1/i });
+    expect(screen.getByText("Void")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Edit Claim/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Void Claim/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Mark Certified/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Generate Tax Invoice/i })).toBeDisabled();
+  });
 });

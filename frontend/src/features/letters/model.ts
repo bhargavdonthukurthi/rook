@@ -552,25 +552,6 @@ export function offerParagraphs(org: string, currency: string, o: Offer) {
     "We are excited about the value you will bring to our team and look forward to a long and successful association. Please sign and return a copy of this letter to confirm your acceptance.",
   ];
 }
-/** Source orphan helper retained for compatibility; deliberately no create-offer UI. */
-export function offerSpec(
-  org: Org,
-  o: Offer,
-  today: string = localCalendarDate(new Date()),
-) {
-  return baseLetterSpec(org, "Offer of Employment", [
-    text(date(today)),
-    text(o.candidate_name, true),
-    ...(o.candidate_address ? [text(o.candidate_address)] : []),
-    text("Subject: Offer of Employment", true),
-    text(`Dear ${o.candidate_name.split(" ")[0] || "Candidate"},`),
-    ...offerParagraphs(org.name, org.currency, o).map((s) => text(s)),
-    text("Sincerely,"),
-    text(o.hr_name || "", true),
-    text("Human Resources"),
-    text(org.name),
-  ]);
-}
 export function letterMetadata(v: LetterForm) {
   const undertaking = v.type === "undertaking";
   return {

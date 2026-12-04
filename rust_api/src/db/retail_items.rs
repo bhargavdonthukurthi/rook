@@ -6,12 +6,8 @@ use serde_json::{Value, json};
 
 #[allow(dead_code)]
 pub const PAGE_DEFAULT: i64 = 50;
-#[allow(dead_code)]
-pub const PAGE_MAX: i64 = 200;
 pub const SKU_DEFAULT_PREFIX: &str = "ITM";
 pub const SKU_PREFIX_LETTERS: usize = 3;
-#[allow(dead_code)]
-pub const SKU_DIGITS: usize = 4;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ItemImportRow {

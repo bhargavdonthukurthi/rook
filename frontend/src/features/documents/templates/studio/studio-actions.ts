@@ -1,6 +1,5 @@
 import { addColumn, insertRow, newBlock, setPageBreak } from "../layout-ops";
 import type {
-  GridColumn,
   LayoutGridRow,
   TemplateBlock,
   TemplateLayoutSchema,
@@ -30,14 +29,6 @@ export function rowOfBlock(
   return schema.rows.find((row) =>
     row.columns.some((column) => column.block.id === blockId),
   );
-}
-
-export function columnOfBlock(
-  row: LayoutGridRow | undefined,
-  blockId: string | null | undefined,
-): GridColumn | undefined {
-  if (!row || !blockId) return undefined;
-  return row.columns.find((column) => column.block.id === blockId);
 }
 
 /** Drops ids that no longer exist (a deleted or undone row/block), so nothing stale stays selected. */

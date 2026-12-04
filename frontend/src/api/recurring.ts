@@ -77,19 +77,6 @@ export const recurringApi = {
       schema: recurringListSchema,
     });
   },
-  toggle(
-    api: ApiClient,
-    context: RequestContext,
-    id: number,
-    active: boolean,
-  ) {
-    return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
-      method: "PATCH",
-      body: { active },
-      context,
-      schema: recurringListSchema,
-    });
-  },
   remove(api: ApiClient, context: RequestContext, id: number) {
     return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
       method: "DELETE",

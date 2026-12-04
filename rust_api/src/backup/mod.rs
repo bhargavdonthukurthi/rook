@@ -136,10 +136,6 @@ pub fn unseal(blob: &[u8], key: &str) -> Result<JsonValue, AppError> {
     Ok(dump)
 }
 
-pub fn backup_enabled(backup_key: Option<&str>, storage: &ObjectStorage) -> bool {
-    backup_key.map(|k| !k.trim().is_empty()).unwrap_or(false) && storage.configured()
-}
-
 pub async fn backup_due(
     conn: &Connection,
     now: DateTime<Utc>,

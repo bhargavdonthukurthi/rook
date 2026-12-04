@@ -5,31 +5,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct LineItemPayload {
-    #[serde(default)]
-    pub description: String,
-    #[serde(default = "default_quantity")]
-    pub quantity: f64,
-    #[serde(default)]
-    pub unit_price: f64,
-    #[serde(default = "default_item_type")]
-    pub r#type: String,
-    #[serde(default)]
-    pub item_id: Option<i64>,
-}
-
-#[allow(dead_code)]
-fn default_quantity() -> f64 {
-    1.0
-}
-
-#[allow(dead_code)]
-fn default_item_type() -> String {
-    "standard".to_string()
-}
-
 fn default_status() -> String {
     "draft".to_string()
 }

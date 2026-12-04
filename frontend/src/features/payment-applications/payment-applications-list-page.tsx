@@ -367,6 +367,12 @@ export function PaymentApplicationsListPage() {
             >
               Invoiced
             </TabsTrigger>
+            <TabsTrigger
+              value="void"
+              count={allApps.filter((a) => a.status === "void").length}
+            >
+              Void
+            </TabsTrigger>
           </TabsList>
         }
       >

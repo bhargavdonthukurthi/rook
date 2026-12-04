@@ -173,19 +173,6 @@ export const employeesApi = {
       signal,
       schema: z.array(compensationSchema),
     }),
-  activeCompensation: (
-    a: ApiClient,
-    c: RequestContext,
-    id: number,
-    date?: string,
-    signal?: AbortSignal,
-  ) =>
-    a.request(`${path(c, id)}/compensations/active`, {
-      context: c,
-      signal,
-      query: { date },
-      schema: z.union([compensationSchema, z.object({}).strict()]),
-    }),
   saveCompensation: (
     a: ApiClient,
     c: RequestContext,

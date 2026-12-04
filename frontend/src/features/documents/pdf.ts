@@ -372,13 +372,6 @@ export function documentPictures(
   });
   return { showLogo: printed.showLogo, imageSources: printed.imageSources };
 }
-/** Whether the logo prints at the header: the canvas header's own switch when the document has a canvas design, else the template's. */
-export function documentShowsLogo(
-  org: { id: number; name: string; [key: string]: unknown },
-  d: DocumentDraft,
-): boolean {
-  return documentPictures(org, d).showLogo;
-}
 const MM_TO_PT = 72 / 25.4;
 /** The canvas page default (15 mm all round): a design that still has it says nothing about margins. */
 function isDefaultMargins(mm: { top: number; right: number; bottom: number; left: number }) {

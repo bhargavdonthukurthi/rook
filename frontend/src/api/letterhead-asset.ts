@@ -8,7 +8,7 @@ import { pdfImageBytes } from "./pdf-image";
 export type PdfLetterhead = NonNullable<PdfBranding["letterhead"]>;
 
 /** A downloaded letterhead file as the engine takes it (page one of a PDF, or a PNG/JPEG picture). */
-export async function letterheadFromBlob(blob: Blob): Promise<PdfLetterhead> {
+async function letterheadFromBlob(blob: Blob): Promise<PdfLetterhead> {
   return blob.type === "application/pdf"
     ? {
         format: "pdf",

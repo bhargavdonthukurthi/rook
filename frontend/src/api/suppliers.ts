@@ -127,6 +127,12 @@ export const suppliersApi = {
       schema: supplierStatementSchema,
     });
   },
+  remove(api: ApiClient, context: RequestContext, supplierId: number) {
+    return api.request(`${orgPath(context)}/suppliers/${supplierId}`, {
+      method: "DELETE",
+      context,
+    });
+  },
   recordBill(
     api: ApiClient,
     context: RequestContext,

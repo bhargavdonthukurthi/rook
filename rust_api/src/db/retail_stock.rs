@@ -296,29 +296,6 @@ pub async fn inventory_enabled(db: &Connection, org_id: i64) -> Result<bool, App
     crate::auth::is_module_enabled_for_org(db, org_id, "inventory").await
 }
 
-#[allow(dead_code)]
-pub async fn stage_sale_deduction(
-    db: &Connection,
-    org_id: i64,
-    entry_id: i64,
-    lines: &[Value],
-    movement_date: &str,
-    user_id: Option<i64>,
-) -> Result<(), AppError> {
-    stage_stock_delta(
-        db,
-        org_id,
-        entry_id,
-        lines,
-        movement_date,
-        user_id,
-        -1,
-        "sale",
-        "stock.deducted",
-    )
-    .await
-}
-
 /// Stages a sale stock deduction directly on an active transaction connection (`&tx`).
 pub async fn stage_sale_deduction_tx(
     tx_conn: &Connection,
@@ -338,28 +315,6 @@ pub async fn stage_sale_deduction_tx(
         -1,
         "sale",
         "stock.deducted",
-    )
-    .await
-}
-
-pub async fn stage_return_restock(
-    db: &Connection,
-    org_id: i64,
-    entry_id: i64,
-    lines: &[Value],
-    movement_date: &str,
-    user_id: Option<i64>,
-) -> Result<(), AppError> {
-    stage_stock_delta(
-        db,
-        org_id,
-        entry_id,
-        lines,
-        movement_date,
-        user_id,
-        1,
-        "return",
-        "stock.restored",
     )
     .await
 }
@@ -385,43 +340,6 @@ pub async fn stage_return_restock_tx(
         "stock.restored",
     )
     .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn stage_stock_delta(
-    db: &Connection,
-    org_id: i64,
-    entry_id: i64,
-    lines: &[Value],
-    movement_date: &str,
-    user_id: Option<i64>,
-    sign: i64,
-    reason: &str,
-    event_type: &str,
-) -> Result<(), AppError> {
-    let tx = db.transaction().await?;
-    let res = stage_stock_delta_inner(
-        &tx,
-        org_id,
-        entry_id,
-        lines,
-        movement_date,
-        user_id,
-        sign,
-        reason,
-        event_type,
-    )
-    .await;
-    match res {
-        Ok(()) => {
-            tx.commit().await?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(e)
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -516,26 +434,6 @@ async fn stage_stock_delta_inner(
     .await?;
 
     Ok(())
-}
-
-pub async fn stage_void_restore(
-    db: &Connection,
-    org_id: i64,
-    entry_id: i64,
-    movement_date: &str,
-    user_id: Option<i64>,
-) -> Result<(), AppError> {
-    let tx = db.transaction().await?;
-    match stage_void_restore_inner(&tx, org_id, entry_id, movement_date, user_id).await {
-        Ok(()) => {
-            tx.commit().await?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = tx.rollback().await;
-            Err(e)
-        }
-    }
 }
 
 /// Stages a void stock reversal directly on an active transaction connection (`&tx`).

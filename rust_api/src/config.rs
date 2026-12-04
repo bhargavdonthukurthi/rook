@@ -71,10 +71,6 @@ impl Config {
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 
-    pub fn environment(&self) -> String {
-        Self::environment_from_env()
-    }
-
     fn environment_from_env() -> String {
         env::var("ENVIRONMENT")
             .ok()

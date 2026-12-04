@@ -199,4 +199,3 @@ export function SettingsLayout({
     </div>
   );
 }
-export const SettingsShell = SettingsLayout;

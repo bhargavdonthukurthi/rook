@@ -40,8 +40,6 @@ export const timesheetsApi = {
       signal,
       schema: timesheetSummarySchema,
     }),
-  get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
-    a.request(path(c, id), { context: c, signal, schema: timesheetSchema }),
   save: (
     a: ApiClient,
     c: RequestContext,

@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 
 #[allow(dead_code)]
 pub const PAGE_DEFAULT: i64 = 50;
-#[allow(dead_code)]
-pub const PAGE_MAX: i64 = 200;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PriceListPayload {

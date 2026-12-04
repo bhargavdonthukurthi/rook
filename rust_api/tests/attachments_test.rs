@@ -388,3 +388,99 @@ async fn test_attachment_content_disposition_sanitization() {
         .unwrap();
     assert!(!fname_param.contains(';'));
 }
+
+#[tokio::test]
+async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let (mut state, org_id, emp_id, token) = setup_test_app().await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+    let seen_bg = Arc::clone(&seen);
+
+    let server_task = tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let seen_req = Arc::clone(&seen_bg);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n > 0 {
+                    let head = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(first_line) = head.lines().next() {
+                        seen_req.lock().await.push(first_line.to_string());
+                    }
+                }
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+
+    state.storage = Arc::new(ObjectStorage::new(Some(format!("http://{}", addr))));
+    let router = create_router(state);
+
+    let (ct, body) = build_multipart_file("file", "visa.pdf", "application/pdf", b"%PDF-visa");
+    let req = Request::post(format!(
+        "/api/v1/organizations/{}/employees/{}/attachments",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .header("content-type", ct)
+    .body(Body::from(body))
+    .unwrap();
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, created) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let att_id = created["id"].as_i64().unwrap();
+
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/employees/{}/documents",
+        org_id, emp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    let resp = router.clone().oneshot(req).await.unwrap();
+    let (status, docs) = read_json(resp).await;
+    assert_eq!(status, StatusCode::OK);
+    let doc_id = docs.as_array().unwrap()[0]["id"].as_i64().unwrap();
+
+    let req = Request::delete(format!(
+        "/api/v1/organizations/{}/employees/{}/documents/{}",
+        org_id, emp_id, doc_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert!(resp.status().is_success());
+
+    // Attachment content endpoint must now 404.
+    let req = Request::get(format!(
+        "/api/v1/organizations/{}/attachments/{}/content",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    let resp = router.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let recorded = seen.lock().await.clone();
+    assert!(
+        recorded.iter().any(|l| l.starts_with("PUT ")),
+        "expected storage PUT, got {:?}",
+        recorded
+    );
+    assert!(
+        recorded.iter().any(|l| l.starts_with("DELETE ")),
+        "expected storage DELETE on document removal, got {:?}",
+        recorded
+    );
+
+    server_task.abort();
+}

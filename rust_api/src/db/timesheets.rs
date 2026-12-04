@@ -477,32 +477,6 @@ pub fn shape_timesheet(row: Value, is_admin: bool) -> Value {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn list_timesheets(
-    db: &Connection,
-    org_id: i64,
-    employee_id: Option<i64>,
-    project_id: Option<i64>,
-    start_date: Option<&str>,
-    end_date: Option<&str>,
-    status: Option<&str>,
-    is_admin: bool,
-) -> Result<Vec<Value>, AppError> {
-    list_timesheets_paginated(
-        db,
-        org_id,
-        employee_id,
-        project_id,
-        start_date,
-        end_date,
-        status,
-        is_admin,
-        None,
-        None,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
 pub async fn list_timesheets_paginated(
     db: &Connection,
     org_id: i64,

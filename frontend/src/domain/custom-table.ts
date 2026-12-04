@@ -198,12 +198,6 @@ export function isEditable(t: CustomTable, r: number, c: number): boolean {
     t.rows[r]?.[c] !== "^^"
   );
 }
-export function contentRow(t: CustomTable, r: number, c: number): number {
-  const [start, end] = verticalMergeSpan(t, r, c);
-  return end > start && t.centerMergedCells
-    ? start + Math.floor((end - start) / 2)
-    : start;
-}
 export function pasteGrid(
   t: CustomTable,
   text: string,

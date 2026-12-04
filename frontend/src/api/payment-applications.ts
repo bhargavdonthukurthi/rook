@@ -200,15 +200,6 @@ export const paymentApplicationsApi = {
       schema: convertToInvoiceResponseSchema,
     }),
 
-  convert: (
-    api: ApiClient,
-    c: RequestContext,
-    appId: number,
-    payload: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<{ invoice: Record<string, unknown>; payment_application: PaymentApplicationRecord }> =>
-    paymentApplicationsApi.convertToInvoice(api, c, appId, payload, signal),
-
   updateStatus: (
     api: ApiClient,
     c: RequestContext,

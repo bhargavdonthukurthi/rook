@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Plus, Truck, Wallet } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus, Trash2, Truck, Wallet } from "lucide-react";
 import {
   Button,
+  ConfirmDialog,
   DataTable,
   Dialog,
   ErrorState,
@@ -12,10 +14,12 @@ import {
   Input,
   ListHeader,
   MoneyText,
+  RowActions,
   SummaryStrip,
   SummaryTile,
   useOptionalToast,
 } from "../../design-system";
+import { queryKey } from "../../auth/session";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
@@ -47,9 +51,12 @@ export default function SuppliersPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const query = useSuppliers(search);
+  const queryClient = useQueryClient();
   const action = useResourceAction();
   const canCreate = canManage(role) || role === "member";
+  const canDelete = canManage(role);
   const currency = organization.currency;
+  const [removing, setRemoving] = useState<Supplier | null>(null);
 
   const rows = query.data?.data ?? [];
   const totalPayable = query.data?.total_payable_minor ?? 0;
@@ -100,8 +107,34 @@ export default function SuppliersPage() {
           />
         ),
       },
+      ...(canDelete
+        ? [
+            {
+              id: "actions",
+              header: "",
+              cell: ({ row }: { row: { original: Supplier } }) => (
+                <RowActions
+                  subject={row.original.name}
+                  items={[
+                    {
+                      label: "Delete supplier",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      disabled: (row.original.bill_count ?? 0) > 0,
+                      disabledReason:
+                        (row.original.bill_count ?? 0) > 0
+                          ? "Suppliers with recorded bills cannot be deleted."
+                          : undefined,
+                      onSelect: () => setRemoving(row.original),
+                    },
+                  ]}
+                />
+              ),
+            },
+          ]
+        : []),
     ],
-    [context.orgId, currency],
+    [canDelete, context.orgId, currency],
   );
 
   async function handleCreate() {
@@ -295,6 +328,34 @@ export default function SuppliersPage() {
           </FormField>
         </div>
       </Dialog>
+
+      {removing && (
+        <ConfirmDialog
+          open
+          title={`Delete ${removing.name}?`}
+          description="This permanently deletes this supplier. Suppliers with existing purchase bills cannot be deleted."
+          confirmLabel="Confirm deletion"
+          onOpenChange={(open) => {
+            if (!open) setRemoving(null);
+          }}
+          onConfirm={async () => {
+            try {
+              await suppliersApi.remove(store.api, context, removing.id);
+              await Promise.all(
+                supplierResources.map((r) =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKey(context, r),
+                  }),
+                ),
+              );
+              toast?.notify({ tone: "success", title: "Supplier deleted." });
+              setRemoving(null);
+            } catch (err) {
+              throw new Error(safeMessage(err), { cause: err });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

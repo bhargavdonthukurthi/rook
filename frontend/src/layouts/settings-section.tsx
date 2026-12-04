@@ -111,6 +111,3 @@ export function SettingsCard({
     </section>
   );
 }
-
-export const FormSectionCard = SettingsCard;
-export type FormSectionCardProps = SettingsCardProps;

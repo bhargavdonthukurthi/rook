@@ -373,4 +373,30 @@ describe("PaymentApplicationsListPage", () => {
     const closeBtn = screen.getByRole("button", { name: /^Close$/i });
     await user.click(closeBtn);
   });
+
+  test("filters voided payment applications via the Void tab", async () => {
+    const withVoid: PaymentApplicationRecord[] = [
+      ...mockApplications,
+      {
+        ...mockApplications[0]!,
+        id: 104,
+        application_number: 4,
+        reference: "APP-004",
+        status: "void",
+      },
+    ];
+    server.use(
+      http.get(`${base}/organizations/:org/payment-applications`, () =>
+        HttpResponse.json(withVoid),
+      ),
+    );
+
+    const { user } = await renderWithProviders(<PaymentApplicationsListPage />);
+
+    expect(await screen.findByText("APP-004")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Void/i }));
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("APP-004")).toBeInTheDocument();
+    expect(within(table).queryByText("APP-001")).not.toBeInTheDocument();
+  });
 });

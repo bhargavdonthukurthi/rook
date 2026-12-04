@@ -6,6 +6,7 @@ import {
   Badge,
   Breadcrumbs,
   Button,
+  ConfirmDialog,
   DataTable,
   DateText,
   Dialog,
@@ -43,6 +44,7 @@ export default function RecurringInvoicesPage() {
   const query = useRecurringSchedules();
   const clientsQuery = useClients();
   const action = useResourceAction();
+  const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
 
   const [open, setOpen] = useState(false);
   const [clientId, setClientId] = useState("");
@@ -146,13 +148,7 @@ export default function RecurringInvoicesPage() {
                   size="xs"
                   variant="ghost"
                   aria-label={`Delete ${item.title}`}
-                  onClick={() =>
-                    void action.run(
-                      () => recurringApi.remove(store.api, context, item.id),
-                      ["recurring-invoices"],
-                      "Schedule deleted.",
-                    )
-                  }
+                  onClick={() => setRemoving(item)}
                 >
                   <Trash2 size={14} aria-hidden="true" />
                 </Button>
@@ -326,6 +322,26 @@ export default function RecurringInvoicesPage() {
           </div>
         </div>
       </Dialog>
+
+      {removing && (
+        <ConfirmDialog
+          open
+          title={`Delete ${removing.title}?`}
+          description="This permanently removes the recurring invoice schedule. Previously generated invoices are not affected."
+          confirmLabel="Confirm deletion"
+          onOpenChange={(open) => {
+            if (!open) setRemoving(null);
+          }}
+          onConfirm={async () => {
+            const ok = await action.run(
+              () => recurringApi.remove(store.api, context, removing.id),
+              ["recurring-invoices"],
+              "Schedule deleted.",
+            );
+            if (ok) setRemoving(null);
+          }}
+        />
+      )}
     </div>
   );
 }

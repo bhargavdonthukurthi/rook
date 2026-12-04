@@ -690,3 +690,53 @@ test("daily shop expenses: shows logged expenses and reflects in day close panel
   expect(screen.getByText(/Fuel & Transportation/)).toBeVisible();
   expect(screen.getByText("(Tata Ace)")).toBeVisible();
 });
+
+test("daily shop expenses: confirms before deleting an expense", async () => {
+  let deleted = false;
+  server.use(
+    http.put(`${base}/organizations/:id`, async ({ request }) => {
+      const body = (await request.json()) as { meta_json?: { daily_expenses?: unknown[] } };
+      if (body.meta_json?.daily_expenses?.length === 0) {
+        deleted = true;
+      }
+      return HttpResponse.json({
+        ...reportsOrg,
+        meta_json: body.meta_json ?? {},
+      });
+    }),
+  );
+
+  const orgWithExpenses = {
+    ...reportsOrg,
+    meta_json: {
+      daily_expenses: [
+        {
+          id: "exp-1",
+          date: REPORTS_TODAY,
+          category: "fuel",
+          amount_minor: 50000,
+          note: "Diesel for delivery tempo",
+          created_at: "2026-10-30T10:00:00Z",
+        },
+      ],
+    },
+  };
+  const { user } = await coreSetup(
+    "/org/21/sales/reports/day-close",
+    "owner",
+    reportsModules,
+    orgWithExpenses,
+  );
+  serveReports(undefined, emptyReportsRequests(), new Map());
+
+  expect(await screen.findByText("Diesel for delivery tempo")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Remove Diesel for delivery tempo" }));
+  expect(deleted).toBe(false);
+
+  const dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).getByText("Remove daily expense?")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Confirm removal" }));
+
+  await waitFor(() => expect(deleted).toBe(true));
+});

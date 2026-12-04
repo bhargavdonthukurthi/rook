@@ -217,7 +217,12 @@ pub async fn delete_employee_document_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    delete_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, doc_id).await?;
+    if let Some(key) =
+        delete_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, doc_id).await?
+        && state.storage.configured()
+    {
+        let _ = state.storage.delete(&key).await;
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

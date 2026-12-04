@@ -1070,27 +1070,6 @@ pub async fn run_once(
     run_once_with_storage(conn, None, None, 24, 30, holder, now, lease_ttl_seconds).await
 }
 
-pub async fn run_forever(
-    conn: &Connection,
-    holder: &str,
-    poll_interval: std::time::Duration,
-    lease_ttl_seconds: i64,
-    stop_rx: tokio::sync::watch::Receiver<bool>,
-) -> Result<(), AppError> {
-    run_forever_with_storage(
-        conn,
-        None,
-        None,
-        24,
-        30,
-        holder,
-        poll_interval,
-        lease_ttl_seconds,
-        stop_rx,
-    )
-    .await
-}
-
 pub async fn run_forever_with_storage(
     conn: &Connection,
     storage: Option<&crate::storage::ObjectStorage>,

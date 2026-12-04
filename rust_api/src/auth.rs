@@ -717,7 +717,6 @@ pub fn serialize_user(user: &serde_json::Value) -> serde_json::Value {
 pub struct CurrentUser {
     pub user_id: i64,
     pub is_super_admin: bool,
-    pub _user_id: i64,
     pub api_key_org_id: Option<i64>,
     pub api_key_scopes: Option<HashSet<String>>,
 }
@@ -933,7 +932,6 @@ where
             return Ok(CurrentUser {
                 user_id: created_by,
                 is_super_admin: false,
-                _user_id: created_by,
                 api_key_org_id: Some(key_org_id),
                 api_key_scopes: Some(scopes),
             });
@@ -978,7 +976,6 @@ where
         Ok(CurrentUser {
             user_id,
             is_super_admin,
-            _user_id: user_id,
             api_key_org_id: None,
             api_key_scopes: None,
         })

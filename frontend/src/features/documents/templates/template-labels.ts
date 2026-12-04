@@ -3,7 +3,6 @@ import type {
   TableDensity,
   TableGridStyle,
   TableHeaderStyle,
-  TemplateBlockId,
 } from "../template-customization";
 import type { TemplateKind } from "./template-model";
 import type { TemplateLayoutSchema } from "./types/template-schema";
@@ -68,19 +67,6 @@ export const DENSITY_OPTIONS: readonly {
   { value: "standard", label: "Standard" },
   { value: "relaxed", label: "Relaxed" },
 ];
-
-/** Block names without the old studio's trade jargon. */
-export const BLOCK_LABEL: Record<TemplateBlockId, string> = {
-  header: "Company name and details",
-  meta: "Reference and dates",
-  recipient: "Bill to",
-  scope: "Project and subject",
-  items: "Line items table",
-  notes: "Notes",
-  terms: "Payment terms and bank details",
-  totals: "Totals",
-  signatures: "Signature and stamp",
-};
 
 /** A colour safe to hand to a CSS custom property: a valid `#RRGGBB`, or null. */
 export function swatchColour(accent: string): string | null {

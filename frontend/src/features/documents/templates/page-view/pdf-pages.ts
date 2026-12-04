@@ -321,12 +321,6 @@ export function sharedPageRenderer(): PageRenderer {
   return shared;
 }
 
-/** Test hook: closes and forgets the shared renderer. */
-export function resetSharedPageRenderer(): void {
-  shared?.dispose();
-  shared = null;
-}
-
 /* ------------------------------------------------------------------ pdf.js */
 
 /** pdf.js and its worker address, loaded once, when the first page is drawn. */

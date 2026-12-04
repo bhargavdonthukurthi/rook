@@ -28,11 +28,6 @@ export const MAX_CACHED_BLOBS = 24;
 export const MAX_CACHED_BLOB_BYTES = 48 * 1024 * 1024;
 const workerBytes: BytesCache = new Map();
 
-/** Test seam: forgets every byte array the worker kept. */
-export function clearWorkerBytes(cache: BytesCache = workerBytes): void {
-  cache.clear();
-}
-
 function remember(cache: BytesCache, blobs: Record<string, Uint8Array> | undefined) {
   if (!blobs) return;
   for (const [key, bytes] of Object.entries(blobs)) {

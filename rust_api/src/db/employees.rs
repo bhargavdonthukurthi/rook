@@ -229,12 +229,6 @@ fn default_approved() -> String {
     "APPROVED".to_string()
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[allow(dead_code)]
-pub struct LeaveStatusPayload {
-    pub status: String,
-}
-
 // ----------------------------------------------------------------------------
 // Validation & Helpers
 // ----------------------------------------------------------------------------
@@ -1507,11 +1501,16 @@ pub async fn delete_employee_document(
     user_id: Option<i64>,
     employee_id: i64,
     doc_id: i64,
-) -> Result<(), AppError> {
+) -> Result<Option<String>, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
 
     let doc_check = db
-        .prepare("SELECT attachment_id FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?")
+        .prepare(
+            "SELECT ed.attachment_id, a.storage_key \
+             FROM employee_documents ed \
+             LEFT JOIN attachments a ON a.id = ed.attachment_id AND a.org_id = ed.org_id \
+             WHERE ed.org_id = ? AND ed.employee_id = ? AND ed.id = ?",
+        )
         .await?;
     let mut d_rows = doc_check
         .query([
@@ -1520,8 +1519,11 @@ pub async fn delete_employee_document(
             LibsqlValue::Integer(doc_id),
         ])
         .await?;
-    let att_id = match d_rows.next().await? {
-        Some(r) => r.get::<Option<i64>>(0).ok().flatten(),
+    let (att_id, storage_key) = match d_rows.next().await? {
+        Some(r) => (
+            r.get::<Option<i64>>(0).ok().flatten(),
+            r.get::<Option<String>>(1).ok().flatten(),
+        ),
         None => return Err(AppError::NotFound),
     };
 
@@ -1558,7 +1560,7 @@ pub async fn delete_employee_document(
     )
     .await?;
 
-    Ok(())
+    Ok(storage_key)
 }
 
 // ----------------------------------------------------------------------------

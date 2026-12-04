@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Badge,
+  ConfirmDialog,
   DateText,
   LoadingState,
   ErrorState,
@@ -35,6 +36,7 @@ import {
   CheckCircle2,
   FileText,
   Building2,
+  Ban,
 } from "lucide-react";
 import "./payment-applications.css";
 
@@ -54,6 +56,7 @@ export function PaymentApplicationDetailPage() {
   const styledSpec = useStyledSpec();
 
   const [convertOpen, setConvertOpen] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
   const [certifying, setCertifying] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
@@ -179,20 +182,23 @@ export function PaymentApplicationDetailPage() {
     "INV-...";
 
   const mayEdit = canEditNonRetail(role);
+  const isTerminal = app.status === "invoiced" || app.status === "void";
   const actionButtons = (
     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
       {mayEdit && (
         <>
-          <Link
-            to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
-            className={buttonVariants({ variant: "secondary" })}
-          >
-            <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
-          </Link>
+          {!isTerminal && (
+            <Link
+              to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
+            </Link>
+          )}
           <Button
             variant="secondary"
             onClick={() => void handleMarkCertified()}
-            disabled={certifying || app.status === "certified" || app.status === "invoiced"}
+            disabled={certifying || app.status === "certified" || isTerminal}
             pending={certifying}
           >
             <CheckCircle2 size={14} style={{ marginRight: 6 }} /> Mark Certified
@@ -200,10 +206,15 @@ export function PaymentApplicationDetailPage() {
           <Button
             variant="primary"
             onClick={() => setConvertOpen(true)}
-            disabled={app.status === "invoiced"}
+            disabled={isTerminal}
           >
             <FileText size={14} style={{ marginRight: 6 }} /> Generate Tax Invoice
           </Button>
+          {!isTerminal && (
+            <Button variant="ghost" onClick={() => setVoidOpen(true)}>
+              <Ban size={14} style={{ marginRight: 6 }} /> Void Claim
+            </Button>
+          )}
         </>
       )}
       <Button variant="ghost" onClick={handlePreview}>
@@ -431,6 +442,38 @@ export function PaymentApplicationDetailPage() {
         spec={previewSpec}
         onClose={() => setPreviewSpec(null)}
       />
+
+      {voidOpen && (
+        <ConfirmDialog
+          open
+          title={`Void PAYMENT APPLICATION #${app.application_number}?`}
+          description="Voiding marks this claim as cancelled and prevents editing or generating an invoice from it. Previously issued invoices are unaffected."
+          confirmLabel="Void payment application"
+          onOpenChange={setVoidOpen}
+          onConfirm={async () => {
+            try {
+              await paymentApplicationsApi.updateStatus(
+                store.api,
+                context,
+                app.id,
+                "void",
+              );
+              toast?.notify({
+                tone: "success",
+                title: "Payment application voided.",
+              });
+              await queryClient.invalidateQueries({
+                queryKey: queryKey(context, "payment-application", Number(currentId)),
+              });
+              await queryClient.invalidateQueries({
+                queryKey: queryKey(context, "payment-applications"),
+              });
+            } catch (err: unknown) {
+              throw new Error(safeMessage(err), { cause: err });
+            }
+          }}
+        />
+      )}
     </DetailPage>
   );
 }

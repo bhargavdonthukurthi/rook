@@ -482,14 +482,6 @@ pub fn select_eligible_employees(
     }
 }
 
-pub async fn list_payroll_runs(
-    db: &Connection,
-    org_id: i64,
-    status: Option<&str>,
-) -> Result<Vec<Value>, AppError> {
-    list_payroll_runs_paginated(db, org_id, status, None, None).await
-}
-
 pub async fn list_payroll_runs_paginated(
     db: &Connection,
     org_id: i64,

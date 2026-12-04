@@ -394,7 +394,6 @@ export function entryTotals(
 }
 
 export const isVoid = (entry: AccountEntry) => entry.status === "void";
-export const isDebit = (entry: AccountEntry) => entry.direction === "DEBIT";
 /** Sales and opening balances are the entries that get settled. */
 export const isSettleable = (entry: AccountEntry) =>
   entry.entry_type === "SALE" || entry.entry_type === "OPENING";
@@ -402,19 +401,6 @@ export const isSettleable = (entry: AccountEntry) =>
 /** Status registry key (domain `account_entry`) for the entry's type. */
 export function entryTypeKey(entry: AccountEntry): string {
   return entry.entry_type.toLowerCase();
-}
-export const settlementKey = (entry: AccountEntry) => entry.settlement;
-
-export function entryTitle(entry: AccountEntry): string {
-  const base = entry.reference_no || "";
-  switch (entry.entry_type) {
-    case "SALE":
-      return base ? `Sale ${base}` : "Sale";
-    case "PAYMENT":
-      return base ? `Payment ${base}` : "Payment";
-    default:
-      return base;
-  }
 }
 
 /**

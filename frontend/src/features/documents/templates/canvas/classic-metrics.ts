@@ -17,12 +17,6 @@ export const CLASSIC_PAGE_PT = {
 export const CLASSIC_INSET_PT = 20;
 /** Distance of the header from the top edge of its page. */
 export const CLASSIC_HEADER_TOP_PT = 20;
-/** The footer's contact block ends this far above the page edge. */
-export const CLASSIC_FOOT_BOTTOM_PT = 25;
-/** Where the width of the ruled totals box stops (the Flutter summary box). */
-export const RULED_TOTALS_WIDTH_PT = 240;
-/** Width of the rule under the title of the title strip. */
-export const TITLE_UNDERLINE_PT = 60;
 
 /** The logo box of the classic header (a logo is fitted into it; medium is the 80 pt logo width of the standard header). */
 export const CLASSIC_LOGO_PT = { width: 95, height: 70, mediumWidth: 80 } as const;

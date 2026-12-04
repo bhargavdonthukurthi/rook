@@ -330,6 +330,10 @@ export function DayClosePanel() {
   const data = query.data;
   const [reopening, setReopening] = useState(false);
   const [loggingExpense, setLoggingExpense] = useState(false);
+  const [removingExpense, setRemovingExpense] = useState<{
+    id: string;
+    note: string;
+  } | null>(null);
   const failed = query.isError ? safeMessage(query.error) : undefined;
   const reportCurrency = data?.currency || currency;
 
@@ -538,7 +542,9 @@ export function DayClosePanel() {
                         label={`Remove ${exp.note}`}
                         variant="ghost"
                         size="sm"
-                        onClick={() => void handleDeleteExpense(exp.id)}
+                        onClick={() =>
+                          setRemovingExpense({ id: exp.id, note: exp.note })
+                        }
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </IconButton>
@@ -587,6 +593,21 @@ export function DayClosePanel() {
           currency={reportCurrency}
           open
           onClose={() => setLoggingExpense(false)}
+        />
+      )}
+      {removingExpense && (
+        <ConfirmDialog
+          open
+          title="Remove daily expense?"
+          description={`This removes "${removingExpense.note}" from the daily close petty-cash log.`}
+          confirmLabel="Confirm removal"
+          onOpenChange={(open) => {
+            if (!open) setRemovingExpense(null);
+          }}
+          onConfirm={async () => {
+            await handleDeleteExpense(removingExpense.id);
+            setRemovingExpense(null);
+          }}
         />
       )}
     </>

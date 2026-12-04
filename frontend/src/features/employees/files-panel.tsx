@@ -569,7 +569,11 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
         <ConfirmDialog
           open
           title="Delete employee file or document"
-          description="This permanently removes the selected record. Deleting a compliance document also removes its linked attachment."
+          description={
+            removing.document
+              ? "This permanently removes the compliance document record and any linked file attachment."
+              : "This permanently removes the file attachment and any compliance document linked to it."
+          }
           confirmLabel="Confirm file deletion"
           onOpenChange={(open) => {
             if (!open) setRemoving(undefined);

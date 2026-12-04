@@ -33,12 +33,6 @@ pub async fn org_has_feature(
 }
 
 impl OrgContext {
-    pub async fn has_feature(&self, db: &Connection, feature_name: &str) -> bool {
-        org_has_feature(db, self.org_id, feature_name)
-            .await
-            .unwrap_or(false)
-    }
-
     pub async fn require_feature(
         &self,
         db: &Connection,

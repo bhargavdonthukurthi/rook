@@ -2,8 +2,6 @@
 import type {
   PageBorder,
   PageConfig,
-  PageNumberFormat,
-  PageNumberPosition,
   PaperSize,
 } from "./types/template-schema";
 import { CLASSIC_PAGE_PT, ptToMm } from "./canvas/classic-metrics";
@@ -103,15 +101,6 @@ export function pageBorderSpec(
     ? { width: border.widthPt, color: border.color, inset: border.insetMm * MM_TO_PT }
     : undefined;
 }
-
-/** Where a page label sits when the design does not say (the standard page: left; the classic page: right). */
-export function defaultPageNumberPosition(
-  chrome: PageConfig["chrome"],
-): PageNumberPosition {
-  return chrome === "classic" ? "footer_right" : "footer_left";
-}
-
-export const DEFAULT_PAGE_NUMBER_FORMAT: PageNumberFormat = "page_of";
 
 /** The fill the panel starts with when the switch is turned on: a warm paper tone. */
 export const DEFAULT_PAGE_BACKGROUND = "#FFF8E7";

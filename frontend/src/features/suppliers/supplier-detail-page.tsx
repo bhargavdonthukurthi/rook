@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQueryClient } from "@tanstack/react-query";
 import { Banknote, FilePlus2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
   Button,
+  ConfirmDialog,
   DataTable,
   DateText,
   Dialog,
@@ -22,6 +24,7 @@ import {
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
@@ -45,14 +48,18 @@ type BillLineDraft = {
 export default function SupplierDetailPage() {
   const { supplierId } = useParams();
   const id = Number(supplierId);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
   const toast = useOptionalToast();
   const currency = organization.currency;
   const canEdit = canManage(role) || role === "member";
+  const canDelete = canManage(role);
 
   const [billOpen, setBillOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const query = useSupplierStatement(id);
   const itemsQuery = useItems({ limit: 200, offset: 0 });
@@ -265,6 +272,16 @@ export default function SupplierDetailPage() {
                 <FilePlus2 size={16} aria-hidden="true" />
                 Record purchase bill
               </Button>
+              {canDelete && entries.length === 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                  Delete supplier
+                </Button>
+              )}
             </div>
           ) : undefined
         }
@@ -655,6 +672,32 @@ export default function SupplierDetailPage() {
           </FormField>
         </div>
       </Dialog>
+
+      {confirmDeleteOpen && supplier && (
+        <ConfirmDialog
+          open
+          title={`Delete ${supplier.name}?`}
+          description="This permanently deletes this supplier. Suppliers with existing ledger entries cannot be deleted."
+          confirmLabel="Confirm deletion"
+          onOpenChange={setConfirmDeleteOpen}
+          onConfirm={async () => {
+            try {
+              await suppliersApi.remove(store.api, context, id);
+              await Promise.all(
+                supplierResources.map((r) =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKey(context, r),
+                  }),
+                ),
+              );
+              toast?.notify({ tone: "success", title: "Supplier deleted." });
+              navigate(`/org/${context.orgId}/suppliers`);
+            } catch (err) {
+              throw new Error(safeMessage(err), { cause: err });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
