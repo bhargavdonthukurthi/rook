@@ -366,7 +366,7 @@ describe("PaymentApplicationsListPage", () => {
     // Clicking View opens the preview dialog
     await user.click(viewButtons[0]!);
     expect(
-      await screen.findByText(/Visual document layout matching NNT subcontractor format/i),
+      await screen.findByText(/Classic invoice layout with organization branding and letterhead/i),
     ).toBeInTheDocument();
 
     // Close dialog

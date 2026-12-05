@@ -3,6 +3,7 @@ import { useDocumentTemplates } from "../../api/document-templates";
 import {
   orgBrandHex,
   withDocumentStyle,
+  withOrgBranding,
   type DocumentStyle,
 } from "../../api/org-pdf-branding";
 import { useAuth } from "../../auth/provider";
@@ -62,6 +63,7 @@ export function hasDocumentStyle(style: DocumentStyle | null | undefined): boole
 
 type StyleOrg = {
   default_pdf_template?: unknown;
+  letterhead_url?: unknown;
   name?: unknown;
   address?: unknown;
   email?: unknown;
@@ -164,6 +166,56 @@ export function useStyledSpec(): (
   return useCallback(
     (spec, signal) =>
       withDocumentStyle(
+        spec,
+        organization,
+        context,
+        () => store.isCurrent(context),
+        signal,
+        style,
+      ),
+    [organization, context, store, style],
+  );
+}
+
+/**
+ * Resolves document style for classic-aligned workflows (such as Payment Applications) that fall back to the
+ * organization's uploaded letterhead when the org default PDF template is `letterhead` and no custom default invoice
+ * template overrides it.
+ */
+export function resolveBrandedDocumentStyle(
+  org: StyleOrg | null | undefined,
+  library: TemplateLibrary = emptyLibrary(),
+): DocumentStyle {
+  const base = resolveDocumentStyle(org, library);
+  if (
+    !hasDocumentStyle(base) &&
+    org?.default_pdf_template === "letterhead" &&
+    typeof org.letterhead_url === "string" &&
+    Boolean(org.letterhead_url.trim())
+  ) {
+    return { ...NO_DOCUMENT_STYLE, useLetterhead: true };
+  }
+  return base;
+}
+
+/**
+ * Applies full organization branding (`logo_url`, `brand_color`) alongside document style (header look, footer line,
+ * letterhead page + margins). Used by Payment Applications so their PDFs match Classic Invoice + letterhead output.
+ */
+export function useBrandedStyledSpec(): (
+  spec: PdfDocumentSpec,
+  signal?: AbortSignal,
+) => Promise<PdfDocumentSpec> {
+  const { store } = useAuth();
+  const { context, organization } = useWorkspace();
+  const { library } = useDocumentTemplates();
+  const style = useMemo(
+    () => resolveBrandedDocumentStyle(organization, library),
+    [organization, library],
+  );
+  return useCallback(
+    (spec, signal) =>
+      withOrgBranding(
         spec,
         organization,
         context,

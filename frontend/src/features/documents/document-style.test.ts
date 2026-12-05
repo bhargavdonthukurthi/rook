@@ -31,6 +31,7 @@ import { payslipSpec } from "../payroll/payslip-page";
 import {
   NO_DOCUMENT_STYLE,
   hasDocumentStyle,
+  resolveBrandedDocumentStyle,
   resolveDocumentStyle,
 } from "./document-style";
 import { resolveHeaderStyle } from "./templates/header-model";
@@ -107,6 +108,21 @@ describe("resolveDocumentStyle", () => {
     expect(
       resolveDocumentStyle({ ...org, default_pdf_template: "letterhead" }),
     ).toBe(NO_DOCUMENT_STYLE);
+  });
+  test("branded fallback enables letterhead when org default is letterhead with uploaded stationery", () => {
+    expect(
+      resolveBrandedDocumentStyle({
+        ...org,
+        default_pdf_template: "letterhead",
+        letterhead_url: orgFiles.letterhead_url,
+      }).useLetterhead,
+    ).toBe(true);
+    expect(
+      resolveBrandedDocumentStyle({
+        ...org,
+        default_pdf_template: "letterhead",
+      }).useLetterhead,
+    ).toBe(false);
   });
   test("a template that is not the default of invoices says nothing", () => {
     const library = { ...invoiceTemplate({ footerText: "Thanks" }), defaultByKind: {} };

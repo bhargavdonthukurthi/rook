@@ -1,8 +1,12 @@
 import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
+import { CLASSIC_PAGE } from "../../document-engine/classic-chrome";
 import { customTable } from "../../domain/custom-table";
+import { parseBankDetails } from "../../domain/bank-details";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import type { CreatePaymentApplicationPayload } from "../../api/payment-applications";
+import { orgBrandHex } from "../../api/org-pdf-branding";
+import { classicContactLine, formatLongDate } from "../documents/templates/page-chrome";
 
 export type PaymentApplicationOrg = {
   id: number;
@@ -14,6 +18,8 @@ export type PaymentApplicationOrg = {
   phone?: string;
   email?: string;
   website?: string;
+  tax_id?: string;
+  registration_number?: string;
   currency?: string;
 };
 
@@ -40,14 +46,27 @@ function formatNum(minor: number, currency: string): string {
   }).format(major);
 }
 
-function formatDate(dateStr: string): string {
-  if (dateStr.includes("-")) {
-    const parts = dateStr.split("-");
-    if (parts.length === 3) {
-      return `${parts[2]}/${parts[1]}/${parts[0]}`;
-    }
+function buildBankBoxRows(
+  orgName: string,
+  rawBankDetails: string | null | undefined,
+): { label?: string; value: string }[] {
+  const trimmed = rawBankDetails?.trim();
+  if (!trimmed) {
+    return [
+      { label: "Account Name", value: orgName },
+      { label: "Bank Name", value: "[Bank Name]" },
+      { label: "Account / IBAN No", value: "[Account / IBAN Number]" },
+    ];
   }
-  return dateStr;
+  const parsed = parseBankDetails(trimmed);
+  if (parsed.length === 1 && parsed[0]!.label === "Bank details") {
+    return parsed[0]!.value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((value) => ({ value }));
+  }
+  return parsed.map((field) => ({ label: field.label, value: field.value }));
 }
 
 export function paymentApplicationSpec(
@@ -55,7 +74,7 @@ export function paymentApplicationSpec(
   app: PaymentApplicationSpecData,
 ): PdfDocumentSpec {
   const currency = app.currency || org.currency || "AED";
-  const formattedDate = formatDate(app.issue_date);
+  const formattedDate = formatLongDate(app.issue_date);
   const appNumStr = String(app.application_number).padStart(2, "0");
   const title = `PAYMENT APPLICATION#${appNumStr}`;
 
@@ -88,14 +107,14 @@ export function paymentApplicationSpec(
     "SN",
     "DESCRIPTION",
     "QTY",
-    "UNIT PRICE",
-    `TOTAL AMOUNT ${currency}`,
-    "PREVIOUS WORK DONE",
-    "CURRENT WORK DONE",
-    "OVERALL WORK DONE",
-    "PREVIOUS",
-    "CURRENT",
-    "CUMMULATIVE",
+    "UNIT\nPRICE",
+    `TOTAL\n(${currency})`,
+    "PREV\nWORK %",
+    "CURR\nWORK %",
+    "OVERALL\n%",
+    `PREVIOUS\n(${currency})`,
+    `CURRENT\n(${currency})`,
+    `CUMULATIVE\n(${currency})`,
   ];
 
   const rows: string[][] = [];
@@ -114,7 +133,7 @@ export function paymentApplicationSpec(
     const ovrPct = `${line.overall_progress_percent}%`;
     const prevAmt = formatNum(line.previous_amount_minor, currency);
     const currAmt = formatNum(line.current_amount_minor, currency);
-    const cummAmt = formatNum(line.cumulative_amount_minor, currency);
+    const cumAmt = formatNum(line.cumulative_amount_minor, currency);
 
     rows.push([
       sn,
@@ -127,11 +146,11 @@ export function paymentApplicationSpec(
       ovrPct,
       prevAmt,
       currAmt,
-      cummAmt,
+      cumAmt,
     ]);
   });
 
-  // Total line row: "TOTAL AMOUNT", "<<", "<<", "<<", contractTotal, "<<", "<<", "<<", prevTotal, currTotal, cummTotal
+  // Total line row: "TOTAL AMOUNT", "<<", "<<", "<<", contractTotal, "<<", "<<", "<<", prevTotal, currTotal, cumTotal
   rows.push([
     "TOTAL AMOUNT",
     "<<",
@@ -146,8 +165,7 @@ export function paymentApplicationSpec(
     formatNum(cumulativeWorkMinor, currency),
   ]);
 
-  // Summary rows matching user's NNT sample structure:
-  // Row A: "A", "PREVIOUS WORK DONE AMOUNT", "<<", "<<", "<<", "<<", "<<", "<<", "<<", "<<", prevAmt
+  // Valuation breakdown rows inside the 11-column grid: A / B / C + certificate lines
   rows.push([
     "A",
     "PREVIOUS WORK DONE AMOUNT",
@@ -162,7 +180,6 @@ export function paymentApplicationSpec(
     formatNum(previousWorkMinor, currency),
   ]);
 
-  // Row B: "B", "CURRENT WORK DONE AMOUNT", "<<", "<<", "<<", "<<", "<<", "<<", "<<", "<<", currAmt
   rows.push([
     "B",
     "CURRENT WORK DONE AMOUNT",
@@ -177,10 +194,9 @@ export function paymentApplicationSpec(
     formatNum(currentWorkMinor, currency),
   ]);
 
-  // Row C: "C", "CUMMULATIVE WORK DONE AMOUNT", "<<", "<<", "<<", "<<", "<<", "<<", "<<", "<<", cummAmt
   rows.push([
     "C",
-    "CUMMULATIVE WORK DONE AMOUNT",
+    "CUMULATIVE WORK DONE AMOUNT",
     "<<",
     "<<",
     "<<",
@@ -192,7 +208,6 @@ export function paymentApplicationSpec(
     formatNum(cumulativeWorkMinor, currency),
   ]);
 
-  // SUB TOTAL OF CURRENT MONTH
   rows.push([
     "SUB TOTAL OF CURRENT MONTH",
     "<<",
@@ -207,7 +222,6 @@ export function paymentApplicationSpec(
     formatNum(currentWorkMinor, currency),
   ]);
 
-  // RETENTION 10%
   rows.push([
     `RETENTION ${app.retention_percent}%`,
     "<<",
@@ -222,7 +236,6 @@ export function paymentApplicationSpec(
     formatNum(retentionMinor, currency),
   ]);
 
-  // OVERALL AMOUNT OF CURRENT MONTH
   rows.push([
     "OVERALL AMOUNT OF CURRENT MONTH",
     "<<",
@@ -237,7 +250,6 @@ export function paymentApplicationSpec(
     formatNum(overallCurrentMinor, currency),
   ]);
 
-  // VAT 5%
   rows.push([
     `VAT ${app.tax_percent}%`,
     "<<",
@@ -252,7 +264,6 @@ export function paymentApplicationSpec(
     formatNum(taxMinor, currency),
   ]);
 
-  // TOTAL
   rows.push([
     "TOTAL",
     "<<",
@@ -268,83 +279,153 @@ export function paymentApplicationSpec(
   ]);
 
   // A payment application never prints payment terms (owner decision): `app.payment_terms` is kept on the record only.
-  const defaultBank =
-    app.bank_details ||
-    `Direct Transfer of funds can also be made to our account:\nAccount Name: ${org.name}\nBank Name: [Bank Name]\nAccount / IBAN No: [Account / IBAN Number]`;
-
   const blocks: PdfBlock[] = [
-    {
-      type: "text",
-      text: `${app.reference}                                   ${title}                                   DATE ${formattedDate}`,
-      bold: true,
-      size: 9,
-    },
-    { type: "text", text: "TO,", bold: true, size: 9 },
-    ...(app.attention
-      ? [{ type: "text" as const, text: app.attention.toUpperCase(), bold: true, size: 9 }]
-      : []),
-    { type: "text", text: app.client_name, bold: true, size: 9 },
-    ...(app.client_address
-      ? app.client_address.split("\n").map((line) => ({
-          type: "text" as const,
-          text: line,
-          size: 8,
-        }))
+    { type: "text", text: "To:", bold: true, keepWithNext: true },
+    ...(app.attention?.trim()
+      ? [{ type: "text" as const, text: `Attn: ${app.attention.trim()}`, keepWithNext: true }]
       : []),
     {
       type: "text",
-      text: `PROJECT: ${app.project_name.toUpperCase()}`,
+      text: app.client_name,
       bold: true,
-      size: 9,
+      keepWithNext: Boolean(app.client_address?.trim()),
+    },
+    ...(app.client_address?.trim()
+      ? [{ type: "text" as const, text: app.client_address.trim() }]
+      : []),
+    {
+      type: "text",
+      text: `Project: ${app.project_name}`,
+      bold: true,
+      keepWithNext: true,
     },
     {
       type: "text",
-      text: `SUBJECT: ${app.subject.toUpperCase()}`,
+      text: `Subject: ${app.subject}`,
       bold: true,
-      size: 9,
+      keepWithNext: true,
     },
     {
       type: "table",
       currency,
+      columnAlign: [
+        "center",
+        "left",
+        "center",
+        "right",
+        "right",
+        "center",
+        "center",
+        "center",
+        "right",
+        "right",
+        "right",
+      ],
       table: customTable({
         headers,
         rows,
-        columnWidths: [22, 120, 28, 42, 55, 38, 38, 38, 48, 50, 50],
+        columnWidths: [22, 118, 28, 42, 52, 34, 34, 35, 54, 56, 60],
         fontSize: 7,
         cellPadding: 2.5,
         showSubtotal: false,
         showTotal: false,
       }),
     },
-    ...defaultBank.split("\n").map((b, i) => ({
-      type: "text" as const,
-      text: b,
-      bold: i === 0,
-      size: 7.5,
-    })),
+    {
+      type: "money",
+      label: "Subtotal of Current Month",
+      minor: currentWorkMinor,
+      currency,
+      ruled: "row",
+    },
+    {
+      type: "money",
+      label: `Less: Retention (${app.retention_percent}%)`,
+      minor: retentionMinor,
+      currency,
+      ruled: "row",
+    },
+    {
+      type: "money",
+      label: "Overall Amount of Current Month",
+      minor: overallCurrentMinor,
+      currency,
+      ruled: "row",
+    },
+    {
+      type: "money",
+      label: `VAT (${app.tax_percent}%)`,
+      minor: taxMinor,
+      currency,
+      ruled: "row",
+    },
+    {
+      type: "money",
+      label: "Total Claim Due",
+      minor: totalClaimMinor,
+      currency,
+      ruled: "final",
+    },
+    {
+      type: "box",
+      intro:
+        "Direct Transfer of funds can also be made to our account which is furnished below.",
+      rows: buildBankBoxRows(org.name, app.bank_details),
+    },
   ];
+
+  const taxLine =
+    typeof org.tax_id === "string" && org.tax_id.trim()
+      ? `TRN: ${org.tax_id.trim()}`
+      : undefined;
+  const regLine =
+    typeof org.registration_number === "string" && org.registration_number.trim()
+      ? `CR: ${org.registration_number.trim()}`
+      : undefined;
+  const headerDetails = [
+    org.tagline?.trim(),
+    taxLine,
+    regLine,
+    org.website?.trim(),
+  ].filter((s): s is string => typeof s === "string" && Boolean(s));
+  const contactLine = classicContactLine(org, true) || undefined;
+  const arabicName =
+    typeof org.name_arabic === "string" && org.name_arabic.trim()
+      ? org.name_arabic.trim()
+      : undefined;
 
   return {
     orgId: org.id,
     title,
     reference: app.reference,
+    titleStrip: {
+      left: `Ref: ${app.reference}`,
+      title,
+      right: `Date: ${formattedDate}`,
+      align: "center",
+      underline: true,
+    },
     branding: {
       orgId: org.id,
       name: org.name,
-      color:
-        typeof org.brand_color === "string"
-          ? `#${org.brand_color.replace(/^#/, "")}`
-          : undefined,
-      details: [
-        org.name_arabic,
-        org.tagline,
-        org.address,
-        org.phone,
-        org.email,
-        org.website,
-      ].filter((s): s is string => typeof s === "string" && !!s),
+      color: orgBrandHex(org),
+      ...(arabicName ? { arabicName } : {}),
+      details: headerDetails,
+      ...(contactLine ? { contactLine } : {}),
     },
-    page: { margin: 25, top: 90, bottom: 35 },
+    tableStyle: {
+      header: "plain",
+      grid: "classic",
+      density: "standard",
+      bannerRows: true,
+      bannerFill: "grey100",
+    },
+    page: {
+      chrome: "classic",
+      margin: CLASSIC_PAGE.margin,
+      top: CLASSIC_PAGE.top,
+      bottom: CLASSIC_PAGE.bottom,
+    },
     blocks,
   };
 }

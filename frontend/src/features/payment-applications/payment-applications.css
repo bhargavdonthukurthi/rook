@@ -1,18 +1,22 @@
 .payment-apps-container {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4, 16px);
+  gap: var(--space-16);
   width: 100%;
+}
+
+.payment-apps-contents {
+  display: contents;
 }
 
 .payment-apps-grid-wrapper {
   width: 100%;
   min-width: 0;
   overflow-x: auto;
-  background: var(--surface, #ffffff);
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: var(--radius-md, 6px);
-  box-shadow: var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.05));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-control);
 }
 
 /* Let the scroll container shrink below the grid's intrinsic width on narrow
@@ -35,18 +39,19 @@
   /* Separate borders let the SN and DESCRIPTION columns stick during horizontal scroll. */
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
+  font-size: var(--font-small);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
 
 .payment-apps-spreadsheet th {
-  background: var(--surface-muted, #f8fafc);
-  color: var(--text-muted, #64748b);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
   font-weight: 600;
   text-align: left;
-  padding: 8px 10px;
-  border-bottom: 2px solid var(--border, #cbd5e1);
-  border-right: 1px solid var(--border, #e2e8f0);
+  padding: var(--space-8) var(--space-10);
+  border-bottom: 2px solid var(--border);
+  border-right: 1px solid var(--border);
   white-space: nowrap;
 }
 
@@ -61,23 +66,24 @@
 }
 
 .payment-apps-spreadsheet td {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border, #e2e8f0);
-  border-right: 1px solid var(--border, #e2e8f0);
+  padding: var(--space-6) var(--space-10);
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   vertical-align: middle;
-  background: var(--surface, #ffffff);
+  background: var(--surface);
+  color: var(--text-primary);
 }
 
 .payment-apps-spreadsheet tbody tr:hover td {
-  background: var(--surface-hover, #f1f5f9);
+  background: var(--surface-subtle);
 }
 
 .payment-apps-spreadsheet .payment-apps-row-over td {
-  background: var(--surface-error-subtle, #fef2f2);
+  background: var(--danger-bg);
 }
 
 .payment-apps-spreadsheet .payment-apps-tfoot-row td {
-  background: var(--surface-muted, #f8fafc);
+  background: var(--surface-subtle);
 }
 
 /* Keep the row context visible while the rest of the grid scrolls horizontally. */
@@ -100,24 +106,29 @@
   z-index: 3;
 }
 
-.payment-apps-spreadsheet .payment-apps-row-over td.payment-apps-col-sn,
-.payment-apps-spreadsheet .payment-apps-row-over td.payment-apps-col-desc {
-  background: var(--surface-error-subtle, #fef2f2);
+.payment-apps-spreadsheet td.payment-apps-col-desc {
+  border-right: 2px solid var(--border);
 }
 
-.payment-apps-spreadsheet .payment-apps-tfoot-row td.payment-apps-col-sn,
-.payment-apps-spreadsheet .payment-apps-tfoot-row td.payment-apps-col-desc {
-  background: var(--surface-muted, #f8fafc);
+@media (max-width: 767px) {
+  .payment-apps-spreadsheet th.payment-apps-col-sn,
+  .payment-apps-spreadsheet td.payment-apps-col-sn,
+  .payment-apps-spreadsheet th.payment-apps-col-desc,
+  .payment-apps-spreadsheet td.payment-apps-col-desc {
+    position: static;
+  }
+
+  .payment-apps-spreadsheet td.payment-apps-col-desc {
+    border-right: 1px solid var(--border);
+  }
 }
 
 .payment-apps-spreadsheet .col-prev {
-  background: var(--surface-subtle, #f8fafc);
-  color: var(--text-muted, #475569);
+  background: var(--surface-subtle);
 }
 
 .payment-apps-spreadsheet .col-curr {
-  background: var(--brand-subtle, #eff6ff);
-  font-weight: 500;
+  background: var(--surface);
 }
 
 .payment-apps-spreadsheet .col-cum {
@@ -126,14 +137,14 @@
 
 /* Compact in-cell editors. */
 .payment-apps-cell-input {
-  padding: 2px 6px;
-  font-size: 0.8125rem;
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--font-small);
   min-height: 28px;
 }
 
 .payment-apps-qty-cell {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-4);
   align-items: center;
 }
 
@@ -156,50 +167,86 @@
 }
 
 .payment-apps-money-cell .money-input-field {
-  padding: 2px 6px;
-  font-size: 0.8125rem;
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--font-small);
   min-height: 28px;
 }
 
 .payment-apps-summary-card {
-  background: var(--surface, #ffffff);
-  border: 1px solid var(--border, #e2e8f0);
-  border-radius: var(--radius-md, 6px);
-  padding: var(--space-4, 16px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: var(--space-16);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2, 8px);
-  max-width: 460px;
+  gap: var(--space-8);
+  width: 100%;
+  max-width: 30rem;
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-apps-summary-title {
+  font-weight: 600;
+  font-size: var(--font-h3);
+  color: var(--text-primary);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border);
 }
 
 .payment-apps-summary-row {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 4px 0;
-  font-size: 0.875rem;
-  border-bottom: 1px dashed var(--border, #e2e8f0);
+  align-items: baseline;
+  gap: var(--space-12);
+  padding: var(--space-4) 0;
+  font-size: var(--font-body);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
 }
 
 .payment-apps-summary-row:last-child {
   border-bottom: none;
 }
 
+.payment-apps-summary-value {
+  font-weight: 500;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.payment-apps-summary-value-strong {
+  font-weight: 600;
+  color: var(--brand);
+  text-align: right;
+}
+
 .payment-apps-summary-row.highlight {
   font-weight: 700;
-  font-size: 1rem;
-  color: var(--brand, #1e3a8a);
-  border-top: 2px solid var(--border, #cbd5e1);
-  padding-top: 8px;
-  margin-top: 4px;
+  font-size: var(--font-h3);
+  color: var(--text-primary);
+  border-top: 2px solid var(--border-strong);
+  border-bottom: none;
+  padding-top: var(--space-10);
+  margin-top: var(--space-4);
+}
+
+.payment-apps-summary-total {
+  color: var(--brand);
+  font-size: var(--font-h2);
+  font-weight: 700;
+  text-align: right;
 }
 
 .payment-apps-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-3, 12px);
-  margin-bottom: var(--space-4, 16px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-12);
+  margin-bottom: var(--space-16);
+}
+
+.payment-apps-form-grid.is-compact {
+  margin-bottom: 0;
 }
 
 .payment-apps-field-wide {
@@ -208,16 +255,28 @@
 
 .payment-apps-calc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: var(--space-24, 24px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-24);
   align-items: start;
 }
 
 .payment-apps-actions {
   display: flex;
-  gap: var(--space-8, 8px);
+  gap: var(--space-8);
   align-items: center;
   flex-wrap: wrap;
+}
+
+.payment-apps-row-actions {
+  display: inline-flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+.payment-apps-ref-link {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
 }
 
 .payment-apps-add-row {
@@ -230,9 +289,9 @@
 @media (pointer: coarse) {
   .payment-apps-spreadsheet .icon-button,
   .payment-apps-add-row .button {
-    width: var(--touch-target, 48px);
-    min-height: var(--touch-target, 48px);
-    height: var(--touch-target, 48px);
+    width: var(--touch-target);
+    min-height: var(--touch-target);
+    height: var(--touch-target);
   }
 }
 
@@ -245,53 +304,57 @@
 }
 
 .payment-apps-client-card {
-  margin-top: var(--space-4, 16px);
-  margin-bottom: var(--space-16, 16px);
-  padding: var(--space-12, 12px) var(--space-16, 16px);
+  margin-top: var(--space-12);
+  margin-bottom: var(--space-16);
+  padding: var(--space-12) var(--space-16);
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--space-8, 8px);
-  font-size: 0.85rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-8);
+  font-size: var(--font-small);
 }
 
 .payment-apps-client-card-row {
   display: flex;
   align-items: center;
-  gap: var(--space-8, 8px);
+  gap: var(--space-8);
 }
 
 .payment-apps-client-card-wide {
   grid-column: 1 / -1;
 }
 
-.payment-apps-preview-box {
-  background: #ffffff;
-  color: #1e293b;
-  border: 1px solid #cbd5e1;
-  padding: 24px;
-  border-radius: 4px;
-  font-family: Inter, sans-serif;
-  font-size: 12px;
-  max-height: 70vh;
-  overflow-y: auto;
+.payment-apps-preview-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
 }
 
-.payment-apps-preview-header {
-  border-bottom: 2px solid #1e3a8a;
-  padding-bottom: 12px;
-  margin-bottom: 16px;
+.payment-apps-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.payment-apps-linked-list {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .payment-apps-badge-over {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  background: var(--surface-error-subtle, #fef2f2);
-  color: var(--color-error, #b91c1c);
+  gap: var(--space-4);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
   font-weight: 600;
-  font-size: 0.8125rem;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm, 4px);
+  font-size: var(--font-small);
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-control);
 }
 
 .payment-apps-text-muted {
@@ -299,7 +362,8 @@
 }
 
 .payment-apps-text-danger {
-  color: var(--color-error);
+  color: var(--danger-fg);
+  font-weight: 500;
 }
 
 .payment-apps-text-brand {
@@ -307,44 +371,29 @@
 }
 
 .payment-apps-text-success {
-  color: var(--color-success);
-}
-
-.payment-apps-preview-subtitle {
-  color: var(--text-muted);
-  font-size: 0.8rem;
-}
-
-.payment-apps-preview-error {
-  color: var(--color-error);
-  margin-bottom: 12px;
-}
-
-.payment-apps-summary-title {
-  font-weight: 600;
-  font-size: 0.95rem;
-  margin-bottom: 4px;
+  color: var(--success-fg);
+  font-weight: 500;
 }
 
 .payment-apps-row-over {
-  background-color: var(--surface-error-subtle, #fef2f2);
+  background-color: var(--danger-bg);
 }
 
 .payment-apps-badge-prev {
   display: inline-block;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm, 4px);
-  background: var(--surface-muted, #f1f5f9);
-  font-size: 0.8125rem;
+  padding: var(--space-2) var(--space-6);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  font-size: var(--font-small);
 }
 
 .payment-apps-empty-cell {
-  padding: 24px 12px;
+  padding: var(--space-24) var(--space-12);
   text-align: center;
-  color: var(--text-muted, #64748b);
+  color: var(--text-muted);
 }
 
 .payment-apps-tfoot-row {
   font-weight: 600;
-  background: var(--surface-muted, #f8fafc);
+  background: var(--surface-subtle);
 }

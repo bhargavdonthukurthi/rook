@@ -1,48 +1,102 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, type ReactNode } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Ban,
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Download,
+  Edit3,
+  Eye,
+  FileText,
+} from "lucide-react";
+import {
+  Breadcrumbs,
   Button,
-  Badge,
   ConfirmDialog,
   DateText,
-  LoadingState,
+  DetailGrid,
+  DetailPanel,
   ErrorState,
+  HighlightsPanel,
   InlineAlert,
-  buttonVariants,
+  LoadingState,
+  MoneyText,
+  Path,
+  RelatedList,
   StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  buttonVariants,
   useOptionalToast,
+  useTabParam,
+  type DetailGridItem,
+  type HighlightField,
+  type PathStep,
 } from "../../design-system";
-import { DetailPage } from "../../layouts";
+import { DetailPage, RecordPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
-import { canEditNonRetail } from "../../auth/permissions";
+import { useWorkspaceCapabilities } from "../../app/capabilities";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
+import { parseBankDetails } from "../../domain/bank-details";
+import { maskSecret } from "../employees/model";
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
 import { ConvertInvoiceDialog } from "./convert-invoice-dialog";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
-import { useStyledSpec } from "../documents/document-style";
+import { useBrandedStyledSpec } from "../documents/document-style";
 import { safeMessage } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
-import {
-  Eye,
-  Download,
-  Edit3,
-  CheckCircle2,
-  FileText,
-  Building2,
-  Ban,
-} from "lucide-react";
 import "./payment-applications.css";
 
 export interface PaymentApplicationWithInvoice extends PaymentApplicationRecord {
   invoice_id?: number | null;
   invoice_reference?: string | null;
+}
+
+const PAY_APP_TABS = ["details", "related"] as const;
+
+const LIFECYCLE_STEPS: PathStep[] = [
+  { id: "draft", label: "Draft" },
+  { id: "submitted", label: "Submitted" },
+  { id: "certified", label: "Certified" },
+  { id: "invoiced", label: "Invoiced" },
+];
+
+function StateShell({
+  title,
+  listPath,
+  children,
+}: {
+  title: string;
+  listPath: string;
+  children: ReactNode;
+}) {
+  return (
+    <DetailPage
+      title={title}
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[
+            { label: "Payment Applications", href: listPath },
+            { label: title },
+          ]}
+        />
+      }
+    >
+      {children}
+    </DetailPage>
+  );
 }
 
 export function PaymentApplicationDetailPage() {
@@ -51,46 +105,47 @@ export function PaymentApplicationDetailPage() {
 
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
+  const capabilities = useWorkspaceCapabilities();
   const queryClient = useQueryClient();
   const toast = useOptionalToast();
-  const styledSpec = useStyledSpec();
+  const brandedStyledSpec = useBrandedStyledSpec();
 
+  const [tab, setTab] = useTabParam(PAY_APP_TABS, "details");
   const [convertOpen, setConvertOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [certifying, setCertifying] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [bankRevealed, setBankRevealed] = useState(false);
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
 
   const query = useQuery({
     queryKey: queryKey(context, "payment-application", Number(currentId)),
     queryFn: ({ signal }) =>
       paymentApplicationsApi.get(store.api, context, Number(currentId), signal),
-    enabled: Boolean(currentId && Number.isSafeInteger(Number(currentId))),
+    enabled: Boolean(currentId),
   });
 
-  const app = query.data as PaymentApplicationWithInvoice | undefined;
-
-  const handleMarkCertified = async () => {
-    if (!app) return;
-    setCertifying(true);
+  const handleStatusChange = async (nextStatus: string, label: string) => {
+    if (!query.data) return;
     try {
+      setCertifying(true);
       await paymentApplicationsApi.updateStatus(
         store.api,
         context,
-        app.id,
-        "certified",
+        query.data.id,
+        nextStatus,
       );
       toast?.notify({
         tone: "success",
-        title: "Payment application marked as certified.",
+        title: `Application ${label}`,
       });
       await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "payment-application", Number(currentId)),
+        queryKey: queryKey(context, "payment-application", query.data.id),
       });
       await queryClient.invalidateQueries({
         queryKey: queryKey(context, "payment-applications"),
       });
-    } catch (err: unknown) {
+    } catch (err) {
       toast?.notify({
         tone: "error",
         title: safeMessage(err),
@@ -100,23 +155,24 @@ export function PaymentApplicationDetailPage() {
     }
   };
 
-  const handlePreview = () => {
-    if (!app) return;
-    const spec = paymentApplicationSpec(organization, app);
-    setPreviewSpec(spec);
-  };
+  const handlePreview = useCallback(() => {
+    if (!query.data) return;
+    setPreviewSpec(paymentApplicationSpec(organization, query.data));
+  }, [query.data, organization]);
 
   const handleDownload = useCallback(async () => {
-    if (!app) return;
+    if (!query.data) return;
+    const app = query.data;
     try {
       setDownloading(true);
-      // The organization's header look, footer line and letterhead (A4, only when its default invoice template sets them).
-      const spec = await styledSpec(paymentApplicationSpec(organization, app));
+      const spec = await brandedStyledSpec(
+        paymentApplicationSpec(organization, app),
+      );
       const blob = await renderDocumentPdf(spec, () => true);
       const { saveLocalPdf } = await import("../../api/render-branded");
       const filename = `${app.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
       await saveLocalPdf(blob, filename);
-    } catch (err: unknown) {
+    } catch (err) {
       toast?.notify({
         tone: "error",
         title: safeMessage(err),
@@ -124,357 +180,405 @@ export function PaymentApplicationDetailPage() {
     } finally {
       setDownloading(false);
     }
-  }, [app, organization, toast, styledSpec]);
+  }, [query.data, organization, toast, brandedStyledSpec]);
 
   const listPath = `/org/${context.orgId}/payment-applications`;
 
   if (query.isPending) {
     return (
-      <DetailPage
-        title="Loading..."
-        breadcrumbs={
-          <Link
-            to={listPath}
-            className="text-secondary back-link"
-            aria-label="Payment Applications"
-          >
-            ← Applications
-          </Link>
-        }
-      >
-        <LoadingState />
-      </DetailPage>
+      <StateShell title="Loading..." listPath={listPath}>
+        <LoadingState label="Loading payment application" />
+      </StateShell>
     );
   }
 
-  if (query.isError || !app) {
+  if (query.isError || !query.data) {
     return (
-      <DetailPage
-        title="Payment Application Not Found"
-        breadcrumbs={
-          <Link
-            to={listPath}
-            className="text-secondary back-link"
-            aria-label="Payment Applications"
-          >
-            ← Applications
-          </Link>
-        }
-      >
+      <StateShell title="Payment Application Not Found" listPath={listPath}>
         <ErrorState
+          title="Could not load payment application"
           description={
             query.error
               ? safeMessage(query.error)
-              : "The requested payment application could not be found."
+              : "The payment application does not exist or could not be found."
           }
           onRetry={() => void query.refetch()}
         />
-      </DetailPage>
+      </StateShell>
     );
   }
 
-  const invoiceId =
-    app.invoice_id ??
-    (app.meta_json?.invoice_id as number | undefined);
-  const invoiceRef =
-    app.invoice_reference ??
-    (app.meta_json?.invoice_reference as string | undefined) ??
-    "INV-...";
+  const app = query.data as PaymentApplicationWithInvoice;
+  const currency = app.currency || organization.currency || "AED";
+  const canEdit = canEditNonRetail(role);
+  const isLocked = app.status === "invoiced" || app.status === "void";
+  const isVoid = app.status === "void";
+  const isCertified = app.status === "certified";
+  const isInvoiced = app.status === "invoiced";
 
-  const mayEdit = canEditNonRetail(role);
-  const isTerminal = app.status === "invoiced" || app.status === "void";
-  const actionButtons = (
-    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-      {mayEdit && (
-        <>
-          {!isTerminal && (
-            <Link
-              to={`/org/${context.orgId}/payment-applications/${app.id}/edit`}
-              className={buttonVariants({ variant: "secondary" })}
-            >
-              <Edit3 size={14} style={{ marginRight: 6 }} /> Edit Claim
-            </Link>
-          )}
-          <Button
-            variant="secondary"
-            onClick={() => void handleMarkCertified()}
-            disabled={certifying || app.status === "certified" || isTerminal}
-            pending={certifying}
-          >
-            <CheckCircle2 size={14} style={{ marginRight: 6 }} /> Mark Certified
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => setConvertOpen(true)}
-            disabled={isTerminal}
-          >
-            <FileText size={14} style={{ marginRight: 6 }} /> Generate Tax Invoice
-          </Button>
-          {!isTerminal && (
-            <Button variant="ghost" onClick={() => setVoidOpen(true)}>
-              <Ban size={14} style={{ marginRight: 6 }} /> Void Claim
-            </Button>
-          )}
-        </>
-      )}
-      <Button variant="ghost" onClick={handlePreview}>
-        <Eye size={14} style={{ marginRight: 6 }} /> Preview PDF
-      </Button>
-      <Button
-        variant="ghost"
-        onClick={() => void handleDownload()}
-        pending={downloading}
-      >
-        <Download size={14} style={{ marginRight: 6 }} /> Download PDF
-      </Button>
-    </div>
-  );
+  const linkedInvoiceId = app.invoice_id;
+  const linkedInvoiceRef = app.invoice_reference;
+
+  const clientValue = app.client_name;
+
+  const projectValue =
+    app.project_id && capabilities.projects && app.project_name ? (
+      <Link to={`/org/${context.orgId}/projects/${app.project_id}`}>
+        {app.project_name}
+      </Link>
+    ) : (
+      app.project_name
+    );
+
+  const highlightFields: HighlightField[] = [
+    { label: "Reference", value: app.reference },
+    { label: "Client", value: clientValue },
+    ...(app.project_name ? [{ label: "Project", value: projectValue }] : []),
+    { label: "Application Date", value: <DateText value={app.issue_date} /> },
+    {
+      label: "Current Work",
+      value: (
+        <MoneyText minor={app.current_work_minor} currency={currency} locale="en-US" />
+      ),
+    },
+    {
+      label: `Retention (${app.retention_percent}%)`,
+      value: (
+        <MoneyText minor={app.retention_amount_minor} currency={currency} locale="en-US" />
+      ),
+    },
+    {
+      label: "Total Claim Due",
+      value: (
+        <MoneyText minor={app.total_amount_minor} currency={currency} locale="en-US" />
+      ),
+    },
+  ];
+
+  const applicationDetailItems: DetailGridItem[] = [
+    { label: "Client Name", value: clientValue },
+    ...(app.attention ? [{ label: "Attention", value: app.attention }] : []),
+    ...(app.client_address
+      ? [
+          {
+            label: "Client Address",
+            value: (
+              <span className="whitespace-pre-line">{app.client_address}</span>
+            ),
+          },
+        ]
+      : []),
+    { label: "Project", value: projectValue },
+    { label: "Subject", value: app.subject },
+    { label: "Currency", value: currency, mono: true },
+    ...(app.payment_terms
+      ? [{ label: "Payment Terms", value: app.payment_terms }]
+      : []),
+  ];
+
+  const bankFields = parseBankDetails(app.bank_details ?? "");
+  const mayRevealBank = canManage(role);
+  const hasSensitiveBank = bankFields.some((f) => f.sensitive);
+  const bankItems: DetailGridItem[] = bankFields.map((field) => {
+    if (!field.sensitive) {
+      return { label: field.label, value: field.value };
+    }
+    return {
+      label: field.label,
+      kind: "masked",
+      mask: maskSecret(field.value),
+      revealedValue: bankRevealed ? (
+        field.mono ? (
+          <span className="detail-field-mono">{field.value}</span>
+        ) : (
+          field.value
+        )
+      ) : undefined,
+    };
+  });
+
+  const linkedItems: { label: string; to: string }[] = [];
+  if (isInvoiced || linkedInvoiceId) {
+    linkedItems.push({
+      label: linkedInvoiceRef
+        ? `Tax Invoice ${linkedInvoiceRef}`
+        : linkedInvoiceId
+          ? `Tax Invoice #${linkedInvoiceId}`
+          : "Tax Invoice INV-...",
+      to: linkedInvoiceId
+        ? `/org/${context.orgId}/invoices/${linkedInvoiceId}`
+        : `/org/${context.orgId}/invoices`,
+    });
+  }
+  if (app.project_id && capabilities.projects && app.project_name) {
+    linkedItems.push({
+      label: `Project: ${app.project_name}`,
+      to: `/org/${context.orgId}/projects/${app.project_id}`,
+    });
+  }
 
   return (
-    <DetailPage
-      title={`PAYMENT APPLICATION #${app.application_number}`}
-      breadcrumbs={
-        <Link
-          to={listPath}
-          className="text-secondary back-link"
-          aria-label="Payment Applications"
-        >
-          ← Applications
-        </Link>
-      }
-      actions={actionButtons}
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as (typeof PAY_APP_TABS)[number])}
+      className="payment-apps-contents"
     >
-      <div className="payment-apps-container">
-        {/* Badges bar */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-          <Badge tone="neutral">{app.reference}</Badge>
-          <StatusBadge domain="payment_application" value={app.status} />
-        </div>
+      <RecordPage
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: "Payment Applications", href: listPath },
+              { label: app.reference },
+            ]}
+          />
+        }
+        highlights={
+          <HighlightsPanel
+            icon={<ClipboardList />}
+            objectLabel="Payment Application"
+            title={`PAYMENT APPLICATION #${app.application_number}`}
+            status={<StatusBadge domain="payment_application" value={app.status} />}
+            fields={highlightFields}
+            actions={
+              <>
+                {canEdit && !isLocked && (
+                  <Link
+                    to={`${listPath}/${app.id}/edit`}
+                    className={buttonVariants({ variant: "secondary" })}
+                  >
+                    <Edit3 aria-hidden="true" />
+                    Edit Claim
+                  </Link>
+                )}
 
-        {/* Linked Tax Invoice Banner */}
-        {app.status === "invoiced" && (
+                {canEdit && app.status === "draft" && (
+                  <Button
+                    variant="secondary"
+                    pending={certifying}
+                    onClick={() => void handleStatusChange("submitted", "Submitted")}
+                  >
+                    <CheckCircle2 aria-hidden="true" />
+                    Submit Claim
+                  </Button>
+                )}
+
+                {canEdit && (
+                  <Button
+                    variant="secondary"
+                    disabled={isVoid || isCertified || isInvoiced}
+                    pending={certifying}
+                    onClick={() => void handleStatusChange("certified", "Certified")}
+                  >
+                    <CheckCircle2 aria-hidden="true" />
+                    Mark Certified
+                  </Button>
+                )}
+
+                {canEdit && (
+                  <Button
+                    variant="primary"
+                    disabled={isVoid || isInvoiced || Boolean(linkedInvoiceId)}
+                    onClick={() => setConvertOpen(true)}
+                  >
+                    <FileText aria-hidden="true" />
+                    Generate Tax Invoice
+                  </Button>
+                )}
+
+                <Button variant="secondary" onClick={handlePreview}>
+                  <Eye aria-hidden="true" />
+                  Preview PDF
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  pending={downloading}
+                  onClick={() => void handleDownload()}
+                >
+                  <Download aria-hidden="true" />
+                  Download PDF
+                </Button>
+
+                {canEdit && !isVoid && !isInvoiced && (
+                  <Button
+                    variant="destructive"
+                    disabled={certifying}
+                    onClick={() => setVoidOpen(true)}
+                  >
+                    <Ban aria-hidden="true" />
+                    Void Claim
+                  </Button>
+                )}
+              </>
+            }
+          />
+        }
+        path={
+          !isVoid ? (
+            <Path
+              steps={LIFECYCLE_STEPS}
+              currentId={app.status}
+              label="Payment application progress"
+            />
+          ) : undefined
+        }
+        tabs={
+          <TabsList label="Payment application sections">
+            <TabsTrigger value="details">Details</TabsTrigger>
+            <TabsTrigger value="related" count={linkedItems.length}>
+              Related
+            </TabsTrigger>
+          </TabsList>
+        }
+      >
+        {isVoid && (
+          <InlineAlert tone="warning">
+            This payment application is void and cannot be certified or converted into a tax invoice.
+          </InlineAlert>
+        )}
+
+        {(isInvoiced || Boolean(linkedInvoiceId)) && (
           <InlineAlert
-            tone="success"
+            tone="info"
             action={
               <Link
-                to={`/org/${context.orgId}/invoices/${invoiceId}`}
+                to={
+                  linkedInvoiceId
+                    ? `/org/${context.orgId}/invoices/${linkedInvoiceId}`
+                    : `/org/${context.orgId}/invoices`
+                }
                 className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
+                <Building2 aria-hidden="true" />
                 View Invoice →
               </Link>
             }
           >
-            Linked Tax Invoice: <strong>{invoiceRef}</strong>
+            Linked Tax Invoice: {linkedInvoiceRef || "INV-..."}
           </InlineAlert>
         )}
 
-        {/* Counterparty & Project Info Grid */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-            gap: "16px",
-            margin: "8px 0 16px 0",
-          }}
-        >
-          {/* Client Details */}
-          <div className="highlights-panel">
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-              <Building2 size={16} className="text-secondary" />
-              <span style={{ fontWeight: 600, fontSize: "0.875rem", letterSpacing: "0.025em" }}>
-                CLIENT DETAILS
-              </span>
-            </div>
-            <div style={{ fontWeight: 600, fontSize: "1rem" }}>
-              {app.client_name}
-            </div>
-            {app.attention && (
-              <div className="text-muted" style={{ fontSize: "0.875rem", marginTop: "4px" }}>
-                Attn: {app.attention}
-              </div>
-            )}
-            {app.client_address && (
-              <div
-                className="text-muted"
-                style={{
-                  fontSize: "0.875rem",
-                  marginTop: "4px",
-                  whiteSpace: "pre-line",
-                }}
-              >
-                {app.client_address}
-              </div>
-            )}
-          </div>
+        <TabsContent value="details" className="page-content">
+          <DetailPanel title="Application details">
+            <DetailGrid
+              aria-label="Application details"
+              items={applicationDetailItems}
+            />
+          </DetailPanel>
 
-          {/* Project & Contract Details */}
-          <div className="highlights-panel">
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-              <FileText size={16} className="text-secondary" />
-              <span style={{ fontWeight: 600, fontSize: "0.875rem", letterSpacing: "0.025em" }}>
-                PROJECT & CONTRACT
-              </span>
-            </div>
-            <div style={{ fontWeight: 600, fontSize: "1rem" }}>
-              {app.project_name}
-            </div>
-            {app.subject && (
-              <div className="text-secondary" style={{ fontSize: "0.875rem", marginTop: "4px" }}>
-                {app.subject}
-              </div>
-            )}
-            <div
-              className="text-muted"
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "12px",
-                marginTop: "8px",
-                fontSize: "0.8125rem",
-              }}
+          <DetailPanel
+            title="Progress valuation schedule (11-column)"
+            count={app.lines.length}
+          >
+            <PaymentApplicationTable
+              lines={app.lines}
+              currency={currency}
+              readOnly
+            />
+          </DetailPanel>
+
+          <DetailPanel title="Calculations & withholding">
+            <PaymentApplicationSummaryCard
+              summary={app}
+              currency={currency}
+            />
+          </DetailPanel>
+
+          {bankItems.length > 0 && (
+            <DetailPanel
+              title="Bank details"
+              actions={
+                hasSensitiveBank && mayRevealBank ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-pressed={bankRevealed}
+                    onClick={() => setBankRevealed((prev) => !prev)}
+                  >
+                    {bankRevealed ? "Hide bank details" : "Reveal bank details"}
+                  </Button>
+                ) : undefined
+              }
             >
-              <span>
-                Issue Date: <DateText value={app.issue_date} />
-              </span>
-              {app.contract_id ? (
-                <span>
-                  Contract:{" "}
-                  {app.project_id ? (
-                    <Link
-                      to={`/org/${context.orgId}/projects/${app.project_id}`}
-                      className="payment-apps-text-brand"
-                      style={{ textDecoration: "underline" }}
-                    >
-                      Contract #{app.contract_id}
-                    </Link>
-                  ) : (
-                    <Badge tone="neutral">Contract #{app.contract_id}</Badge>
-                  )}
-                </span>
-              ) : null}
-              <span>Currency: {app.currency}</span>
-            </div>
-          </div>
-        </div>
+              <DetailGrid aria-label="Bank details" items={bankItems} />
+              {hasSensitiveBank && !mayRevealBank && (
+                <p className="payment-apps-text-muted">
+                  Bank account details are masked. Only owners and admins can reveal them.
+                </p>
+              )}
+            </DetailPanel>
+          )}
+        </TabsContent>
 
-        {/* Embedded 11-column SOV Table */}
-        <div style={{ margin: "12px 0" }}>
-          <h3 style={{ fontSize: "0.95rem", fontWeight: 600, marginBottom: "8px" }}>
-            Schedule of Values & Cumulative Progress
-          </h3>
-          <PaymentApplicationTable
-            lines={app.lines || []}
-            currency={app.currency}
-            readOnly={true}
-          />
-        </div>
+        <TabsContent value="related" className="page-content">
+          <RelatedList
+            title="Linked records"
+            state={linkedItems.length === 0 ? "empty" : "ready"}
+            emptyText="No linked records for this payment application."
+            count={linkedItems.length}
+          >
+            <ul className="payment-apps-linked-list">
+              {linkedItems.map((item) => (
+                <li key={item.to}>
+                  <Link to={item.to}>{item.label}</Link>
+                </li>
+              ))}
+            </ul>
+          </RelatedList>
+        </TabsContent>
+      </RecordPage>
 
-        {/* Bottom Section: Terms & Summary Card */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
-            gap: "20px",
-            marginTop: "16px",
-            alignItems: "start",
-          }}
-        >
-          {/* Payment Terms & Bank Wire Details */}
-          <div className="highlights-panel">
-            <div>
-              <span
-                style={{
-                  fontWeight: 600,
-                  fontSize: "0.875rem",
-                  display: "block",
-                  marginBottom: "4px",
-                }}
-              >
-                Payment Terms
-              </span>
-              <div className="text-secondary" style={{ fontSize: "0.875rem" }}>
-                {app.payment_terms || "Standard commercial terms apply."}
-              </div>
-            </div>
-            <div>
-              <span
-                style={{
-                  fontWeight: 600,
-                  fontSize: "0.875rem",
-                  display: "block",
-                  marginBottom: "4px",
-                }}
-              >
-                Bank Account & Wire Details
-              </span>
-              <div
-                className="text-secondary"
-                style={{
-                  fontSize: "0.875rem",
-                  whiteSpace: "pre-line",
-                }}
-              >
-                {app.bank_details || "No bank wire details specified."}
-              </div>
-            </div>
-          </div>
-
-          {/* Embedded Summary Card */}
-          <PaymentApplicationSummaryCard
-            summary={app}
-            currency={app.currency}
-            retentionPercent={app.retention_percent}
-            taxPercent={app.tax_percent}
-          />
-        </div>
-      </div>
-
-      {/* Convert to Invoice Modal Dialog */}
       <ConvertInvoiceDialog
         open={convertOpen}
         onOpenChange={setConvertOpen}
         application={app}
       />
 
-      {/* PDF Preview Dialog */}
+      <ConfirmDialog
+        open={voidOpen}
+        onOpenChange={setVoidOpen}
+        title={`Void payment application ${app.reference}?`}
+        description="Voiding marks this claim as cancelled. You will no longer be able to certify it or generate a tax invoice from it."
+        confirmLabel="Void payment application"
+        destructive
+        onConfirm={async () => {
+          try {
+            setCertifying(true);
+            await paymentApplicationsApi.updateStatus(
+              store.api,
+              context,
+              app.id,
+              "void",
+            );
+            toast?.notify({
+              tone: "success",
+              title: "Application voided",
+            });
+            await queryClient.invalidateQueries({
+              queryKey: queryKey(context, "payment-application", app.id),
+            });
+            await queryClient.invalidateQueries({
+              queryKey: queryKey(context, "payment-applications"),
+            });
+            setVoidOpen(false);
+          } catch (err) {
+            toast?.notify({
+              tone: "error",
+              title: safeMessage(err),
+            });
+          } finally {
+            setCertifying(false);
+          }
+        }}
+      />
+
       <PaymentApplicationPreviewDialog
         open={Boolean(previewSpec)}
         spec={previewSpec}
         onClose={() => setPreviewSpec(null)}
       />
-
-      {voidOpen && (
-        <ConfirmDialog
-          open
-          title={`Void PAYMENT APPLICATION #${app.application_number}?`}
-          description="Voiding marks this claim as cancelled and prevents editing or generating an invoice from it. Previously issued invoices are unaffected."
-          confirmLabel="Void payment application"
-          onOpenChange={setVoidOpen}
-          onConfirm={async () => {
-            try {
-              await paymentApplicationsApi.updateStatus(
-                store.api,
-                context,
-                app.id,
-                "void",
-              );
-              toast?.notify({
-                tone: "success",
-                title: "Payment application voided.",
-              });
-              await queryClient.invalidateQueries({
-                queryKey: queryKey(context, "payment-application", Number(currentId)),
-              });
-              await queryClient.invalidateQueries({
-                queryKey: queryKey(context, "payment-applications"),
-              });
-            } catch (err: unknown) {
-              throw new Error(safeMessage(err), { cause: err });
-            }
-          }}
-        />
-      )}
-    </DetailPage>
+    </Tabs>
   );
 }
 

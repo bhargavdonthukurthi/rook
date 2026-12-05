@@ -237,8 +237,9 @@ describe("PaymentApplicationDetailPage", () => {
 
     // Title and badges
     expect(await screen.findByRole("heading", { name: /PAYMENT APPLICATION #1/i })).toBeInTheDocument();
-    expect(screen.getByText("APP-001")).toBeInTheDocument();
-    expect(screen.getByText("Submitted")).toBeInTheDocument();
+    expect(screen.getAllByText("APP-001").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Submitted").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("list", { name: /Payment application progress/i })).toBeInTheDocument();
 
     // Action buttons
     expect(screen.getByRole("link", { name: /Edit Claim/i }).getAttribute("href")).toMatch(
@@ -250,16 +251,17 @@ describe("PaymentApplicationDetailPage", () => {
     expect(screen.getByRole("button", { name: /Download PDF/i })).toBeInTheDocument();
 
     // Client & Project details
-    expect(screen.getByText("Apex Properties")).toBeInTheDocument();
-    expect(screen.getByText("Tower Phase 1")).toBeInTheDocument();
+    expect(screen.getAllByText("Apex Properties").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Tower Phase 1").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("123 Construction Blvd")).toBeInTheDocument();
     expect(screen.getByText("Subcontract Payment App 1")).toBeInTheDocument();
 
     // Embedded table and summary card
     expect(screen.getByTestId("payment-application-table")).toBeInTheDocument();
     expect(screen.getByText("HVAC Ductwork")).toBeInTheDocument();
-    expect(screen.getByTestId("payment-application-summary-card")).toBeInTheDocument();
-    expect(screen.getByText(/Total Claim Due/i)).toBeInTheDocument();
+    const summaryCard = screen.getByTestId("payment-application-summary-card");
+    expect(summaryCard).toBeInTheDocument();
+    expect(summaryCard).toHaveTextContent(/Total Claim Due/i);
   });
 
   test("clicking Mark Certified transitions status to certified", async () => {
@@ -335,14 +337,57 @@ describe("PaymentApplicationDetailPage", () => {
     const previewBtn = await screen.findByRole("button", { name: /Preview PDF/i });
     await user.click(previewBtn);
 
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText(/Visual document layout matching NNT subcontractor format/i)).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(
+      screen.getByText(/Classic invoice layout with organization branding and letterhead/i),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(dialog.querySelector('object[type="application/pdf"]')).toBeInTheDocument();
+    });
 
     const closeBtn = screen.getByRole("button", { name: "Close" });
     await user.click(closeBtn);
 
     const downloadBtn = screen.getByRole("button", { name: /Download PDF/i });
     await user.click(downloadBtn);
+  });
+
+  test("masks sensitive bank details by default and allows owner reveal", async () => {
+    const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      role: "owner",
+      app: {
+        ...mockApp,
+        bank_details:
+          "Account Name : NIKITH NOVA LLC Account No: 144622145200011 IBAN: AE620030014462214920001 Bank Name : ADCB",
+      },
+    });
+
+    await screen.findByRole("heading", { name: /PAYMENT APPLICATION #1/i });
+    expect(screen.getByText("NIKITH NOVA LLC")).toBeInTheDocument();
+    expect(screen.getByText("ADCB")).toBeInTheDocument();
+    expect(screen.queryByText("144622145200011")).not.toBeInTheDocument();
+    expect(screen.queryByText("AE620030014462214920001")).not.toBeInTheDocument();
+
+    const revealBtn = screen.getByRole("button", { name: /Reveal bank details/i });
+    await user.click(revealBtn);
+
+    expect(screen.getByText("144622145200011")).toBeInTheDocument();
+    expect(screen.getByText("AE620030014462214920001")).toBeInTheDocument();
+  });
+
+  test("hides reveal button from non-manager roles and switches to Related tab", async () => {
+    const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/2",
+      role: "member",
+    });
+
+    await screen.findByRole("heading", { name: /PAYMENT APPLICATION #2/i });
+    expect(screen.queryByRole("button", { name: /Reveal bank details/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Related/i }));
+    expect(await screen.findByText(/Tax Invoice INV-/i)).toBeInTheDocument();
   });
 
   test("clicking Void Claim confirms and transitions status to void", async () => {

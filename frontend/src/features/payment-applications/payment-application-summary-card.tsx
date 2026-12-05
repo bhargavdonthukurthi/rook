@@ -1,4 +1,4 @@
-import { formatMoney } from "../../domain/money";
+import { MoneyText } from "../../design-system";
 import type { PaymentApplicationSummary } from "../../domain/payment-application";
 import "./payment-applications.css";
 
@@ -36,57 +36,57 @@ export function PaymentApplicationSummaryCard({
 
       <div className="payment-apps-summary-row">
         <span>Contract Total</span>
-        <span style={{ fontWeight: 600 }}>
-          {formatMoney(summary.contract_total_minor, currency)}
+        <span className="payment-apps-summary-value">
+          <MoneyText minor={summary.contract_total_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>A | Previous Work Done</span>
-        <span style={{ fontWeight: 500 }}>
-          {formatMoney(summary.previous_work_minor, currency)}
+        <span className="payment-apps-summary-value">
+          <MoneyText minor={summary.previous_work_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>B | Current Work Done</span>
-        <span className="payment-apps-text-brand" style={{ fontWeight: 600 }}>
-          {formatMoney(summary.current_work_minor, currency)}
+        <span className="payment-apps-summary-value-strong">
+          <MoneyText minor={summary.current_work_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>C | Cumulative Work Done (A + B)</span>
-        <span style={{ fontWeight: 500 }}>
-          {formatMoney(summary.cumulative_work_minor, currency)}
+        <span className="payment-apps-summary-value">
+          <MoneyText minor={summary.cumulative_work_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>Less: Retention Withheld ({retPct}%)</span>
-        <span className="payment-apps-text-danger" style={{ fontWeight: 500 }}>
-          -{formatMoney(summary.retention_amount_minor, currency)}
+        <span className="payment-apps-text-danger">
+          -<MoneyText minor={summary.retention_amount_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>Net Work Done (B - Retention)</span>
-        <span style={{ fontWeight: 500 }}>
-          {formatMoney(summary.overall_current_minor, currency)}
+        <span className="payment-apps-summary-value">
+          <MoneyText minor={summary.overall_current_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row">
         <span>VAT / Tax ({vatPct}%)</span>
-        <span className="payment-apps-text-success" style={{ fontWeight: 500 }}>
-          +{formatMoney(summary.tax_amount_minor, currency)}
+        <span className="payment-apps-text-success">
+          +<MoneyText minor={summary.tax_amount_minor} currency={currency} locale="en-US" />
         </span>
       </div>
 
       <div className="payment-apps-summary-row highlight">
-        <span style={{ fontWeight: 700 }}>Total Claim Due</span>
-        <span style={{ fontWeight: 700, fontSize: "1.05rem" }}>
-          {formatMoney(summary.total_amount_minor, currency)}
+        <span>Total Claim Due</span>
+        <span className="payment-apps-summary-total">
+          <MoneyText minor={summary.total_amount_minor} currency={currency} locale="en-US" />
         </span>
       </div>
     </div>

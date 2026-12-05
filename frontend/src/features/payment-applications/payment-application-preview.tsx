@@ -1,10 +1,31 @@
-import { useState } from "react";
-import { Button, Dialog } from "../../design-system";
+import { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  InlineAlert,
+  LoadingState,
+  buttonVariants,
+} from "../../design-system";
 import type { PdfDocumentSpec } from "../../document-engine";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { safeMessage } from "../../api/errors";
-import { useStyledSpec } from "../documents/document-style";
+import { useBrandedStyledSpec } from "../documents/document-style";
 import "./payment-applications.css";
+
+interface PreviewState {
+  key: PdfDocumentSpec | null;
+  url: string | null;
+  blob: Blob | null;
+  error: string;
+}
+
+const EMPTY_PREVIEW: PreviewState = {
+  key: null,
+  url: null,
+  blob: null,
+  error: "",
+};
 
 export function PaymentApplicationPreviewDialog({
   open,
@@ -15,38 +36,91 @@ export function PaymentApplicationPreviewDialog({
   spec: PdfDocumentSpec | null;
   onClose: () => void;
 }) {
+  const brandedSpec = useBrandedStyledSpec();
   const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState("");
-  const styledSpec = useStyledSpec();
+  const [downloadError, setDownloadError] = useState("");
+  const [retryCount, setRetryCount] = useState(0);
+  const [state, setState] = useState<PreviewState>(EMPTY_PREVIEW);
+  const urlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const revokeCurrent = () => {
+      if (urlRef.current) {
+        URL.revokeObjectURL(urlRef.current);
+        urlRef.current = null;
+      }
+    };
+
+    if (!open || !spec) {
+      revokeCurrent();
+      return revokeCurrent;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    void (async () => {
+      try {
+        const styled = await brandedSpec(spec, controller.signal);
+        const blob = await renderDocumentPdf(
+          styled,
+          () => active && !controller.signal.aborted,
+          controller.signal,
+        );
+        if (!active || controller.signal.aborted) return;
+        revokeCurrent();
+        const url = URL.createObjectURL(blob);
+        urlRef.current = url;
+        setState({ key: spec, url, blob, error: "" });
+      } catch (err) {
+        if (!active || controller.signal.aborted) return;
+        setState({ key: spec, url: null, blob: null, error: safeMessage(err) });
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+      revokeCurrent();
+    };
+  }, [open, spec, brandedSpec, retryCount]);
 
   if (!open || !spec) return null;
+
+  const isCurrent = state.key === spec;
+  const activeUrl = isCurrent ? state.url : null;
+  const activeError = downloadError || (isCurrent ? state.error : "");
+  const loading = !activeUrl && !activeError;
+  const filename = `${spec.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
 
   const handleDownload = async () => {
     try {
       setDownloading(true);
-      setError("");
-      const blob = await renderDocumentPdf(await styledSpec(spec), () => true);
+      setDownloadError("");
+      const blob =
+        isCurrent && state.blob
+          ? state.blob
+          : await renderDocumentPdf(await brandedSpec(spec), () => true);
       const { saveLocalPdf } = await import("../../api/render-branded");
-      const filename = `${spec.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
       await saveLocalPdf(blob, filename);
     } catch (err) {
-      setError(safeMessage(err));
+      setDownloadError(safeMessage(err));
     } finally {
       setDownloading(false);
     }
   };
-
-  const tableBlock = spec.blocks.find((b) => b.type === "table");
-  const textBlocks = spec.blocks.filter((b) => b.type === "text");
 
   return (
     <Dialog
       open={open}
       size="lg"
       title={spec.title || "Payment Application Preview"}
-      description="Visual document layout matching NNT subcontractor format."
+      description="Classic invoice layout with organization branding and letterhead."
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen) {
+          setDownloadError("");
+          onClose();
+        }
       }}
       footer={
         <>
@@ -54,103 +128,60 @@ export function PaymentApplicationPreviewDialog({
             Close
           </Button>
           <Button pending={downloading} onClick={() => void handleDownload()}>
+            <Download aria-hidden="true" />
             Download PDF
           </Button>
         </>
       }
     >
-      {error && (
-        <div className="payment-apps-preview-error">
-          {error}
-        </div>
-      )}
+      <div className="payment-apps-preview-stage">
+        {activeError && (
+          <InlineAlert
+            tone="error"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setDownloadError("");
+                  setState(EMPTY_PREVIEW);
+                  setRetryCount((n) => n + 1);
+                }}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {activeError}
+          </InlineAlert>
+        )}
 
-      <div className="payment-apps-preview-box">
-        <div className="payment-apps-preview-header">
-          <div style={{ fontSize: "1.1rem", fontWeight: "bold" }}>
-            {spec.branding.name}
-          </div>
-          {spec.branding.details?.map((d, i) => (
-            <div key={i} className="payment-apps-preview-subtitle">
-              {d}
+        {loading && <LoadingState label="Rendering PDF preview" />}
+
+        {activeUrl && (
+          <>
+            <div className="payment-apps-preview-bar">
+              <span className="payment-apps-text-muted">{filename}</span>
+              <a
+                href={activeUrl}
+                download={filename}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                Open / Save file
+              </a>
             </div>
-          ))}
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 16 }}>
-          {textBlocks.map((b, i) => (
-            <div
-              key={i}
-              style={{
-                fontWeight: b.bold ? "bold" : "normal",
-                textAlign: b.align ?? "left",
-                fontSize: b.size ? `${b.size}pt` : "9pt",
-              }}
+            <object
+              data={activeUrl}
+              type="application/pdf"
+              className="document-preview"
             >
-              {b.text}
-            </div>
-          ))}
-        </div>
-
-        {tableBlock && tableBlock.type === "table" && (
-          <div className="payment-apps-grid-wrapper" style={{ marginBottom: 16 }}>
-            <table className="payment-apps-spreadsheet" style={{ fontSize: "0.75rem" }}>
-              <thead>
-                <tr>
-                  {tableBlock.table.headers.map((h, i) => (
-                    <th key={i}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {tableBlock.table.rows.map((row, r) => {
-                  return (
-                    <tr key={r}>
-                      {row.map((cell, c) => {
-                        if (cell === "<<" || cell === "^^") return null;
-                        // Count colSpan
-                        let colSpan = 1;
-                        while (
-                          c + colSpan < row.length &&
-                          row[c + colSpan] === "<<"
-                        ) {
-                          colSpan++;
-                        }
-                        const isRight =
-                          c >= 2 &&
-                          cell !== "" &&
-                          !cell.startsWith("A") &&
-                          !cell.startsWith("B") &&
-                          !cell.startsWith("C") &&
-                          !cell.startsWith("SUB") &&
-                          !cell.startsWith("RET") &&
-                          !cell.startsWith("OVE") &&
-                          !cell.startsWith("VAT") &&
-                          !cell.startsWith("TOT");
-                        return (
-                          <td
-                            key={c}
-                            colSpan={colSpan > 1 ? colSpan : undefined}
-                            className={isRight ? "text-right" : undefined}
-                            style={
-                              row[0]?.startsWith("TOTAL") ||
-                              row[0] === "A" ||
-                              row[0] === "B" ||
-                              row[0] === "C"
-                                ? { fontWeight: 600 }
-                                : undefined
-                            }
-                          >
-                            {cell}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+              <iframe
+                title={spec.title || "Payment Application PDF"}
+                className="document-preview"
+                src={activeUrl}
+              />
+            </object>
+          </>
         )}
       </div>
     </Dialog>

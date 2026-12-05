@@ -702,7 +702,7 @@ function PaymentApplicationFormContent({
             description="Configure contract currency, retention withholding, and VAT rates."
           >
             <div className="payment-apps-calc-grid">
-              <div className="payment-apps-form-grid" style={{ marginBottom: 0 }}>
+              <div className="payment-apps-form-grid is-compact">
                 <RHFField
                   control={form.control}
                   name="currency"

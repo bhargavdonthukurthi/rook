@@ -38,6 +38,7 @@ import type { PaymentApplicationRecord } from "../../domain/payment-application"
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
+import { useBrandedStyledSpec } from "../documents/document-style";
 import { safeMessage } from "../../api/errors";
 import { normalizeCurrency } from "../../domain/money";
 import type { PdfDocumentSpec } from "../../document-engine";
@@ -47,6 +48,7 @@ export function PaymentApplicationsListPage() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
+  const brandedStyledSpec = useBrandedStyledSpec();
   const currency = normalizeCurrency(organization.currency) || "USD";
 
   const [params, setParams] = useSearchParams();
@@ -140,7 +142,9 @@ export function PaymentApplicationsListPage() {
   const handleDownload = useCallback(
     async (app: PaymentApplicationRecord) => {
       try {
-        const spec = paymentApplicationSpec(organization, app);
+        const spec = await brandedStyledSpec(
+          paymentApplicationSpec(organization, app),
+        );
         const blob = await renderDocumentPdf(spec, () => true);
         const { saveLocalPdf } = await import("../../api/render-branded");
         const filename = `${app.reference.replace(/[/\\?%*:|"<>]/g, "-") || "payment-application"}.pdf`;
@@ -149,7 +153,7 @@ export function PaymentApplicationsListPage() {
         toast?.notify({ tone: "error", title: safeMessage(err) });
       }
     },
-    [organization, toast],
+    [organization, toast, brandedStyledSpec],
   );
 
   const basePath = `/org/${context.orgId}/payment-applications`;
@@ -163,8 +167,7 @@ export function PaymentApplicationsListPage() {
         cell: ({ row }) => (
           <Link
             to={`${basePath}/${row.original.id}`}
-            className="font-semibold text-primary"
-            style={{ textDecoration: "none" }}
+            className="font-semibold text-primary payment-apps-ref-link"
           >
             #{row.original.application_number}
           </Link>
@@ -177,8 +180,7 @@ export function PaymentApplicationsListPage() {
         cell: ({ row }) => (
           <Link
             to={`${basePath}/${row.original.id}`}
-            className="text-secondary"
-            style={{ fontFamily: "monospace", textDecoration: "underline" }}
+            className="text-secondary detail-field-mono"
           >
             {row.original.reference}
           </Link>
@@ -226,7 +228,7 @@ export function PaymentApplicationsListPage() {
         cell: ({ row }) => {
           const app = row.original;
           return (
-            <div style={{ display: "flex", gap: "6px" }}>
+            <div className="payment-apps-row-actions">
               <Button
                 variant="ghost"
                 size="sm"
@@ -235,14 +237,16 @@ export function PaymentApplicationsListPage() {
                   setPreviewSpec(spec);
                 }}
               >
-                <Eye size={14} style={{ marginRight: 4 }} /> View
+                <Eye aria-hidden="true" />
+                View
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => void handleDownload(app)}
               >
-                <Download size={14} style={{ marginRight: 4 }} /> PDF
+                <Download aria-hidden="true" />
+                PDF
               </Button>
             </div>
           );
@@ -259,7 +263,7 @@ export function PaymentApplicationsListPage() {
       to={`${basePath}/new`}
       className={buttonVariants({ variant: "primary" })}
     >
-      <Plus aria-hidden="true" style={{ marginRight: 4 }} />
+      <Plus aria-hidden="true" />
       New Payment Application
     </Link>
   ) : undefined;
@@ -268,7 +272,7 @@ export function PaymentApplicationsListPage() {
     <Tabs
       value={statusFilter}
       onValueChange={handleTabChange}
-      style={{ display: "contents" }}
+      className="payment-apps-contents"
     >
       <ListPage
         title="Subcontractor Payment Applications"
