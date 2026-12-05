@@ -260,6 +260,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/tax-rates/{tax_rate_id}"),
     ("GET", "/document-imports"),
     ("POST", "/document-imports"),
+    ("GET", "/document-imports/events"),
     ("GET", "/document-imports/{job_id}"),
     ("POST", "/document-imports/{job_id}/commit"),
     ("GET", "/document-templates"),

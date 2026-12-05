@@ -160,13 +160,16 @@ test("imports multi-sheet xlsx workbook, shows section reconciliation, and creat
   expect(savedBody.additional_tables).toHaveLength(1);
 });
 
-test("uploads PDF via async document-imports API, polls until ready, and commits draft quote", async () => {
+test("uploads PDF via async document-imports API, polls until ready when SSE is unavailable, and commits draft quote", async () => {
   await useNativeMultipart();
   let pollCount = 0;
   let committedOverrides: Record<string, unknown> | undefined;
 
   server.use(
     ...stubEditorFollowUpRoutes(100, "quote"),
+    http.get(`${base}/organizations/21/document-imports/events`, () =>
+      HttpResponse.json({ detail: "Stream unavailable" }, { status: 503 }),
+    ),
     http.post(`${base}/organizations/21/document-imports`, () =>
       HttpResponse.json(
         {
@@ -463,4 +466,272 @@ test("prefills reference, currency, matched client, Payment Application toggle, 
   expect(
     (committedBody.meta_json as Record<string, unknown>)?.document_title,
   ).toBe("PAYMENT APPLICATION");
+});
+
+function sseResponse(
+  setup: (emit: (event: string, data: unknown) => void, close: () => void) => void,
+): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const emit = (event: string, data: unknown) => {
+        controller.enqueue(
+          encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+        );
+      };
+      const close = () => {
+        try {
+          controller.close();
+        } catch {
+          // Ignore already-closed stream.
+        }
+      };
+      setup(emit, close);
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+test("updates open dialog immediately via SSE push when extraction finishes", async () => {
+  await useNativeMultipart();
+  const sse: {
+    emit: ((event: string, data: unknown) => void) | null;
+    close: (() => void) | null;
+  } = { emit: null, close: null };
+
+  server.use(
+    http.post(`${base}/organizations/21/document-imports`, () =>
+      HttpResponse.json(
+        {
+          id: "job-open-sse-1",
+          org_id: 21,
+          source_name: "open_boq.pdf",
+          mime_type: "application/pdf",
+          file_size_bytes: 512000,
+          status: "queued",
+          document_kind: "invoice",
+          parsed_payload: null,
+        },
+        { status: 202 },
+      ),
+    ),
+    http.get(`${base}/organizations/21/document-imports/events`, () =>
+      sseResponse((emit, close) => {
+        sse.emit = emit;
+        sse.close = close;
+        emit("connected", {});
+      }),
+    ),
+    http.get(`${base}/organizations/21/document-imports/job-open-sse-1`, () =>
+      HttpResponse.json({
+        id: "job-open-sse-1",
+        org_id: 21,
+        source_name: "open_boq.pdf",
+        mime_type: "application/pdf",
+        file_size_bytes: 512000,
+        status: "ready",
+        document_kind: "invoice",
+        parsed_payload: {
+          kind: "invoice",
+          extraction_status: "extracted_ai",
+          currency: "AED",
+          custom_table: {
+            label: "Instant SSE Table",
+            headers: ["Item", "Amount"],
+            rows: [["1", "950.00"]],
+            amount_column_index: 1,
+          },
+        },
+      }),
+    ),
+  );
+
+  const { user } = await coreSetup(
+    "/org/21/invoices",
+    "owner",
+    ["clients", "projects", "invoices", "quotes"],
+    subcontractorOrg,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Import draft" }));
+  const dialog = await screen.findByRole("dialog");
+
+  const pdf = new NodeFile(["%PDF-1.7"], "open_boq.pdf", {
+    type: "application/pdf",
+  });
+  await user.upload(
+    within(dialog).getByLabelText(/Source file/i),
+    pdf as unknown as File,
+  );
+
+  await within(dialog).findByText("Analyzing document...");
+  await waitFor(() => expect(sse.emit).not.toBeNull());
+
+  sse.emit!("import_job", {
+    org_id: 21,
+    job_id: "job-open-sse-1",
+    status: "ready",
+    document_kind: "invoice",
+    source_name: "open_boq.pdf",
+  });
+  sse.close?.();
+
+  await within(dialog).findByText("Instant SSE Table");
+  expect(
+    within(dialog).getByRole("button", { name: "Create invoice draft" }),
+  ).toBeEnabled();
+  // No duplicate background toast when dialog is already showing this job.
+  expect(screen.queryByText("open_boq.pdf is ready")).toBeNull();
+});
+
+test("continues in background, notifies via toast on SSE ready, and resumes draft creation from anywhere", async () => {
+  await useNativeMultipart();
+  const sse: {
+    emit: ((event: string, data: unknown) => void) | null;
+    close: (() => void) | null;
+  } = { emit: null, close: null };
+  let getJobCalls = 0;
+
+  server.use(
+    ...stubEditorFollowUpRoutes(102, "invoice"),
+    http.post(`${base}/organizations/21/document-imports`, () =>
+      HttpResponse.json(
+        {
+          id: "job-sse-1",
+          org_id: 21,
+          source_name: "villa_pc03.pdf",
+          mime_type: "application/pdf",
+          file_size_bytes: 763000,
+          status: "queued",
+          document_kind: "invoice",
+          parsed_payload: null,
+        },
+        { status: 202 },
+      ),
+    ),
+    http.get(`${base}/organizations/21/document-imports/events`, () =>
+      sseResponse((emit, close) => {
+        sse.emit = emit;
+        sse.close = close;
+        emit("connected", {});
+      }),
+    ),
+    http.get(`${base}/organizations/21/document-imports/job-sse-1`, () => {
+      getJobCalls += 1;
+      return HttpResponse.json({
+        id: "job-sse-1",
+        org_id: 21,
+        source_name: "villa_pc03.pdf",
+        mime_type: "application/pdf",
+        file_size_bytes: 763000,
+        status: "ready",
+        document_kind: "invoice",
+        parsed_payload: {
+          kind: "invoice",
+          extraction_status: "extracted_ai",
+          reference_hint: "PC-03",
+          currency: "AED",
+          custom_table: {
+            label: "Villa Nova Works",
+            headers: ["Item", "Amount"],
+            rows: [["1", "1250.00"]],
+            amount_column_index: 1,
+          },
+        },
+      });
+    }),
+    http.post(`${base}/organizations/21/document-imports/job-sse-1/commit`, () =>
+      HttpResponse.json(
+        {
+          job: {
+            id: "job-sse-1",
+            org_id: 21,
+            source_name: "villa_pc03.pdf",
+            mime_type: "application/pdf",
+            file_size_bytes: 763000,
+            status: "committed",
+            document_kind: "invoice",
+            committed_document_id: 102,
+          },
+          document: {
+            id: 102,
+            org_id: 21,
+            kind: "invoice",
+            reference: "PC-03",
+            recipient: "",
+            client_email: "",
+            client_address: "",
+            status: "draft",
+            issue_date: "2026-12-03",
+            currency: "AED",
+            items_json: "[]",
+            total_minor: 125000,
+            balance_due_minor: 125000,
+            meta_json: {},
+            updated_at: "v1",
+          },
+        },
+        { status: 201 },
+      ),
+    ),
+  );
+
+  const { user, router } = await coreSetup(
+    "/org/21/invoices",
+    "owner",
+    ["clients", "projects", "invoices", "quotes"],
+    subcontractorOrg,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Import draft" }));
+  const dialog = await screen.findByRole("dialog");
+
+  const pdf = new NodeFile(["%PDF-1.7"], "villa_pc03.pdf", {
+    type: "application/pdf",
+  });
+  await user.upload(
+    within(dialog).getByLabelText(/Source file/i),
+    pdf as unknown as File,
+  );
+
+  await within(dialog).findByText("Analyzing document...");
+  await waitFor(() => expect(sse.emit).not.toBeNull());
+
+  // Continue in background while analysis runs and navigate elsewhere.
+  await user.click(
+    within(dialog).getByRole("button", { name: "Continue in background" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await router.navigate("/org/21/clients");
+  expect(
+    await screen.findByRole("heading", { name: "Clients", level: 1 }),
+  ).toBeVisible();
+
+  // Push ready event over SSE from backend.
+  sse.emit!("import_job", {
+    org_id: 21,
+    job_id: "job-sse-1",
+    status: "ready",
+    document_kind: "invoice",
+    source_name: "villa_pc03.pdf",
+  });
+  sse.close?.();
+
+  expect(await screen.findByText("villa_pc03.pdf is ready")).toBeVisible();
+  expect(getJobCalls).toBe(1);
+
+  // Click Review draft from the toast anywhere in the workspace.
+  await user.click(screen.getByRole("button", { name: "Review draft" }));
+  const resumedDialog = await screen.findByRole("dialog");
+  await within(resumedDialog).findByText("Villa Nova Works");
+
+  await user.click(
+    within(resumedDialog).getByRole("button", { name: "Create invoice draft" }),
+  );
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/org/21/invoices/102/edit"),
+  );
 });

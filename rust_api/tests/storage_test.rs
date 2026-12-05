@@ -123,11 +123,11 @@ async fn setup_storage_test_db(oci_url: Option<String>) -> (AppState, i64, i64, 
         backup_encryption_key: None,
     };
 
-    let state = AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage: Arc::new(ObjectStorage::new(oci_url)),
-    };
+    let state = AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(ObjectStorage::new(oci_url)),
+    );
 
     let token = create_token("1");
     (state, 1, 1, token)

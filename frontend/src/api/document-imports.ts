@@ -29,7 +29,27 @@ export const commitImportResponseSchema = z.object({
   document: documentRowSchema,
 });
 
+export const documentImportEventSchema = z
+  .object({
+    org_id: z.number(),
+    job_id: z.string(),
+    status: z.enum(["queued", "processing", "ready", "committed", "failed"]),
+    document_kind: z.enum(["invoice", "quote"]),
+    source_name: z.string(),
+    error_message: z.string().nullable().optional(),
+    committed_document_id: z.number().nullable().optional(),
+  })
+  .passthrough();
+
+export type DocumentImportEvent = z.infer<typeof documentImportEventSchema>;
+
 export const documentImportsApi = {
+  list: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/document-imports`, {
+      context,
+      signal,
+      schema: z.array(documentImportJobSchema),
+    }),
   create: (
     api: ApiClient,
     context: RequestContext,
@@ -60,6 +80,43 @@ export const documentImportsApi = {
       context,
       signal,
       schema: documentImportJobSchema,
+    }),
+  subscribe: (
+    api: ApiClient,
+    context: RequestContext,
+    options: {
+      jobId?: string;
+      signal?: AbortSignal;
+      onConnected?: () => void;
+      onEvent: (event: DocumentImportEvent) => void;
+      onResync?: () => void;
+    },
+  ) =>
+    api.streamEvents(`${orgPath(context)}/document-imports/events`, {
+      context,
+      signal: options.signal,
+      query: options.jobId ? { job_id: options.jobId } : undefined,
+      onEvent: (frame) => {
+        if (frame.event === "connected") {
+          options.onConnected?.();
+          return;
+        }
+        if (frame.event === "resync") {
+          options.onResync?.();
+          return;
+        }
+        if (frame.event !== "import_job") return;
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(frame.data);
+        } catch {
+          return;
+        }
+        const parsed = documentImportEventSchema.safeParse(parsedJson);
+        if (parsed.success) {
+          options.onEvent(parsed.data);
+        }
+      },
     }),
   commit: (
     api: ApiClient,

@@ -97,7 +97,7 @@ test("invoice keeps saved money, dates, populated notes and custom field content
       custom_fields: [{ label: "Purchase order", value: "PO-008" }],
     },
   });
-  await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
+  const { user } = await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
   await screen.findByRole("heading", { name: "DOC-8" });
   const summary = screen.getByRole("region", { name: "DOC-8 summary" });
   expect(within(summary).getByText("Balance due")).toBeVisible();
@@ -112,7 +112,14 @@ test("invoice keeps saved money, dates, populated notes and custom field content
   expect(screen.getByText("Purchase order").tagName).toBe("DT");
   expect(screen.getByText("First phase Check measurements")).toBeVisible();
   expect(screen.getByText("Payment within 15 days")).toBeVisible();
-  expect(screen.getByText("Account 008")).toBeVisible();
+  const bankRegion = screen
+    .getByRole("heading", { name: "Bank details" })
+    .closest("section")!;
+  expect(within(bankRegion).queryByText("Account 008")).toBeNull();
+  await user.click(
+    within(bankRegion).getByRole("button", { name: "Reveal bank details" }),
+  );
+  expect(within(bankRegion).getByText("Account 008")).toBeVisible();
   expect(screen.getByText(/Oct 25, 2026|25 Oct 2026/)).toHaveAttribute(
     "datetime",
     "2026-10-25",
@@ -149,3 +156,134 @@ for (const status of ["draft", "open", "pending_approval", "rejected"]) {
     expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
   });
 }
+
+test("hides Retention status Held on zero-retention invoice, structures & masks Bank details PII, and renders non-overlapping formatted BOQ tables", async () => {
+  const inlineBank =
+    "Account Name : NIKITH NOVA TECHNICAL SERVICES LLC Account No: 144622145200011 IBAN: AE62 0030 0144 6221 4920 001 Bank Name : Abu Dhabi Commercial Bank (ADCB) Branch : Al Jurf Branch, Ajman - UAE SWIFT CODE: ADCBAEAA";
+
+  handlers("invoice", {
+    status: "pending_approval",
+    currency: "AED",
+    retention_amount: 0,
+    retention_amount_minor: 0,
+    retention_status: "held",
+    bank_details: inlineBank,
+    items_json: JSON.stringify({
+      label: "9. GROUND FLOOR POWER WIRING (30%)",
+      headers: [
+        "SN",
+        "PHASE",
+        "ZONE",
+        "PLEX NAME",
+        "PLEX TYPE",
+        "PLEX NUMBER",
+        "VILLA TYPE",
+        "GROUND FLOOR POWER WIRING",
+        "QTY",
+        "UNIT PRICE",
+        "AMOUNT (AED)",
+      ],
+      rows: [
+        [
+          "1",
+          "1",
+          "ZONE-2",
+          "6-PLEX",
+          "TYPE-1",
+          "TH-2",
+          "3BR",
+          "VILL NO.359,360,361",
+          "3",
+          "390",
+          "1170",
+        ],
+        [
+          "^^",
+          "^^",
+          "^^",
+          "^^",
+          "^^",
+          "^^",
+          "4BR",
+          "VILL NO.362",
+          "1",
+          "^^",
+          "390",
+        ],
+      ],
+      amountColumnIndex: 10,
+      quantityColumnIndex: null,
+      rateColumnIndex: null,
+      showSubtotal: true,
+      showTotal: true,
+      centerMergedCells: true,
+      additionalTables: [
+        {
+          label: "10. RATES SCHEDULE",
+          headers: ["SN", "SCOPE", "UNIT PRICE"],
+          rows: [["1", "Cabling", "40"]],
+          amountColumnIndex: null,
+          quantityColumnIndex: null,
+          rateColumnIndex: null,
+          showSubtotal: true,
+          showTotal: false,
+        },
+      ],
+    }),
+  });
+
+  const { user } = await coreSetup("/org/21/invoices/8", "owner", [
+    "invoices",
+    "payments",
+  ]);
+  await screen.findByRole("heading", { name: "DOC-8" });
+
+  // Zero-retention invoice never displays misleading "Retention status: Held" or "Retention".
+  const summary = screen.getByRole("region", { name: "DOC-8 summary" });
+  expect(within(summary).queryByText("Retention")).toBeNull();
+  expect(screen.queryByText("Retention status")).toBeNull();
+  expect(screen.queryByText("Held")).toBeNull();
+
+  // Bank details are ordered into structured fields with sensitive identifiers masked until revealed.
+  const bankRegion = screen
+    .getByRole("heading", { name: "Bank details" })
+    .closest("section")!;
+  const labels = Array.from(bankRegion.querySelectorAll("dt")).map((el) => el.textContent);
+  expect(labels).toEqual([
+    "Account Name",
+    "Bank Name",
+    "Branch",
+    "Account No",
+    "IBAN",
+    "SWIFT CODE",
+  ]);
+  expect(within(bankRegion).getByText("NIKITH NOVA TECHNICAL SERVICES LLC")).toBeVisible();
+  expect(within(bankRegion).queryByText("144622145200011")).toBeNull();
+  expect(within(bankRegion).queryByText(/AE62 0030/)).toBeNull();
+
+  await user.click(
+    within(bankRegion).getByRole("button", { name: "Reveal bank details" }),
+  );
+  expect(within(bankRegion).getByText("144622145200011")).toBeVisible();
+  expect(within(bankRegion).getByText("AE62 0030 0144 6221 4920 001")).toBeVisible();
+  expect(within(bankRegion).getByText("ADCBAEAA")).toBeVisible();
+
+  // Check BOQ tables in Related tab: header wrap, UNIT PRICE alignment, formatted amounts, no subtotal when amountColumnIndex is null.
+  await user.click(screen.getByRole("tab", { name: "Related" }));
+  const table9 = await screen.findByRole("region", {
+    name: "9. GROUND FLOOR POWER WIRING (30%)",
+  });
+  const powerHeader = within(table9).getByRole("columnheader", {
+    name: "GROUND FLOOR POWER WIRING",
+  });
+  expect(powerHeader.className).toContain("whitespace-normal");
+  expect(
+    within(table9).getByRole("columnheader", { name: "UNIT PRICE" }).className,
+  ).toContain("text-right");
+  expect(within(table9).getByText("1,170.00")).toBeVisible();
+  expect(within(table9).getByText("390.00")).toBeVisible();
+  expect(within(table9).getByText(/Table subtotal:/)).toBeVisible();
+
+  const table10 = screen.getByRole("region", { name: "10. RATES SCHEDULE" });
+  expect(within(table10).queryByText(/Table subtotal:/)).toBeNull();
+});

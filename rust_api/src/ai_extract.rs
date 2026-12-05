@@ -236,7 +236,7 @@ pub fn normalize_extracted_payload(
             "amount_column_index": amount_col,
             "quantity_column_index": Value::Null,
             "rate_column_index": Value::Null,
-            "show_subtotal": true,
+            "show_subtotal": amount_col.is_some(),
             "show_total": false,
             "hide_headers": hide_headers
         }));

@@ -123,11 +123,11 @@ async fn setup_test_app() -> (AppState, String, String) {
         backup_encryption_key: None,
     };
 
-    let state = AppState {
-        db: Arc::new(db),
-        config: Arc::new(cfg),
-        storage: Arc::new(ObjectStorage::new(None)),
-    };
+    let state = AppState::new(
+        Arc::new(db),
+        Arc::new(cfg),
+        Arc::new(ObjectStorage::new(None)),
+    );
 
     let admin_token = create_token("1");
     let user_token = create_token("2");

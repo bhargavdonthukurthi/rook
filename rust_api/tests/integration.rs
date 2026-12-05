@@ -456,11 +456,11 @@ async fn setup_test_db() -> AppState {
         backup_encryption_key: None,
     };
 
-    AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
-    }
+    AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(rust_api::storage::ObjectStorage::new(None)),
+    )
 }
 
 fn create_valid_token(user_id: &str) -> String {

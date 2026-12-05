@@ -9,21 +9,68 @@ use crate::{
     },
     error::AppError,
     routes::documents::{document_module, value_to_payload},
-    state::AppState,
+    state::{AppState, DocumentImportEvent},
 };
 use axum::{
     Json,
     body::Bytes,
     extract::{Multipart, Path, Query, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header::HeaderName},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::{convert::Infallible, time::Duration};
+use tokio::sync::{broadcast::error::RecvError, mpsc};
+use tokio_stream::wrappers::ReceiverStream;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateImportQuery {
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StreamImportEventsQuery {
+    #[serde(default)]
+    pub job_id: Option<String>,
+}
+
+fn event_from_job_value(job: &Value, org_id: i64) -> Option<DocumentImportEvent> {
+    let job_id = job.get("id")?.as_str()?.to_string();
+    let status = job.get("status")?.as_str()?.to_string();
+    let document_kind = job
+        .get("document_kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("invoice")
+        .to_string();
+    let source_name = job
+        .get("source_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let error_message = job
+        .get("error_message")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let committed_document_id = job.get("committed_document_id").and_then(|v| v.as_i64());
+
+    Some(DocumentImportEvent {
+        org_id,
+        job_id,
+        status,
+        document_kind,
+        source_name,
+        error_message,
+        committed_document_id,
+    })
+}
+
+fn sse_import_event(ev: &DocumentImportEvent) -> Option<Event> {
+    Event::default().event("import_job").json_data(ev).ok()
 }
 
 fn validate_kind(raw: &str) -> Result<String, AppError> {
@@ -186,6 +233,113 @@ pub async fn get_import_job(
     Ok(Json(job))
 }
 
+pub async fn stream_import_events(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<StreamImportEventsQuery>,
+) -> Result<Response, AppError> {
+    if !ctx.can_read() {
+        return Err(AppError::Forbidden);
+    }
+
+    let filter_job_id = query
+        .job_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    // Subscribe before inspecting DB so status transitions occurring concurrently are never missed.
+    let mut rx = state.import_events.subscribe();
+
+    let initial_snapshot = if let Some(ref job_id) = filter_job_id {
+        let conn = state.conn()?;
+        let job = find_job(&conn, ctx.org_id, job_id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        event_from_job_value(&job, ctx.org_id)
+    } else {
+        None
+    };
+
+    let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+    let org_id = ctx.org_id;
+    let bg_state = state.clone();
+
+    tokio::spawn(async move {
+        if tx
+            .send(Ok(Event::default().event("connected").data("{}")))
+            .await
+            .is_err()
+        {
+            return;
+        }
+
+        if let Some(ref snapshot) = initial_snapshot
+            && let Some(evt) = sse_import_event(snapshot)
+            && tx.send(Ok(evt)).await.is_err()
+        {
+            return;
+        }
+
+        loop {
+            tokio::select! {
+                _ = tx.closed() => break,
+                msg = rx.recv() => {
+                    match msg {
+                        Ok(ev) => {
+                            if ev.org_id != org_id {
+                                continue;
+                            }
+                            if let Some(ref target_id) = filter_job_id
+                                && &ev.job_id != target_id
+                            {
+                                continue;
+                            }
+                            if let Some(evt) = sse_import_event(&ev)
+                                && tx.send(Ok(evt)).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(RecvError::Lagged(_)) => {
+                            if let Some(ref target_id) = filter_job_id {
+                                if let Ok(conn) = bg_state.conn()
+                                    && let Ok(Some(job)) = find_job(&conn, org_id, target_id).await
+                                    && let Some(ev) = event_from_job_value(&job, org_id)
+                                    && let Some(evt) = sse_import_event(&ev)
+                                    && tx.send(Ok(evt)).await.is_err()
+                                {
+                                    break;
+                                }
+                            } else if tx
+                                .send(Ok(Event::default().event("resync").data("{}")))
+                                .await
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = ReceiverStream::new(mpsc_rx);
+    let mut response = Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("keepalive"),
+        )
+        .into_response();
+    response.headers_mut().insert(
+        HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    Ok(response)
+}
+
 pub async fn commit_import_job(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -275,6 +429,9 @@ pub async fn commit_import_job(
         .ok_or_else(|| AppError::Internal("Committed document missing id".to_string()))?;
 
     let updated_job = mark_committed(&conn, ctx.org_id, &job_id, doc_id).await?;
+    if let Some(ev) = event_from_job_value(&updated_job, ctx.org_id) {
+        state.emit_import_event(ev);
+    }
 
     Ok((
         StatusCode::CREATED,

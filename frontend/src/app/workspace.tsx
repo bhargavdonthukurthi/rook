@@ -50,6 +50,7 @@ import { matchesCapability, type CapabilitySpec } from "./capabilities";
 import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
+import { DocumentImportWatcherProvider } from "../features/documents/import-job-watcher";
 const noModules: readonly string[] = [];
 /**
  * Shell for pages that exist outside an organization (unknown address, route crash, foreign
@@ -274,7 +275,9 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
           </DashboardPage>
         ) : (
           <WorkspaceContext.Provider value={workspaceValue}>
-            <Outlet />
+            <DocumentImportWatcherProvider>
+              <Outlet />
+            </DocumentImportWatcherProvider>
           </WorkspaceContext.Provider>
         )}
       </AppShell>

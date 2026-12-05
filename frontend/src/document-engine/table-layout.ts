@@ -46,7 +46,19 @@ function isDescriptionHeader(header: string): boolean {
     h.includes("item") ||
     h.includes("detail") ||
     h.includes("work") ||
-    h.includes("piping")
+    h.includes("piping") ||
+    h.includes("wiring") ||
+    h.includes("power") ||
+    h.includes("electrical") ||
+    h.includes("plumbing") ||
+    h.includes("hvac") ||
+    h.includes("cable") ||
+    h.includes("conduit") ||
+    h.includes("lighting") ||
+    h.includes("installation") ||
+    h.includes("material") ||
+    h.includes("activity") ||
+    h.includes("remark")
   );
 }
 
@@ -57,7 +69,11 @@ export function defaultColumnWeight(
   totalCols: number,
 ): number {
   if (isSerialHeader(header, index)) return 55;
-  const h = header.trim().toUpperCase();
+  const h = header
+    .trim()
+    .toUpperCase()
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .trim();
   if (
     h === "QTY" ||
     h === "QUANTITY" ||
@@ -74,9 +90,9 @@ export function defaultColumnWeight(
   }
   if (
     h === "RATE" ||
+    h === "UNIT RATE" ||
     h === "UNIT PRICE" ||
-    h === "PRICE" ||
-    h === "UNIT RATE"
+    h === "PRICE"
   ) {
     return 100;
   }

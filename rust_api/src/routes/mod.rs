@@ -716,6 +716,10 @@ pub fn create_router(state: AppState) -> Router {
             get(document_imports::list_import_jobs).post(document_imports::create_import_job),
         )
         .route(
+            "/api/v1/organizations/{org_id}/document-imports/events",
+            get(document_imports::stream_import_events),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/document-imports/{job_id}",
             get(document_imports::get_import_job),
         )

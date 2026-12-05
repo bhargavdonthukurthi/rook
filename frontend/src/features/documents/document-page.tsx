@@ -3,6 +3,8 @@ import { DocumentBillingActions } from "../billing/document-actions";
 import { DocumentTableView } from "./table-view";
 import { documentPdfSpec } from "./pdf";
 import { extraFields } from "./model";
+import { parseBankDetails } from "./bank-details";
+import { maskSecret } from "../employees/model";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { Link, useParams, useLocation } from "react-router-dom";
 import {
@@ -131,6 +133,7 @@ function DocumentDetail({
   const [payment, setPayment] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [bankRevealed, setBankRevealed] = useState(false);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
   useEffect(() => {
@@ -232,12 +235,12 @@ function DocumentDetail({
   );
   const showProject =
     capabilities.projects || Boolean(row.project && row.project.trim());
-  const showRetention =
+  const hasRetention =
     kind === "invoice" &&
-    (capabilities.progressiveInvoices ||
-      (row.retention_amount_minor ?? 0) > 0 ||
+    ((row.retention_amount_minor ?? 0) > 0 ||
       row.retention_amount > 0 ||
       row.retention_status === "released");
+  const showRetention = hasRetention;
   const fields: HighlightField[] = [
     {
       label: "Client",
@@ -323,11 +326,27 @@ function DocumentDetail({
     // Quotes show the currency in the highlights panel; invoices carry it in the money values.
     ...(kind === "invoice" ? [{ label: "Currency", value: currency }] : []),
   ];
+  const bankFields = parseBankDetails(row.bank_details ?? "");
+  const mayRevealBank = canManage(role);
+  const hasSensitiveBank = bankFields.some((f) => f.sensitive);
+  const bankItems: DetailGridItem[] = bankFields.map((field) => {
+    if (!field.sensitive) {
+      return { label: field.label, value: field.value };
+    }
+    return {
+      label: field.label,
+      kind: "masked",
+      mask: maskSecret(field.value),
+      revealedValue: bankRevealed
+        ? field.mono
+          ? <span className="detail-field-mono">{field.value}</span>
+          : field.value
+        : undefined,
+    };
+  });
+
   const additionalItems: DetailGridItem[] = [
     ...customFields.map((v) => ({ label: v.label, value: v.value })),
-    ...(row.bank_details
-      ? [{ label: "Bank details", value: row.bank_details }]
-      : []),
     ...(row.retention_release_date
       ? [
           {
@@ -336,7 +355,7 @@ function DocumentDetail({
           },
         ]
       : []),
-    ...(row.retention_status
+    ...(hasRetention && row.retention_status
       ? [
           {
             label: "Retention status",
@@ -539,9 +558,9 @@ function DocumentDetail({
         <div className="document-workflow-actions">
           <DocumentBillingActions row={row} presentation="detail" />
         </div>
-        <TabsContent value="details" className="page-content">
+        <TabsContent value="details" className="page-content document-record">
           <DetailPanel title="Document details">
-            <DetailGrid items={detailItems} />
+            {detailItems.length > 0 && <DetailGrid items={detailItems} />}
             {(row.notes || row.payment_terms) && (
               <div className="document-narrative">
                 {row.notes && (
@@ -559,6 +578,31 @@ function DocumentDetail({
               </div>
             )}
           </DetailPanel>
+          {bankItems.length > 0 && (
+            <DetailPanel
+              title="Bank details"
+              actions={
+                hasSensitiveBank && mayRevealBank ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-pressed={bankRevealed}
+                    onClick={() => setBankRevealed((prev) => !prev)}
+                  >
+                    {bankRevealed ? "Hide bank details" : "Reveal bank details"}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <DetailGrid aria-label="Bank details" items={bankItems} />
+              {hasSensitiveBank && !mayRevealBank && (
+                <p className="text-secondary">
+                  Bank account details are masked. Only owners and admins can
+                  reveal them.
+                </p>
+              )}
+            </DetailPanel>
+          )}
           {additionalItems.length > 0 && (
             <DetailPanel title="Additional document fields">
               <DetailGrid items={additionalItems} />

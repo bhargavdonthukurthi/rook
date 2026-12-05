@@ -1,9 +1,10 @@
 use crate::ai_extract::{GeminiExtractorConfig, canonical_media_mime, extract_with_gemini};
 use crate::db::{events::emit_event_full, row::row_to_json_map};
 use crate::error::AppError;
-use crate::state::AppState;
+use crate::state::{AppState, DocumentImportEvent};
 use libsql::{Connection, Value as LibsqlValue};
 use serde_json::{Map, Value, json};
+use tokio::sync::broadcast;
 
 pub const MAX_IMPORT_UPLOAD_BYTES: usize = 10 * 1024 * 1024;
 
@@ -352,6 +353,28 @@ pub async fn mark_committed(
         .ok_or(AppError::ResourceNotFound)
 }
 
+fn emit_status(
+    events: Option<&broadcast::Sender<DocumentImportEvent>>,
+    org_id: i64,
+    job_id: &str,
+    status: &str,
+    document_kind: &str,
+    source_name: &str,
+    error_message: Option<String>,
+) {
+    if let Some(tx) = events {
+        let _ = tx.send(DocumentImportEvent {
+            org_id,
+            job_id: job_id.to_string(),
+            status: status.to_string(),
+            document_kind: document_kind.to_string(),
+            source_name: source_name.to_string(),
+            error_message,
+            committed_document_id: None,
+        });
+    }
+}
+
 /// Immediately dispatches extraction in an in-process Tokio task without waiting
 /// for background worker polling. Uses deterministic CSV parsing when `.csv`, Gemini AI
 /// PDF/Vision extraction when configured for `.pdf`/images, and staging metadata otherwise.
@@ -365,12 +388,22 @@ pub async fn process_job_bytes(
     bytes: Vec<u8>,
 ) {
     let Ok(conn) = state.conn() else {
+        emit_status(
+            Some(&state.import_events),
+            org_id,
+            job_id,
+            "failed",
+            document_kind,
+            source_name,
+            Some("Database connection unavailable during extraction.".to_string()),
+        );
         return;
     };
     let gemini_cfg = GeminiExtractorConfig::from_config(&state.config);
-    process_job_bytes_with_extractor(
+    process_job_bytes_with_events(
         &conn,
         gemini_cfg.as_ref(),
+        Some(&state.import_events),
         org_id,
         job_id,
         source_name,
@@ -391,7 +424,41 @@ pub async fn process_job_bytes_with_extractor(
     document_kind: &str,
     bytes: Vec<u8>,
 ) {
+    process_job_bytes_with_events(
+        conn,
+        gemini_cfg,
+        None,
+        org_id,
+        job_id,
+        source_name,
+        mime_type,
+        document_kind,
+        bytes,
+    )
+    .await;
+}
+
+pub async fn process_job_bytes_with_events(
+    conn: &Connection,
+    gemini_cfg: Option<&GeminiExtractorConfig>,
+    events: Option<&broadcast::Sender<DocumentImportEvent>>,
+    org_id: i64,
+    job_id: &str,
+    source_name: &str,
+    mime_type: &str,
+    document_kind: &str,
+    bytes: Vec<u8>,
+) {
     let _ = mark_processing(conn, org_id, job_id).await;
+    emit_status(
+        events,
+        org_id,
+        job_id,
+        "processing",
+        document_kind,
+        source_name,
+        None,
+    );
 
     let ext = source_name
         .rsplit('.')
@@ -410,10 +477,29 @@ pub async fn process_job_bytes_with_extractor(
 
     match result {
         Ok(payload) => {
-            let _ = mark_ready(conn, org_id, job_id, &payload).await;
+            if mark_ready(conn, org_id, job_id, &payload).await.is_ok() {
+                emit_status(
+                    events,
+                    org_id,
+                    job_id,
+                    "ready",
+                    document_kind,
+                    source_name,
+                    None,
+                );
+            }
         }
         Err(msg) => {
             let _ = mark_failed(conn, org_id, job_id, &msg).await;
+            emit_status(
+                events,
+                org_id,
+                job_id,
+                "failed",
+                document_kind,
+                source_name,
+                Some(msg),
+            );
         }
     }
 }

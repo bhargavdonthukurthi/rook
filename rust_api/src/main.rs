@@ -154,11 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = config.port;
 
     let storage = Arc::new(storage::ObjectStorage::new(config.oci_par_url.clone()));
-    let state = state::AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage,
-    };
+    let state = state::AppState::new(Arc::new(db), Arc::new(config), storage);
 
     // 4. Build router
     let x_request_id = HeaderName::from_static("x-request-id");

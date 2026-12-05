@@ -92,11 +92,11 @@ async fn setup_import_test_state() -> AppState {
         backup_encryption_key: None,
     };
 
-    AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage: Arc::new(ObjectStorage::new(None)),
-    }
+    AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(ObjectStorage::new(None)),
+    )
 }
 
 fn token_for(state: &AppState, user_id: i64) -> String {
@@ -502,4 +502,144 @@ async fn test_gemini_extractor_populates_multi_table_job_and_commits_draft() {
     );
 
     server_handle.abort();
+}
+
+#[tokio::test]
+async fn test_sse_stream_pushes_import_status_and_enforces_tenant_isolation() {
+    let state = setup_import_test_state().await;
+    let app = create_router(state.clone());
+    let owner1 = token_for(&state, 1);
+    let owner2 = token_for(&state, 3);
+
+    // Connect org 1 SSE stream.
+    let sse_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/organizations/1/document-imports/events")
+                .header("Authorization", format!("Bearer {}", owner1))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let content_type = sse_resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(content_type.contains("text/event-stream"));
+    assert_eq!(
+        sse_resp
+            .headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
+        Some("no")
+    );
+
+    let mut body = sse_resp.into_body();
+    // Read initial "connected" SSE frame.
+    let first_frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let first_text = String::from_utf8_lossy(first_frame.data_ref().unwrap()).to_string();
+    assert!(first_text.contains("event: connected"));
+
+    // Trigger an import in Org 2 first -> Org 1 stream must NOT receive Org 2 events.
+    let boundary = "----rook-sse-boundary";
+    let csv_bytes = b"Item,Amount\nLine A,100.00\n";
+    let org2_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/2/document-imports?kind=invoice")
+                .header("Authorization", format!("Bearer {}", owner2))
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={}", boundary),
+                )
+                .body(Body::from(multipart_body(
+                    boundary,
+                    "org2.csv",
+                    "text/csv",
+                    csv_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(org2_resp.status(), StatusCode::ACCEPTED);
+
+    // Trigger an import in Org 1 -> Org 1 stream must receive processing + ready events for org1.csv only.
+    let org1_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/document-imports?kind=invoice")
+                .header("Authorization", format!("Bearer {}", owner1))
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={}", boundary),
+                )
+                .body(Body::from(multipart_body(
+                    boundary,
+                    "org1.csv",
+                    "text/csv",
+                    csv_bytes,
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(org1_resp.status(), StatusCode::ACCEPTED);
+    let org1_job: Value =
+        serde_json::from_slice(&org1_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let org1_job_id = org1_job["id"].as_str().unwrap().to_string();
+
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline - tokio::time::Instant::now();
+        if let Ok(Some(Ok(frame))) = tokio::time::timeout(remaining, body.frame()).await {
+            if let Some(bytes) = frame.data_ref() {
+                collected.push_str(&String::from_utf8_lossy(bytes));
+                if collected.contains("\"status\":\"ready\"") && collected.contains(&org1_job_id) {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        collected.contains(&org1_job_id) && collected.contains("\"status\":\"ready\""),
+        "expected org 1 ready SSE event, got: {}",
+        collected
+    );
+    assert!(
+        !collected.contains("org2.csv"),
+        "org 1 SSE stream leaked org 2 event: {}",
+        collected
+    );
+
+    // Filtering by a foreign job_id returns 404.
+    let foreign_sse = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/organizations/2/document-imports/events?job_id={}",
+                    org1_job_id
+                ))
+                .header("Authorization", format!("Bearer {}", owner2))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(foreign_sse.status(), StatusCode::NOT_FOUND);
 }

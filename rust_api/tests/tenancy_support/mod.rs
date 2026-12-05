@@ -347,11 +347,11 @@ impl Harness {
             backup_encryption_key: None,
         };
 
-        let state = AppState {
-            db: Arc::new(db),
-            config: Arc::new(config),
-            storage: Arc::new(ObjectStorage::new(None)),
-        };
+        let state = AppState::new(
+            Arc::new(db),
+            Arc::new(config),
+            Arc::new(ObjectStorage::new(None)),
+        );
         let app = create_router(state.clone());
         Harness { state, app }
     }

@@ -25,6 +25,33 @@ export type RequestOptions<T> = {
   /** Existing org-scoped POST replay contract; callers own one opaque key per command. */
   idempotencyKey?: string;
 };
+export type SseFrame = {
+  event: string;
+  data: string;
+};
+export type StreamOptions = {
+  context?: RequestContext;
+  query?: Readonly<Record<string, string | number | boolean | undefined>>;
+  signal?: AbortSignal;
+  bearer?: string;
+  refresh?: boolean;
+  onEvent: (frame: SseFrame) => void;
+};
+function parseSseBlock(block: string): SseFrame | null {
+  let event = "message";
+  const dataLines: string[] = [];
+  for (const rawLine of block.split(/\r?\n/)) {
+    if (!rawLine || rawLine.startsWith(":")) continue;
+    const colon = rawLine.indexOf(":");
+    const field = colon === -1 ? rawLine : rawLine.slice(0, colon);
+    let value = colon === -1 ? "" : rawLine.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "event") event = value || "message";
+    else if (field === "data") dataLines.push(value);
+  }
+  if (dataLines.length === 0) return null;
+  return { event, data: dataLines.join("\n") };
+}
 export function apiBase(base: string): string {
   const parsed = new URL(base);
   if (
@@ -49,6 +76,153 @@ export class ApiClient {
   cancelAll(): void {
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
+  }
+  private prepareRequest(
+    path: string,
+    context: RequestContext | undefined,
+    query: RequestOptions<unknown>["query"],
+    signal: AbortSignal | undefined,
+  ) {
+    const active = () => !context || Boolean(this.auth?.current(context));
+    if (
+      !path.startsWith("/") ||
+      path.startsWith("//") ||
+      path.includes("?") ||
+      path.includes("#")
+    )
+      throw new ApiError(400);
+    const scoped = path.match(/^\/organizations\/(\d+)(?:\/|$)/);
+    if (scoped && (!context || String(context.orgId) !== scoped[1]))
+      throw new ApiError(
+        403,
+        "Select the matching organization before continuing.",
+      );
+    if (!active() || signal?.aborted) throw staleRequest();
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    const abort = () => controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    const url = new URL(this.baseUrl + path);
+    for (const [key, value] of Object.entries(query ?? {}))
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    const assertActive = () => {
+      if (controller.signal.aborted || !active()) throw staleRequest();
+    };
+    return { active, controller, abort, url, assertActive };
+  }
+  private async sendWithRefresh(
+    send: (token: string | null | undefined) => Promise<Response>,
+    context: RequestContext | undefined,
+    bearer: string | undefined,
+    allowRefresh: boolean | undefined,
+    assertActive: () => void,
+  ): Promise<Response> {
+    const sentToken = context ? this.auth?.token(context) : bearer;
+    let response = await send(sentToken);
+    assertActive();
+    if (
+      response.status === 401 &&
+      context &&
+      allowRefresh !== false &&
+      this.auth
+    ) {
+      const latestToken = this.auth.token(context);
+      const token =
+        latestToken && latestToken !== sentToken
+          ? latestToken
+          : await this.auth.refresh(context);
+      assertActive();
+      response = await send(token);
+      assertActive();
+      if (response.status === 401) {
+        this.auth.unauthorized(context);
+        throw new ApiError(401);
+      }
+    }
+    return response;
+  }
+  async streamEvents(path: string, options: StreamOptions): Promise<void> {
+    const context = options.context
+      ? Object.freeze({ ...options.context })
+      : undefined;
+    const { active, controller, abort, url, assertActive } = this.prepareRequest(
+      path,
+      context,
+      options.query,
+      options.signal,
+    );
+    const send = (token: string | null | undefined) => {
+      assertActive();
+      const headers = new Headers({ Accept: "text/event-stream" });
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+      return fetch(url, {
+        method: "GET",
+        headers,
+        signal: controller.signal,
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+      });
+    };
+    try {
+      const response = await this.sendWithRefresh(
+        send,
+        context,
+        options.bearer,
+        options.refresh,
+        assertActive,
+      );
+      if (!response.ok) {
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = undefined;
+        }
+        assertActive();
+        throw ApiError.from(response.status, payload);
+      }
+      if (!response.body) throw new ApiError(502);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let streamDone = false;
+      try {
+        while (true) {
+          assertActive();
+          const { done, value } = await reader.read();
+          if (done) {
+            streamDone = true;
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split(/\r?\n\r?\n/);
+          buffer = blocks.pop() ?? "";
+          for (const block of blocks) {
+            const frame = parseSseBlock(block);
+            if (frame) options.onEvent(frame);
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          const frame = parseSseBlock(buffer);
+          if (frame) options.onEvent(frame);
+        }
+      } finally {
+        if (!streamDone) {
+          await reader.cancel().catch(() => undefined);
+        }
+        reader.releaseLock();
+      }
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (!active() || controller.signal.aborted || isAbort(error))
+        throw staleRequest();
+      throw new ApiError(0, undefined, {}, { cause: error });
+    } finally {
+      this.controllers.delete(controller);
+      options.signal?.removeEventListener("abort", abort);
+    }
   }
   request<T>(
     path: string,
@@ -84,31 +258,12 @@ export class ApiClient {
     if (multipart && body instanceof FormData)
       for (const [key, value] of (options.body as FormData).entries())
         body.append(key, value);
-    const active = () => !context || Boolean(this.auth?.current(context));
-    if (
-      !path.startsWith("/") ||
-      path.startsWith("//") ||
-      path.includes("?") ||
-      path.includes("#")
-    )
-      throw new ApiError(400);
-    const scoped = path.match(/^\/organizations\/(\d+)(?:\/|$)/);
-    if (scoped && (!context || String(context.orgId) !== scoped[1]))
-      throw new ApiError(
-        403,
-        "Select the matching organization before continuing.",
-      );
-    if (!active() || options.signal?.aborted) throw staleRequest();
-    const controller = new AbortController();
-    this.controllers.add(controller);
-    const abort = () => controller.abort();
-    options.signal?.addEventListener("abort", abort, { once: true });
-    const url = new URL(this.baseUrl + path);
-    for (const [key, value] of Object.entries(options.query ?? {}))
-      if (value !== undefined) url.searchParams.set(key, String(value));
-    const assertActive = () => {
-      if (controller.signal.aborted || !active()) throw staleRequest();
-    };
+    const { active, controller, abort, url, assertActive } = this.prepareRequest(
+      path,
+      context,
+      options.query,
+      options.signal,
+    );
     const send = async (token: string | null | undefined) => {
       assertActive();
       const headers = new Headers({
@@ -130,28 +285,13 @@ export class ApiClient {
       });
     };
     try {
-      const sentToken = context ? this.auth?.token(context) : options.bearer;
-      let response = await send(sentToken);
-      assertActive();
-      if (
-        response.status === 401 &&
-        context &&
-        options.refresh !== false &&
-        this.auth
-      ) {
-        const latestToken = this.auth.token(context);
-        const token =
-          latestToken && latestToken !== sentToken
-            ? latestToken
-            : await this.auth.refresh(context);
-        assertActive();
-        response = await send(token);
-        assertActive();
-        if (response.status === 401) {
-          this.auth.unauthorized(context);
-          throw new ApiError(401);
-        }
-      }
+      const response = await this.sendWithRefresh(
+        send,
+        context,
+        options.bearer,
+        options.refresh,
+        assertActive,
+      );
       if (!response.ok) {
         let payload: unknown;
         try {

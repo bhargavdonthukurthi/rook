@@ -56,11 +56,11 @@ async fn setup_full_db(meta_json: &str) -> (AppState, libsql::Connection) {
         backup_encryption_key: None,
     };
 
-    let state = AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage: Arc::new(rust_api::storage::ObjectStorage::new(None)),
-    };
+    let state = AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(rust_api::storage::ObjectStorage::new(None)),
+    );
 
     (state, conn)
 }

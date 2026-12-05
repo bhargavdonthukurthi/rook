@@ -169,11 +169,11 @@ async fn setup_contracts_test_app() -> (AppState, i64, i64, String) {
         backup_encryption_key: None,
     };
 
-    let state = AppState {
-        db: Arc::new(db),
-        config: Arc::new(config),
-        storage: Arc::new(ObjectStorage::new(None)),
-    };
+    let state = AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(ObjectStorage::new(None)),
+    );
 
     let token = create_token("1");
     (state, 1, 1, token)

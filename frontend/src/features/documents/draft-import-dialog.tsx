@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2, FileSpreadsheet, FileUp } from "lucide-react";
 import {
@@ -43,12 +43,14 @@ import type { SpreadsheetSheets } from "../../import-engine/parser";
 import type { SheetSectionCheck } from "../../import-engine/table-import";
 import { clientDisplayName } from "../clients/schemas";
 import { useInvalidateDocuments } from "./hooks";
+import { useOptionalImportWatcher } from "./import-job-watcher-context";
 import { documentPayload, newDocument } from "./model";
 
 const ACCEPTED_IMPORT_FILES = ".xlsx,.csv,.pdf,.png,.jpg,.jpeg,.webp";
 const SPREADSHEET_EXT = /\.(xlsx|csv)$/i;
-const MAX_POLL_ATTEMPTS = 30;
-const POLL_INTERVAL_MS = 400;
+const MAX_STANDALONE_POLL_MS = 90_000;
+const STANDALONE_POLL_INTERVALS_MS = [400, 1000, 2000, 3000] as const;
+const SLOW_ANALYSIS_WARNING_MS = 90_000;
 
 type ImportPhase =
   | "idle"
@@ -128,9 +130,11 @@ function waitMs(ms: number, signal: AbortSignal): Promise<void> {
 
 export function DraftImportDialog({
   kind,
+  initialJob,
   onClose,
 }: {
   kind: "invoice" | "quote";
+  initialJob?: DocumentImportJob;
   onClose: () => void;
 }) {
   const { store } = useAuth();
@@ -138,27 +142,78 @@ export function DraftImportDialog({
   const capabilities = useWorkspaceCapabilities();
   const clientsQuery = useClients();
   const invalidateDocuments = useInvalidateDocuments();
+  const watcher = useOptionalImportWatcher();
   const toast = useOptionalToast();
   const navigate = useNavigate();
 
   const noun = kind === "quote" ? "quote" : "invoice";
   const pathSegment = kind === "quote" ? "quotes" : "invoices";
   const defaultCurrency = normalizeCurrency(organization.currency) || "USD";
+  const currencyCodes = useMemo(() => {
+    const known = Object.keys(currencyExponents);
+    return known.includes(defaultCurrency) ? known : [defaultCurrency, ...known];
+  }, [defaultCurrency]);
+
+  const initialReady = initialJob?.status === "ready" ? initialJob : null;
+  const initialCurrency = (() => {
+    const raw = initialReady?.parsed_payload?.currency;
+    if (typeof raw === "string") {
+      const code = raw.trim().toUpperCase();
+      if (currencyCodes.includes(code)) return code;
+    }
+    return defaultCurrency;
+  })();
+  const initialTables = useMemo(
+    () => (initialReady ? tablesFromJobPayload(initialReady.parsed_payload) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const [files, setFiles] = useState<File[]>([]);
-  const [sourceMode, setSourceMode] = useState<"none" | "spreadsheet" | "job">("none");
-  const [phase, setPhase] = useState<ImportPhase>("idle");
-  const [error, setError] = useState("");
+  const [sourceMode, setSourceMode] = useState<"none" | "spreadsheet" | "job">(
+    initialJob ? "job" : "none",
+  );
+  const [phase, setPhase] = useState<ImportPhase>(() => {
+    if (!initialJob) return "idle";
+    if (initialJob.status === "ready") return "ready";
+    if (initialJob.status === "failed") return "error";
+    return "polling";
+  });
+  const [error, setError] = useState(() =>
+    initialJob?.status === "failed"
+      ? initialJob.error_message?.trim() || "Document extraction failed."
+      : "",
+  );
+  const [slowWarning, setSlowWarning] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [sheets, setSheets] = useState<SpreadsheetSheets | null>(null);
   const [firstRowIsHeader, setFirstRowIsHeader] = useState(true);
-  const [tables, setTables] = useState<CustomTable[]>([]);
-  const [reconciliation, setReconciliation] = useState<SheetSectionCheck[]>([]);
-  const [job, setJob] = useState<DocumentImportJob | null>(null);
+  const [tables, setTables] = useState<CustomTable[]>(() => initialTables);
+  const [reconciliation, setReconciliation] = useState<SheetSectionCheck[]>(() =>
+    initialTables.length > 0
+      ? buildChecksFromTables(initialTables, initialCurrency)
+      : [],
+  );
+  const [job, setJob] = useState<DocumentImportJob | null>(initialJob ?? null);
 
-  const [clientId, setClientId] = useState<string | null>(null);
-  const [reference, setReference] = useState("");
-  const [currency, setCurrency] = useState(defaultCurrency);
-  const [markPaymentApp, setMarkPaymentApp] = useState(false);
+  // `undefined` means user has not explicitly picked/cleared a client yet, so auto-match applies.
+  const [clientChoice, setClientChoice] = useState<string | null | undefined>(
+    undefined,
+  );
+  const [reference, setReference] = useState(() => {
+    const hint = initialReady?.parsed_payload?.reference_hint;
+    return typeof hint === "string" ? hint.trim() : "";
+  });
+  const [currency, setCurrency] = useState(initialCurrency);
+  const [markPaymentApp, setMarkPaymentApp] = useState(() => {
+    const titleHint = initialReady?.parsed_payload?.document_title;
+    return (
+      typeof titleHint === "string" &&
+      /payment\s+application/i.test(titleHint) &&
+      kind === "invoice" &&
+      capabilities.progressiveInvoices
+    );
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const headerCheckboxId = useId();
@@ -188,11 +243,6 @@ export function DraftImportDialog({
     [clients],
   );
 
-  const currencyCodes = useMemo(() => {
-    const known = Object.keys(currencyExponents);
-    return known.includes(defaultCurrency) ? known : [defaultCurrency, ...known];
-  }, [defaultCurrency]);
-
   const grandTotalMinor = useMemo(
     () => sumMinor(reconciliation.map((s) => s.subtotalMinor)),
     [reconciliation],
@@ -216,6 +266,107 @@ export function DraftImportDialog({
       ? reportedTotalMinor === grandTotalMinor
       : null;
 
+  const autoMatchedClientId = useMemo(() => {
+    if (phase !== "ready" || !clientNameHint || clients.length === 0) {
+      return null;
+    }
+    return matchClientByName(clients, clientNameHint);
+  }, [clientNameHint, clients, phase]);
+  const clientId =
+    clientChoice === undefined ? autoMatchedClientId : clientChoice;
+
+  const applyReadyJob = useCallback(
+    (readyJob: DocumentImportJob) => {
+      setSourceMode("job");
+      setJob(readyJob);
+      setError("");
+      setSlowWarning(false);
+
+      const payload = readyJob.parsed_payload;
+      let effectiveCurrency = defaultCurrency;
+      if (payload) {
+        const refHint = payload.reference_hint;
+        if (typeof refHint === "string" && refHint.trim()) {
+          setReference((prev) => (prev.trim() ? prev : refHint.trim()));
+        }
+        const currHint = payload.currency;
+        if (
+          typeof currHint === "string" &&
+          currencyCodes.includes(currHint.trim().toUpperCase())
+        ) {
+          effectiveCurrency = currHint.trim().toUpperCase();
+          setCurrency(effectiveCurrency);
+        }
+        const titleHint = payload.document_title;
+        if (
+          typeof titleHint === "string" &&
+          /payment\s+application/i.test(titleHint) &&
+          kind === "invoice" &&
+          capabilities.progressiveInvoices
+        ) {
+          setMarkPaymentApp(true);
+        }
+        const hint = payload.client_name_hint;
+        if (typeof hint === "string" && hint.trim()) {
+          const matchedId = matchClientByName(clients, hint);
+          if (matchedId) {
+            setClientChoice((prev) => (prev === undefined ? matchedId : prev));
+          }
+        }
+      }
+
+      const extracted = tablesFromJobPayload(payload);
+      setTables(extracted);
+      setReconciliation(buildChecksFromTables(extracted, effectiveCurrency));
+      setPhase("ready");
+    },
+    [capabilities.progressiveInvoices, clients, currencyCodes, defaultCurrency, kind],
+  );
+
+  // Register initialJob once if provided (state was initialized synchronously above).
+  const trackedInitialIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialJob || !watcher) return;
+    if (trackedInitialIdRef.current === initialJob.id) return;
+    trackedInitialIdRef.current = initialJob.id;
+    watcher.trackJob(initialJob);
+  }, [initialJob, watcher]);
+
+  // Tell the background watcher which job is actively displayed so it suppresses duplicate toasts.
+  useEffect(() => {
+    if (!watcher) return;
+    watcher.setActiveDialogJobId(job?.id ?? null);
+    return () => {
+      watcher.setActiveDialogJobId(null);
+    };
+  }, [job?.id, watcher]);
+
+  // Subscribe to watcher updates (via SSE push or safety-net poll) into the open dialog.
+  useEffect(() => {
+    if (!watcher || !job?.id || sourceMode !== "job") return;
+    return watcher.subscribeJob(job.id, (latest) => {
+      if (latest.status === "ready") {
+        applyReadyJob(latest);
+      } else if (latest.status === "failed") {
+        setJob(latest);
+        setSlowWarning(false);
+        setPhase("error");
+        setError(latest.error_message?.trim() || "Document extraction failed.");
+      } else {
+        setJob(latest);
+      }
+    });
+  }, [applyReadyJob, job?.id, sourceMode, watcher]);
+
+  // Warn gently if analysis stays in polling longer than expected and offer manual check.
+  useEffect(() => {
+    if (phase !== "polling") return;
+    const timer = window.setTimeout(() => {
+      setSlowWarning(true);
+    }, SLOW_ANALYSIS_WARNING_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase, job?.id]);
+
   async function recomputeSpreadsheet(
     nextSheets: SpreadsheetSheets,
     hasHeader: boolean,
@@ -230,6 +381,105 @@ export function DraftImportDialog({
     setReconciliation(built.reconciliation);
   }
 
+  async function waitStandaloneForJob(
+    initial: DocumentImportJob,
+    signal: AbortSignal,
+  ): Promise<DocumentImportJob> {
+    let current = initial;
+    let sseDone = false;
+    const sseController = new AbortController();
+    const onOuterAbort = () => sseController.abort();
+    signal.addEventListener("abort", onOuterAbort, { once: true });
+
+    const ssePromise = documentImportsApi
+      .subscribe(store.api, context, {
+        jobId: initial.id,
+        signal: sseController.signal,
+        onEvent: (ev) => {
+          if (ev.job_id !== initial.id) return;
+          if (ev.status === "ready" || ev.status === "failed") {
+            sseDone = true;
+            sseController.abort();
+          }
+        },
+      })
+      .catch(() => {
+        // Fallback polling below handles environments without SSE.
+      });
+
+    const startedAt = Date.now();
+    let pollIdx = 0;
+    try {
+      while (!signal.aborted && Date.now() - startedAt < MAX_STANDALONE_POLL_MS) {
+        if (sseDone) {
+          current = await documentImportsApi.get(
+            store.api,
+            context,
+            initial.id,
+            signal,
+          );
+          break;
+        }
+        const delay =
+          STANDALONE_POLL_INTERVALS_MS[
+            Math.min(pollIdx, STANDALONE_POLL_INTERVALS_MS.length - 1)
+          ] ?? 3000;
+        pollIdx += 1;
+        await Promise.race([
+          waitMs(delay, signal),
+          ssePromise,
+        ]);
+        if (signal.aborted) break;
+        current = await documentImportsApi.get(
+          store.api,
+          context,
+          initial.id,
+          signal,
+        );
+        setJob(current);
+        if (current.status === "ready" || current.status === "failed") {
+          break;
+        }
+      }
+    } finally {
+      signal.removeEventListener("abort", onOuterAbort);
+      sseController.abort();
+    }
+    return current;
+  }
+
+  async function handleCheckStatus() {
+    if (!job || checkingStatus) return;
+    setCheckingStatus(true);
+    setError("");
+    try {
+      const latest = await documentImportsApi.get(
+        store.api,
+        context,
+        job.id,
+        abortRef.current.signal,
+      );
+      watcher?.trackJob(latest);
+      if (latest.status === "ready") {
+        applyReadyJob(latest);
+      } else if (latest.status === "failed") {
+        setJob(latest);
+        setPhase("error");
+        setError(latest.error_message?.trim() || "Document extraction failed.");
+      } else {
+        setJob(latest);
+        setSlowWarning(false);
+        setPhase("polling");
+      }
+    } catch (err) {
+      if (!abortRef.current.signal.aborted) {
+        setError(safeMessage(err));
+      }
+    } finally {
+      setCheckingStatus(false);
+    }
+  }
+
   async function handleFileChange(nextFiles: File[]) {
     abortRef.current.abort();
     const owner = new AbortController();
@@ -237,6 +487,7 @@ export function DraftImportDialog({
 
     setFiles(nextFiles);
     setError("");
+    setSlowWarning(false);
     setSheets(null);
     setTables([]);
     setReconciliation([]);
@@ -291,20 +542,12 @@ export function DraftImportDialog({
 
       if (current.status === "queued" || current.status === "processing") {
         setPhase("polling");
-        for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
-          await waitMs(POLL_INTERVAL_MS, owner.signal);
-          current = await documentImportsApi.get(
-            store.api,
-            context,
-            current.id,
-            owner.signal,
-          );
-          if (owner.signal.aborted) return;
-          setJob(current);
-          if (current.status === "ready" || current.status === "failed") {
-            break;
-          }
+        if (watcher) {
+          watcher.trackJob(current);
+          return;
         }
+        current = await waitStandaloneForJob(current, owner.signal);
+        if (owner.signal.aborted) return;
       }
 
       if (current.status === "failed") {
@@ -316,48 +559,11 @@ export function DraftImportDialog({
       }
 
       if (current.status !== "ready") {
-        setPhase("error");
-        setError("Document analysis is still running. Try again in a moment.");
+        setSlowWarning(true);
         return;
       }
 
-      const payload = current.parsed_payload;
-      let effectiveCurrency = currency;
-      if (payload) {
-        const refHint = payload.reference_hint;
-        if (typeof refHint === "string" && refHint.trim()) {
-          setReference((prev) => (prev.trim() ? prev : refHint.trim()));
-        }
-        const currHint = payload.currency;
-        if (
-          typeof currHint === "string" &&
-          currencyCodes.includes(currHint.trim().toUpperCase())
-        ) {
-          effectiveCurrency = currHint.trim().toUpperCase();
-          setCurrency(effectiveCurrency);
-        }
-        const titleHint = payload.document_title;
-        if (
-          typeof titleHint === "string" &&
-          /payment\s+application/i.test(titleHint) &&
-          kind === "invoice" &&
-          capabilities.progressiveInvoices
-        ) {
-          setMarkPaymentApp(true);
-        }
-        const clientHint = payload.client_name_hint;
-        if (typeof clientHint === "string" && clientHint.trim()) {
-          const matchedId = matchClientByName(clients, clientHint);
-          if (matchedId) {
-            setClientId((prev) => prev ?? matchedId);
-          }
-        }
-      }
-
-      const extracted = tablesFromJobPayload(payload);
-      setTables(extracted);
-      setReconciliation(buildChecksFromTables(extracted, effectiveCurrency));
-      setPhase("ready");
+      applyReadyJob(current);
     } catch (err) {
       if (owner.signal.aborted) return;
       setPhase("error");
@@ -446,6 +652,9 @@ export function DraftImportDialog({
             ).document
           : await documentsApi.save(store.api, context, payload);
 
+      if (sourceMode === "job" && job) {
+        watcher?.markJobHandled(job.id);
+      }
       await invalidateDocuments(context);
       toast?.notify({
         tone: "success",
@@ -460,10 +669,41 @@ export function DraftImportDialog({
     }
   }
 
+  function handleContinueInBackground() {
+    if (!job || !watcher) return;
+    watcher.setActiveDialogJobId(null);
+    toast?.notify({
+      tone: "info",
+      title: `Analyzing ${job.source_name} in the background`,
+      description: "You will be notified here as soon as it is ready.",
+    });
+    onClose();
+  }
+
+  function handleDialogClose() {
+    abortRef.current.abort();
+    if (job && watcher && (phase === "polling" || phase === "error")) {
+      watcher.markJobHandled(job.id);
+    }
+    onClose();
+  }
+
+  const resumableJobs = useMemo(
+    () =>
+      (watcher?.jobs ?? []).filter(
+        (item) =>
+          item.document_kind === kind &&
+          item.id !== job?.id &&
+          (item.status === "queued" ||
+            item.status === "processing" ||
+            item.status === "ready"),
+      ),
+    [job?.id, kind, watcher?.jobs],
+  );
+
   const busy =
     phase === "parsing" ||
     phase === "uploading" ||
-    phase === "polling" ||
     submitting;
 
   return (
@@ -472,21 +712,33 @@ export function DraftImportDialog({
       size="lg"
       title={`Import ${noun} draft`}
       description="Upload a multi-sheet spreadsheet (.xlsx, .csv) or source document (.pdf, image) to inspect sections and create a draft."
-      dirty={files.length > 0 && !submitting}
+      dirty={files.length > 0 && !submitting && phase !== "polling"}
       preventOutsideClose={busy}
       onOpenChange={(open) => {
         if (!open) {
-          abortRef.current.abort();
-          onClose();
+          handleDialogClose();
         }
       }}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <DialogClose>
-            <Button type="button" variant="secondary" disabled={submitting}>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+            >
               Cancel
             </Button>
           </DialogClose>
+          {phase === "polling" && watcher && job && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleContinueInBackground}
+            >
+              Continue in background
+            </Button>
+          )}
           <Button
             type="button"
             disabled={phase !== "ready" || submitting}
@@ -498,6 +750,52 @@ export function DraftImportDialog({
       }
     >
       <div className="flex flex-col gap-5">
+        {phase === "idle" && resumableJobs.length > 0 && (
+          <section
+            aria-label="Recent background imports"
+            className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3"
+          >
+            <p className="text-xs font-medium text-muted-foreground">
+              Active and ready background imports
+            </p>
+            <div className="divide-y divide-border rounded-md border border-border bg-background">
+              {resumableJobs.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium">
+                      {item.source_name}
+                    </span>
+                    <Badge
+                      tone={item.status === "ready" ? "success" : "neutral"}
+                    >
+                      {item.status === "ready" ? "Ready" : "Analyzing"}
+                    </Badge>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      if (item.status === "ready") {
+                        applyReadyJob(item);
+                      } else {
+                        setSourceMode("job");
+                        setJob(item);
+                        setPhase("polling");
+                      }
+                    }}
+                  >
+                    {item.status === "ready" ? "Review draft" : "View status"}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <FileUpload
           label="Source file"
           accept={ACCEPTED_IMPORT_FILES}
@@ -512,6 +810,12 @@ export function DraftImportDialog({
           }}
         />
 
+        {initialJob && files.length === 0 && job && (
+          <InlineAlert tone="info">
+            Loaded extracted source document: <strong>{job.source_name}</strong>
+          </InlineAlert>
+        )}
+
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
 
         {(phase === "parsing" || phase === "uploading" || phase === "polling") && (
@@ -519,16 +823,38 @@ export function DraftImportDialog({
             className="flex flex-col gap-3 rounded-md border border-border p-4"
             aria-live="polite"
           >
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <FileUp className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-              <span>
-                {phase === "parsing"
-                  ? "Reading workbook sheets and calculating section totals..."
-                  : phase === "uploading"
-                    ? "Uploading source document..."
-                    : "Analyzing document job..."}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <FileUp className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <span>
+                  {phase === "parsing"
+                    ? "Reading workbook sheets and calculating section totals..."
+                    : phase === "uploading"
+                      ? "Uploading source document..."
+                      : "Analyzing document..."}
+                </span>
+              </div>
+              {phase === "polling" && slowWarning && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={checkingStatus}
+                  onClick={() => void handleCheckStatus()}
+                >
+                  {checkingStatus ? "Checking..." : "Check status"}
+                </Button>
+              )}
             </div>
+            {phase === "polling" && (
+              <p className="text-xs text-muted-foreground">
+                {slowWarning
+                  ? "Document analysis is taking longer than usual. You can check status now or continue in the background."
+                  : watcher
+                    ? "Extracting tables and totals. You can wait here or continue in the background to be notified when ready."
+                    : "Extracting tables and totals from the uploaded document."}
+              </p>
+            )}
             <Skeleton className="h-4 w-2/3" />
             <Skeleton className="h-4 w-1/2" />
           </div>
@@ -642,7 +968,7 @@ export function DraftImportDialog({
                 <Combobox
                   options={clientOptions}
                   value={clientId}
-                  onValueChange={setClientId}
+                  onValueChange={(next) => setClientChoice(next)}
                   placeholder={
                     clientsQuery.isPending
                       ? "Loading clients..."

@@ -497,7 +497,12 @@ async fn list_and_export_endpoints_never_contain_other_tenants_rows() {
 
     let routes: Vec<(&str, &str)> = ordered_org_routes()
         .into_iter()
-        .filter(|(method, suffix)| *method == "GET" && !suffix.contains('{'))
+        .filter(|(method, suffix)| {
+            *method == "GET"
+                && !suffix.contains('{')
+                // SSE event streams stay open indefinitely; their tenant isolation is tested via streaming in document_imports_test.
+                && *suffix != "/document-imports/events"
+        })
         .collect();
 
     for (user, own, other) in attack_pairs() {

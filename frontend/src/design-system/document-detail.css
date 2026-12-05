@@ -185,6 +185,18 @@
   border-top: 1px solid var(--border);
 }
 
+/* DetailGrid items already draw row bottom borders; avoid a double divider when narrative follows. */
+.detail-fields + .document-narrative {
+  padding-top: var(--space-4);
+  border-top: 0;
+}
+
+.document-record .detail-fields:not(:has(+ .document-narrative)) .detail-field:last-child,
+.document-record .detail-fields:not(:has(+ .document-narrative)) .detail-field:nth-last-child(2):nth-child(odd) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 .document-narrative h3 {
   margin-block: 0 var(--space-8);
   font-size: var(--font-small);

@@ -94,7 +94,11 @@ export function getColumnAlignment(
   tdAlign: "text-left" | "text-center" | "text-right";
 } {
   if (isHeading) return { thAlign: "text-left", tdAlign: "text-left" };
-  const h = (table.headers[index] ?? "").trim().toUpperCase();
+  const h = (table.headers[index] ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .trim();
   if (
     index === 0 &&
     (h === "#" ||
@@ -107,21 +111,31 @@ export function getColumnAlignment(
   ) {
     return { thAlign: "text-center", tdAlign: "text-center" };
   }
-  if (h === "#" || h === "SN" || h === "S.N." || h === "NO") {
+  if (h === "#" || h === "SN" || h === "S.N." || h === "S/N" || h === "NO") {
     return { thAlign: "text-center", tdAlign: "text-center" };
   }
   if (
     index === table.amountColumnIndex ||
     h === "AMOUNT" ||
     h === "TOTAL" ||
+    h === "NET AMOUNT" ||
+    h === "TOTAL AMOUNT" ||
+    h === "LINE TOTAL" ||
     h === "RATE" ||
-    h === "PRICE"
+    h === "UNIT RATE" ||
+    h === "PRICE" ||
+    h === "UNIT PRICE"
   ) {
     return { thAlign: "text-right", tdAlign: "text-right" };
   }
   if (
     h === "QTY" ||
+    h === "QTY." ||
     h === "QUANTITY" ||
+    h === "UOM" ||
+    h === "UNIT" ||
+    h === "UNITS" ||
+    h === "NOS" ||
     h === "%" ||
     h.endsWith("%") ||
     h.includes("PERCENT")
