@@ -78,6 +78,10 @@ export default {
           toFixed:
             "Do not use toFixed; use formatNumber, formatHours, formatFileSize or formatMoney.",
           roleDialog: 'Use the shared Dialog instead of role="dialog" markup.',
+          directPageHeader:
+            "Use ListPage, DetailPage, RecordPage, DashboardPage, or FormPage from layouts instead of PageHeader directly in features.",
+          listHeaderLayout:
+            "Pass ListHeader directly to ListPage's filters slot; never wrap it in a flex container or pair it with a duplicate search Input.",
         },
       },
       create(context) {
@@ -91,6 +95,19 @@ export default {
           strictDirs.some((dir) => filename.includes(`/features/${dir}/`));
         const report = (node, messageId, data) =>
           context.report({ node, messageId, data });
+        const jsxTagName = (opening) =>
+          opening?.name?.type === "JSXIdentifier" ? opening.name.name : null;
+        const staticClassValue = (opening) => {
+          const attr = opening?.attributes?.find(
+            (a) =>
+              a.type === "JSXAttribute" &&
+              (a.name.name === "className" || a.name.name === "class"),
+          );
+          return attr?.value?.type === "Literal" &&
+            typeof attr.value.value === "string"
+            ? attr.value.value
+            : "";
+        };
         const inClassContext = (node) =>
           context.sourceCode
             .getAncestors(node)
@@ -132,6 +149,18 @@ export default {
               /^(axios|ky|superagent|node-fetch)(\/|$)/.test(source)
             )
               report(node, "transport");
+            if (
+              strict &&
+              /(?:^|\/)layouts(?:\/page-templates(?:\.tsx?)?)?$/.test(source)
+            ) {
+              for (const spec of node.specifiers) {
+                if (
+                  spec.type === "ImportSpecifier" &&
+                  spec.imported.name === "PageHeader"
+                )
+                  report(spec, "directPageHeader");
+              }
+            }
           },
           CallExpression(node) {
             if (!feature) return;
@@ -180,6 +209,31 @@ export default {
               rawElements.has(node.name.name)
             )
               report(node, "rawElement", { element: node.name.name });
+            if (
+              strict &&
+              node.name.type === "JSXIdentifier" &&
+              node.name.name === "PageHeader"
+            )
+              report(node, "directPageHeader");
+          },
+          JSXElement(node) {
+            if (!strict) return;
+            const childTags = node.children
+              .filter((child) => child.type === "JSXElement")
+              .map((child) => ({
+                node: child,
+                tag: jsxTagName(child.openingElement),
+              }));
+            const listHeaders = childTags.filter((c) => c.tag === "ListHeader");
+            if (listHeaders.length === 0) return;
+            const hasSiblingInput = childTags.some((c) => c.tag === "Input");
+            const parentClass = staticClassValue(node.openingElement);
+            const inFlexContainer = /(?:^|\s)(?:[\w-]+:)*(?:inline-)?flex(?:\s|$)/.test(
+              parentClass,
+            );
+            if (hasSiblingInput || inFlexContainer) {
+              for (const lh of listHeaders) report(lh.node, "listHeaderLayout");
+            }
           },
           JSXAttribute(node) {
             if (

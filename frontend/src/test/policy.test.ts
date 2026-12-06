@@ -154,6 +154,35 @@ it("strict folders reject toLocale*String, any toFixed and role=dialog markup", 
   expect(check("value.toFixed(1)")).toEqual([]);
   expect(check(`const v = <div role="dialog" />`)).toEqual([]);
 });
+it("strict folders reject direct PageHeader usage and ListHeader + Input flex wrappers", () => {
+  expect(
+    strictCheck('import { PageHeader } from "../../layouts/page-templates";'),
+  ).toEqual(["directPageHeader"]);
+  expect(
+    strictCheck('const view = <PageHeader title="Suppliers" />;'),
+  ).toEqual(["directPageHeader"]);
+  expect(
+    strictCheck(
+      'import { ListPage } from "../../layouts/page-templates"; const view = <ListPage title="Clients" filters={<ListHeader objectLabel="Clients" title="All clients" />}><DataTable /></ListPage>;',
+    ),
+  ).toEqual([]);
+  expect(
+    strictCheck(
+      'const view = <div className="flex flex-wrap items-center justify-between gap-4"><ListHeader title="Vendors" objectLabel="supplier" /><Input value="" /></div>;',
+    ),
+  ).toEqual(["listHeaderLayout"]);
+  expect(
+    strictCheck(
+      'const view = <div><ListHeader title="Vendors" objectLabel="supplier" /><Input value="" /></div>;',
+    ),
+  ).toEqual(["listHeaderLayout"]);
+  // Fragment with ListHeader + TabsList inside ListPage.filters stays allowed.
+  expect(
+    strictCheck(
+      'const view = <ListPage title="Invoices" filters={<><ListHeader title="All" objectLabel="Invoices" /><TabsList /></>}><DataTable /></ListPage>;',
+    ),
+  ).toEqual([]);
+});
 it("a strict sub-folder of documents is strict while the rest of documents is not", () => {
   const code = `const view = <div className="rounded-lg"><button /></div>`;
   const nested = new Linter().verify(

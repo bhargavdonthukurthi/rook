@@ -47,10 +47,12 @@ Read from the environment / `rust_api/.env` (`src/config.rs`, template `.env.exa
 
 * Cross-tenant leakage is a P0 bug. Every tenant query carries `WHERE org_id = ?` (the org id comes from `OrgContext`, never from the request body).
 * Org-scoped handlers take `ctx: OrgContext` (extractor in `src/auth.rs`: authenticates the user, resolves the `{org_id}` path segment, checks membership, loads enabled modules). Then call `ctx.require_module(&conn, "<module>")`, and a role guard: `require_read` / `require_counter` / `require_edit` / `require_manage` / `require_role`.
+* Every new org-scoped route in `src/routes/mod.rs` **must** be registered in `rust_api/tests/tenancy_matrix_test.rs` (`tenancy_support/matrix.rs`) so non-members, foreign org IDs, and insufficient roles are verified automatically.
 * Roles: `owner`, `admin`, `member`, `viewer`, `cashier`, plus platform `is_super_admin`. `cashier` is outside read/edit/manage; retail routes opt in through `can_retail_read` / `can_counter`. API keys carry `api_key_scopes` and are bound to one org.
 * Child rows by id go through `db::verify_child(conn, org_id, table, id)` (allow-listed tables).
-* Connections: take one per request with `state.conn()?` (busy timeout 5s); never share a connection across tasks. For `RETURNING`/prepared reads, fully drain the `Rows` so locks release (details in `rust_api/README.md`).
+* Connections: take one per request with `state.conn()?` (busy timeout 5s); never share a connection across tasks. Use `db::uow` for multi-statement writes, and for `RETURNING`/prepared reads, fully drain the `Rows` so locks release (details in `rust_api/README.md`).
 * Modules are soft toggles (`org_modules.enabled`); disabling never deletes data. `team` is the base module and always on.
+* Keep `docs/retail-api-contract.md` and `frontend/src/api/` typed adapters aligned whenever routes or request/response contracts change.
 
 ## 5. Migrations
 

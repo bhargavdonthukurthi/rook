@@ -26,7 +26,8 @@ Legacy (Flutter/Dart, kept only for reference): `flutter-ui-expert`, `flutter-ui
 
 ## 2. Frontend Responsibilities & Rules
 
-* Follow [`frontend/AGENTS.md`](./frontend/AGENTS.md) (mandatory rules) and [`frontend/docs/design-standard.md`](./frontend/docs/design-standard.md) (design standard). The design-system import boundary, token rules and UI-state rules also appear in [`AGENTS.md`](./AGENTS.md).
+* Follow [`frontend/AGENTS.md`](./frontend/AGENTS.md) (mandatory rules) and [`frontend/docs/design-standard.md`](./frontend/docs/design-standard.md) (design standard). The design-system import boundary, page-template rules, token rules and UI-state rules also appear in [`AGENTS.md`](./AGENTS.md).
+* **Page Template & List Composition Lock**: Every new or updated route in `frontend/src/features/**` must use `<ListPage>`, `<DetailPage>` / `<RecordPage>`, `<DashboardPage>`, or `<FormPage>` from `frontend/src/layouts/page-templates.tsx` (never direct `PageHeader` imports or raw `<div className="space-y-6">` wrappers). On list pages, put `<SummaryStrip>` in `metrics`, `<ListHeader>` (with `primaryAction`) directly in `filters`, and `<DataTable>` in `children` with **no** duplicate external search `<Input>`. Add every new feature folder to `STRICT_FEATURE_DIRS` in `frontend/eslint/policy.mjs`.
 * Feature screens call the API only through the typed adapters in `frontend/src/api/`; no raw `fetch` in feature code. Every tenant query/cache key carries the org identity; clear on org switch and logout.
 * Navigation and screens are driven by the enabled modules from the API (`GET /api/v1/organizations/{org_id}/modules`); a disabled module is hidden, never deleted. `team` is always on. The module list and dependencies are in `rust_api/src/modules.rs`.
 * Money is integer minor units (`*_minor`) from the server; format through the central currency helpers and never hardcode a symbol or `toFixed(2)`. Retail quantities are `*_milli`.
