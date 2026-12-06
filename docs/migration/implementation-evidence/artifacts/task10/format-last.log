@@ -1,6 +1,0 @@
-src/features/documents/document-editor.tsx 300ms
-src/features/documents/documents.test.tsx 165ms
-src/features/timesheets/timesheets-page.tsx 131ms
-src/features/timesheets/timesheets.test.tsx 118ms
-src/features/dashboard/dashboard.test.tsx 29ms
-scripts/benchmark-releases.mjs 78ms

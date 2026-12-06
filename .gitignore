@@ -44,6 +44,7 @@ backend/.pytest_cache/
 Thumbs.db
 *.log
 *.tmp
+*.tgz
 
 # SSL / TLS Certificates
 certs/
@@ -51,8 +52,18 @@ certs/
 *.crt
 *.key
 
-# Temporary web build output
+# Temporary web build & test outputs
 /web_out/
+dist/
+dist-*/
+storybook-static/
+playwright-report/
+test-results/
+coverage/
+*.tsbuildinfo
+
+# Agent session artifacts
+.superpowers/
 
 rust_api/target/
 rust_api/.env

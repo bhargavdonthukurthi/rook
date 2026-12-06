@@ -1,4 +1,0 @@
-src/features/employee-finance/finance-dialog.tsx(42,32): error TS2322: Type 'Promise<void> | Promise<FinanceRecord>' is not assignable to type 'Promise<void>'.
-  Type 'Promise<FinanceRecord>' is not assignable to type 'Promise<void>'.
-    Type 'FinanceRecord' is not assignable to type 'void'.
-      Type '{ id: number; employee_id: number; currency: string; status: string; notes: string; meta_json: Record<string, unknown>; request_date: string; purpose: string; payment_reference: string; created_at: string; ... 9 more ...; needed_by_date?: string | ... 1 more ... | undefined; }' is not assignable to type 'void'.

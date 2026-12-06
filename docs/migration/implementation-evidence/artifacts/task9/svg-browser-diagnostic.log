@@ -1,4 +1,0 @@
-{
-  name: 'InvalidStateError',
-  message: 'The source image could not be decoded.'
-}

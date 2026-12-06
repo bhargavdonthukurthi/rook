@@ -1,6 +1,0 @@
-Task10 read-only compatibility checkpoint,17October2026.
-Audited backend/Flutter source860ee25b; Task10basef7ff15e9aa972b61a39a3ad24db2053a3d03886b.
-Shared main7c0fa7f5874256632d1ff6124ad279f3cc84ee8d unchanged since16Oct checkpoint.
-Commands: git diff --quiet 860ee25b..HEAD -- backend lib; git diff --quiet 7c0fa7f..main -- backend lib; git diff --quiet -- backend lib pubspec.lock .flutter-plugins-dependencies. All exit0 after restoring only own build resolver/plugin mutations.
-Fresh release used Flutter3.47.6/Dart3.13.5 and transient resolved matcher0.12.20/meta1.19.0/test_api0.7.12/vector_math2.4.3 (SDK-selected; original lock0.12.19/1.18.0/0.7.11/2.2.0). This artifact is not an exact historic dependency rebuild. Actual resolved lock/package_config/resolverdiff retained. No committed Flutter/backend/dependency change, no backend started and no schema query/writes.
-Newer main auth caches/CORS/dashboard batching/lazy Flutter shell remain separate source; see preserved16Oct checkpoint. No deployed compatibility or role revocation timing certificate.

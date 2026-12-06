@@ -1,9 +1,0 @@
-
-Running 4 tests using 1 worker
-
-  ✓  1 [workforce-desktop] › e2e/workforce.spec.ts:277:5 › Asia/Kolkata › local calendar defaults match quick/full add, termination, revision and as-of date (2.6s)
-  ✓  2 [workforce-desktop] › e2e/workforce.spec.ts:277:5 › America/Los_Angeles › local calendar defaults match quick/full add, termination, revision and as-of date (2.5s)
-  ✓  3 [workforce-mobile-dark] › e2e/workforce.spec.ts:277:5 › Asia/Kolkata › local calendar defaults match quick/full add, termination, revision and as-of date (2.6s)
-  ✓  4 [workforce-mobile-dark] › e2e/workforce.spec.ts:277:5 › America/Los_Angeles › local calendar defaults match quick/full add, termination, revision and as-of date (2.3s)
-
-  4 passed (15.3s)

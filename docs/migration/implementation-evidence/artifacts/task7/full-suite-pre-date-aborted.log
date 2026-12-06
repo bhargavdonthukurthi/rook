@@ -1,5 +1,0 @@
-$ vitest run --maxWorkers=1
-
- RUN  v5.0.3 /home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend
-
-[ELIFECYCLE] Test failed. See above for more details.

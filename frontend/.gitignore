@@ -1,25 +1,14 @@
 node_modules/
 dist/
+dist-*/
 storybook-static/
 playwright-report/
 test-results/
 coverage/
 *.tsbuildinfo
 .env.local
-dist-identity/
 
 .env
 .env.*
 !.env.example
 !.env.development
-
-dist-engines
-
-dist-core/
-
-dist-integration/
-
-dist-retail/
-
-dist-payment-applications/
-dist-templates/

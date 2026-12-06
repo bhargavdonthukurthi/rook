@@ -1,5 +1,0 @@
-identity: status=204 allowed=authorization,content-type,idempotency-key replay-header=PASS
-core: status=204 allowed=authorization,content-type,idempotency-key replay-header=PASS
-documents: status=204 allowed=authorization,content-type,idempotency-key replay-header=PASS
-workforce: status=204 allowed=authorization,content-type,idempotency-key replay-header=PASS
-time-finance: status=204 allowed=authorization,content-type,idempotency-key replay-header=PASS

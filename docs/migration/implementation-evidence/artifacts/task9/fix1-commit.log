@@ -1,3 +1,0 @@
-[codex/solohq-react-migration 066083df] fix(frontend): preserve document marks and unfinished letters
- 11 files changed, 702 insertions(+), 49 deletions(-)
- create mode 100644 frontend/src/features/stamper/stamper-selection.test.tsx

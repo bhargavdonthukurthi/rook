@@ -1,6 +1,0 @@
-{"case": "normal working day", "legacy_flutter_wire": {"regular_hours": 8}, "react_wire": {"regular_hours": 8, "overtime_hours": 0}, "legacy_persisted": {"regular": 8.0, "overtime": 0.0, "cost_minor": 800, "billable_minor": 800}, "react_persisted": {"regular": 8.0, "overtime": 0.0, "cost_minor": 800, "billable_minor": 800}}
-{"case": "rest-day shift", "legacy_flutter_wire": {"overtime_hours": 4}, "react_wire": {"regular_hours": 0, "overtime_hours": 4}, "legacy_persisted": {"regular": 4.0, "overtime": 0.0, "cost_minor": 400, "billable_minor": 400}, "react_persisted": {"regular": 0.0, "overtime": 4.0, "cost_minor": 600, "billable_minor": 600}}
-{"case": "weekly quota exhausted", "legacy_flutter_wire": {"overtime_hours": 8}, "react_wire": {"regular_hours": 0, "overtime_hours": 8}, "legacy_persisted": {"regular": 8.0, "overtime": 0.0, "cost_minor": 800, "billable_minor": 800}, "react_persisted": {"regular": 0.0, "overtime": 8.0, "cost_minor": 1200, "billable_minor": 1200}}
-{"backend_principal_minor": 10001, "annual_rate": 0, "term": 3, "backend_installment_minor": 3333}
-{"backend_principal_minor": 1, "annual_rate": 1800, "term": 1, "backend_installment_minor": 2}
-{"backend_principal_minor": 100000, "annual_rate": 12, "term": 12, "backend_installment_minor": 8885}

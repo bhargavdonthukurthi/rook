@@ -1,9 +1,0 @@
-{
-  "defaultOrigin": "http://localhost:3000",
-  "status": 200,
-  "actualViteHTML": true,
-  "occupiedPortExit": 1,
-  "occupiedPortMessage": "$ vite --host localhost\nerror when starting dev server:\nError: Port 3000 is already in use\n    at httpServerStart (file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:14706:10)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async startServer (file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:25156:30)\n    at async Object.listen (file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/chunks/node.js:24962:4)\n    at async CAC.<anonymous> (file:///home/bhargav/.codex/worktrees/solohq-react-migration/rook/frontend/node_modules/.pnpm/vite@8.3.4_@types+node@26.6.5_esbuild@0.28.2_jiti@2.7.0/node_modules/vite/dist/node/cli.js:725:3)\n[ELIFECYCLE] Command failed with exit code 1.\n",
-  "backendStarted": false,
-  "applicationJSExecuted": false
-}
