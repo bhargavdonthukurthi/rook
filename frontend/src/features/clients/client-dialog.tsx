@@ -5,6 +5,7 @@ import { mapFormError } from "../../auth/form-errors";
 import {
   FormDialog,
   FormErrorSummary,
+  RHFAddressFields,
   RHFField,
   RHFTextarea,
   RHFSelect,
@@ -15,7 +16,8 @@ import type { Client } from "../../api/resource-schemas";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import {
-  clientFormSchema,
+  clientDefaults,
+  clientDialogFormSchema,
   clientPayload,
   clientStatuses,
   type ClientForm,
@@ -28,6 +30,13 @@ const fieldLabels: Record<keyof ClientForm, string> = {
   email: "Email",
   phone: "Phone",
   address: "Address",
+  address_line1: "Address line 1",
+  address_line2: "Address line 2",
+  city: "City",
+  state: "Emirate / State",
+  state_code: "State code",
+  postal_code: "Postal code",
+  country: "Country",
   industry: "Industry",
   website: "Website",
   tax_id: "Tax number",
@@ -59,24 +68,16 @@ export function ClientDialog({
   close: () => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
+  const orgCountry =
+    typeof organization.meta_json?.country === "string"
+      ? organization.meta_json.country
+      : "";
   const form = useForm<ClientForm>({
-    resolver: zodResolver(clientFormSchema.required()),
-    defaultValues: {
-      name: current?.name ?? "",
-      display_name: String(current?.meta_json.display_name ?? ""),
-      salutation: String(current?.meta_json.salutation ?? ""),
-      contact_name: current?.contact_name ?? "",
-      email: current?.email ?? "",
-      phone: current?.phone ?? "",
-      address: current?.address ?? "",
-      industry: current?.industry ?? "",
-      website: current?.website ?? "",
-      tax_id: current?.tax_id ?? "",
-      notes: current?.notes ?? "",
-      status: current?.status ?? "Active",
-    },
+    resolver: zodResolver(clientDialogFormSchema),
+    defaultValues: clientDefaults(current, orgCountry),
   });
+  const values = form.watch();
   const action = useResourceAction((e) =>
     mapFormError(e, form.setError, formFields),
   );
@@ -184,10 +185,11 @@ export function ClientDialog({
           inputProps={{ maxLength: 50 }}
         />
         <div className="sm:col-span-2">
-          <RHFTextarea
+          <RHFAddressFields
             control={form.control}
-            name="address"
-            label={fieldLabels.address}
+            values={values}
+            setValue={form.setValue}
+            defaultCountry={orgCountry}
           />
         </div>
       </FormGroup>

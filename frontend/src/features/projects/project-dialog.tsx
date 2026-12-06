@@ -6,6 +6,7 @@ import {
   FormErrorSummary,
   RHFField,
   RHFSelect,
+  RHFTextarea,
   InlineAlert,
 } from "../../design-system";
 import { useClients, useResourceAction } from "../../api/resource-hooks";
@@ -24,6 +25,7 @@ const fieldLabels: Record<string, string> = {
   status: "Status",
   priority: "Priority",
   po_number: "Client PO / Contract reference",
+  site_address: "Site address",
   start_date: "Start date",
   end_date: "Target end date",
 };
@@ -47,6 +49,7 @@ export function ProjectDialog({
       status: current?.status ?? "Active",
       priority: String(current?.meta_json.priority ?? "Medium"),
       po_number: String(current?.meta_json.po_number ?? ""),
+      site_address: String(current?.meta_json.site_address ?? ""),
       start_date:
         current?.start_date.slice(0, 10) ?? localCalendarDate(new Date()),
       end_date: current?.end_date?.slice(0, 10) ?? "",
@@ -154,6 +157,16 @@ export function ProjectDialog({
         control={form.control}
         name="po_number"
         label="Client PO / Contract reference"
+      />
+      <RHFTextarea
+        control={form.control}
+        name="site_address"
+        label="Site address"
+        inputProps={{
+          rows: 3,
+          autoComplete: "street-address",
+          placeholder: "Plot / building, site location\nCity, Country",
+        }}
       />
       <RHFField
         control={form.control}

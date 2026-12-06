@@ -9,6 +9,11 @@ import {
   taxJurisdictionForCountry,
   type TaxJurisdiction,
 } from "../../domain/sales-tax";
+import {
+  mergeAddressMeta,
+  readAddressComponents,
+  validateStructuredAddress,
+} from "../../domain/address";
 export const requiredText = z.string().trim().min(1, "Required");
 export const decimal = z
   .string()
@@ -130,19 +135,7 @@ export function createProfileSchema({
         message: "Choose the country for tax registration",
       });
     }
-    if (
-      !value.address_line1?.trim() &&
-      [value.address_line2, value.city, value.emirate, value.postal_code].some(
-        (part) => part?.trim(),
-      )
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["address_line1"],
-        message:
-          "Enter the first address line to complete the structured address, or clear the structured fields to keep the existing printable address",
-      });
-    }
+    validateStructuredAddress(value, context);
     if (
       normalizeProfileCountry(value.country ?? "") === "AE" &&
       (value.vat_registered || vatEnabled) &&
@@ -314,18 +307,10 @@ function profileMetadataText(
 ): string {
   return typeof meta[key] === "string" ? meta[key] : fallback;
 }
-function profileAddressComponents(
-  meta: Record<string, unknown>,
-): Record<string, unknown> {
-  const value = meta.address_components;
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
 export function profileDefaults(org: Organization): ProfileForm {
   const base = organizationPayload(org);
   const meta = org.meta_json ?? {};
-  const address = profileAddressComponents(meta);
+  const address = readAddressComponents(meta);
   const rawPhone = base.phone ?? "";
   const compactPhone = rawPhone.trim().replace(/[\s().-]/g, "");
   const prefix = /^\+[1-9]\d{6,14}$/.test(compactPhone)
@@ -348,34 +333,18 @@ export function profileDefaults(org: Organization): ProfileForm {
     founded_year: base.founded_year ?? "",
     company_size: base.company_size ?? "",
     display_name: profileMetadataText(meta, "display_name"),
-    address_line1: profileMetadataText(
-      address,
-      "address_line1",
-      profileMetadataText(address, "line1"),
-    ),
-    address_line2: profileMetadataText(
-      address,
-      "address_line2",
-      profileMetadataText(address, "line2"),
-    ),
-    city: profileMetadataText(address, "city"),
-    emirate: profileMetadataText(address, "emirate"),
-    postal_code: profileMetadataText(address, "postal_code"),
+    address_line1: address.address_line1 ?? "",
+    address_line2: address.address_line2 ?? "",
+    city: address.city ?? "",
+    emirate: address.emirate ?? address.state ?? "",
+    postal_code: address.postal_code ?? "",
     vat_registered: meta.vat_registered === true,
     is_composition: meta.is_composition === true,
-    state_code: profileMetadataText(
-      meta,
-      "state_code",
-      profileMetadataText(address, "state_code"),
-    ),
+    state_code: address.state_code ?? "",
     legal_entity_type: profileMetadataText(meta, "legal_entity_type", "LLC"),
     billing_email: profileMetadataText(meta, "billing_email"),
     country: normalizeProfileCountry(
-      profileMetadataText(
-        meta,
-        "country",
-        profileMetadataText(address, "country"),
-      ),
+      profileMetadataText(meta, "country", address.country ?? ""),
     ),
     date_format: profileMetadataText(meta, "date_format", "DD/MM/YYYY"),
     timezone: profileTimezone(org),
@@ -450,39 +419,20 @@ export function profilePatch(
       : normalizedCountry === "AE"
         ? ""
         : (state_code?.trim() ?? "");
-  if (state_code !== undefined || normalizedCountry === "IN" || normalizedCountry === "AE") {
-    metadata.state_code = resolvedStateCode;
-  }
-  const components = {
-    address_line1,
-    address_line2,
-    city,
-    emirate,
-    postal_code,
-  };
-  const hasStructuredAddress = Object.values(components).some((value) =>
-    value?.trim(),
+  const addressMerged = mergeAddressMeta(
+    metadata,
+    {
+      address_line1,
+      address_line2,
+      city,
+      emirate,
+      state_code: resolvedStateCode,
+      postal_code,
+      country: normalizedCountry,
+    },
+    v.address,
+    { stateKey: "emirate" },
   );
-  if (Object.values(components).some((value) => value !== undefined)) {
-    const stored = { ...profileAddressComponents(existingMeta) };
-    for (const [key, value] of Object.entries(components))
-      if (value !== undefined) stored[key] = value.trim();
-    if (country !== undefined) stored.country = normalizedCountry;
-    metadata.address_components = stored;
-  }
-  const printableAddress = hasStructuredAddress
-    ? [
-        address_line1,
-        address_line2,
-        city,
-        emirate,
-        postal_code,
-        normalizedCountry,
-      ]
-        .map((value) => value?.trim() ?? "")
-        .filter((value, index, all) => value && all.indexOf(value) === index)
-        .join(", ")
-    : v.address;
   const rawPhone = v.phone.trim();
   const phone =
     rawPhone && phone_country_code
@@ -493,9 +443,9 @@ export function profilePatch(
       : rawPhone;
   return {
     ...rest,
-    address: printableAddress,
+    address: addressMerged.address,
     phone,
-    meta_json: metadata,
+    meta_json: addressMerged.meta_json,
     ...(timezoneChanged ? { timezone: zone } : {}),
   };
 }

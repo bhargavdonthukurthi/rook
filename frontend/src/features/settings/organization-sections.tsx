@@ -28,6 +28,7 @@ import {
   ColorField,
   FormErrorSummary,
   RHFField,
+  RHFAddressFields,
   RHFTextarea,
   RHFBankDetails,
   RHFSelect,
@@ -47,10 +48,6 @@ import { ApiError } from "../../api/errors";
 import { BrandingPreview } from "./branding-preview";
 import { canManage } from "../../auth/permissions";
 import { timeZoneOptions } from "../../domain/timezones";
-import {
-  INDIAN_GST_STATES,
-  indianStateCodeForName,
-} from "../../domain/sales-tax";
 import {
   organizationPayload,
   createProfileSchema,
@@ -74,24 +71,6 @@ import { profileCountries } from "./profile-countries";
 /* =========================================================================
    1. Profile Section
    ========================================================================= */
-const emirates = [
-  "Abu Dhabi",
-  "Dubai",
-  "Sharjah",
-  "Ajman",
-  "Umm Al Quwain",
-  "Ras Al Khaimah",
-  "Fujairah",
-];
-
-const indianStateOptions = Array.from(
-  new Map(
-    Object.entries(INDIAN_GST_STATES)
-      .filter(([code]) => code !== "28")
-      .map(([code, name]) => [name, { code, name }]),
-  ).values(),
-).sort((a, b) => a.name.localeCompare(b.name));
-
 /** Human labels for the error summary (field paths are the form field names). */
 const profileFieldLabels: Record<string, string> = {
   name: "Legal company name",
@@ -213,13 +192,6 @@ export function ProfileSection() {
           label: values.country || "Select country",
         },
       ];
-  const structuredAddress = !![
-    values.address_line1,
-    values.address_line2,
-    values.city,
-    values.emirate,
-    values.postal_code,
-  ].some((value) => value?.trim());
   const loadedTimezone = profileTimezone(organization);
   const preview = profilePatch(values, organization.meta_json, loadedTimezone);
   const zoneOptions = useMemo(
@@ -518,119 +490,13 @@ export function ProfileSection() {
           title="Registered Address"
           description="Structured details form the printable address. Existing addresses stay intact until you enter structured details."
         >
-          {!structuredAddress && values.address && (
-            <RHFTextarea
-              control={form.control}
-              name="address"
-              label="Existing printable address"
-              inputProps={{ rows: 3, autoComplete: "street-address" }}
-            />
-          )}
-          {structuredAddress && values.address && (
-            <details>
-              <summary>Previous printable address</summary>
-              <p>{values.address}</p>
-            </details>
-          )}
-          {structuredAddress && values.address && (
-            <p className="profile-field-hint">
-              Saving replaces the printable address with the structured details
-              below. Check the document header preview before saving.
-            </p>
-          )}
-          <div className="settings-field-grid">
-            <RHFField
-              control={form.control}
-              name="address_line1"
-              label="Address line 1"
-              inputProps={{
-                autoComplete: "address-line1",
-                placeholder: "Building, street or office",
-              }}
-            />
-            <RHFField
-              control={form.control}
-              name="address_line2"
-              label="Address line 2"
-              inputProps={{
-                autoComplete: "address-line2",
-                placeholder: "Area or district (optional)",
-              }}
-            />
-            <RHFField
-              control={form.control}
-              name="city"
-              label="City"
-              inputProps={{
-                autoComplete: "address-level2",
-                placeholder: "City",
-              }}
-            />
-            {isUae ? (
-              <RHFSelect
-                control={form.control}
-                name="emirate"
-                label="Emirate / State"
-                options={[
-                  { value: "", label: "Select emirate" },
-                  ...emirates.map((name) => ({ value: name, label: name })),
-                  ...(!emirates.includes(values.emirate ?? "") && values.emirate
-                    ? [{ value: values.emirate, label: values.emirate }]
-                    : []),
-                ]}
-              />
-            ) : isIndia ? (
-              <RHFSelect
-                control={form.control}
-                name="emirate"
-                label="Emirate / State"
-                onValueChange={(stateName) => {
-                  const code = indianStateCodeForName(stateName);
-                  if (code) {
-                    form.setValue("state_code", code, { shouldDirty: true });
-                  }
-                }}
-                options={[
-                  { value: "", label: "Select state / UT" },
-                  ...indianStateOptions.map((st) => ({
-                    value: st.name,
-                    label: `${st.name} (${st.code})`,
-                  })),
-                  ...(!indianStateOptions.some(
-                    (st) => st.name === (values.emirate ?? ""),
-                  ) && values.emirate
-                    ? [{ value: values.emirate, label: values.emirate }]
-                    : []),
-                ]}
-              />
-            ) : (
-              <RHFField
-                control={form.control}
-                name="emirate"
-                label="Emirate / State"
-                inputProps={{
-                  autoComplete: "address-level1",
-                  placeholder: "State or region",
-                }}
-              />
-            )}
-            <RHFField
-              control={form.control}
-              name="postal_code"
-              label={isIndia ? "PIN / Postal code" : "Postal code"}
-              hint={
-                isIndia
-                  ? "6-digit Indian PIN code."
-                  : isUae
-                    ? "Optional; P.O. Box or postal code."
-                    : "Optional; leave blank if your address has no postal code."
-              }
-              inputProps={{
-                autoComplete: "postal-code",
-                placeholder: isIndia ? "e.g. 560001" : undefined,
-              }}
-            />
-          </div>
+          <RHFAddressFields
+            control={form.control}
+            values={values}
+            setValue={form.setValue}
+            stateFieldName="emirate"
+            hideCountry
+          />
         </SettingsCard>
         <SettingsCard
           title="Business Details & Regional Preferences"

@@ -2261,5 +2261,19 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 52: Structured address metadata on suppliers
+    if !versions.contains(&52) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE suppliers ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (52)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

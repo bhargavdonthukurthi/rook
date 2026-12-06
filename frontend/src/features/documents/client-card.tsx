@@ -280,8 +280,9 @@ export function ClientCard({
             name="clientAddress"
             label="Billing address"
             inputProps={{
-              rows: 2,
-              placeholder: "Street address, City, Country, Tax / VAT ID",
+              rows: 3,
+              autoComplete: "street-address",
+              placeholder: "Building, street\nCity, State / Emirate, Postal code\nCountry",
             }}
           />
         </div>

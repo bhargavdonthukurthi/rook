@@ -8,6 +8,7 @@ export * from "./table-url";
 export * from "./inline-alert";
 
 export * from "./bank-details";
+export * from "./address-fields";
 
 export * from "./date-text";
 export * from "./utils";

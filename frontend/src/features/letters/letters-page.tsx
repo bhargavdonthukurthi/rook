@@ -799,10 +799,15 @@ function Generator() {
                 name="client_short_name"
                 label="Client short name (e.g. AGEPC)"
               />
-              <RHFField
+              <RHFTextarea
                 control={form.control}
                 name="client_address"
-                label="Client address (e.g. Dubai South, UAE.)"
+                label="Client address"
+                inputProps={{
+                  rows: 3,
+                  autoComplete: "street-address",
+                  placeholder: "e.g. Plot 42, Dubai South\nDubai, AE",
+                }}
               />
               <RHFField
                 control={form.control}

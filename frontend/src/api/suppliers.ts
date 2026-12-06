@@ -7,6 +7,8 @@ import { useWorkspace } from "../app/workspace-context";
 import { queryKey } from "../auth/session";
 import { keepPreviousWithin } from "./placeholder";
 
+import { metadataSchema } from "./resource-schemas";
+
 const text = z
   .string()
   .nullish()
@@ -25,6 +27,7 @@ export const supplierSchema = z.object({
   address: text,
   notes: text,
   status: text,
+  meta_json: metadataSchema,
   total_billed_minor: minor.optional().default(0),
   total_paid_minor: minor.optional().default(0),
   payable_minor: minor.optional().default(0),
@@ -76,6 +79,11 @@ export type CreateSupplierPayload = {
   payment_terms_days?: number;
   address?: string;
   notes?: string;
+  meta_json?: Record<string, unknown>;
+};
+
+export type UpdateSupplierPayload = Partial<CreateSupplierPayload> & {
+  status?: string;
 };
 
 export type PurchaseBillPayload = {
@@ -116,6 +124,19 @@ export const suppliersApi = {
   create(api: ApiClient, context: RequestContext, body: CreateSupplierPayload) {
     return api.request(`${orgPath(context)}/suppliers`, {
       method: "POST",
+      body,
+      context,
+      schema: supplierSchema,
+    });
+  },
+  update(
+    api: ApiClient,
+    context: RequestContext,
+    supplierId: number,
+    body: UpdateSupplierPayload,
+  ) {
+    return api.request(`${orgPath(context)}/suppliers/${supplierId}`, {
+      method: "PATCH",
       body,
       context,
       schema: supplierSchema,

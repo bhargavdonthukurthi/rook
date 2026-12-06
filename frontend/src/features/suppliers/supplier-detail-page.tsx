@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
   FilePlus2,
+  Pencil,
   Plus,
   Receipt,
   Trash2,
@@ -61,6 +62,7 @@ import {
   useSupplierStatement,
   type PurchaseEntry,
 } from "../../api/suppliers";
+import { SupplierDialog } from "./supplier-dialog";
 
 type BillLineDraft = {
   item_id: string;
@@ -113,6 +115,7 @@ export default function SupplierDetailPage() {
   const mayRevealSensitive = canManage(role);
 
   const [tab, setTab] = useTabParam(SUPPLIER_TABS, "ledger");
+  const [editOpen, setEditOpen] = useState(false);
   const [billOpen, setBillOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -437,6 +440,14 @@ export default function SupplierDetailPage() {
             actions={
               canEdit ? (
                 <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setEditOpen(true)}
+                  >
+                    <Pencil size={16} aria-hidden="true" />
+                    Edit supplier
+                  </Button>
                   <Button
                     type="button"
                     variant="secondary"
@@ -928,6 +939,13 @@ export default function SupplierDetailPage() {
           </FormField>
         </div>
       </Dialog>
+
+      {editOpen && (
+        <SupplierDialog
+          current={supplier}
+          close={() => setEditOpen(false)}
+        />
+      )}
 
       {confirmDeleteOpen && (
         <ConfirmDialog

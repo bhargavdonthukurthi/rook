@@ -78,7 +78,15 @@ export const customerFields: readonly {
     key: "address",
     label: "Address",
     required: false,
-    synonyms: ["address", "street address", "street", "location"],
+    synonyms: [
+      "address",
+      "billing address",
+      "street address",
+      "address line 1",
+      "address 1",
+      "street",
+      "location",
+    ],
   },
   {
     key: "balance",

@@ -2,16 +2,12 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Truck, Wallet } from "lucide-react";
+import { Pencil, Plus, Trash2, Truck, Wallet } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
   DataTable,
-  Dialog,
   ErrorState,
-  FormField,
-  InlineAlert,
-  Input,
   ListHeader,
   MoneyText,
   RowActions,
@@ -25,7 +21,6 @@ import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { safeMessage } from "../../api/errors";
-import { useResourceAction } from "../../api/resource-hooks";
 import {
   supplierResources,
   suppliersApi,
@@ -33,25 +28,17 @@ import {
   type Supplier,
 } from "../../api/suppliers";
 import { ListPage } from "../../layouts";
+import { SupplierDialog } from "./supplier-dialog";
 
 export default function SuppliersPage() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
-  const [createOpen, setCreateOpen] = useState(false);
-  useNewDeepLink(() => setCreateOpen(true));
-
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [taxId, setTaxId] = useState("");
-  const [termsDays, setTermsDays] = useState("30");
-  const [address, setAddress] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Supplier | "new" | null>(null);
+  useNewDeepLink(() => setEditing("new"));
 
   const query = useSuppliers();
   const queryClient = useQueryClient();
-  const action = useResourceAction();
   const canCreate = canManage(role) || role === "member";
   const canDelete = canManage(role);
   const currency = organization.currency;
@@ -106,7 +93,7 @@ export default function SuppliersPage() {
           />
         ),
       },
-      ...(canDelete
+      ...(canCreate || canDelete
         ? [
             {
               id: "actions",
@@ -114,64 +101,40 @@ export default function SuppliersPage() {
               cell: ({ row }: { row: { original: Supplier } }) => (
                 <RowActions
                   subject={row.original.name}
-                  items={[
-                    {
-                      label: "Delete supplier",
-                      icon: <Trash2 />,
-                      destructive: true,
-                      disabled: (row.original.bill_count ?? 0) > 0,
-                      disabledReason:
-                        (row.original.bill_count ?? 0) > 0
-                          ? "Suppliers with recorded bills cannot be deleted."
-                          : undefined,
-                      onSelect: () => setRemoving(row.original),
-                    },
-                  ]}
+                  primary={
+                    canCreate
+                      ? {
+                          label: "Edit",
+                          icon: <Pencil />,
+                          onSelect: () => setEditing(row.original),
+                        }
+                      : undefined
+                  }
+                  items={
+                    canDelete
+                      ? [
+                          {
+                            label: "Delete supplier",
+                            icon: <Trash2 />,
+                            destructive: true,
+                            disabled: (row.original.bill_count ?? 0) > 0,
+                            disabledReason:
+                              (row.original.bill_count ?? 0) > 0
+                                ? "Suppliers with recorded bills cannot be deleted."
+                                : undefined,
+                            onSelect: () => setRemoving(row.original),
+                          },
+                        ]
+                      : []
+                  }
                 />
               ),
             },
           ]
         : []),
     ],
-    [canDelete, context.orgId, currency],
+    [canCreate, canDelete, context.orgId, currency],
   );
-
-  async function handleCreate() {
-    if (!name.trim()) {
-      setFormError("Supplier name is required.");
-      return;
-    }
-    setFormError(null);
-    const parsedTerms = Number.parseInt(termsDays, 10);
-    const ok = await action.run(
-      async () => {
-        await suppliersApi.create(store.api, context, {
-          name: name.trim(),
-          phone: phone.trim() || undefined,
-          email: email.trim() || undefined,
-          tax_id: taxId.trim() || undefined,
-          payment_terms_days: Number.isFinite(parsedTerms)
-            ? Math.max(0, parsedTerms)
-            : 30,
-          address: address.trim() || undefined,
-        });
-      },
-      supplierResources,
-      "",
-    );
-    if (!ok) {
-      setFormError("Could not save supplier. Please try again.");
-      return;
-    }
-    toast?.notify({ tone: "success", title: `Added ${name.trim()}` });
-    setName("");
-    setPhone("");
-    setEmail("");
-    setTaxId("");
-    setTermsDays("30");
-    setAddress("");
-    setCreateOpen(false);
-  }
 
   return (
     <ListPage
@@ -205,7 +168,7 @@ export default function SuppliersPage() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={() => setCreateOpen(true)}
+                onClick={() => setEditing("new")}
               >
                 <Plus size={16} aria-hidden="true" />
                 New supplier
@@ -234,7 +197,7 @@ export default function SuppliersPage() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={() => setCreateOpen(true)}
+                onClick={() => setEditing("new")}
               >
                 New supplier
               </Button>
@@ -243,87 +206,12 @@ export default function SuppliersPage() {
         />
       )}
 
-      <Dialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        title="New supplier"
-        description="Add a vendor to track purchase bills and stock receipts."
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setCreateOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              pending={action.pending}
-              onClick={() => void handleCreate()}
-            >
-              Save supplier
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
-          <FormField label="Supplier name" required>
-            <Input
-              id="sup-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Metro Wholesale Distributors"
-            />
-          </FormField>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Phone">
-              <Input
-                id="sup-phone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone number"
-              />
-            </FormField>
-            <FormField label="Email">
-              <Input
-                id="sup-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="accounts@supplier.com"
-              />
-            </FormField>
-            <FormField label="Tax / GST ID">
-              <Input
-                id="sup-tax"
-                value={taxId}
-                onChange={(e) => setTaxId(e.target.value)}
-                placeholder="GSTIN / TRN"
-              />
-            </FormField>
-            <FormField label="Payment terms (days)">
-              <Input
-                id="sup-terms"
-                type="number"
-                min={0}
-                value={termsDays}
-                onChange={(e) => setTermsDays(e.target.value)}
-              />
-            </FormField>
-          </div>
-          <FormField label="Address">
-            <Input
-              id="sup-addr"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="Street, city"
-            />
-          </FormField>
-        </div>
-      </Dialog>
+      {editing && (
+        <SupplierDialog
+          current={editing === "new" ? undefined : editing}
+          close={() => setEditing(null)}
+        />
+      )}
 
       {removing && (
         <ConfirmDialog

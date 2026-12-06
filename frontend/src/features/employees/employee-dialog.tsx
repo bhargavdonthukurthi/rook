@@ -9,6 +9,7 @@ import {
   FormDialog,
   FormErrorSummary,
   InlineAlert,
+  RHFAddressFields,
   RHFField,
   RHFSelect,
   Tabs,
@@ -69,6 +70,13 @@ const sectionFields: Record<Section, readonly string[]> = {
     "worker_type",
     "contractor_type",
     "address",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "state_code",
+    "postal_code",
+    "country",
   ],
   Employment: [
     "role",
@@ -123,10 +131,20 @@ export function EmployeeDialog({
   const [section, setSection] = useState<Section>("Personal");
   const managers = useEmployees();
 
+  const orgCountry =
+    typeof organization.meta_json?.country === "string"
+      ? organization.meta_json.country
+      : "";
   const form = useForm<EmployeeForm>({
     resolver: zodResolver(employeeFormSchema),
-    defaultValues: employeeDefaults(current, organization.currency),
+    defaultValues: employeeDefaults(
+      current,
+      organization.currency,
+      undefined,
+      orgCountry,
+    ),
   });
+  const values = form.watch();
 
   const action = useResourceAction((e) =>
     mapFormError(
@@ -325,7 +343,14 @@ export function EmployeeDialog({
                 "agency_temp",
               ])}
             />
-            <div className="field-grid-wide">{field("address")}</div>
+            <div className="field-grid-wide">
+              <RHFAddressFields
+                control={form.control}
+                values={values}
+                setValue={form.setValue}
+                defaultCountry={orgCountry}
+              />
+            </div>
           </div>,
         )}
 

@@ -6,6 +6,11 @@ import type { Role } from "../../api/contracts";
 import { canManage } from "../../auth/permissions";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import {
+  mergeAddressMeta,
+  readAddressComponents,
+  validateStructuredAddress,
+} from "../../domain/address";
+import {
   currencyExponents,
   exponentForCurrency,
   toMinor,
@@ -49,6 +54,15 @@ export const employeeMetaFields = [
   "account_number",
   "ifsc_code",
   "upi_id",
+] as const;
+export const employeeAddressFields = [
+  "address_line1",
+  "address_line2",
+  "city",
+  "state",
+  "state_code",
+  "postal_code",
+  "country",
 ] as const;
 const integer = z.number().int().safe();
 const nullableDate = z.string().nullish();
@@ -195,6 +209,7 @@ export type EmployeeForm = Record<
   | (typeof employeeTextFields)[number]
   | (typeof employeeDates)[number]
   | (typeof employeeMetaFields)[number]
+  | (typeof employeeAddressFields)[number]
   | "currency"
   | "salary"
   | "manager_id"
@@ -222,6 +237,7 @@ export const employeeFormSchema = z
         ...employeeTextFields,
         ...employeeDates,
         ...employeeMetaFields,
+        ...employeeAddressFields,
         "currency",
         "salary",
         "manager_id",
@@ -251,17 +267,20 @@ export const employeeFormSchema = z
         path: ["date_of_birth"],
         message: "Birth date cannot be after joining date.",
       });
+    validateStructuredAddress(v, ctx);
   }) as unknown as z.ZodType<EmployeeForm, EmployeeForm>;
 export function employeeDefaults(
   r: Employee | undefined,
   currency: string,
   today = localCalendarDate(new Date()),
+  defaultCountry = "",
 ): EmployeeForm {
   const v = Object.fromEntries(
     [
       ...employeeTextFields,
       ...employeeDates,
       ...employeeMetaFields,
+      ...employeeAddressFields,
       "currency",
       "salary",
       "manager_id",
@@ -275,7 +294,15 @@ export function employeeDefaults(
   for (const k of employeeMetaFields)
     v[k] =
       typeof r?.meta_json[k] === "string" ? (r.meta_json[k] as string) : "";
+  const addr = readAddressComponents(r?.meta_json);
   Object.assign(v, {
+    address_line1: addr.address_line1 ?? "",
+    address_line2: addr.address_line2 ?? "",
+    city: addr.city ?? "",
+    state: addr.state ?? "",
+    state_code: addr.state_code ?? "",
+    postal_code: addr.postal_code ?? "",
+    country: addr.country || defaultCountry,
     currency: r ? employeeCurrency(r, currency) : currency,
     salary: r && !piiHidden(r) && r.salary != null ? String(r.salary) : "",
     manager_id: r?.manager_id ? String(r.manager_id) : "",
@@ -298,6 +325,20 @@ export function employeePayload(
 ): EmployeePayload {
   const p: EmployeePayload = {};
   for (const k of employeeTextFields) p[k] = v[k].trim();
+  const merged = mergeAddressMeta(
+    r?.meta_json,
+    {
+      address_line1: v.address_line1,
+      address_line2: v.address_line2,
+      city: v.city,
+      state: v.state,
+      state_code: v.state_code,
+      postal_code: v.postal_code,
+      country: v.country,
+    },
+    v.address,
+  );
+  p.address = merged.address;
   p.name =
     v.name.trim() ||
     [v.first_name, v.middle_name, v.last_name]
@@ -318,7 +359,7 @@ export function employeePayload(
     "leaving_date",
   ] as const)
     if (v[k]) p[k] = v[k];
-  p.meta_json = { ...r?.meta_json, currency: v.currency };
+  p.meta_json = { ...merged.meta_json, currency: v.currency };
   for (const k of employeeMetaFields) p.meta_json[k] = v[k].trim();
   if (r && piiHidden(r)) {
     delete p.national_id;
@@ -738,6 +779,13 @@ export const employeeLabels: Record<string, string> = {
   employee_code: "Worker ID / code",
   work_location: "Work location",
   address: "Address",
+  address_line1: "Address line 1",
+  address_line2: "Address line 2",
+  city: "City",
+  state: "Emirate / State",
+  state_code: "State code",
+  postal_code: "Postal code",
+  country: "Country",
   termination_reason: "Termination reason",
   joining_date: "Joining date",
   probation_end_date: "Probation end date",

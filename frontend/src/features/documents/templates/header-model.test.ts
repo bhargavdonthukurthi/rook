@@ -301,4 +301,25 @@ describe("resolveHeaderSlots & seedHeaderSlots", () => {
     });
     expect(res.widthsPct).toEqual([0, 0, 100]);
   });
+
+  it("splits multi-line organization addresses into separate header detail lines", () => {
+    const header = resolveHeader({
+      organization: {
+        ...org,
+        address: "Office 4\nBusiness Bay\nDubai\nAE",
+      },
+      brand,
+      settings: undefined,
+    });
+    expect(headerDetailLines(header)).toEqual([
+      "أكمي للبناء",
+      "Office 4",
+      "Business Bay",
+      "Dubai",
+      "AE",
+      "hi@acme.test",
+      "We build",
+      "TRN: 100200",
+    ]);
+  });
 });

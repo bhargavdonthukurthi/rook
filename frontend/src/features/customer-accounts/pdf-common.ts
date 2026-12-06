@@ -8,6 +8,7 @@ import type {
   PdfColumns,
   PdfImage,
 } from "../../document-engine/types";
+import { splitAddressLines } from "../../domain/address";
 import { splitGstTax } from "../../domain/discount-math";
 import {
   decimalMoney,
@@ -374,16 +375,13 @@ export function buildOrgBranding(
   const state = isUae
     ? ""
     : formatGstState(org.stateCode || org.tax?.registrationNumber);
-  const addressText =
-    typeof org.address === "string" && org.address.trim()
-      ? org.address.trim()
-      : "";
+  const addressLines = splitAddressLines(org.address);
   const contact = [org.phone, org.email]
     .filter((v): v is string => typeof v === "string" && !!v.trim())
     .map((v) => v.trim())
     .join(" · ");
   const details = [
-    ...(addressText ? [addressText] : []),
+    ...addressLines,
     ...(contact ? [contact] : []),
     ...(reg ? [state ? `${reg} (${state})` : reg] : []),
   ];

@@ -1,3 +1,4 @@
+import { splitAddressLines } from "../../../domain/address";
 import type {
   BrandConfig,
   CompanyHeaderBlock,
@@ -199,7 +200,9 @@ export function resolveHeader(input: {
     arabicName: showArabic ? str(org.name_arabic) : "",
     tagline: showTagline ? str(org.tagline) : "",
     contactLines: showContact
-      ? [str(org.address), str(org.email), str(org.phone)].filter(Boolean)
+      ? [...splitAddressLines(org.address), str(org.email), str(org.phone)].filter(
+          Boolean,
+        )
       : [],
     taxLine: showTrn ? labelled(brand.trnLabel, str(org.tax_id)) : "",
     regLine: showCrn
@@ -317,9 +320,11 @@ function resolveSlotList(
         break;
       }
       case "contact": {
-        const lines = [str(org.address), str(org.email), str(org.phone)].filter(
-          Boolean,
-        );
+        const lines = [
+          ...splitAddressLines(org.address),
+          str(org.email),
+          str(org.phone),
+        ].filter(Boolean);
         if (lines.length > 0) {
           out.push({ kind: "contact", lines, logoUrl: null });
         }

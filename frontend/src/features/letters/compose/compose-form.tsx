@@ -12,6 +12,7 @@ import {
   MoneyInput,
   RichTextEditor,
   Select,
+  Textarea,
   type ComboboxOption,
 } from "../../../design-system";
 import { safeMessage } from "../../../api/errors";
@@ -209,7 +210,13 @@ export function ComposeFormPane(props: ComposeFormProps) {
               />
             </FormField>
             <FormField label="Address">
-              <Input value={form.recipientAddress} onChange={(e) => patch({ recipientAddress: e.target.value })} />
+              <Textarea
+                rows={3}
+                autoComplete="street-address"
+                value={form.recipientAddress}
+                onChange={(e) => patch({ recipientAddress: e.target.value })}
+                placeholder={"Building, street\nCity, Country"}
+              />
             </FormField>
             {groups.exitDate && (
               <FormField label="Last working day">

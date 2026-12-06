@@ -400,6 +400,16 @@ export default function ProjectPage() {
                 },
                 { label: "Priority", value: priority },
                 { label: "Client PO / contract reference", value: poNumber },
+                {
+                  label: "Site address",
+                  value:
+                    typeof p.meta_json.site_address === "string" &&
+                    p.meta_json.site_address.trim() ? (
+                      <span className="whitespace-pre-line">
+                        {p.meta_json.site_address.trim()}
+                      </span>
+                    ) : undefined,
+                },
                 { label: "Contract value", value: contractValue },
                 {
                   label: "Start date",

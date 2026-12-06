@@ -175,7 +175,12 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
     ),
     text("Nationality", row.nationality),
     text("Work location", row.work_location),
-    text("Residential address", row.address),
+    {
+      label: "Residential address",
+      value: row.address ? (
+        <span className="whitespace-pre-line">{row.address}</span>
+      ) : undefined,
+    },
   ];
   const statutory: DetailGridItem[] = [
     { label: "Current status", value: <StatusBadge domain="employee" value={row.status} /> },

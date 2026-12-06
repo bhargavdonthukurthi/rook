@@ -1,5 +1,6 @@
 import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
 import { CLASSIC_PAGE } from "../../document-engine/classic-chrome";
+import { splitAddressLines } from "../../domain/address";
 import { customTable } from "../../domain/custom-table";
 import { parseBankDetails } from "../../domain/bank-details";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
@@ -290,9 +291,10 @@ export function paymentApplicationSpec(
       bold: true,
       keepWithNext: Boolean(app.client_address?.trim()),
     },
-    ...(app.client_address?.trim()
-      ? [{ type: "text" as const, text: app.client_address.trim() }]
-      : []),
+    ...splitAddressLines(app.client_address).map((text) => ({
+      type: "text" as const,
+      text,
+    })),
     {
       type: "text",
       text: `Project: ${app.project_name}`,

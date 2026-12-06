@@ -21,6 +21,8 @@ pub struct SupplierPayload {
     pub notes: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub meta_json: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,6 +43,8 @@ pub struct SupplierUpdatePayload {
     pub notes: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub meta_json: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -211,11 +215,19 @@ pub async fn create_supplier(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Active");
+    let meta_json_str = serde_json::to_string(
+        payload
+            .meta_json
+            .as_ref()
+            .filter(|v| v.is_object())
+            .unwrap_or(&json!({})),
+    )
+    .unwrap_or_else(|_| "{}".to_string());
 
     db.execute(
         r#"INSERT INTO suppliers (
-            org_id, name, phone, email, tax_id, payment_terms_days, address, notes, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            org_id, name, phone, email, tax_id, payment_terms_days, address, notes, status, meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(name.to_string()),
@@ -226,6 +238,7 @@ pub async fn create_supplier(
             opt_text(payload.address.as_deref()),
             opt_text(payload.notes.as_deref()),
             LibsqlValue::Text(status.to_string()),
+            LibsqlValue::Text(meta_json_str),
         ],
     )
     .await?;
@@ -344,10 +357,21 @@ pub async fn update_supplier(
         Some(ref v) => opt_text(Some(v)),
         None => opt_text(existing["notes"].as_str()),
     };
+    let meta_val = match payload.meta_json {
+        Some(ref v) if v.is_object() => v.clone(),
+        _ => {
+            if existing["meta_json"].is_object() {
+                existing["meta_json"].clone()
+            } else {
+                json!({})
+            }
+        }
+    };
+    let meta_json_str = serde_json::to_string(&meta_val).unwrap_or_else(|_| "{}".to_string());
 
     db.execute(
         r#"UPDATE suppliers
-           SET name = ?, phone = ?, email = ?, tax_id = ?, payment_terms_days = ?, address = ?, notes = ?, status = ?, updated_at = datetime('now')
+           SET name = ?, phone = ?, email = ?, tax_id = ?, payment_terms_days = ?, address = ?, notes = ?, status = ?, meta_json = ?, updated_at = datetime('now')
            WHERE org_id = ? AND id = ?"#,
         [
             LibsqlValue::Text(name),
@@ -358,6 +382,7 @@ pub async fn update_supplier(
             address,
             notes,
             LibsqlValue::Text(status),
+            LibsqlValue::Text(meta_json_str),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(supplier_id),
         ],

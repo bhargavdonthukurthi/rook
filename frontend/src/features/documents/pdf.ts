@@ -1,4 +1,5 @@
 import { documentPageMargins } from "../../document-engine/table-layout";
+import { splitAddressLines } from "../../domain/address";
 import type { DocumentDraft } from "../../domain/document";
 import { isRatesOnly } from "../../domain/quote-pricing";
 import type {
@@ -145,7 +146,7 @@ export function documentPdfSpec(
         bold: true,
       },
       ...[
-        tmpl.showClientAddress && d.clientAddress,
+        ...(tmpl.showClientAddress ? splitAddressLines(d.clientAddress) : []),
         tmpl.showClientEmail && d.clientEmail,
         // The client's tax number, labelled like the organization's own ("TRN: ..."); nothing when the document has none.
         d.clientTaxId.trim() && `TRN: ${d.clientTaxId.trim()}`,
@@ -249,7 +250,7 @@ export function documentPdfSpec(
   const brandColor = orgBrandHex({ brand_color: tmpl.accentColor });
   const brandDetails = [
     tmpl.showArabicName ? org.name_arabic : null,
-    tmpl.showContactInfo ? org.address : null,
+    ...(tmpl.showContactInfo ? splitAddressLines(org.address) : []),
     tmpl.showContactInfo ? org.email : null,
     tmpl.showContactInfo ? org.phone : null,
     tmpl.showTagline ? org.tagline : null,

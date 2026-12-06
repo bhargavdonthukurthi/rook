@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { clientFormSchema, websiteHref } from "./schemas";
+import {
+  clientDefaults,
+  clientFormSchema,
+  clientPayload,
+  websiteHref,
+} from "./schemas";
 const valid = { name: "Acme" };
 test("website validation accepts http(s) hosts with or without a scheme and rejects other input", () => {
   expect(websiteHref("example.com")).toBe("https://example.com");
@@ -46,4 +51,45 @@ test("client form allows empty email/website and rejects malformed ones with mes
     "Enter a valid email address",
     "Enter a valid website, such as example.com",
   ]);
+});
+
+test("clientDefaults and clientPayload format structured addresses with newline breaks", () => {
+  const defaults = clientDefaults(
+    {
+      name: "Apex LLC",
+      address: "Old single line",
+      meta_json: {
+        address_components: {
+          address_line1: "Plot 18",
+          address_line2: "Indiranagar",
+          city: "Bengaluru",
+          state: "Karnataka",
+          postal_code: "560038",
+          country: "India",
+        },
+      },
+    },
+    "AE",
+  );
+  expect(defaults.address_line1).toBe("Plot 18");
+  expect(defaults.country).toBe("IN");
+
+  const payload = clientPayload(defaults, { meta_json: { custom: "keep" } });
+  expect(payload.address).toBe(
+    "Plot 18\nIndiranagar\nBengaluru, Karnataka 560038\nIN",
+  );
+  expect(payload.meta_json).toMatchObject({
+    custom: "keep",
+    country: "IN",
+    state_code: "29",
+    address_components: {
+      address_line1: "Plot 18",
+      address_line2: "Indiranagar",
+      city: "Bengaluru",
+      state: "Karnataka",
+      state_code: "29",
+      postal_code: "560038",
+      country: "IN",
+    },
+  });
 });

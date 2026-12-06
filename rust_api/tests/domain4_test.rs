@@ -1646,6 +1646,7 @@ async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
             address TEXT,
             notes TEXT,
             status TEXT NOT NULL DEFAULT 'Active',
+            meta_json TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -1768,13 +1769,63 @@ async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
     assert_eq!(stmt_json["summary"]["balance_minor"], 35000);
 
     // Verify stock_movements received +5000 milli (5.0 units)
-    let mut rows = conn
-        .query(
-            "SELECT COALESCE(SUM(quantity_milli), 0) FROM stock_movements WHERE org_id = 1 AND item_id = ?",
-            [item_id],
+    {
+        let mut rows = conn
+            .query(
+                "SELECT COALESCE(SUM(quantity_milli), 0) FROM stock_movements WHERE org_id = 1 AND item_id = ?",
+                [item_id],
+            )
+            .await
+            .unwrap();
+        let stock_milli = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+        assert_eq!(stock_milli, 5000);
+    }
+
+    // Update supplier with multi-line address and structured address_components in meta_json
+    let patch_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/organizations/1/suppliers/{}", sup_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "address": "Unit 12, Industrial Park\nPhase 2\nBengaluru, Karnataka 560001\nIN",
+                        "meta_json": {
+                            "address_components": {
+                                "address_line1": "Unit 12, Industrial Park",
+                                "address_line2": "Phase 2",
+                                "city": "Bengaluru",
+                                "state": "Karnataka",
+                                "state_code": "29",
+                                "postal_code": "560001",
+                                "country": "IN"
+                            }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
         )
         .await
         .unwrap();
-    let stock_milli = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
-    assert_eq!(stock_milli, 5000);
+    let patch_status = patch_res.status();
+    let patch_bytes = patch_res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        patch_status,
+        StatusCode::OK,
+        "patch failed: {}",
+        String::from_utf8_lossy(&patch_bytes)
+    );
+    let patched_json: Value = serde_json::from_slice(&patch_bytes).unwrap();
+    assert_eq!(
+        patched_json["address"],
+        "Unit 12, Industrial Park\nPhase 2\nBengaluru, Karnataka 560001\nIN"
+    );
+    assert_eq!(
+        patched_json["meta_json"]["address_components"]["city"],
+        "Bengaluru"
+    );
 }

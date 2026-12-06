@@ -1,3 +1,4 @@
+import { splitAddressLines } from "../../../domain/address";
 import { customTable, type CustomTable } from "../../../domain/custom-table";
 import type { DocumentDraft } from "../../../domain/document";
 import { splitGstTax } from "../../../domain/discount-math";
@@ -472,7 +473,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     if (block.partyType === "client") {
       name = d.clientName;
       details = [
-        block.showAddress !== false && d.clientAddress,
+        ...(block.showAddress !== false
+          ? splitAddressLines(d.clientAddress)
+          : []),
         block.showEmail !== false && d.clientEmail,
         // The client's tax number, labelled like the organization's own ("TRN: ..."); nothing when the document has none.
         block.showTaxId !== false &&
@@ -485,7 +488,9 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     } else {
       name = str(org.name);
       details = [
-        block.showAddress !== false && str(org.address),
+        ...(block.showAddress !== false
+          ? splitAddressLines(org.address)
+          : []),
         block.showEmail !== false && str(org.email),
         block.showPhone !== false && str(org.phone),
         block.showTrn !== false &&

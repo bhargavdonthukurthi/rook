@@ -4,6 +4,7 @@ import type {
   ClientDocument,
 } from "../../api/resource-schemas";
 import type { PdfDocumentSpec, PdfBlock } from "../../document-engine/types";
+import { splitAddressLines } from "../../domain/address";
 import { customTable } from "../../domain/custom-table";
 import {
   normalizeCurrency,
@@ -171,7 +172,7 @@ export function statementPdfSpec(
     { type: "text", text: `Date: ${date}` },
     { type: "text", text: "CLIENT / CONTRACTOR:", bold: true },
     { type: "text", text: client.name, bold: true, size: 13 },
-    ...[client.email, client.phone, client.address]
+    ...[client.email, client.phone, ...splitAddressLines(client.address)]
       .filter(Boolean)
       .map((text) => ({ type: "text" as const, text, size: 9 })),
   ];

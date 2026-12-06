@@ -677,7 +677,11 @@ function PaymentApplicationFormContent({
                   control={form.control}
                   name="clientAddress"
                   label="Client Address"
-                  inputProps={{ rows: 2 }}
+                  inputProps={{
+                    rows: 3,
+                    autoComplete: "street-address",
+                    placeholder: "Building, street\nCity, Country",
+                  }}
                 />
               </div>
             </div>

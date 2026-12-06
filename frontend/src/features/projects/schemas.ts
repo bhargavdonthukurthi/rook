@@ -14,6 +14,7 @@ export const projectFormSchema = z.object({
   status: z.string(),
   priority: z.string(),
   po_number: z.string(),
+  site_address: z.string().default(""),
   start_date: dateOnlySchema,
   end_date: z.union([z.literal(""), dateOnlySchema]),
 });
@@ -50,6 +51,7 @@ export function projectPayload(
       ...current?.meta_json,
       priority: v.priority,
       po_number: v.po_number.trim(),
+      site_address: (v.site_address ?? "").trim(),
     },
   };
 }

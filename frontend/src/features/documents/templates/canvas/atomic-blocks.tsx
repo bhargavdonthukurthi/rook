@@ -1,5 +1,6 @@
 /* eslint-disable local/feature-policy -- A4 document canvas renders printable document tables, custom document fonts, CSS variables, and layout (design-standard §7) */
 import { useState, type CSSProperties, type FC } from "react";
+import { splitAddressLines } from "../../../../domain/address";
 import { splitGstTax } from "../../../../domain/discount-math";
 import {
   exponentForCurrency,
@@ -734,7 +735,9 @@ export const PartyCardBlockView: FC<{
     const details = custom
       ? []
       : [
-          block.showAddress !== false && orgText("address"),
+          ...(block.showAddress !== false
+            ? splitAddressLines(orgText("address"))
+            : []),
           block.showEmail !== false && orgText("email"),
           block.showPhone !== false && orgText("phone"),
         ].filter((line): line is string => !!line);
