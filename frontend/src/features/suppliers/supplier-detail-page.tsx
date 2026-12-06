@@ -1,8 +1,16 @@
-import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { Banknote, FilePlus2, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import {
+  Banknote,
+  FilePlus2,
+  Plus,
+  Receipt,
+  Trash2,
+  Truck,
+  Wallet,
+} from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
@@ -10,23 +18,40 @@ import {
   ConfirmDialog,
   DataTable,
   DateText,
+  DetailGrid,
+  DetailPanel,
   Dialog,
   ErrorState,
   FormField,
+  HighlightsPanel,
   InlineAlert,
   Input,
+  LoadingState,
   MoneyInput,
   MoneyText,
+  RelatedList,
   Select,
+  StatusBadge,
   SummaryStrip,
   SummaryTile,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  buttonVariants,
   useOptionalToast,
+  useTabParam,
+  type DetailGridItem,
+  type HighlightField,
 } from "../../design-system";
+import { DetailPage, RecordPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
+import { parseBankDetails } from "../../domain/bank-details";
+import { maskSecret } from "../employees/model";
 import { safeMessage } from "../../api/errors";
 import { useItems } from "../../api/items";
 import { useProjects, useResourceAction } from "../../api/resource-hooks";
@@ -36,7 +61,6 @@ import {
   useSupplierStatement,
   type PurchaseEntry,
 } from "../../api/suppliers";
-import { PageHeader } from "../../layouts/page-templates";
 
 type BillLineDraft = {
   item_id: string;
@@ -44,6 +68,36 @@ type BillLineDraft = {
   quantity: string;
   unit_cost_minor: number | null;
 };
+
+const SUPPLIER_TABS = ["ledger", "details"] as const;
+type SupplierTab = (typeof SUPPLIER_TABS)[number];
+
+function StateShell({
+  title,
+  listPath,
+  children,
+}: {
+  title: string;
+  listPath: string;
+  children: ReactNode;
+}) {
+  return (
+    <DetailPage
+      title={title}
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[
+            { label: "Suppliers", href: listPath },
+            { label: title },
+          ]}
+        />
+      }
+    >
+      {children}
+    </DetailPage>
+  );
+}
 
 export default function SupplierDetailPage() {
   const { supplierId } = useParams();
@@ -56,10 +110,14 @@ export default function SupplierDetailPage() {
   const currency = organization.currency;
   const canEdit = canManage(role) || role === "member";
   const canDelete = canManage(role);
+  const mayRevealSensitive = canManage(role);
 
+  const [tab, setTab] = useTabParam(SUPPLIER_TABS, "ledger");
   const [billOpen, setBillOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [taxRevealed, setTaxRevealed] = useState(false);
+  const [bankRevealed, setBankRevealed] = useState(false);
 
   const query = useSupplierStatement(id);
   const itemsQuery = useItems({ limit: 200, offset: 0 });
@@ -226,114 +284,312 @@ export default function SupplierDetailPage() {
     setPayOpen(false);
   }
 
-  if (query.isError) {
+  const listPath = `/org/${context.orgId}/suppliers`;
+
+  if (query.isPending) {
     return (
-      <ErrorState
-        description={safeMessage(query.error)}
-        onRetry={() => void query.refetch()}
-      />
+      <StateShell title="Loading..." listPath={listPath}>
+        <LoadingState label="Loading supplier" />
+      </StateShell>
     );
   }
 
-  const supplier = query.data?.supplier;
-  const summary = query.data?.summary;
-  const entries = query.data?.entries ?? [];
+  if (query.isError || !query.data) {
+    return (
+      <StateShell title="Supplier Not Found" listPath={listPath}>
+        <ErrorState
+          title="Could not load supplier"
+          description={
+            query.error
+              ? safeMessage(query.error)
+              : "This supplier does not exist or could not be found."
+          }
+          onRetry={() => void query.refetch()}
+          action={
+            <Link
+              to={listPath}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              Back to Suppliers
+            </Link>
+          }
+        />
+      </StateShell>
+    );
+  }
+
+  const supplier = query.data.supplier;
+  const summary = query.data.summary;
+  const entries = query.data.entries ?? [];
+
+  const highlightFields: HighlightField[] = [
+    { label: "Phone", value: supplier.phone },
+    {
+      label: "Email",
+      value: supplier.email ? (
+        <a href={`mailto:${supplier.email}`}>{supplier.email}</a>
+      ) : undefined,
+    },
+    { label: "Payment terms", value: `${supplier.payment_terms_days} days` },
+    {
+      label: "Total billed",
+      value: (
+        <MoneyText
+          minor={summary?.total_billed_minor ?? 0}
+          currency={currency}
+        />
+      ),
+    },
+    {
+      label: "Total paid",
+      value: (
+        <MoneyText
+          minor={summary?.total_paid_minor ?? 0}
+          currency={currency}
+        />
+      ),
+    },
+    {
+      label: "Balance payable",
+      value: (
+        <MoneyText minor={summary?.balance_minor ?? 0} currency={currency} />
+      ),
+    },
+  ];
+
+  const hasSensitiveTax = Boolean(supplier.tax_id.trim());
+  const profileItems: DetailGridItem[] = [
+    { label: "Supplier name", value: supplier.name },
+    { label: "Phone", value: supplier.phone },
+    {
+      label: "Email",
+      value: supplier.email ? (
+        <a href={`mailto:${supplier.email}`}>{supplier.email}</a>
+      ) : undefined,
+    },
+    { label: "Payment terms", value: `${supplier.payment_terms_days} days` },
+    hasSensitiveTax
+      ? {
+          label: "Tax / GST ID",
+          kind: "masked",
+          mask: maskSecret(supplier.tax_id),
+          revealedValue: taxRevealed ? (
+            <span className="detail-field-mono">{supplier.tax_id}</span>
+          ) : undefined,
+        }
+      : { label: "Tax / GST ID", empty: true },
+    {
+      label: "Address",
+      value: supplier.address ? (
+        <span className="whitespace-pre-line">{supplier.address}</span>
+      ) : undefined,
+    },
+  ];
+
+  const bankFields = parseBankDetails(supplier.notes ?? "");
+  const hasSensitiveBank = bankFields.some((f) => f.sensitive);
+  const bankItems: DetailGridItem[] = bankFields.map((field) => {
+    if (!field.sensitive) {
+      return { label: field.label, value: field.value };
+    }
+    return {
+      label: field.label,
+      kind: "masked",
+      mask: maskSecret(field.value),
+      revealedValue: bankRevealed ? (
+        field.mono ? (
+          <span className="detail-field-mono">{field.value}</span>
+        ) : (
+          field.value
+        )
+      ) : undefined,
+    };
+  });
 
   return (
-    <div className="space-y-6">
-      <Breadcrumbs
-        items={[
-          { label: "Suppliers", href: `/org/${context.orgId}/suppliers` },
-          { label: supplier?.name ?? "Supplier" },
-        ]}
-      />
+    <Tabs
+      value={tab}
+      onValueChange={(next) => setTab(next as SupplierTab)}
+      style={{ display: "contents" }}
+    >
+      <RecordPage
+        breadcrumbs={
+          <Breadcrumbs
+            bare
+            items={[
+              { label: "Suppliers", href: listPath },
+              { label: supplier.name || "Supplier" },
+            ]}
+          />
+        }
+        highlights={
+          <HighlightsPanel
+            icon={<Truck />}
+            objectLabel="Supplier"
+            title={supplier.name || "Supplier"}
+            status={
+              <StatusBadge
+                domain="supplier"
+                value={supplier.status || "active"}
+              />
+            }
+            fields={highlightFields}
+            actions={
+              canEdit ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setPayOpen(true)}
+                  >
+                    <Banknote size={16} aria-hidden="true" />
+                    Pay supplier
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => setBillOpen(true)}
+                  >
+                    <FilePlus2 size={16} aria-hidden="true" />
+                    Record purchase bill
+                  </Button>
+                  {canDelete && entries.length === 0 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setConfirmDeleteOpen(true)}
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                      Delete supplier
+                    </Button>
+                  )}
+                </>
+              ) : undefined
+            }
+          />
+        }
+        tabs={
+          <TabsList label="Supplier sections">
+            <TabsTrigger value="ledger" count={entries.length}>
+              Ledger
+            </TabsTrigger>
+            <TabsTrigger value="details">Details</TabsTrigger>
+          </TabsList>
+        }
+      >
+        <TabsContent value="ledger" className="page-content">
+          <SummaryStrip label="Supplier ledger summary">
+            <SummaryTile
+              scope="supplier-detail"
+              label="Total billed"
+              icon={Receipt}
+              pending={query.isLoading}
+              value={
+                <MoneyText
+                  minor={summary?.total_billed_minor ?? 0}
+                  currency={currency}
+                />
+              }
+            />
+            <SummaryTile
+              scope="supplier-detail"
+              label="Total paid"
+              icon={Banknote}
+              pending={query.isLoading}
+              value={
+                <MoneyText
+                  minor={summary?.total_paid_minor ?? 0}
+                  currency={currency}
+                />
+              }
+            />
+            <SummaryTile
+              scope="supplier-detail"
+              label="Balance payable"
+              icon={Wallet}
+              pending={query.isLoading}
+              value={
+                <MoneyText
+                  minor={summary?.balance_minor ?? 0}
+                  currency={currency}
+                />
+              }
+            />
+          </SummaryStrip>
 
-      <PageHeader
-        title={supplier?.name ?? "Supplier"}
-        description={[supplier?.phone, supplier?.tax_id, supplier?.address]
-          .filter(Boolean)
-          .join(" · ")}
-        actions={
-          canEdit ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setPayOpen(true)}
-              >
-                <Banknote size={16} aria-hidden="true" />
-                Pay supplier
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => setBillOpen(true)}
-              >
-                <FilePlus2 size={16} aria-hidden="true" />
-                Record purchase bill
-              </Button>
-              {canDelete && entries.length === 0 && (
+          <RelatedList
+            title="Supplier ledger"
+            count={entries.length}
+            state={entries.length === 0 ? "empty" : "ready"}
+            emptyText="No bills or payments recorded for this supplier yet."
+            flush
+            onNew={canEdit ? () => setBillOpen(true) : undefined}
+            newLabel="Record purchase bill"
+          >
+            <DataTable<PurchaseEntry>
+              mode="client"
+              label="Supplier ledger"
+              itemLabel={["entry", "entries"]}
+              columns={columns}
+              data={entries}
+              loading={query.isLoading}
+              getRowId={(r) => String(r.id)}
+            />
+          </RelatedList>
+        </TabsContent>
+
+        <TabsContent value="details" className="page-content">
+          <DetailPanel
+            title="Supplier profile"
+            actions={
+              hasSensitiveTax && mayRevealSensitive ? (
                 <Button
                   type="button"
-                  variant="ghost"
-                  onClick={() => setConfirmDeleteOpen(true)}
+                  variant="secondary"
+                  size="sm"
+                  aria-pressed={taxRevealed}
+                  onClick={() => setTaxRevealed((prev) => !prev)}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
-                  Delete supplier
+                  {taxRevealed ? "Hide tax ID" : "Reveal tax ID"}
                 </Button>
+              ) : undefined
+            }
+          >
+            <DetailGrid aria-label="Supplier profile" items={profileItems} />
+            {hasSensitiveTax && !mayRevealSensitive && (
+              <p className="text-secondary">
+                Tax ID details are masked. Only owners and admins can reveal them.
+              </p>
+            )}
+          </DetailPanel>
+
+          {bankItems.length > 0 && (
+            <DetailPanel
+              title="Bank details"
+              actions={
+                hasSensitiveBank && mayRevealSensitive ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    aria-pressed={bankRevealed}
+                    onClick={() => setBankRevealed((prev) => !prev)}
+                  >
+                    {bankRevealed ? "Hide bank details" : "Reveal bank details"}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <DetailGrid aria-label="Bank details" items={bankItems} />
+              {hasSensitiveBank && !mayRevealSensitive && (
+                <p className="text-secondary">
+                  Bank account details are masked. Only owners and admins can reveal them.
+                </p>
               )}
-            </div>
-          ) : undefined
-        }
-      />
-
-      <SummaryStrip label="Supplier ledger summary">
-        <SummaryTile
-          scope="supplier-detail"
-          label="Total billed"
-          icon={Receipt}
-          pending={query.isLoading}
-          value={
-            <MoneyText
-              minor={summary?.total_billed_minor ?? 0}
-              currency={currency}
-            />
-          }
-        />
-        <SummaryTile
-          scope="supplier-detail"
-          label="Total paid"
-          icon={Banknote}
-          pending={query.isLoading}
-          value={
-            <MoneyText
-              minor={summary?.total_paid_minor ?? 0}
-              currency={currency}
-            />
-          }
-        />
-        <SummaryTile
-          scope="supplier-detail"
-          label="Balance payable"
-          icon={Wallet}
-          pending={query.isLoading}
-          value={
-            <MoneyText
-              minor={summary?.balance_minor ?? 0}
-              currency={currency}
-            />
-          }
-        />
-      </SummaryStrip>
-
-      <DataTable<PurchaseEntry>
-        mode="client"
-        label="Supplier ledger"
-        columns={columns}
-        data={entries}
-        loading={query.isLoading}
-        getRowId={(r) => String(r.id)}
-      />
+            </DetailPanel>
+          )}
+        </TabsContent>
+      </RecordPage>
 
       <Dialog
         open={billOpen}
@@ -386,7 +642,7 @@ export default function SupplierDetailPage() {
             {billLines.map((line, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end border-b pb-3"
+                className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end border-b border-border pb-3"
               >
                 <div className="md:col-span-4">
                   <FormField label={idx === 0 ? "Price book item" : ""}>
@@ -673,7 +929,7 @@ export default function SupplierDetailPage() {
         </div>
       </Dialog>
 
-      {confirmDeleteOpen && supplier && (
+      {confirmDeleteOpen && (
         <ConfirmDialog
           open
           title={`Delete ${supplier.name}?`}
@@ -691,13 +947,13 @@ export default function SupplierDetailPage() {
                 ),
               );
               toast?.notify({ tone: "success", title: "Supplier deleted." });
-              navigate(`/org/${context.orgId}/suppliers`);
+              navigate(listPath);
             } catch (err) {
               throw new Error(safeMessage(err), { cause: err });
             }
           }}
         />
       )}
-    </div>
+    </Tabs>
   );
 }

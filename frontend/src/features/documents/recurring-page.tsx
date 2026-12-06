@@ -14,6 +14,7 @@ import {
   FormField,
   InlineAlert,
   Input,
+  ListHeader,
   MoneyInput,
   MoneyText,
   Select,
@@ -30,7 +31,7 @@ import {
   useRecurringSchedules,
   type RecurringSchedule,
 } from "../../api/recurring";
-import { PageHeader } from "../../layouts/page-templates";
+import { ListPage } from "../../layouts";
 
 export default function RecurringInvoicesPage() {
   const navigate = useNavigate();
@@ -197,30 +198,38 @@ export default function RecurringInvoicesPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <Breadcrumbs
-        items={[
-          { label: "Invoices", href: `/org/${context.orgId}/invoices` },
-          { label: "Recurring & Retainers" },
-        ]}
-      />
-      <PageHeader
-        title="Recurring Invoices & Retainers"
-        description="Define repeating billing schedules and issue draft invoices in one click."
-        actions={
-          canEdit ? (
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => setOpen(true)}
-            >
-              <Plus size={16} aria-hidden="true" />
-              New schedule
-            </Button>
-          ) : undefined
-        }
-      />
-
+    <ListPage
+      title="Recurring Invoices & Retainers"
+      description="Define repeating billing schedules and issue draft invoices in one click."
+      breadcrumbs={
+        <Breadcrumbs
+          bare
+          items={[
+            { label: "Invoices", href: `/org/${context.orgId}/invoices` },
+            { label: "Recurring & Retainers" },
+          ]}
+        />
+      }
+      filters={
+        <ListHeader
+          icon={<Repeat />}
+          objectLabel="Recurring & Retainers"
+          title="All schedules"
+          primaryAction={
+            canEdit ? (
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => setOpen(true)}
+              >
+                <Plus size={16} aria-hidden="true" />
+                New schedule
+              </Button>
+            ) : undefined
+          }
+        />
+      }
+    >
       {query.isError ? (
         <ErrorState
           description={safeMessage(query.error)}
@@ -230,6 +239,7 @@ export default function RecurringInvoicesPage() {
         <DataTable<RecurringSchedule>
           mode="client"
           label="Recurring schedules"
+          itemLabel={["schedule", "schedules"]}
           columns={columns}
           data={rows}
           loading={query.isLoading}
@@ -342,6 +352,6 @@ export default function RecurringInvoicesPage() {
           }}
         />
       )}
-    </div>
+    </ListPage>
   );
 }

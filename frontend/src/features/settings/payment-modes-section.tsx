@@ -144,7 +144,7 @@ export function PaymentModesSection() {
                   </Button>
 
                   {config.upi && (
-                    <div className="p-3 bg-muted/40 rounded-md flex flex-col gap-1.5 ml-6">
+                    <div className="p-3 bg-surface-muted/40 flex flex-col gap-1.5 ml-6">
                       <label htmlFor="pm-upi-id" className="text-sm font-medium">
                         Store UPI ID / VPA (Optional)
                       </label>

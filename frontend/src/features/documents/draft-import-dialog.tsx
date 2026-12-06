@@ -753,12 +753,12 @@ export function DraftImportDialog({
         {phase === "idle" && resumableJobs.length > 0 && (
           <section
             aria-label="Recent background imports"
-            className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3"
+            className="flex flex-col gap-2 border border-border bg-surface-muted/30 p-3"
           >
             <p className="text-xs font-medium text-muted-foreground">
               Active and ready background imports
             </p>
-            <div className="divide-y divide-border rounded-md border border-border bg-background">
+            <div className="divide-y divide-border border border-border bg-background">
               {resumableJobs.map((item) => (
                 <div
                   key={item.id}
@@ -820,7 +820,7 @@ export function DraftImportDialog({
 
         {(phase === "parsing" || phase === "uploading" || phase === "polling") && (
           <div
-            className="flex flex-col gap-3 rounded-md border border-border p-4"
+            className="flex flex-col gap-3 border border-border p-4"
             aria-live="polite"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -901,9 +901,9 @@ export function DraftImportDialog({
             {reconciliation.length > 0 && (
               <section
                 aria-label="Imported section reconciliation"
-                className="overflow-x-auto rounded-md border border-border"
+                className="overflow-x-auto border border-border"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted/40 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                     <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
                     <span>

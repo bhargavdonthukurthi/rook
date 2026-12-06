@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, describe, test, expect, vi } from "vite
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { base, server, memoryStorage, identity } from "../../test/identity-fixtures";
 import { coreOrg } from "../../test/core-fixtures";
@@ -12,6 +12,7 @@ import { ToastProvider } from "../../design-system";
 import { WorkspaceContext, type Workspace } from "../../app/workspace-context";
 import type { Organization, Role } from "../../api/contracts";
 import SuppliersPage from "./suppliers-page";
+import SupplierDetailPage from "./supplier-detail-page";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
@@ -160,5 +161,135 @@ describe("SuppliersPage delete parity", () => {
     expect(
       screen.queryByRole("button", { name: "Actions for Unbilled Vendor Co" }),
     ).not.toBeInTheDocument();
+  });
+
+  test("renders ListPage layout with a single DataTable search bar and hides create action for viewer", async () => {
+    await setup("viewer");
+    expect(await screen.findByText("Unbilled Vendor Co")).toBeInTheDocument();
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /New supplier/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("SupplierDetailPage RecordPage & sensitive masking", () => {
+  async function setupDetail(role: Role = "owner") {
+    server.use(
+      http.get(`${base}/auth/me`, () =>
+        HttpResponse.json({
+          ...identity,
+          organizations: identity.organizations.map((o) => ({
+            ...o,
+            role: o.id === 21 ? role : o.role,
+          })),
+        }),
+      ),
+      http.get(`${base}/organizations/:id`, ({ params }) =>
+        HttpResponse.json({ ...coreOrg, id: Number(params.id) }),
+      ),
+      http.get(`${base}/organizations/:id/modules`, () =>
+        HttpResponse.json(["suppliers", "inventory", "price_book"]),
+      ),
+      http.get(`${base}/organizations/:id/items`, () =>
+        HttpResponse.json({ data: [], total: 0, limit: 200, offset: 0 }),
+      ),
+      http.get(`${base}/organizations/:id/suppliers/11`, () =>
+        HttpResponse.json({
+          supplier: {
+            id: 11,
+            org_id: 21,
+            name: "Billed Steel LLC",
+            contact_name: "Rami",
+            email: "rami@steel.test",
+            phone: "+971500000011",
+            address: "Sharjah",
+            tax_id: "100234567800003",
+            payment_terms_days: 45,
+            notes: "Bank Name: Emirates NBD\nIBAN: AE120260001012345678901",
+            status: "active",
+          },
+          entries: [
+            {
+              id: 70,
+              org_id: 21,
+              supplier_id: 11,
+              entry_type: "BILL",
+              direction: "CREDIT",
+              amount_minor: 50000,
+              currency: "AED",
+              entry_date: "2026-11-01",
+              reference_no: "BILL-001",
+              note: "Steel bars",
+            },
+          ],
+          summary: {
+            total_billed_minor: 50000,
+            total_paid_minor: 0,
+            balance_minor: 50000,
+          },
+        }),
+      ),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const store = new SessionStore({
+      baseUrl: "http://api.test",
+      storage: memoryStorage(),
+      queryClient,
+      google: async () => null,
+    });
+    await store.login("owner", "pass");
+    await store.refreshOrgs(21);
+    const context = store.capture(21);
+    const workspaceValue: Workspace = {
+      context,
+      organization: { ...coreOrg, currency: "AED" } as unknown as Organization,
+      role,
+      modules: ["suppliers", "inventory", "price_book"],
+    };
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <AuthProvider store={store} bootstrap={false}>
+            <WorkspaceContext.Provider value={workspaceValue}>
+              <MemoryRouter initialEntries={["/org/21/suppliers/11"]}>
+                <Routes>
+                  <Route path="/org/:orgId/suppliers/:supplierId" element={<SupplierDetailPage />} />
+                </Routes>
+              </MemoryRouter>
+            </WorkspaceContext.Provider>
+          </AuthProvider>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    return { user };
+  }
+
+  test("masks Tax ID and bank details until owner reveals them on Details tab", async () => {
+    const { user } = await setupDetail("owner");
+    expect(await screen.findByRole("heading", { level: 1, name: "Billed Steel LLC" })).toBeInTheDocument();
+    expect(screen.getByText("BILL-001")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    expect(screen.queryByText("100234567800003")).not.toBeInTheDocument();
+    expect(screen.queryByText("AE120260001012345678901")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reveal tax ID" }));
+    expect(screen.getByText("100234567800003")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reveal bank details" }));
+    expect(screen.getByText("AE120260001012345678901")).toBeInTheDocument();
+  });
+
+  test("non-manager cannot reveal masked tax or bank details", async () => {
+    const { user } = await setupDetail("member");
+    expect(await screen.findByRole("heading", { level: 1, name: "Billed Steel LLC" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    expect(screen.queryByRole("button", { name: "Reveal tax ID" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reveal bank details" })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Only owners and admins can reveal them/i)).toHaveLength(2);
   });
 });

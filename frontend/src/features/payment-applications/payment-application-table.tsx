@@ -85,6 +85,8 @@ export function PaymentApplicationTable({
   return (
     <div className="payment-apps-container">
       <div className="payment-apps-grid-wrapper">
+        {/* design-standard §7 exemption: 11-column schedule-of-values spreadsheet grid */}
+        {/* eslint-disable-next-line local/feature-policy */}
         <table className="payment-apps-spreadsheet" data-testid="payment-application-table">
           <thead>
             <tr>

@@ -126,7 +126,7 @@ export default function SettingsPage() {
         }
       >
         <div className="settings-workspace max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
-          <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border rounded-lg shadow-xs">
+          <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border">
             <div className="flex items-center justify-between gap-2">
               <Link
                 to={`/org/${context.orgId}`}
@@ -177,7 +177,7 @@ export default function SettingsPage() {
                                 to={`/org/${context.orgId}/settings/${item.id}`}
                                 onClick={() => setMobileNavOpen(false)}
                                 className={cn(
-                                  "flex items-center gap-2 px-2 py-1.5 rounded-md text-sm transition-colors",
+                                  "flex items-center gap-2 px-2 py-1.5 text-sm transition-colors",
                                   item.id === section
                                     ? "bg-secondary font-medium text-foreground"
                                     : "text-muted-foreground hover:text-foreground hover:bg-secondary/50",
@@ -233,7 +233,7 @@ export default function SettingsPage() {
           <aside className="settings-sidebar hidden lg:flex flex-col w-64 shrink-0 sticky top-[calc(var(--header-height)+var(--space-16))] max-h-[calc(100dvh-var(--space-48))] overflow-y-auto overscroll-contain pr-2" aria-label="Settings navigation">
             <Link
               to={`/org/${context.orgId}`}
-              className="settings-back-link inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-4 px-3 py-1.5 rounded-md hover:bg-secondary"
+              className="settings-back-link inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-4 px-3 py-1.5 hover:bg-secondary"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Back to workspace</span>

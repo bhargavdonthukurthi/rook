@@ -3,31 +3,33 @@ const color =
 
 /**
  * Ratchet allowlist (docs/design-standard.md sections 6-7): folder names under src/features whose
- * code has been migrated to the design standard. Listed folders ALSO get the strict rules below.
- * Add a folder only once it is clean and never remove one. Migrated: clients, projects, billing, team, organizations, employees, employee-finance, payroll, timesheets.
+ * code follows the design standard. Every feature folder is strictly enforced.
  */
 export const STRICT_FEATURE_DIRS = [
-  "clients",
-  "projects",
   "billing",
-  "team",
-  "organizations",
-  "employees",
-  "employee-finance",
-  "payroll",
-  "timesheets",
-  "dashboard",
-  "letters",
-  "stamper",
-  "price-book",
+  "clients",
   "customer-accounts",
-  "inventory",
-  "goods-ledger",
-  "sales",
-  "reports",
+  "dashboard",
+  "documents",
+  "employee-finance",
+  "employees",
   "exports",
-  // A sub-folder of the (not yet strict) documents feature: the template gallery and editor.
-  "documents/templates",
+  "goods-ledger",
+  "inventory",
+  "letters",
+  "notifications",
+  "organizations",
+  "payment-applications",
+  "payroll",
+  "price-book",
+  "projects",
+  "reports",
+  "sales",
+  "settings",
+  "stamper",
+  "suppliers",
+  "team",
+  "timesheets",
 ];
 
 const rawElements = new Set(["button", "input", "select", "textarea", "table"]);

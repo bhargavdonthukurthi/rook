@@ -165,7 +165,7 @@ export function SalesTaxSection() {
             {registration ? ` (currently ${registration}).` : " (not set yet)."}
           </p>
           {showIndianGst && (
-            <div className="p-3 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+            <div className="p-3 border bg-subtle text-xs text-muted flex flex-col gap-1">
               <span className="font-semibold text-foreground">
                 Indian GST Compliance Active:
               </span>
@@ -179,7 +179,7 @@ export function SalesTaxSection() {
             </div>
           )}
           {isUae && (
-            <div className="p-3 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+            <div className="p-3 border bg-subtle text-xs text-muted flex flex-col gap-1">
               <span className="font-semibold text-foreground">
                 UAE FTA VAT Compliance Active:
               </span>

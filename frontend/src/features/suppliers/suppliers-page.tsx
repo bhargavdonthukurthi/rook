@@ -32,13 +32,12 @@ import {
   useSuppliers,
   type Supplier,
 } from "../../api/suppliers";
-import { PageHeader } from "../../layouts/page-templates";
+import { ListPage } from "../../layouts";
 
 export default function SuppliersPage() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
-  const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   useNewDeepLink(() => setCreateOpen(true));
 
@@ -50,7 +49,7 @@ export default function SuppliersPage() {
   const [address, setAddress] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const query = useSuppliers(search);
+  const query = useSuppliers();
   const queryClient = useQueryClient();
   const action = useResourceAction();
   const canCreate = canManage(role) || role === "member";
@@ -175,51 +174,47 @@ export default function SuppliersPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Suppliers & Payables"
-        description="Track vendors, record purchase bills that restock inventory, and settle supplier balances."
-        actions={
-          canCreate ? (
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => setCreateOpen(true)}
-            >
-              <Plus size={16} aria-hidden="true" />
-              New supplier
-            </Button>
-          ) : undefined
-        }
-      />
-
-      <SummaryStrip label="Accounts payable summary">
-        <SummaryTile
-          scope="suppliers"
-          label="Total payable"
-          icon={Wallet}
-          pending={query.isLoading}
-          value={<MoneyText minor={totalPayable} currency={currency} />}
+    <ListPage
+      title="Suppliers & Payables"
+      description="Track vendors, record purchase bills that restock inventory, and settle supplier balances."
+      metrics={
+        <SummaryStrip label="Accounts payable summary">
+          <SummaryTile
+            scope="suppliers"
+            label="Total payable"
+            icon={Wallet}
+            pending={query.isLoading}
+            value={<MoneyText minor={totalPayable} currency={currency} />}
+          />
+          <SummaryTile
+            scope="suppliers"
+            label="Active suppliers"
+            icon={Truck}
+            pending={query.isLoading}
+            value={query.data?.count ?? 0}
+          />
+        </SummaryStrip>
+      }
+      filters={
+        <ListHeader
+          icon={<Truck />}
+          objectLabel="Suppliers"
+          title="Vendors"
+          primaryAction={
+            canCreate ? (
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => setCreateOpen(true)}
+              >
+                <Plus size={16} aria-hidden="true" />
+                New supplier
+              </Button>
+            ) : undefined
+          }
         />
-        <SummaryTile
-          scope="suppliers"
-          label="Active suppliers"
-          icon={Truck}
-          pending={query.isLoading}
-          value={query.data?.count ?? 0}
-        />
-      </SummaryStrip>
-
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <ListHeader title="Vendors" objectLabel="supplier" />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search suppliers by name or phone"
-          aria-label="Search suppliers"
-        />
-      </div>
-
+      }
+    >
       {query.isError ? (
         <ErrorState
           description={safeMessage(query.error)}
@@ -229,6 +224,7 @@ export default function SuppliersPage() {
         <DataTable<Supplier>
           mode="client"
           label="Suppliers"
+          itemLabel={["supplier", "suppliers"]}
           columns={columns}
           data={rows}
           loading={query.isLoading}
@@ -356,6 +352,6 @@ export default function SuppliersPage() {
           }}
         />
       )}
-    </div>
+    </ListPage>
   );
 }

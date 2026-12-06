@@ -346,6 +346,7 @@ export function EditorFields({
             {/* High-density line-item grid with per-row actions and visible errors. */}
             <div className="document-editor-grid-scroll overflow-x-auto">
               {/* design-standard §7 exemption: document line-item grid */}
+              {/* eslint-disable-next-line local/feature-policy */}
               <table
                 ref={tableRef}
                 className="document-editor-standard-table w-full text-left border-collapse border border-border/80 text-xs table-fixed"

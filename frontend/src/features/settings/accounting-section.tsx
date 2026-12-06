@@ -79,7 +79,7 @@ export function AccountingSection() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-          <div className="p-4 border rounded-lg bg-card flex flex-col justify-between gap-4">
+          <div className="p-4 border bg-card flex flex-col justify-between gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-primary font-semibold">
                 <FileCode className="h-5 w-5 text-brand" aria-hidden="true" />
@@ -94,7 +94,7 @@ export function AccountingSection() {
                   ? "Import-ready XML file containing standard Sales Vouchers. Maps Customer ledger, Sales Account, Output VAT (5% / 0%), and Round-Off."
                   : "Import-ready XML file containing standard Sales Vouchers. Automatically maps Customer ledger, Sales Account, Output CGST, SGST, IGST, and Round-Off."}
               </p>
-              <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
+              <div className="text-xs text-muted bg-surface-muted/40 p-2.5">
                 {isUae ? (
                   <>
                     <strong>Ledger Import:</strong> Standard XML sales voucher format for UAE accounting software and ERP reconciliation.
@@ -124,7 +124,7 @@ export function AccountingSection() {
             </Button>
           </div>
 
-          <div className="p-4 border rounded-lg bg-card flex flex-col justify-between gap-4">
+          <div className="p-4 border bg-card flex flex-col justify-between gap-4">
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-primary font-semibold">
                 <FileSpreadsheet className="h-5 w-5 text-brand" aria-hidden="true" />
@@ -139,7 +139,7 @@ export function AccountingSection() {
                   ? "Full sales register with itemized Output VAT, Customer TRN numbers, Outlet locations, and Salesperson tags for UAE VAT 201 preparation."
                   : "Full sales register with itemized CGST, SGST, IGST, Customer GSTIN numbers, Outlet locations, and Salesperson tags for monthly GSTR-1 preparation."}
               </p>
-              <div className="text-xs text-muted bg-muted/40 p-2.5 rounded">
+              <div className="text-xs text-muted bg-surface-muted/40 p-2.5">
                 <strong>For your Auditor / Tax Agent:</strong> Excel-friendly CSV with all {isUae ? "VAT" : "tax"} columns and customer ledger balances.
               </div>
             </div>

@@ -1,11 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { it, expect } from "vitest";
 import { Linter } from "eslint";
 // @ts-expect-error local JavaScript rule module has no declaration
 import policy, { STRICT_FEATURE_DIRS } from "../../eslint/policy.mjs";
 const check = (
   code: string,
-  // documents is not on the strict allowlist (it keeps the documented grid exemptions).
-  filename = "src/features/documents/page.tsx",
+  filename = "src/features/_unlisted/page.tsx",
   options: { strictFeatureDirs?: string[] } = {},
 ) =>
   new Linter()
@@ -51,12 +52,16 @@ const strictCheck = (
   code: string,
   filename = "src/features/clients/page.tsx",
 ) => check(code, filename, strict);
-it("lists migrated folders only; unlisted folders keep the pre-ratchet behaviour", () => {
-  expect(STRICT_FEATURE_DIRS).toEqual(
-    expect.arrayContaining(["clients", "payroll", "timesheets", "sales", "reports", "exports"]),
-  );
-  expect(STRICT_FEATURE_DIRS).not.toContain("documents");
-  expect(STRICT_FEATURE_DIRS).toContain("documents/templates");
+it("covers every feature directory under src/features in STRICT_FEATURE_DIRS", () => {
+  const featureDirs = fs
+    .readdirSync(path.resolve(__dirname, "../features"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  expect(STRICT_FEATURE_DIRS).toEqual(expect.arrayContaining(featureDirs));
+  expect(STRICT_FEATURE_DIRS).toContain("documents");
+  expect(STRICT_FEATURE_DIRS).toContain("notifications");
+  expect(STRICT_FEATURE_DIRS).toContain("suppliers");
   expect(
     check(
       `const view = <div className="rounded-xl shadow-xs z-10 bg-primary"><button/><table/></div>`,
@@ -183,7 +188,7 @@ it("strict folders reject direct PageHeader usage and ListHeader + Input flex wr
     ),
   ).toEqual([]);
 });
-it("a strict sub-folder of documents is strict while the rest of documents is not", () => {
+it("strict enforcement applies to nested sub-folders such as documents/templates", () => {
   const code = `const view = <div className="rounded-lg"><button /></div>`;
   const nested = new Linter().verify(
     code,

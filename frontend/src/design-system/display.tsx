@@ -45,6 +45,10 @@ export const statusRegistry: Readonly<
     Active: status("Active", "success", CircleCheck),
     Inactive: status("Inactive", "neutral", CircleHelp),
   },
+  supplier: {
+    active: status("Active", "success", CircleCheck),
+    inactive: status("Inactive", "neutral", CircleHelp),
+  },
   contract_item: {
     PENDING: status("Pending", "warning", Clock),
     IN_PROGRESS: status("In progress", "info", Info),

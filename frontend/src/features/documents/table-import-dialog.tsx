@@ -149,6 +149,7 @@ export function TableImportDialog({
           aria-label="Spreadsheet preview"
         >
           {/* design-standard §7 exemption: spreadsheet preview of a merged-cell document grid */}
+          {/* eslint-disable-next-line local/feature-policy */}
           <table className="document-grid" aria-label="Import preview">
             <tbody>
               {sheets[form.watch("sheet")]?.slice(0, 20).map((row, i) => (

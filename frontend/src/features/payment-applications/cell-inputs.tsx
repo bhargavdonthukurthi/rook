@@ -42,6 +42,8 @@ export function CellNumberInput({
   const shown = draft ?? String(value);
 
   return (
+    // design-standard §7 exemption: compact schedule-of-values spreadsheet cell input
+    // eslint-disable-next-line local/feature-policy
     <input
       {...inputProps}
       type="text"
@@ -85,6 +87,8 @@ export function CellTextInput({
   ...inputProps
 }: CellTextInputProps) {
   return (
+    // design-standard §7 exemption: compact schedule-of-values spreadsheet cell input
+    // eslint-disable-next-line local/feature-policy
     <input
       {...inputProps}
       type="text"

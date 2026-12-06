@@ -221,14 +221,14 @@ function TaxDialog({
         }}
       />
       {Number(form.watch("percent")) > 0 && showIndianGst && (
-        <div className="p-2 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+        <div className="p-2 border bg-subtle text-xs text-muted flex flex-col gap-1">
           <span className="font-semibold text-foreground">GST Profile Breakdown:</span>
           <span>• Intra-State (same state): CGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}% + SGST {formatNumber(Number(form.watch("percent")) / 2, { maximumFractionDigits: 2 })}%</span>
           <span>• Inter-State (other state): IGST {formatNumber(Number(form.watch("percent")), { maximumFractionDigits: 2 })}%</span>
         </div>
       )}
       {isUae && Number(form.watch("percent")) > 0 && (
-        <div className="p-2 border rounded-md bg-subtle text-xs text-muted flex flex-col gap-1">
+        <div className="p-2 border bg-subtle text-xs text-muted flex flex-col gap-1">
           <span className="font-semibold text-foreground">UAE VAT Summary:</span>
           <span>
             • Standard-rated supply at{" "}

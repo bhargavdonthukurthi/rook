@@ -71,6 +71,7 @@ export function DocumentTableView({
         aria-label="Document table"
       >
         {/* design-standard §7 exemption: merged-cell document grid */}
+        {/* eslint-disable-next-line local/feature-policy */}
         <table
           className="border-collapse border border-border/80 text-xs table-fixed"
           style={{ minWidth: "100%", width: `${totalTableWidth}px` }}

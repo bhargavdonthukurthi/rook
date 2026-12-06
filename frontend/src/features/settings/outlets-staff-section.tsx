@@ -22,6 +22,7 @@ import {
   FormDialog,
   ConfirmDialog,
   RHFField,
+  Select,
   InlineAlert,
   Tabs,
   TabsList,
@@ -310,7 +311,7 @@ function OutletsStaffContent() {
           >
             <div className="flex flex-col gap-2">
               {config.outlets.length === 0 ? (
-                <div className="p-4 border border-dashed rounded-lg text-center text-muted text-sm bg-subtle">
+                <div className="p-4 border border-dashed text-center text-muted text-sm bg-subtle">
                   <MapPin className="mx-auto size-6 text-muted mb-1" aria-hidden="true" />
                   <p className="font-medium text-foreground">No custom outlets configured</p>
                   <p className="text-xs text-muted">
@@ -332,7 +333,7 @@ function OutletsStaffContent() {
                   )}
                 </div>
               ) : (
-                <div className="border rounded-lg divide-y bg-surface overflow-hidden">
+                <div className="border divide-y bg-surface overflow-hidden">
                   {config.outlets.map((outlet) => {
                     const isDefault = config.default_outlet === outlet;
                     return (
@@ -404,7 +405,7 @@ function OutletsStaffContent() {
           >
             <div className="flex flex-col gap-2">
               {config.salespersons.length === 0 ? (
-                <div className="p-4 border border-dashed rounded-lg text-center text-muted text-sm bg-subtle">
+                <div className="p-4 border border-dashed text-center text-muted text-sm bg-subtle">
                   <Users className="mx-auto size-6 text-muted mb-1" aria-hidden="true" />
                   <p className="font-medium text-foreground">No sales staff configured</p>
                   <p className="text-xs text-muted">
@@ -412,7 +413,7 @@ function OutletsStaffContent() {
                   </p>
                 </div>
               ) : (
-                <div className="border rounded-lg divide-y bg-surface overflow-hidden">
+                <div className="border divide-y bg-surface overflow-hidden">
                   {config.salespersons.map((staff) => {
                     const isDefault = config.default_salesperson === staff;
                     return (
@@ -484,7 +485,7 @@ function OutletsStaffContent() {
           >
             <div className="flex flex-col gap-2">
               {config.vehicles.length === 0 ? (
-                <div className="p-4 border border-dashed rounded-lg text-center text-muted text-sm bg-subtle">
+                <div className="p-4 border border-dashed text-center text-muted text-sm bg-subtle">
                   <Truck className="mx-auto size-6 text-muted mb-1" aria-hidden="true" />
                   <p className="font-medium text-foreground">No delivery vehicles configured</p>
                   <p className="text-xs text-muted">
@@ -509,7 +510,7 @@ function OutletsStaffContent() {
                   )}
                 </div>
               ) : (
-                <div className="border rounded-lg divide-y bg-surface overflow-hidden">
+                <div className="border divide-y bg-surface overflow-hidden">
                   {config.vehicles.map((v) => {
                     const isDefault = config.default_vehicle === v.name;
                     return (
@@ -573,7 +574,7 @@ function OutletsStaffContent() {
                 <InlineAlert tone="success">{deviceSavedNotice}</InlineAlert>
               )}
 
-              <div className="p-3 border rounded-lg bg-surface flex flex-col gap-3">
+              <div className="p-3 border bg-surface flex flex-col gap-3">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <Monitor className="size-4 text-brand" aria-hidden="true" />
                   <span>Workstation Counter Station</span>
@@ -586,9 +587,8 @@ function OutletsStaffContent() {
                   <label htmlFor="device-outlet-select" className="text-xs font-medium text-foreground">
                     Active Counter on this PC:
                   </label>
-                  <select
+                  <Select
                     id="device-outlet-select"
-                    className="select-input text-sm p-2 border rounded-md bg-surface text-foreground"
                     value={deviceOutlet || config.default_outlet || ""}
                     onChange={(e) =>
                       saveDeviceSettings(e.target.value, deviceStaff, deviceVehicle)
@@ -600,16 +600,15 @@ function OutletsStaffContent() {
                         {o} {config.default_outlet === o ? "(Org Default)" : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div className="flex flex-col gap-1.5 pt-2">
                   <label htmlFor="device-staff-select" className="text-xs font-medium text-foreground">
                     Active Salesperson / Cashier:
                   </label>
-                  <select
+                  <Select
                     id="device-staff-select"
-                    className="select-input text-sm p-2 border rounded-md bg-surface text-foreground"
                     value={deviceStaff || config.default_salesperson || ""}
                     onChange={(e) =>
                       saveDeviceSettings(deviceOutlet, e.target.value, deviceVehicle)
@@ -621,7 +620,7 @@ function OutletsStaffContent() {
                         {s} {config.default_salesperson === s ? "(Org Default)" : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 {config.vehicles.length > 0 && (
@@ -629,9 +628,8 @@ function OutletsStaffContent() {
                     <label htmlFor="device-vehicle-select" className="text-xs font-medium text-foreground">
                       Active Delivery Vehicle:
                     </label>
-                    <select
+                    <Select
                       id="device-vehicle-select"
-                      className="select-input text-sm p-2 border rounded-md bg-surface text-foreground"
                       value={deviceVehicle || config.default_vehicle || ""}
                       onChange={(e) =>
                         saveDeviceSettings(deviceOutlet, deviceStaff, e.target.value)
@@ -643,7 +641,7 @@ function OutletsStaffContent() {
                           {v.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 )}
 

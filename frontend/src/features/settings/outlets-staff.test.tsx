@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreOrg, coreSetup } from "../../test/core-fixtures";
+import { chooseOption } from "../../test/select";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
@@ -161,7 +162,7 @@ test("configures and resets workstation terminal local memory", async () => {
   expect(await screen.findByRole("heading", { name: "This Workstation Settings" })).toBeInTheDocument();
 
   const outletSelect = screen.getByLabelText("Active Counter on this PC:");
-  await user.selectOptions(outletSelect, "Outlet 2");
+  await chooseOption(user, outletSelect, /^Outlet 2/);
 
   expect(localStorage.getItem("rook:active_outlet:21")).toBe("Outlet 2");
   expect(await screen.findByText("Workstation defaults updated for this browser.")).toBeInTheDocument();
