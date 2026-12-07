@@ -90,6 +90,7 @@ test("undertaking keeps liability clause and prints blank identity without mask"
     { id: 21, name: "Org", currency: "USD" },
     {
       ...letterDefaults("Org", "2026-10-16"),
+      undertaking_template: "standard",
       client_name: "Contractor",
       worker_ids: [1],
     },
@@ -153,6 +154,7 @@ test("undertakingSpec generates 2-page structure with UAE responsibility clauses
   const formValues = {
     ...letterDefaults("Nikith Nova Technical Services L.L.C", "2026-10-30"),
     type: "undertaking" as const,
+    undertaking_template: "standard" as const,
     client_name: "AG Engineering & Power",
     client_short_name: "AGEPC",
     client_address: "Dubai South, UAE.",
@@ -275,7 +277,8 @@ test("undertaking_inline template places centered Page-1-only header and table b
     {
       ...letterDefaults("Nikith Nova Technical Services L.L.C", "2026-12-07"),
       type: "undertaking",
-      pdf_layout: "undertaking_inline",
+      pdf_layout: "letterhead",
+      undertaking_template: "inline_table",
       client_name: "Carawan HSE",
       client_short_name: "Carawan",
       attn: "Manager",
@@ -369,7 +372,8 @@ test("undertaking_inline renders with Inter fonts, classic header chrome, and Ar
     {
       ...letterDefaults("Nikith Nova Tech", "2026-12-07"),
       type: "undertaking",
-      pdf_layout: "undertaking_inline",
+      pdf_layout: "letterhead",
+      undertaking_template: "inline_table",
       client_name: "Carawan HSE",
       client_short_name: "Carawan",
       attn: "Manager",

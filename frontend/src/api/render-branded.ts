@@ -43,7 +43,13 @@ export async function renderBrandedPdf(
               pageIndex: 0,
             }
           : await pdfImageBytes(asset);
-    } else spec.branding.logo = await pdfImageBytes(asset);
+    } else if (asset.type !== "application/pdf") {
+      spec.branding.logo = await pdfImageBytes(asset);
+    } else {
+      console.warn(
+        "[render-branded] Skipping PDF logo asset for non-letterhead layout.",
+      );
+    }
   }
   check();
   let shaper:

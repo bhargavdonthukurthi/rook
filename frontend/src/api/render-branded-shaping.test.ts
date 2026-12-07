@@ -69,3 +69,35 @@ test("a Latin document needs no shaper", async () => {
   await renderBrandedPdf(org, spec(), "plain", context, () => true);
   expect(native.created).toBe(before);
 });
+
+test("non-letterhead layout skips PDF logo_url instead of failing with unsupported branding type", async () => {
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const orgWithPdfLogo = {
+      ...org,
+      logo_url: "https://assets.example.com/logo.pdf",
+    } as unknown as Organization;
+    const blob = await renderBrandedPdf(
+      orgWithPdfLogo,
+      spec(),
+      "modern",
+      context,
+      () => true,
+    );
+    expect(
+      (await PDFDocument.load(await blob.arrayBuffer())).getPageCount(),
+    ).toBeGreaterThan(0);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    fetchSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
+});

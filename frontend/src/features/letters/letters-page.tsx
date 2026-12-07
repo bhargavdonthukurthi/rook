@@ -324,6 +324,7 @@ function Generator() {
       resolver: zodResolver(letterFormSchema),
       defaultValues: {
         ...letterDefaults(organization.name),
+        undertaking_template: "inline_table",
         pdf_layout:
           organization.default_pdf_template === "modern"
             ? "modern"
@@ -383,14 +384,6 @@ function Generator() {
   }, [employees.data, form]);
   const defaultHrLayout =
     organization.default_pdf_template === "modern" ? "modern" : "letterhead";
-  useEffect(() => {
-    if (form.formState.dirtyFields.pdf_layout) return;
-    if (v.type === "undertaking" && v.pdf_layout !== "undertaking_inline") {
-      form.setValue("pdf_layout", "undertaking_inline");
-    } else if (v.type !== "undertaking" && v.pdf_layout === "undertaking_inline") {
-      form.setValue("pdf_layout", defaultHrLayout);
-    }
-  }, [v.type, v.pdf_layout, defaultHrLayout, form]);
   const documentStyle = useDocumentStyle();
   const current = () => owner.current.active && store.isCurrent(context);
   const finish = async (values: LetterForm) => {
@@ -748,6 +741,8 @@ function Generator() {
                   workflow.current = undefined;
                   form.reset({
                     ...letterDefaults(organization.name),
+                    undertaking_template: "inline_table",
+                    pdf_layout: defaultHrLayout,
                     worker_ids: employees.data?.map((e) => e.id) ?? [],
                   });
                   setStage("editing");
@@ -778,17 +773,8 @@ function Generator() {
             <RHFSelect
               control={form.control}
               name="pdf_layout"
-              label="PDF layout & template"
+              label="PDF layout & branding"
               options={[
-                ...(v.type === "undertaking"
-                  ? [
-                      {
-                        value: "undertaking_inline",
-                        label:
-                          "Site Undertaking (Table in Body — HSE Format)",
-                      },
-                    ]
-                  : []),
                 {
                   value: "letterhead",
                   label: "Official letterhead (full background)",
@@ -811,6 +797,23 @@ function Generator() {
                 },
               ]}
             />
+            {v.type === "undertaking" && (
+              <RHFSelect
+                control={form.control}
+                name="undertaking_template"
+                label="Undertaking template"
+                options={[
+                  {
+                    value: "inline_table",
+                    label: "Site Undertaking (Table in Body — HSE Format)",
+                  },
+                  {
+                    value: "standard",
+                    label: "Standard 2-Page Undertaking (Workers on Page 2)",
+                  },
+                ]}
+              />
+            )}
           </FormSection>
           {v.type === "undertaking" ? (
             <FormSection title="Undertaking details">

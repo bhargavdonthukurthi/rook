@@ -38,6 +38,8 @@ export const letterLayouts = [
   "undertaking_inline",
 ] as const;
 export type LetterLayout = (typeof letterLayouts)[number];
+export const undertakingTemplates = ["inline_table", "standard"] as const;
+export type UndertakingTemplate = (typeof undertakingTemplates)[number];
 
 export const undertakingWorkerOverrideSchema = z.object({
   name: z.string().optional(),
@@ -78,6 +80,7 @@ export const letterFormSchema = z
     details: z.string(),
     issue_date: dateOnlySchema,
     pdf_layout: z.enum(letterLayouts),
+    undertaking_template: z.enum(undertakingTemplates).default("standard"),
     joining_date: z.string(),
     last_working_day: z.string(),
     new_role: z.string(),
@@ -151,6 +154,7 @@ export function letterDefaults(
     details: "",
     issue_date: today,
     pdf_layout: "letterhead",
+    undertaking_template: "standard",
     joining_date: joining.toISOString().slice(0, 10),
     last_working_day: today,
     new_role: "",
@@ -467,7 +471,11 @@ export function undertakingSpec(
 
   const cleanUpper = (value: string) => cleanUndertakingText(value).toUpperCase();
 
-  if (v.pdf_layout === "undertaking_inline") {
+  const useInlineTemplate =
+    v.pdf_layout === "undertaking_inline" ||
+    v.undertaking_template === "inline_table";
+
+  if (useInlineTemplate) {
     const attentionLine = cleanAttn
       ? `Attention: ${cleanClientName} (${cleanAttn}),`
       : `Attention: ${cleanClientName},`;
@@ -705,6 +713,7 @@ export function letterMetadata(v: LetterForm) {
           worker_count: v.worker_ids.length,
           worker_overrides: v.worker_overrides,
           pdf_layout: v.pdf_layout,
+          undertaking_template: v.undertaking_template ?? "standard",
         }
       : letterData(v),
   };
