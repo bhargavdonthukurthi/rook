@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   LayoutGrid,
+  Mail,
   Palette,
   Receipt,
   ShieldCheck,
@@ -140,7 +141,19 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     group: "organization",
     groupTitle: "Organization",
     keywords:
-      "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift",
+      "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift email smtp",
+  },
+  {
+    id: "email",
+    label: "Email & SMTP",
+    subtitle: "Sender identity, reply-to address & custom SMTP relay",
+    icon: Mail,
+    scope: "common",
+    group: "organization",
+    groupTitle: "Organization",
+    allowed: canManage,
+    keywords:
+      "email smtp sender identity reply-to outbound mail resend postmark custom server port tls notifications",
   },
 
   // Group: Sales & Operations

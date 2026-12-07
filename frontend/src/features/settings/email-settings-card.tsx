@@ -30,11 +30,13 @@ const DEFAULT_SETTINGS: EmailSettings = {
   has_smtp_password: false,
 };
 
-export function EmailSettingsCard() {
+export function EmailSettingsCard({
+  defaultExpanded = false,
+}: { defaultExpanded?: boolean } = {}) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
   const manage = canManage(role);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
 
   const settingsQuery = useQuery({
     queryKey: queryKey(context, "email-settings"),
@@ -77,10 +79,22 @@ export function EmailSettingsCard() {
     loaded.has_smtp_password,
   ]);
 
-  return <EmailSettingsForm key={resetKey} initial={loaded} />;
+  return (
+    <EmailSettingsForm
+      key={resetKey}
+      initial={loaded}
+      loadError={settingsQuery.isError ? safeMessage(settingsQuery.error) : null}
+    />
+  );
 }
 
-function EmailSettingsForm({ initial }: { initial: EmailSettings }) {
+function EmailSettingsForm({
+  initial,
+  loadError,
+}: {
+  initial: EmailSettings;
+  loadError?: string | null;
+}) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   const queryClient = useQueryClient();
@@ -133,6 +147,7 @@ function EmailSettingsForm({ initial }: { initial: EmailSettings }) {
       description="Configure sender identity and optional organization SMTP relay for quotes, invoices, and statements."
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
+        {loadError && <InlineAlert tone="error">{loadError}</InlineAlert>}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         {savedNotice && <InlineAlert tone="success">Email delivery settings saved.</InlineAlert>}
 

@@ -29,6 +29,7 @@ import { RetailPreferenceSections } from "./retail-settings-sections";
 import { OutletsStaffSection } from "./outlets-staff-section";
 import { PaymentModesSection } from "./payment-modes-section";
 import { AccountingSection } from "./accounting-section";
+import { EmailSettingsCard } from "./email-settings-card";
 import { ApiKeysSection } from "./api-keys";
 import { SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
@@ -48,6 +49,7 @@ const sectionAliases: Readonly<Record<string, string>> = {
   integrations: "api",
   data_export: "data",
   preferences: "general",
+  email_settings: "email",
   counters: "outlets",
   salespersons: "outlets",
   sales_outlets: "outlets",
@@ -332,6 +334,8 @@ export default function SettingsPage() {
                 <PreferencesSection />
                 <RetailPreferenceSections />
               </div>
+            ) : section === "email" ? (
+              <EmailSettingsCard defaultExpanded />
             ) : section === "outlets" ? (
               <OutletsStaffSection />
             ) : section === "payments" ? (

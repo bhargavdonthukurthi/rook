@@ -38,6 +38,7 @@ test.each<[Role, string[]]>([
       "Organization Profile",
       "Branding & Assets",
       "General Preferences",
+      "Email & SMTP",
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
@@ -54,6 +55,7 @@ test.each<[Role, string[]]>([
       "Organization Profile",
       "Branding & Assets",
       "General Preferences",
+      "Email & SMTP",
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
@@ -154,7 +156,7 @@ test("section search appears from six sections, filters by name and reports no m
   // Groups with no match disappear with their labels.
   expect(within(nav).queryByText("Developer tools")).toBeNull();
   await user.clear(search);
-  expect(within(nav).getAllByRole("link")).toHaveLength(11);
+  expect(within(nav).getAllByRole("link")).toHaveLength(12);
   await user.type(search, "zzz");
   expect(within(nav).queryAllByRole("link")).toHaveLength(0);
   expect(await screen.findByText(/No sections match/)).toBeVisible();

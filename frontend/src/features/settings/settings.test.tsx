@@ -239,3 +239,33 @@ test("general preferences hides workforce and quote/receipt sequences when those
   expect(screen.queryByLabelText("Default retail receipt format")).toBeNull();
   expect(screen.queryByLabelText("Standard hours per day")).toBeNull();
 });
+
+test("Email & SMTP settings tab is discoverable and renders expanded email settings on /settings/email", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/email-settings`, () =>
+      HttpResponse.json({
+        mode: "smtp",
+        from_name: "Acme Billing",
+        from_email: "billing@acme.test",
+        reply_to: "support@acme.test",
+        smtp_host: "smtp.acme.test",
+        smtp_port: 587,
+        smtp_username: "mailer",
+        smtp_use_tls: true,
+        has_smtp_password: true,
+      }),
+    ),
+  );
+  await coreSetup("/org/21/settings/email", "owner", ["clients"], coreOrg);
+  expect(await screen.findByRole("link", { name: "Email & SMTP" })).toHaveAttribute(
+    "href",
+    "/org/21/settings/email",
+  );
+  expect(
+    await screen.findByRole("heading", { level: 1, name: "Email & SMTP" }),
+  ).toBeVisible();
+  expect(await screen.findByDisplayValue("billing@acme.test")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Save email settings" }),
+  ).toBeVisible();
+});

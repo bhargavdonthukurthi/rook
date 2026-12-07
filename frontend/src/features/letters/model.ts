@@ -35,6 +35,7 @@ export const letterLayouts = [
   "formal_seal",
   "compact",
   "compliance_tabular",
+  "undertaking_inline",
 ] as const;
 export type LetterLayout = (typeof letterLayouts)[number];
 
@@ -312,7 +313,7 @@ const text = (
   bold = false,
   align: "left" | "right" | "center" = "left",
   size = 11,
-): PdfBlock => ({
+): Extract<PdfBlock, { type: "text" }> => ({
   type: "text",
   text: s,
   bold,
@@ -431,6 +432,7 @@ export function undertakingSpec(
   const issueDateFormatted = v.issue_date.includes("-")
     ? v.issue_date.split("-").reverse().join("/")
     : v.issue_date;
+  const issueDateDot = issueDateFormatted.replaceAll("/", ".");
   const clientShort =
     v.client_short_name?.trim() ||
     v.client_name.trim().split(/\s+/)[0] ||
@@ -438,6 +440,123 @@ export function undertakingSpec(
   const companyName = v.company_name?.trim() || org.name;
   const projectSite =
     v.project_site?.trim() || v.project?.trim() || "project";
+
+  const withPageOneTitle = (
+    spec: PdfDocumentSpec,
+    stripRight?: string,
+  ): PdfDocumentSpec => {
+    spec.title = "";
+    spec.titleStrip = {
+      title: "UNDERTAKING LETTER",
+      align: "center",
+      underline: false,
+      ...(stripRight ? { right: stripRight } : {}),
+    };
+    return spec;
+  };
+
+  if (v.pdf_layout === "undertaking_inline") {
+    const attentionLine = v.attn?.trim()
+      ? `Attention: ${v.client_name.trim()} (${v.attn.trim()}),`
+      : `Attention: ${v.client_name.trim()},`;
+
+    const inlineBlocks: PdfBlock[] = [
+      {
+        type: "columns",
+        cells: [
+          {
+            widthPct: 62,
+            blocks: [
+              text(attentionLine, true),
+              ...(v.client_address?.trim() ? [text(v.client_address.trim())] : []),
+              ...(v.po_box?.trim() ? [text(`PO.BOX.NO. ${v.po_box.trim()}`)] : []),
+            ],
+          },
+          {
+            widthPct: 38,
+            blocks: [text(`DATE: ${issueDateDot}`, true, "right")],
+          },
+        ],
+      },
+      { type: "spacer", height: 6 },
+      ...(v.project?.trim() ? [text(`Project : ${v.project.trim()}`, true)] : []),
+      text(`Subject : Undertaking letter for ${clientShort || v.client_name}.`, true),
+      text("Dear Sir,"),
+      text(
+        `We, hereby confirm that our company (M/s ${companyName}) has mobilized the following employees with valid Visa, Labor Card, Emirates ID, and insurance card to work at the above-mentioned project as part of our team, complying with all applicable rules and regulations of UAE.`,
+      ),
+      ...(v.details?.trim() ? [text(v.details.trim())] : []),
+      {
+        type: "table",
+        currency: org.currency,
+        table: customTable({
+          headers: [
+            "Sr. No.",
+            "Name",
+            "Nationality",
+            "Designation",
+            "Passport No. / EID",
+            "Company Name",
+          ],
+          columnWidths: [38, 122, 75, 85, 105, 70],
+          rows: workers.map((e, i) => {
+            const override = v.worker_overrides?.[String(e.id)] ?? {};
+            const name = (override.name?.trim() || e.name).toUpperCase();
+            const designation = (
+              override.designation?.trim() ||
+              e.role ||
+              "WORKER"
+            ).toUpperCase();
+            const nationality = (
+              override.nationality?.trim() ||
+              e.nationality ||
+              "INDIAN"
+            ).toUpperCase();
+            const eidOrPassport = (
+              override.national_id?.trim() ||
+              documentId(e)
+            ).toUpperCase();
+            const company = (
+              override.company_name?.trim() || defaultCompanyCode(org.name)
+            ).toUpperCase();
+            return [
+              `${i + 1}.`,
+              name,
+              nationality,
+              designation,
+              eidOrPassport,
+              company,
+            ];
+          }),
+          showSubtotal: false,
+          showTotal: false,
+        }),
+      },
+      { type: "spacer", height: 8 },
+      text(
+        "We will undertake all the responsibilities with regards to their legal requirements, Health, Safety, Environment and any damage caused in the above project by the individuals.",
+      ),
+      text(
+        `In case of any injury, property damage, HSE Violation, any violations from authorities due to non-compliance of applicable laws and untoward incident caused due to them at ${projectSite} site, M/s. ${clientShort} will be relieved of all liabilities and all such penalties will be borne by M/s. ${companyName}.`,
+      ),
+      text(
+        "We request you to kindly arrange for safety induction for the above employees.",
+      ),
+      { type: "spacer", height: 8 },
+      text("Thank You", true),
+      text(`For M/s ${companyName}`, true),
+      ...(v.hr_name?.trim() ? [text(v.hr_name.trim(), true)] : []),
+      text("Authorised Signatory"),
+    ];
+
+    const spec = withPageOneTitle(baseLetterSpec(org, "", inlineBlocks));
+    spec.tableStyle = {
+      header: "plain",
+      grid: "classic",
+      density: "compact",
+    };
+    return spec;
+  }
 
   const blocks: PdfBlock[] = [
     text(`Date:${issueDateFormatted}`, true, "right"),
@@ -529,7 +648,13 @@ export function undertakingSpec(
     },
   ];
 
-  return baseLetterSpec(org, "UNDERTAKING LETTER", blocks);
+  const spec = baseLetterSpec(org, "", blocks);
+  spec.titleStrip = {
+    title: "UNDERTAKING LETTER",
+    align: "center",
+    underline: false,
+  };
+  return spec;
 }
 export type Offer = {
   candidate_name: string;

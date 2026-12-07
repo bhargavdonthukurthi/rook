@@ -381,6 +381,16 @@ function Generator() {
       }
     }
   }, [employees.data, form]);
+  const defaultHrLayout =
+    organization.default_pdf_template === "modern" ? "modern" : "letterhead";
+  useEffect(() => {
+    if (form.formState.dirtyFields.pdf_layout) return;
+    if (v.type === "undertaking" && v.pdf_layout !== "undertaking_inline") {
+      form.setValue("pdf_layout", "undertaking_inline");
+    } else if (v.type !== "undertaking" && v.pdf_layout === "undertaking_inline") {
+      form.setValue("pdf_layout", defaultHrLayout);
+    }
+  }, [v.type, v.pdf_layout, defaultHrLayout, form]);
   const documentStyle = useDocumentStyle();
   const current = () => owner.current.active && store.isCurrent(context);
   const finish = async (values: LetterForm) => {
@@ -768,6 +778,15 @@ function Generator() {
               name="pdf_layout"
               label="PDF layout & template"
               options={[
+                ...(v.type === "undertaking"
+                  ? [
+                      {
+                        value: "undertaking_inline",
+                        label:
+                          "Site Undertaking (Table in Body — HSE Format)",
+                      },
+                    ]
+                  : []),
                 {
                   value: "letterhead",
                   label: "Official letterhead (full background)",

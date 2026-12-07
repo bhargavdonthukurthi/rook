@@ -11,6 +11,7 @@ import {
   defaultCompanyCode,
 } from "./model";
 import { employeeSchema } from "../employees/model";
+import { renderPdfWithLayout } from "../../document-engine/renderer";
 test("nine active templates only expose their source conditional fields", () => {
   expect(letterTypes).toHaveLength(9);
   for (const t of letterTypes) {
@@ -181,6 +182,14 @@ test("undertakingSpec generates 2-page structure with UAE responsibility clauses
     [worker1, worker2],
   );
 
+  // Page 1 header uses centered titleStrip and leaves spec.title empty so Page 2 never repeats it
+  expect(spec.title).toBe("");
+  expect(spec.titleStrip).toEqual({
+    title: "UNDERTAKING LETTER",
+    align: "center",
+    underline: false,
+  });
+
   // Page 1 assertions: Date, Client info, Subject, Responsibilities
   const textBlocks = spec.blocks.filter((b) => b.type === "text");
   const fullText = textBlocks.map((b) => (b as { text: string }).text).join("\n");
@@ -245,4 +254,87 @@ test("defaultCompanyCode extracts standard abbreviation or acronym", () => {
   expect(defaultCompanyCode("Nikith Nova Technical Services L.L.C")).toBe("NNT");
   expect(defaultCompanyCode("NNT Technical")).toBe("NNT");
   expect(defaultCompanyCode("Al Futtaim Engineering")).toBe("AFE");
+});
+
+test("undertaking_inline template places centered Page-1-only header and table between opening and closing paragraphs", async () => {
+  const workers = Array.from({ length: 18 }, (_, i) =>
+    employeeSchema.parse({
+      id: 200 + i,
+      org_id: 21,
+      name: `Worker ${i + 1}`,
+      role: "Technician",
+      nationality: "Indian",
+      national_id: `P1000${i}`,
+      pii_masked: false,
+    }),
+  );
+
+  const spec = undertakingSpec(
+    { id: 21, name: "Nikith Nova Technical Services L.L.C", currency: "AED" },
+    {
+      ...letterDefaults("Nikith Nova Technical Services L.L.C", "2026-12-07"),
+      type: "undertaking",
+      pdf_layout: "undertaking_inline",
+      client_name: "Carawan HSE",
+      client_short_name: "Carawan",
+      attn: "Manager",
+      project: "Bayn Phase 01 - Package 01 Residential Buildings",
+      project_site: "Bayn Phase 01",
+      hr_name: "Site Manager",
+      worker_ids: workers.map((w) => w.id),
+    },
+    workers,
+  );
+
+  expect(spec.title).toBe("");
+  expect(spec.titleStrip).toEqual({
+    title: "UNDERTAKING LETTER",
+    align: "center",
+    underline: false,
+  });
+  expect(spec.blocks.some((b) => b.type === "page-break")).toBe(false);
+
+  const tableIndex = spec.blocks.findIndex((b) => b.type === "table");
+  expect(tableIndex).toBeGreaterThan(0);
+  const tableBlock = spec.blocks[tableIndex];
+  if (tableBlock?.type === "table") {
+    expect(tableBlock.table.headers).toEqual([
+      "Sr. No.",
+      "Name",
+      "Nationality",
+      "Designation",
+      "Passport No. / EID",
+      "Company Name",
+    ]);
+    expect(tableBlock.table.rows[0]).toEqual([
+      "1.",
+      "WORKER 1",
+      "INDIAN",
+      "TECHNICIAN",
+      "P10000",
+      "NNT",
+    ]);
+  }
+
+  const beforeText = spec.blocks
+    .slice(0, tableIndex)
+    .flatMap((b) => (b.type === "text" ? [b.text] : []))
+    .join("\n");
+  const afterText = spec.blocks
+    .slice(tableIndex + 1)
+    .flatMap((b) => (b.type === "text" ? [b.text] : []))
+    .join("\n");
+
+  expect(beforeText).toContain("We, hereby confirm");
+  expect(afterText).toContain("We will undertake all the responsibilities");
+  expect(afterText).toContain("arrange for safety induction");
+  expect(afterText).toContain("Thank You");
+
+  const { layout } = await renderPdfWithLayout(spec);
+  expect(layout.pages.length).toBeGreaterThanOrEqual(2);
+  const titleRegions = layout.regions.filter((r) => r.kind === "title");
+  expect(titleRegions).toHaveLength(1);
+  expect(titleRegions[0]!.page).toBe(0);
+  const titleCenter = titleRegions[0]!.x + titleRegions[0]!.w / 2;
+  expect(Math.abs(titleCenter - 595 / 2)).toBeLessThan(80);
 });
