@@ -262,6 +262,7 @@ export const accountsListSchema = pagedSchema(accountRowSchema).extend({
       .nullish()
       .transform((value) => value ?? 0),
     overdue_minor: optionalMinor,
+    overdue_accounts_count: z.number().int().nullish(),
     /** Present once some customer has a credit limit. */
     customers_over_limit: z.number().int().nullish(),
   }),
@@ -272,6 +273,8 @@ export type AccountsList = z.infer<typeof accountsListSchema>;
 const overviewTotalsSchema = z.object({
   owed_minor: optionalMinor,
   overdue_minor: optionalMinor,
+  overdue_accounts_count: z.number().int().nullish(),
+  customers_over_limit: z.number().int().nullish(),
   customers_owing: z
     .number()
     .int()

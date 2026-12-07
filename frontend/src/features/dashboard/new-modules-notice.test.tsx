@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { coreOrg, coreSetup } from "../../test/core-fixtures";
 import { server } from "../../test/identity-fixtures";
-import { retailOrg, serveRetail } from "../../test/overview-fixtures";
+import { serveRetail } from "../../test/overview-fixtures";
 import type { Role } from "../../api/contracts";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -16,10 +16,12 @@ afterAll(() => server.close());
 
 const NOTICE = "Track items and prices, customer credit statements, sales and stock.";
 
+const customOrg = { ...coreOrg, business_type: "custom" };
+
 async function open(
   modules: string[],
   role: Role = "owner",
-  org: Record<string, unknown> = coreOrg,
+  org: Record<string, unknown> = customOrg,
 ) {
   serveRetail();
   const route = await coreSetup("/org/21/dashboard", role, modules, org);
@@ -63,10 +65,16 @@ test.each(["price_book", "customer_accounts", "sales", "inventory", "goods_ledge
   },
 );
 
-test("it is not shown to a retail business", async () => {
-  await open(["dashboard", "clients", "invoices"], "owner", retailOrg);
-  await screen.findByRole("heading", { level: 1, name: "Dashboard" });
-  expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+test("it is not shown to a retail, subcontractor, agency, or professional business preset", async () => {
+  for (const businessType of ["retail", "subcontractor", "agency", "professional"] as const) {
+    await open(["dashboard", "clients", "invoices"], "owner", {
+      ...coreOrg,
+      business_type: businessType,
+    });
+    await screen.findByRole("heading", { level: 1, name: /Dashboard|Command Center/ });
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    cleanup();
+  }
 });
 
 test("Not now hides it and the choice is remembered for this person and organization", async () => {

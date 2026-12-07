@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+pub const MAX_MINOR: i64 = 10_000_000_000_000;
+
 fn default_status() -> String {
     "draft".to_string()
 }
@@ -205,12 +207,13 @@ pub fn pct_milli(percent: f64) -> i64 {
 }
 
 pub fn percent_of(base_minor: i64, percent: f64) -> i64 {
-    let numerator = base_minor * pct_milli(percent);
-    if numerator < 0 {
+    let numerator = (base_minor as i128) * (pct_milli(percent) as i128);
+    let res = if numerator < 0 {
         -((-numerator + 50_000) / 100_000)
     } else {
         (numerator + 50_000) / 100_000
-    }
+    };
+    res.clamp(i64::MIN as i128, i64::MAX as i128) as i64
 }
 
 pub fn line_total_minor(item_type: &str, quantity: f64, unit_price: f64, exponent: i32) -> i64 {
@@ -1679,8 +1682,22 @@ pub async fn save_document_with_modules(
                     .or_else(|| item.get("rate"))
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
+                if !qty.is_finite() || !price.is_finite() {
+                    return Err(AppError::UnprocessableEntity(
+                        "Document line quantity and price must be finite numbers".to_string(),
+                    ));
+                }
                 let line_minor = line_total_minor(itype, qty, price, exponent);
-                subtotal += line_minor;
+                if line_minor.abs() > MAX_MINOR {
+                    return Err(AppError::UnprocessableEntity(
+                        "Document line amount exceeds the maximum allowed limit".to_string(),
+                    ));
+                }
+                subtotal = subtotal.checked_add(line_minor).ok_or_else(|| {
+                    AppError::UnprocessableEntity(
+                        "Document subtotal exceeds the maximum allowed limit".to_string(),
+                    )
+                })?;
 
                 let raw_cat = item
                     .get("taxCategory")
@@ -1743,6 +1760,12 @@ pub async fn save_document_with_modules(
         }
     };
 
+    if subtotal_minor.abs() > MAX_MINOR {
+        return Err(AppError::UnprocessableEntity(
+            "Document subtotal exceeds the maximum allowed limit".to_string(),
+        ));
+    }
+
     let (b, tax_summary_val) = compute_tax_aware_breakdown(
         parsed_lines.as_deref(),
         subtotal_minor,
@@ -1756,6 +1779,12 @@ pub async fn save_document_with_modules(
         round_off,
         retention_percent,
     );
+
+    if b.total.abs() > MAX_MINOR || b.subtotal.abs() > MAX_MINOR {
+        return Err(AppError::UnprocessableEntity(
+            "Document total exceeds the maximum allowed limit".to_string(),
+        ));
+    }
 
     if payload.kind == "credit_note" {
         if b.total <= 0 {

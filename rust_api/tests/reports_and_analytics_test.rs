@@ -1,6 +1,8 @@
 use libsql::{Builder, Connection};
-use rust_api::db::{analytics, reports};
+use rust_api::db::{analytics, customer_accounts, documents, payment_applications, reports};
+use rust_api::error::AppError;
 use rust_api::migrations::migrate;
+use serde_json::json;
 
 async fn create_memory_db() -> Connection {
     let db = Builder::new_local(":memory:").build().await.unwrap();
@@ -120,4 +122,276 @@ async fn test_reports_sales_by_and_tax_summary_handle_camel_case_and_sqlite_bool
     assert_eq!(by_rate[0]["rate"], 18.0);
     assert_eq!(by_rate[0]["sales_taxable_minor"], 1180);
     assert_eq!(by_rate[0]["sales_tax_minor"], 180);
+}
+
+#[tokio::test]
+async fn test_tax_summary_separates_india_gst_and_uae_vat_201() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency, meta_json) VALUES (1, 'india-org', 'India Shop', 'active', 'INR', '{\"country\":\"IN\"}')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency, meta_json) VALUES (2, 'uae-org', 'UAE Shop', 'active', 'AED', '{\"country\":\"AE\"}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let in_tax = reports::tax_summary(&conn, 1, Some("2026-05-01"), Some("2026-05-31"))
+        .await
+        .unwrap();
+    assert_eq!(in_tax["tax_regime"], "india");
+    assert!(in_tax["vat_201"].is_null());
+
+    let ae_tax = reports::tax_summary(&conn, 2, Some("2026-05-01"), Some("2026-05-31"))
+        .await
+        .unwrap();
+    assert_eq!(ae_tax["tax_regime"], "uae");
+    assert!(ae_tax["vat_201"].is_object());
+}
+
+#[tokio::test]
+async fn test_stock_valuation_handles_large_quantities_and_negative_stock() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency) VALUES (1, 'stock-org', 'Stock Org', 'active', 'INR')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "INSERT INTO items (id, org_id, name, category, unit, price_minor, cost_price_minor, track_stock) \
+         VALUES (1, 1, 'Bulk Item', 'Metals', 'pcs', 20000, 10000, 1), \
+                (2, 1, 'Negative Item', 'Metals', 'pcs', 5000, 2000, 1), \
+                (3, 1, 'Uncosted Item', 'Metals', 'pcs', 3000, NULL, 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // 5,000,000,000 pcs (5_000_000_000_000 milli) * 10,000 minor would overflow i64 before division if not computed in i128.
+    conn.execute(
+        "INSERT INTO stock_movements (org_id, item_id, quantity_milli, reason, movement_date) \
+         VALUES (1, 1, 5000000000000, 'opening', '2026-05-01'), \
+                (1, 2, -2500, 'sale', '2026-05-02'), \
+                (1, 3, 10000, 'opening', '2026-05-02')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let report = reports::stock_valuation(&conn, 1, "item", true, None, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        report["totals"]["stock_value_minor"],
+        50_000_000_000_000_i64
+    );
+    assert_eq!(report["totals"]["negative_count"], 1);
+    assert_eq!(report["totals"]["items_without_cost"], 1);
+}
+
+#[tokio::test]
+async fn test_dashboard_excludes_draft_and_void_from_billing_and_cashflow() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency) VALUES (1, 'sub-org', 'Sub Org', 'active', 'AED')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    conn.execute(
+        "INSERT INTO documents (org_id, kind, reference, status, issue_date, due_date, total_minor, balance_due_minor, currency) \
+         VALUES (1, 'invoice', 'INV-DRAFT', 'draft', ?, ?, 999999000, 999999000, 'AED'), \
+                (1, 'invoice', 'INV-VOID', 'void', ?, ?, 500000, 500000, 'AED'), \
+                (1, 'invoice', 'INV-LIVE', 'approved', ?, ?, 150000, 150000, 'AED')",
+        [
+            today.as_str(),
+            today.as_str(),
+            today.as_str(),
+            today.as_str(),
+            today.as_str(),
+            today.as_str(),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let dash = analytics::dashboard(&conn, 1).await.unwrap();
+    assert_eq!(dash["month_billing"], 1500.0);
+    let upcoming_invoices = dash["upcoming_7d"].as_array().unwrap();
+    assert_eq!(upcoming_invoices.len(), 1);
+    assert_eq!(upcoming_invoices[0]["reference"], "INV-LIVE");
+}
+
+#[tokio::test]
+async fn test_walkin_account_with_balance_matches_across_list_overview_and_aging() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency) VALUES (1, 'retail-walkin', 'Retail Shop', 'active', 'INR')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, phone, status, meta_json) \
+         VALUES (1, 1, 'Walk-in Cash', '', 'Active', '{\"walk_in\":true}'), \
+                (2, 1, 'Walk-in Credit', '9999999999', 'Active', '{\"walk_in\":true}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Walk-in customer with an unpaid overdue SALE entry
+    conn.execute(
+        "INSERT INTO account_entries (org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, status) \
+         VALUES (1, 2, 'SALE', 'DEBIT', 45000, 'INR', '2026-01-01', '2026-01-10', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let list = customer_accounts::list_customer_accounts(
+        &conn, 1, None, false, false, false, 50, 0, false,
+    )
+    .await
+    .unwrap();
+    let list_rows = list["data"].as_array().unwrap();
+    assert_eq!(list_rows.len(), 1);
+    assert_eq!(list_rows[0]["client_id"], 2);
+    assert_eq!(list["summary"]["overdue_accounts_count"], 1);
+
+    let overview = customer_accounts::get_customer_accounts_overview(&conn, 1, 7)
+        .await
+        .unwrap();
+    assert_eq!(overview["totals"]["owed_minor"], 45000);
+    assert_eq!(overview["totals"]["overdue_accounts_count"], 1);
+
+    let aging = reports::aging(&conn, 1, None, None, None, None, Some(50), 0)
+        .await
+        .unwrap();
+    assert_eq!(aging["total"], 1);
+    assert_eq!(aging["totals"]["total_minor"], 45000);
+}
+
+#[tokio::test]
+async fn test_zero_value_payment_application_and_excessive_document_are_rejected() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency) VALUES (1, 'sub-payapp', 'Sub PayApp', 'active', 'AED')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, status) VALUES (1, 'owner1', 'owner@test.local', 'Owner', 'hash', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (1, 1, 'Client A', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO projects (id, org_id, client_id, name, status, start_date, contract_value_minor) VALUES (1, 1, 1, 'Site A', 'Active', '2026-01-01', 1000000)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let submit_zero_payload: payment_applications::PaymentApplicationPayload =
+        serde_json::from_value(json!({
+            "project_id": 1,
+            "application_number": 1,
+            "reference": "PA-ZERO-SUBMIT",
+            "issue_date": "2026-01-15",
+            "client_name": "Client A",
+            "project_name": "Site A",
+            "status": "submitted",
+            "currency": "AED",
+            "lines": []
+        }))
+        .unwrap();
+    let res =
+        payment_applications::save_payment_application(&conn, 1, 1, submit_zero_payload).await;
+    assert!(matches!(res, Err(AppError::UnprocessableEntity(_))));
+
+    // Draft zero-value can save, but certifying or converting it is rejected
+    let draft_zero_payload: payment_applications::PaymentApplicationPayload =
+        serde_json::from_value(json!({
+            "project_id": 1,
+            "application_number": 1,
+            "reference": "PA-ZERO-DRAFT",
+            "issue_date": "2026-01-15",
+            "client_name": "Client A",
+            "project_name": "Site A",
+            "status": "draft",
+            "currency": "AED",
+            "lines": []
+        }))
+        .unwrap();
+    let saved_draft =
+        payment_applications::save_payment_application(&conn, 1, 1, draft_zero_payload)
+            .await
+            .unwrap();
+    let pa_id = saved_draft["id"].as_i64().unwrap();
+    assert!(matches!(
+        payment_applications::update_payment_application_status(&conn, 1, pa_id, 1, "certified")
+            .await,
+        Err(AppError::UnprocessableEntity(_))
+    ));
+
+    let inv_payload: documents::DocumentPayload = serde_json::from_value(json!({
+        "kind": "invoice",
+        "client_id": 1,
+        "project_id": 1,
+        "reference": "INV-ZERO-CONV",
+        "currency": "AED",
+        "items": [{ "description": "Zero", "quantity": 1.0, "unit_price": 0.0, "type": "standard" }]
+    }))
+    .unwrap();
+    assert!(matches!(
+        payment_applications::convert_payment_application_to_invoice(
+            &conn,
+            1,
+            pa_id,
+            1,
+            inv_payload
+        )
+        .await,
+        Err(AppError::UnprocessableEntity(_))
+    ));
+
+    // Document upper bound rejects > MAX_MINOR
+    let huge_doc: documents::DocumentPayload = serde_json::from_value(json!({
+        "kind": "invoice",
+        "client_id": 1,
+        "reference": "INV-HUGE",
+        "currency": "AED",
+        "items": [{ "description": "Huge", "quantity": 1.0, "unit_price": 9999999999999.0, "type": "standard" }]
+    }))
+    .unwrap();
+    assert!(matches!(
+        documents::save_document(&conn, 1, huge_doc, None, 1).await,
+        Err(AppError::UnprocessableEntity(_))
+    ));
 }

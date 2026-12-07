@@ -120,6 +120,8 @@ pub async fn list_stock_movements(
     }))
 }
 
+const MAX_QUANTITY_MILLI: i64 = 10_000_000_000_000;
+
 pub async fn record_stock_movement(
     db: &Connection,
     org_id: i64,
@@ -130,6 +132,11 @@ pub async fn record_stock_movement(
     if payload.quantity_milli == 0 {
         return Err(AppError::UnprocessableEntity(
             "quantity_milli cannot be zero".to_string(),
+        ));
+    }
+    if payload.quantity_milli.saturating_abs() > MAX_QUANTITY_MILLI {
+        return Err(AppError::UnprocessableEntity(
+            "Quantity exceeds maximum allowed bound".to_string(),
         ));
     }
 
@@ -248,39 +255,61 @@ pub async fn stock_summary(
     can_see_cost: bool,
 ) -> Result<Value, AppError> {
     let sql = r#"
-        WITH s AS (
-            SELECT i.cost_price_minor AS cost, i.reorder_level_milli AS reorder,
-                   i.archived_at IS NOT NULL AS archived,
-                   COALESCE(SUM(m.quantity_milli), 0) AS on_hand
-            FROM items i
-            LEFT JOIN stock_movements m ON m.org_id = i.org_id AND m.item_id = i.id
-            WHERE i.org_id = ? AND i.track_stock = 1
-            GROUP BY i.id
-        )
-        SELECT
-            COALESCE(SUM(CASE WHEN archived = 0 THEN 1 ELSE 0 END), 0) AS tracked_items,
-            COALESCE(SUM(CASE WHEN archived = 0 AND reorder IS NOT NULL AND on_hand <= reorder THEN 1 ELSE 0 END), 0) AS low_stock_count,
-            COALESCE(SUM(CASE WHEN archived = 0 AND on_hand < 0 THEN 1 ELSE 0 END), 0) AS negative_count,
-            COALESCE(SUM(CASE WHEN cost IS NOT NULL AND on_hand > 0 THEN (on_hand * cost + 500) / 1000 ELSE 0 END), 0) AS stock_value_minor,
-            COALESCE(SUM(CASE WHEN archived = 1 AND cost IS NOT NULL AND on_hand > 0 THEN (on_hand * cost + 500) / 1000 ELSE 0 END), 0) AS archived_stock_value_minor,
-            COALESCE(SUM(CASE WHEN archived = 1 AND on_hand > 0 THEN 1 ELSE 0 END), 0) AS archived_items_with_stock
-        FROM s
+        SELECT i.cost_price_minor AS cost, i.reorder_level_milli AS reorder,
+               i.archived_at IS NOT NULL AS archived,
+               COALESCE(SUM(m.quantity_milli), 0) AS on_hand
+        FROM items i
+        LEFT JOIN stock_movements m ON m.org_id = i.org_id AND m.item_id = i.id
+        WHERE i.org_id = ? AND i.track_stock = 1
+        GROUP BY i.id
     "#;
     let stmt = db.prepare(sql).await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let row = if let Some(r) = rows.next().await? {
-        row_to_json(&r)?
-    } else {
-        json!({})
-    };
+    let mut tracked_items: i64 = 0;
+    let mut low_stock_count: i64 = 0;
+    let mut negative_count: i64 = 0;
+    let mut stock_value_minor: i128 = 0;
+    let mut archived_stock_value_minor: i128 = 0;
+    let mut archived_items_with_stock: i64 = 0;
+
+    while let Some(r) = rows.next().await? {
+        let cost = r.get_value(0)?.as_integer().copied();
+        let reorder = r.get_value(1)?.as_integer().copied();
+        let archived = r.get_value(2)?.as_integer().copied().unwrap_or(0) != 0;
+        let on_hand = r.get_value(3)?.as_integer().copied().unwrap_or(0);
+
+        if !archived {
+            tracked_items += 1;
+            if let Some(re) = reorder
+                && on_hand <= re
+            {
+                low_stock_count += 1;
+            }
+            if on_hand < 0 {
+                negative_count += 1;
+            }
+        } else if on_hand > 0 {
+            archived_items_with_stock += 1;
+        }
+
+        if let Some(c) = cost
+            && on_hand > 0
+        {
+            let val = (on_hand as i128 * c as i128 + 500) / 1000;
+            stock_value_minor += val;
+            if archived {
+                archived_stock_value_minor += val;
+            }
+        }
+    }
 
     let mut res = json!({
-        "tracked_items": row.get("tracked_items").and_then(|v| v.as_i64()).unwrap_or(0),
-        "low_stock_count": row.get("low_stock_count").and_then(|v| v.as_i64()).unwrap_or(0),
-        "negative_count": row.get("negative_count").and_then(|v| v.as_i64()).unwrap_or(0),
-        "stock_value_minor": row.get("stock_value_minor").and_then(|v| v.as_i64()).unwrap_or(0),
-        "archived_stock_value_minor": row.get("archived_stock_value_minor").and_then(|v| v.as_i64()).unwrap_or(0),
-        "archived_items_with_stock": row.get("archived_items_with_stock").and_then(|v| v.as_i64()).unwrap_or(0),
+        "tracked_items": tracked_items,
+        "low_stock_count": low_stock_count,
+        "negative_count": negative_count,
+        "stock_value_minor": i64::try_from(stock_value_minor).unwrap_or(i64::MAX),
+        "archived_stock_value_minor": i64::try_from(archived_stock_value_minor).unwrap_or(i64::MAX),
+        "archived_items_with_stock": archived_items_with_stock,
     });
 
     if !can_see_cost && let Value::Object(ref mut map) = res {
@@ -372,9 +401,21 @@ async fn stage_stock_delta_inner(
                 let track = r.get::<i64>(0).unwrap_or(0);
                 if track == 1 {
                     let qty = line.get("quantity").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    let qty_milli = (qty * 1000.0).round() as i64;
+                    if !qty.is_finite() {
+                        return Err(AppError::UnprocessableEntity(
+                            "Line quantity must be a finite number".to_string(),
+                        ));
+                    }
+                    let scaled = (qty * 1000.0).round();
+                    if scaled.abs() > MAX_QUANTITY_MILLI as f64 {
+                        return Err(AppError::UnprocessableEntity(
+                            "Line quantity exceeds maximum allowed bound".to_string(),
+                        ));
+                    }
+                    let qty_milli = scaled as i64;
                     if qty_milli != 0 {
-                        *moved.entry(id).or_insert(0) += qty_milli;
+                        let entry = moved.entry(id).or_insert(0);
+                        *entry = entry.saturating_add(qty_milli);
                     }
                 }
             }

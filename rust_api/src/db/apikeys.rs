@@ -46,8 +46,14 @@ pub const SCOPES: [(&str, &str); 32] = [
     ),
     ("price_book:read", "Read price book items and price lists"),
     ("price_book:price", "Update item sale prices"),
-    ("price_book:write", "Create, edit, import and archive items and price lists"),
-    ("customer_accounts:read", "Read customer accounts and statements"),
+    (
+        "price_book:write",
+        "Create, edit, import and archive items and price lists",
+    ),
+    (
+        "customer_accounts:read",
+        "Read customer accounts and statements",
+    ),
     (
         "customer_accounts:write",
         "Record counter sales, payments and line-item returns",
@@ -59,18 +65,27 @@ pub const SCOPES: [(&str, &str); 32] = [
     ("sales:read", "Read the sales register and daily totals"),
     ("sales:write", "Record sales at the counter"),
     ("inventory:read", "Read stock levels and stock movements"),
-    ("inventory:write", "Record stock receipts, purchases and returns"),
+    (
+        "inventory:write",
+        "Record stock receipts, purchases and returns",
+    ),
     ("inventory:adjust", "Record stock adjustments"),
     ("goods_ledger:read", "Read goods held entries"),
     ("goods_ledger:write", "Record goods receipts and releases"),
-    ("reports:read", "Read retail aging, valuation, tax and sales reports"),
+    (
+        "reports:read",
+        "Read retail aging, valuation, tax and sales reports",
+    ),
     ("employees:read", "Read employee directory and records"),
     ("employees:write", "Create and update employee records"),
     ("timesheets:read", "Read timesheets"),
     ("timesheets:write", "Create and submit timesheets"),
     ("payroll:read", "Read payroll runs and pay groups"),
     ("team:read", "Read organization members and roles"),
-    ("settings:write", "Manage organization settings, modules and team"),
+    (
+        "settings:write",
+        "Manage organization settings, modules and team",
+    ),
 ];
 
 pub fn scope_catalogue() -> Vec<JsonValue> {

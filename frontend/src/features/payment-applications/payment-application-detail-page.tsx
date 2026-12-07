@@ -215,6 +215,8 @@ export function PaymentApplicationDetailPage() {
   const isVoid = app.status === "void";
   const isCertified = app.status === "certified";
   const isInvoiced = app.status === "invoiced";
+  const hasBillableAmount =
+    app.current_work_minor > 0 && app.total_amount_minor > 0;
 
   const linkedInvoiceId = app.invoice_id;
   const linkedInvoiceRef = app.invoice_reference;
@@ -355,6 +357,7 @@ export function PaymentApplicationDetailPage() {
                 {canEdit && app.status === "draft" && (
                   <Button
                     variant="secondary"
+                    disabled={!hasBillableAmount}
                     pending={certifying}
                     onClick={() => void handleStatusChange("submitted", "Submitted")}
                   >
@@ -366,7 +369,7 @@ export function PaymentApplicationDetailPage() {
                 {canEdit && (
                   <Button
                     variant="secondary"
-                    disabled={isVoid || isCertified || isInvoiced}
+                    disabled={isVoid || isCertified || isInvoiced || !hasBillableAmount}
                     pending={certifying}
                     onClick={() => void handleStatusChange("certified", "Certified")}
                   >
@@ -378,7 +381,12 @@ export function PaymentApplicationDetailPage() {
                 {canEdit && (
                   <Button
                     variant="primary"
-                    disabled={isVoid || isInvoiced || Boolean(linkedInvoiceId)}
+                    disabled={
+                      isVoid ||
+                      isInvoiced ||
+                      Boolean(linkedInvoiceId) ||
+                      !hasBillableAmount
+                    }
                     onClick={() => setConvertOpen(true)}
                   >
                     <FileText aria-hidden="true" />
@@ -435,6 +443,11 @@ export function PaymentApplicationDetailPage() {
         {isVoid && (
           <InlineAlert tone="warning">
             This payment application is void and cannot be certified or converted into a tax invoice.
+          </InlineAlert>
+        )}
+        {!isVoid && !isInvoiced && !hasBillableAmount && (
+          <InlineAlert tone="warning" title="Zero-value payment application">
+            This payment application has zero completed work or zero total due, so it cannot be submitted, certified, or converted to a tax invoice. Edit the completed work values or use the linked invoice retention release flow if releasing held retention.
           </InlineAlert>
         )}
 

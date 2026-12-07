@@ -118,7 +118,9 @@ pub async fn create_recurring(
     let client_ok = rows.next().await?.is_some();
     while rows.next().await?.is_some() {}
     if !client_ok {
-        return Err(AppError::UnprocessableEntity("Client not found".to_string()));
+        return Err(AppError::UnprocessableEntity(
+            "Client not found".to_string(),
+        ));
     }
 
     let lines_json: Vec<Value> = payload
@@ -223,10 +225,7 @@ pub async fn generate_invoice_now(
     let due_date = add_days(&run_date, due_days);
     let tax_rate = sched["tax_rate"].as_f64().unwrap_or(0.0);
     let note = sched["note"].as_str().unwrap_or("");
-    let lines = sched["lines_json"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let lines = sched["lines_json"].as_array().cloned().unwrap_or_default();
 
     let mut subtotal_minor: i64 = 0;
     let mut doc_lines = Vec::new();
@@ -246,9 +245,7 @@ pub async fn generate_invoice_now(
     let tax_minor = ((subtotal_minor as f64) * (tax_rate / 100.0)).round() as i64;
     let total_minor = subtotal_minor + tax_minor;
 
-    let org_stmt = db
-        .prepare("SELECT currency FROM orgs WHERE id = ?")
-        .await?;
+    let org_stmt = db.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
     let mut org_rows = org_stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let currency = if let Some(r) = org_rows.next().await? {
         r.get::<String>(0).unwrap_or_else(|_| "INR".to_string())

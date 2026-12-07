@@ -489,3 +489,34 @@ test("with the sales module on, Record sale opens the POS route and Recent activ
     await within(recent).findByRole("link", { name: /View all sales/ }),
   ).toHaveAttribute("href", "/org/21/sales");
 });
+
+test("retail dashboard surfaces overdue customer balances in Needs attention with overdue filter link", async () => {
+  await setup({
+    serve: {
+      overview: (days) =>
+        overviewResponse(days, {
+          totals: {
+            owed_minor: 25000,
+            overdue_minor: 15000,
+            overdue_accounts_count: 2,
+            customers_over_limit: 1,
+            customers_owing: 2,
+            sales_today_minor: 0,
+            sales_month_minor: 0,
+            sales_count_month: 0,
+            received_today_minor: 0,
+            received_month_minor: 0,
+            payments_count_month: 0,
+          },
+        }),
+    },
+  });
+
+  const attention = await screen.findByRole("region", { name: "Needs attention" });
+  expect(attention).toHaveTextContent(/15\.000 overdue/i);
+  expect(attention).toHaveTextContent(/2 customers/i);
+  expect(attention).toHaveTextContent(/1 account over credit limit/i);
+  expect(
+    within(attention).getByRole("link", { name: "Review overdue accounts" }),
+  ).toHaveAttribute("href", "/org/21/customer_accounts?show=overdue");
+});

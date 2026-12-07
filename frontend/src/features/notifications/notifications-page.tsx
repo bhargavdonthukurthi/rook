@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Bell, Check, Copy, Mail, RefreshCw, Send, X } from "lucide-react";
 import {
+  Badge,
   Button,
+  buttonVariants,
   DataTable,
   EmptyState,
   InlineAlert,
@@ -96,19 +99,30 @@ export default function NotificationsPage() {
     tableTextColumn({
       accessorKey: "recipient",
       header: "Recipient",
-      cell: ({ row }) => (
-        <div className="flex flex-wrap items-center gap-2">
-          <code>{row.original.recipient}</code>
-          {row.original.recipient && (
-            <a
-              href={`mailto:${encodeURIComponent(row.original.recipient)}?subject=${encodeURIComponent(row.original.title)}`}
-              aria-label="Open email"
-            >
-              Open email
-            </a>
-          )}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const email = row.original.recipient.trim();
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            {email ? (
+              <>
+                <code>{email}</code>
+                <a
+                  href={`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(row.original.title)}`}
+                  aria-label="Open email"
+                >
+                  Open email
+                </a>
+              </>
+            ) : (
+              <Badge tone="warning">
+                {row.original.channel === "internal"
+                  ? "Internal owner alert"
+                  : "No email on file"}
+              </Badge>
+            )}
+          </div>
+        );
+      },
     }),
     tableTokenColumn({
       accessorKey: "status",
@@ -180,17 +194,21 @@ export default function NotificationsPage() {
                   "Copied to clipboard.",
                 ),
             },
-            {
-              label: "Open in email app",
-              icon: <Mail />,
-              href:
-                "mailto:" +
-                encodeURIComponent(draft.recipient) +
-                "?subject=" +
-                encodeURIComponent(draft.title) +
-                "&body=" +
-                encodeURIComponent(draft.body),
-            },
+            ...(draft.recipient.trim()
+              ? [
+                  {
+                    label: "Open in email app",
+                    icon: <Mail />,
+                    href:
+                      "mailto:" +
+                      encodeURIComponent(draft.recipient) +
+                      "?subject=" +
+                      encodeURIComponent(draft.title) +
+                      "&body=" +
+                      encodeURIComponent(draft.body),
+                  },
+                ]
+              : []),
           ];
           return (
             <RowActions
@@ -254,7 +272,23 @@ export default function NotificationsPage() {
         />
       }
     >
-      {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+      {action.error && (
+        <InlineAlert
+          tone="error"
+          action={
+            canManage(role) ? (
+              <Link
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+                to={`/org/${context.orgId}/settings/email`}
+              >
+                Check email settings
+              </Link>
+            ) : undefined
+          }
+        >
+          {action.error}
+        </InlineAlert>
+      )}
 
       {query.isSuccess && query.data.length === 0 ? (
         <EmptyState

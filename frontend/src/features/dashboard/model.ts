@@ -37,7 +37,7 @@ export function groupedInvoiceMetrics(
     if ((row.kind ?? "invoice") !== "invoice") continue;
     const currency = summaryCurrency(row, fallback);
     const group = groups.get(currency) ?? { currency, month: [], held: [] };
-    // Match domain.dashboard, including pre-issue invoices in monthly billing.
+    // Exclude draft, open, pending_approval and void invoices from monthly billing.
     const rawDate = row.created_at || row.issue_date;
     const created = rawDate
       ? new Date(
@@ -47,7 +47,7 @@ export function groupedInvoiceMetrics(
         )
       : null;
     if (
-      row.status !== "void" &&
+      !["draft", "open", "pending_approval", "void"].includes(row.status) &&
       created &&
       Number.isFinite(created.getTime()) &&
       created.toISOString().slice(0, 7) === month

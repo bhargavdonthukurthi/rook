@@ -119,11 +119,13 @@ export function RecordPage({
 export function DashboardPage({
   children,
   metrics,
+  urgent,
   ...header
-}: PageProps & { metrics?: ReactNode }) {
+}: PageProps & { metrics?: ReactNode; urgent?: ReactNode }) {
   return (
     <div className="page">
       <PageHeader {...header} />
+      {urgent && <div className="dashboard-urgent-slot">{urgent}</div>}
       {metrics && <div className="metric-grid">{metrics}</div>}
       <div className="page-content">{children}</div>
     </div>

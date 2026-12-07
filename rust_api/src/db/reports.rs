@@ -745,10 +745,11 @@ pub async fn stock_valuation(
 
     let mut items = Vec::new();
     let mut tracked_items = 0_i64;
-    let mut stock_value_minor = 0_i64;
-    let mut archived_stock_val = 0_i64;
+    let mut stock_value_minor: i128 = 0;
+    let mut archived_stock_val: i128 = 0;
     let mut archived_items_with_stock = 0_i64;
     let mut items_without_cost = 0_i64;
+    let mut negative_count = 0_i64;
 
     while let Some(r) = rows.next().await? {
         let iid = r.get_value(0)?.as_integer().copied().unwrap_or(0);
@@ -776,9 +777,10 @@ pub async fn stock_valuation(
             continue;
         }
 
-        let val = if let Some(c) = cost {
+        let val: Option<i64> = if let Some(c) = cost {
             if on_hand > 0 {
-                Some((on_hand * c + 500) / 1000)
+                let raw = (on_hand as i128 * c as i128 + 500) / 1000;
+                Some(i64::try_from(raw).unwrap_or(if raw >= 0 { i64::MAX } else { i64::MIN }))
             } else {
                 Some(0)
             }
@@ -788,13 +790,16 @@ pub async fn stock_valuation(
 
         if archived {
             archived_items_with_stock += 1;
-            archived_stock_val += val.unwrap_or(0);
+            archived_stock_val += val.unwrap_or(0) as i128;
         } else {
             tracked_items += 1;
+            if on_hand < 0 {
+                negative_count += 1;
+            }
         }
-        stock_value_minor += val.unwrap_or(0);
+        stock_value_minor += val.unwrap_or(0) as i128;
 
-        if cost.is_none() && on_hand > 0 {
+        if cost.is_none() && (on_hand > 0 || !archived) {
             items_without_cost += 1;
         }
 
@@ -811,12 +816,16 @@ pub async fn stock_valuation(
         }));
     }
 
+    let stock_value_minor_i64 = i64::try_from(stock_value_minor).unwrap_or(i64::MAX);
+    let archived_stock_val_i64 = i64::try_from(archived_stock_val).unwrap_or(i64::MAX);
+
     let totals = json!({
         "tracked_items": tracked_items,
-        "stock_value_minor": if see_cost { json!(stock_value_minor) } else { json!(null) },
-        "archived_stock_value_minor": if see_cost { json!(archived_stock_val) } else { json!(null) },
+        "stock_value_minor": if see_cost { json!(stock_value_minor_i64) } else { json!(null) },
+        "archived_stock_value_minor": if see_cost { json!(archived_stock_val_i64) } else { json!(null) },
         "archived_items_with_stock": archived_items_with_stock,
-        "items_without_cost": items_without_cost
+        "items_without_cost": items_without_cost,
+        "negative_count": negative_count
     });
 
     let data = if group_by == "item" {
@@ -842,7 +851,7 @@ pub async fn stock_valuation(
         });
         items
     } else {
-        let mut buckets: HashMap<String, (i64, i64, i64)> = HashMap::new();
+        let mut buckets: HashMap<String, (i64, i64, i128)> = HashMap::new();
         for item in &items {
             let cat = item
                 .get("category")
@@ -857,7 +866,7 @@ pub async fn stock_valuation(
             let val = item
                 .get("value_minor")
                 .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+                .unwrap_or(0) as i128;
 
             let entry = buckets.entry(cat).or_insert((0, 0, 0));
             entry.0 += 1; // item_count
@@ -874,12 +883,13 @@ pub async fn stock_valuation(
             } else {
                 &cat
             };
+            let val_i64 = i64::try_from(val).unwrap_or(i64::MAX);
             cat_list.push(json!({
                 "key": cat,
                 "label": label,
                 "item_count": cnt,
                 "archived_item_count": arch_cnt,
-                "value_minor": if see_cost { json!(val) } else { json!(null) }
+                "value_minor": if see_cost { json!(val_i64) } else { json!(null) }
             }));
         }
 
@@ -960,12 +970,22 @@ pub async fn tax_summary(
 
     let mut org_tax_rows = conn
         .query(
-            "SELECT account_sales_tax_enabled, account_sales_tax_label, tax_id, account_sales_prices_include_tax, account_sales_tax_rate FROM orgs WHERE id = ?",
+            "SELECT account_sales_tax_enabled, account_sales_tax_label, tax_id, account_sales_prices_include_tax, account_sales_tax_rate, meta_json FROM orgs WHERE id = ?",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let (tax_enabled, tax_label, reg_number, prices_include_tax, default_rate) =
+    let (tax_enabled, tax_label, reg_number, prices_include_tax, default_rate, country) =
         if let Some(r) = org_tax_rows.next().await? {
+            let country = r
+                .get_value(5)?
+                .as_text()
+                .and_then(|s| serde_json::from_str::<JsonValue>(s).ok())
+                .and_then(|v| {
+                    v.get("country")
+                        .and_then(|c| c.as_str())
+                        .map(|s| s.trim().to_string())
+                })
+                .filter(|s| !s.is_empty());
             (
                 r.get_value(0)?.as_integer().copied().unwrap_or(0) != 0,
                 r.get_value(1)?
@@ -983,10 +1003,24 @@ pub async fn tax_summary(
                     LibsqlValue::Integer(i) => Some(i as f64),
                     _ => None,
                 },
+                country,
             )
         } else {
-            (false, "Tax".to_string(), None, false, None)
+            (false, "Tax".to_string(), None, false, None, None)
         };
+
+    let is_uae = crate::export::is_uae_tax_regime(country.as_deref(), &currency);
+    let tax_regime = if is_uae {
+        "uae"
+    } else if country
+        .as_deref()
+        .is_some_and(|c| c.eq_ignore_ascii_case("india") || c.eq_ignore_ascii_case("in"))
+        || currency.eq_ignore_ascii_case("INR")
+    {
+        "india"
+    } else {
+        "standard"
+    };
 
     let mut other_tax_rows = conn
         .query(
@@ -1419,6 +1453,21 @@ pub async fn tax_summary(
 
     let net_output_vat_minor = std_out_vat_minor;
     let net_vat_payable_minor = net_output_vat_minor - input_vat_minor;
+    let vat_201 = if is_uae {
+        json!({
+            "standard_rated_supplies_minor": std_out_base_minor,
+            "standard_rated_vat_minor": std_out_vat_minor,
+            "zero_rated_supplies_minor": zero_rated_base_minor,
+            "exempt_supplies_minor": exempt_base_minor,
+            "reverse_charge_supplies_minor": reverse_charge_base_minor,
+            "total_output_vat_minor": net_output_vat_minor,
+            "recoverable_input_base_minor": input_base_minor,
+            "recoverable_input_vat_minor": input_vat_minor,
+            "net_vat_payable_minor": net_vat_payable_minor,
+        })
+    } else {
+        JsonValue::Null
+    };
 
     Ok(json!({
         "currency": currency,
@@ -1426,6 +1475,7 @@ pub async fn tax_summary(
         "date_from": first,
         "date_to": last,
         "other_currency_count": other_currency_count,
+        "tax_regime": tax_regime,
         "tax": {
             "enabled": tax_enabled,
             "label": tax_label,
@@ -1438,17 +1488,7 @@ pub async fn tax_summary(
         "b2b_invoices_count": b2b_invoices_count,
         "b2b_credit_notes_count": b2b_credit_notes_count,
         "input_purchases_count": input_purchases_count,
-        "vat_201": {
-            "standard_rated_supplies_minor": std_out_base_minor,
-            "standard_rated_vat_minor": std_out_vat_minor,
-            "zero_rated_supplies_minor": zero_rated_base_minor,
-            "exempt_supplies_minor": exempt_base_minor,
-            "reverse_charge_supplies_minor": reverse_charge_base_minor,
-            "total_output_vat_minor": net_output_vat_minor,
-            "recoverable_input_base_minor": input_base_minor,
-            "recoverable_input_vat_minor": input_vat_minor,
-            "net_vat_payable_minor": net_vat_payable_minor,
-        },
+        "vat_201": vat_201,
         "totals": totals.to_json(),
         "by_rate": by_rate_arr,
         "by_month": by_month_arr

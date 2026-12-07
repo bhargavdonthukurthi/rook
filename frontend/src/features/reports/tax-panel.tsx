@@ -21,7 +21,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { formatCalendarDate } from "../../domain/dates";
 import { formatNumber } from "../../domain/number-format";
 import { formatMoney } from "../../domain/money";
-import { formatTaxRate } from "../../domain/sales-tax";
+import { formatTaxRate, orgTaxJurisdiction } from "../../domain/sales-tax";
 import { ExportButton } from "../exports/public";
 import { SalesRangeBar } from "../sales/public";
 import { useReportRange } from "./use-report-range";
@@ -64,6 +64,11 @@ export function TaxPanel() {
   const failed = query.isError ? safeMessage(query.error) : undefined;
   const reportCurrency = data?.currency || currency;
   const label = data?.tax.label || "Tax";
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = data?.tax_regime ? data.tax_regime === "uae" : jurisdiction === "uae";
+  const isIndia = data?.tax_regime
+    ? data.tax_regime === "india"
+    : jurisdiction === "india";
 
 
   const rateColumns = useMemo<ColumnDef<RateRow>[]>(
@@ -183,7 +188,21 @@ export function TaxPanel() {
           />
         </SummaryStrip>
       </div>
-      {data?.vat_201 && (
+      {data && !data.tax.registration_number && (
+        <InlineAlert tone="warning" title={isIndia ? "GSTIN not configured" : isUae ? "TRN not configured" : "Tax registration not configured"}>
+          {isIndia
+            ? "Add your 15-character GSTIN in Organization Profile before using GST reports for statutory filing."
+            : isUae
+              ? "Add your 15-digit FTA TRN in Organization Profile before using UAE VAT 201 summaries for filing."
+              : "Set a tax registration number in Organization Profile so it prints on tax reports."}
+        </InlineAlert>
+      )}
+      {data && isIndia && (
+        <InlineAlert tone="info" title="India GST Summary">
+          Figures reflect Indian GST output tax collected less return adjustments by rate and period (CGST/SGST intra-state and IGST inter-state). UAE VAT 201 boxes are hidden for India organizations.
+        </InlineAlert>
+      )}
+      {isUae && data?.vat_201 && (
         <div className="reports-strip" data-tiles="4" aria-busy={pending || undefined}>
           <SummaryStrip label="VAT 201 Output & Input Summary">
             <SummaryTile

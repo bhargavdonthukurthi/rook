@@ -22,7 +22,8 @@ const ORG_CONTEXT_CACHE_TTL: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub(crate) struct OrgContextCache {
-    entries: std::sync::Arc<std::sync::RwLock<HashMap<(usize, i64, i64, i64), (OrgContext, Instant)>>>,
+    entries:
+        std::sync::Arc<std::sync::RwLock<HashMap<(usize, i64, i64, i64), (OrgContext, Instant)>>>,
     ttl: Duration,
 }
 
@@ -721,7 +722,7 @@ pub struct CurrentUser {
     pub api_key_scopes: Option<HashSet<String>>,
 }
 
-fn extract_bearer_token(parts: &Parts) -> Result<&str, Response> {
+fn extract_bearer_token(parts: &Parts) -> Result<&str, Box<Response>> {
     let auth_header = parts
         .headers
         .get("Authorization")
@@ -732,20 +733,24 @@ fn extract_bearer_token(parts: &Parts) -> Result<&str, Response> {
             header[7..].trim()
         }
         _ => {
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "Authentication is required"})),
-            )
-                .into_response());
+            return Err(Box::new(
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"detail": "Authentication is required"})),
+                )
+                    .into_response(),
+            ));
         }
     };
 
     if token.is_empty() {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"detail": "Authentication is required"})),
-        )
-            .into_response());
+        return Err(Box::new(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "Authentication is required"})),
+            )
+                .into_response(),
+        ));
     }
 
     Ok(token)
@@ -755,7 +760,7 @@ async fn verify_jwt_user(
     conn: &Connection,
     user_id: i64,
     expected_token_version: i64,
-) -> Result<bool, Response> {
+) -> Result<bool, Box<Response>> {
     let mut rows = conn
         .query(
             "SELECT is_super_admin, status, token_version FROM users WHERE id = ?1",
@@ -764,22 +769,26 @@ async fn verify_jwt_user(
         .await
         .map_err(|err| {
             tracing::error!("Database query error verifying user account: {:?}", err);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"detail": "Internal server error"})),
+            Box::new(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response(),
             )
-                .into_response()
         })?;
 
     let (is_super_admin, status, live_token_version) = match rows.next().await {
         Ok(Some(row)) => {
             let user_json = row_to_json(&row).map_err(|err| {
                 tracing::error!("Error mapping user row to json: {:?}", err);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
+                Box::new(
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({"detail": "Internal server error"})),
+                    )
+                        .into_response(),
                 )
-                    .into_response()
             })?;
             let is_super_admin = user_json
                 .get("is_super_admin")
@@ -798,29 +807,35 @@ async fn verify_jwt_user(
             (is_super_admin, status, live_token_version)
         }
         Ok(None) => {
-            return Err((
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"detail": "User account is unavailable"})),
-            )
-                .into_response());
+            return Err(Box::new(
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"detail": "User account is unavailable"})),
+                )
+                    .into_response(),
+            ));
         }
         Err(err) => {
             tracing::error!("Database row read error verifying user account: {:?}", err);
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"detail": "Internal server error"})),
-            )
-                .into_response());
+            return Err(Box::new(
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response(),
+            ));
         }
     };
     drop(rows);
 
     if status != "active" || expected_token_version != live_token_version {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"detail": "User account is unavailable"})),
-        )
-            .into_response());
+        return Err(Box::new(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"detail": "User account is unavailable"})),
+            )
+                .into_response(),
+        ));
     }
 
     Ok(is_super_admin)
@@ -835,7 +850,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let app_state = AppState::from_ref(state);
-        let token = extract_bearer_token(parts)?;
+        let token = extract_bearer_token(parts).map_err(|r| *r)?;
 
         if token.starts_with("rk_live_") {
             let conn = app_state.conn().map_err(|_| {
@@ -971,7 +986,9 @@ where
                 .into_response()
         })?;
 
-        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version).await?;
+        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version)
+            .await
+            .map_err(|r| *r)?;
 
         Ok(CurrentUser {
             user_id,
@@ -1404,7 +1421,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let app_state = AppState::from_ref(state);
-        let token = extract_bearer_token(parts)?.to_string();
+        let token = extract_bearer_token(parts).map_err(|r| *r)?.to_string();
 
         // Extract org_id from path before awaiting DB calls
         let path_params =
@@ -1442,14 +1459,15 @@ where
                     )
                         .into_response());
                 }
-                let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| {
-                    tracing::error!("Database error loading org modules: {:?}", err);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"detail": "Internal server error"})),
-                    )
-                        .into_response()
-                })?;
+                let enabled_modules =
+                    active_modules_for_org(&conn, org_id).await.map_err(|err| {
+                        tracing::error!("Database error loading org modules: {:?}", err);
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"detail": "Internal server error"})),
+                        )
+                            .into_response()
+                    })?;
                 let scopes = user.api_key_scopes.unwrap_or_default();
                 let derived_role = if scopes.iter().any(|s| {
                     matches!(
@@ -1527,7 +1545,11 @@ where
             .conn()
             .map_err(|e| conn_err("loading org modules", e))?;
 
-        let user_fut = verify_jwt_user(&conn_user, user_id, claims.token_version);
+        let user_fut = async {
+            verify_jwt_user(&conn_user, user_id, claims.token_version)
+                .await
+                .map_err(|r| *r)
+        };
         let member_fut = async {
             query_org_membership_raw(&conn_member, user_id, org_id)
                 .await
@@ -1822,9 +1844,21 @@ mod tests {
         );
 
         cache.insert(100, 42, 1, 3, ctx.clone(), t0);
-        assert!(cache.get(100, 42, 1, 3, t0 + Duration::from_secs(10)).is_some());
-        assert!(cache.get(100, 42, 1, 4, t0 + Duration::from_secs(10)).is_none());
-        assert!(cache.get(100, 42, 1, 3, t0 + Duration::from_secs(16)).is_none());
+        assert!(
+            cache
+                .get(100, 42, 1, 3, t0 + Duration::from_secs(10))
+                .is_some()
+        );
+        assert!(
+            cache
+                .get(100, 42, 1, 4, t0 + Duration::from_secs(10))
+                .is_none()
+        );
+        assert!(
+            cache
+                .get(100, 42, 1, 3, t0 + Duration::from_secs(16))
+                .is_none()
+        );
 
         cache.insert(100, 42, 1, 3, ctx.clone(), t0);
         cache.invalidate_org(1);

@@ -9,6 +9,7 @@ import {
   CurrencyAmount,
   DataTable,
   ErrorState,
+  InlineAlert,
   MoneyText,
   SummaryStrip,
   SummaryTile,
@@ -235,6 +236,25 @@ export function StockPanel() {
           />
         </SummaryStrip>
       </div>
+      {valued && (totals?.items_without_cost ?? 0) > 0 && (
+        <InlineAlert
+          tone="warning"
+          title={
+            (totals?.stock_value_minor ?? 0) === 0
+              ? "Stock valuation is incomplete (cost prices unset)"
+              : "Stock valuation is partial"
+          }
+        >
+          {(totals?.stock_value_minor ?? 0) === 0
+            ? `${formatNumber(totals?.items_without_cost ?? 0)} tracked ${(totals?.items_without_cost ?? 0) === 1 ? "item has" : "items have"} no unit cost set, so total stock value shows zero. Set cost prices in Price Book to value your stock.`
+            : `${formatNumber(totals?.items_without_cost ?? 0)} tracked ${(totals?.items_without_cost ?? 0) === 1 ? "item has" : "items have"} no unit cost set and ${(totals?.items_without_cost ?? 0) === 1 ? "is" : "are"} excluded from the total valuation.`}
+        </InlineAlert>
+      )}
+      {(totals?.negative_count ?? 0) > 0 && (
+        <InlineAlert tone="error" title="Negative stock detected">
+          {`${formatNumber(totals?.negative_count ?? 0)} tracked ${(totals?.negative_count ?? 0) === 1 ? "item shows" : "items show"} negative stock on hand (counter sales exceeded recorded stock). Review receipts or record stock adjustments in Inventory.`}
+        </InlineAlert>
+      )}
       <div className="reports-table">
         {view === "item" ? (
           <DataTable

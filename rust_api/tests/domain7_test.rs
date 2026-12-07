@@ -795,3 +795,69 @@ fn test_worker_utilities() {
     let default_hb = default_heartbeat_path();
     assert!(!default_hb.as_os_str().is_empty());
 }
+
+#[tokio::test]
+async fn test_reminder_worker_skips_missing_email_and_deduplicates_pending_reminders() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, currency) VALUES (1, 'org-rem', 'Reminder Org', 'active', 'AED')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'invoices', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Invoice 601 has no email; Invoice 602 has a valid email
+    conn.execute(
+        "INSERT INTO documents (id, org_id, kind, reference, status, due_date, balance_due_minor, currency, recipient, client_email) \
+         VALUES (601, 1, 'invoice', 'INV-601', 'approved', '2026-03-01', 50000, 'AED', 'No Email Client', ''), \
+                (602, 1, 'invoice', 'INV-602', 'approved', '2026-03-01', 75000, 'AED', 'Email Client', 'pay@example.com')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let day7 = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+    detect_overdue_invoices(&conn, day7, &DEFAULT_OVERDUE_THRESHOLDS)
+        .await
+        .unwrap();
+    let created_first = run_consumer(&conn, 50).await.unwrap();
+    assert_eq!(
+        created_first, 1,
+        "Only INV-602 should queue an email reminder"
+    );
+
+    // Cross the next threshold while first draft is still pending -> should not duplicate
+    let day15 = NaiveDate::from_ymd_opt(2026, 3, 16).unwrap();
+    detect_overdue_invoices(&conn, day15, &DEFAULT_OVERDUE_THRESHOLDS)
+        .await
+        .unwrap();
+    let created_second = run_consumer(&conn, 50).await.unwrap();
+    assert_eq!(
+        created_second, 0,
+        "Pending reminder should not be duplicated"
+    );
+
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM notification_drafts WHERE org_id = 1 AND kind = 'invoice_reminder'", ())
+        .await
+        .unwrap();
+    let cnt = rows
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get_value(0)
+        .unwrap()
+        .as_integer()
+        .copied()
+        .unwrap();
+    assert_eq!(cnt, 1);
+}

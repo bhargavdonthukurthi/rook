@@ -35,6 +35,26 @@ pub async fn list_drafts(
     Ok(out)
 }
 
+pub async fn get_draft(
+    conn: &Connection,
+    org_id: i64,
+    draft_id: i64,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT * FROM notification_drafts WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(draft_id)],
+        )
+        .await?;
+
+    let row = rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::CustomNotFound("Notification draft not found".to_string()))?;
+
+    row_to_json(&row)
+}
+
 pub async fn decide_draft(
     conn: &Connection,
     org_id: i64,

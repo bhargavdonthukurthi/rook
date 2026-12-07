@@ -222,8 +222,8 @@ pub fn normalize_extracted_payload(
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&i| i < width);
         let amount_col = explicit_amount_col.or_else(|| detect_amount_column(&headers));
-        let label = opt_trimmed_string(obj.get("label"))
-            .unwrap_or_else(|| format!("Section {}", idx + 1));
+        let label =
+            opt_trimmed_string(obj.get("label")).unwrap_or_else(|| format!("Section {}", idx + 1));
         let hide_headers = obj
             .get("hide_headers")
             .and_then(|v| v.as_bool())
@@ -243,7 +243,9 @@ pub fn normalize_extracted_payload(
     }
 
     if normalized_tables.is_empty() {
-        return Err("AI extractor could not find any non-empty tables in this document.".to_string());
+        return Err(
+            "AI extractor could not find any non-empty tables in this document.".to_string(),
+        );
     }
 
     if let Some(last) = normalized_tables.last_mut().and_then(|v| v.as_object_mut()) {
@@ -260,7 +262,10 @@ pub fn normalize_extracted_payload(
     if !additional.is_empty()
         && let Some(obj) = subtotal_probe.as_object_mut()
     {
-        obj.insert("additionalTables".to_string(), Value::Array(additional.clone()));
+        obj.insert(
+            "additionalTables".to_string(),
+            Value::Array(additional.clone()),
+        );
     }
     let computed_total_minor = custom_table_subtotal_minor(&subtotal_probe, exponent);
 
@@ -359,7 +364,10 @@ pub async fn extract_with_gemini(
         .and_then(|cand| cand.get("content"))
         .and_then(|content| content.get("parts"))
         .and_then(|parts| parts.as_array())
-        .and_then(|arr| arr.iter().find_map(|p| p.get("text").and_then(|t| t.as_str())))
+        .and_then(|arr| {
+            arr.iter()
+                .find_map(|p| p.get("text").and_then(|t| t.as_str()))
+        })
         .ok_or_else(|| "AI extractor response did not contain candidate JSON text.".to_string())?;
 
     let parsed: Value = serde_json::from_str(strip_code_fences(text_part))
@@ -426,6 +434,9 @@ mod tests {
             canonical_media_mime("scan.jpeg", "image/jpeg"),
             Some("image/jpeg")
         );
-        assert_eq!(canonical_media_mime("sheet.xlsx", "application/octet-stream"), None);
+        assert_eq!(
+            canonical_media_mime("sheet.xlsx", "application/octet-stream"),
+            None
+        );
     }
 }

@@ -426,4 +426,21 @@ describe("PaymentApplicationDetailPage", () => {
     expect(screen.getByRole("button", { name: /Mark Certified/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Generate Tax Invoice/i })).toBeDisabled();
   });
+
+  test("disables submit, certification, and invoicing when completed work or total amount is zero", async () => {
+    await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      app: {
+        ...mockApp,
+        status: "draft",
+        current_work_minor: 0,
+        total_amount_minor: 0,
+      },
+    });
+
+    await screen.findByText("Zero-value payment application");
+    expect(screen.getByRole("button", { name: /Submit Claim/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Mark Certified/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Generate Tax Invoice/i })).toBeDisabled();
+  });
 });

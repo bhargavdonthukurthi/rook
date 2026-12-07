@@ -5,22 +5,16 @@ use axum::{
 use http_body_util::BodyExt;
 use libsql::Builder;
 use rust_api::{
-    auth::make_access_token,
-    config::Config,
-    migrations::migrate,
-    routes::create_router,
-    state::AppState,
-    storage::ObjectStorage,
+    auth::make_access_token, config::Config, migrations::migrate, routes::create_router,
+    state::AppState, storage::ObjectStorage,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
 async fn setup_import_test_state() -> AppState {
-    let db_path = std::env::temp_dir().join(format!(
-        "test_document_imports_{}.db",
-        uuid::Uuid::new_v4()
-    ));
+    let db_path =
+        std::env::temp_dir().join(format!("test_document_imports_{}.db", uuid::Uuid::new_v4()));
     let db = Builder::new_local(db_path.to_str().unwrap())
         .build()
         .await
@@ -139,10 +133,7 @@ async fn test_csv_import_job_lifecycle_tenant_isolation_and_draft_commit() {
                     format!("multipart/form-data; boundary={}", boundary),
                 )
                 .body(Body::from(multipart_body(
-                    boundary,
-                    "boq.csv",
-                    "text/csv",
-                    csv_bytes,
+                    boundary, "boq.csv", "text/csv", csv_bytes,
                 )))
                 .unwrap(),
         )
@@ -211,7 +202,10 @@ async fn test_csv_import_job_lifecycle_tenant_isolation_and_draft_commit() {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri(format!("/api/v1/organizations/1/document-imports/{}", job_id))
+                    .uri(format!(
+                        "/api/v1/organizations/1/document-imports/{}",
+                        job_id
+                    ))
                     .header("Authorization", format!("Bearer {}", owner1))
                     .body(Body::empty())
                     .unwrap(),
@@ -240,7 +234,10 @@ async fn test_csv_import_job_lifecycle_tenant_isolation_and_draft_commit() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/api/v1/organizations/2/document-imports/{}", job_id))
+                .uri(format!(
+                    "/api/v1/organizations/2/document-imports/{}",
+                    job_id
+                ))
                 .header("Authorization", format!("Bearer {}", owner2))
                 .body(Body::empty())
                 .unwrap(),
@@ -324,10 +321,9 @@ async fn test_gemini_extractor_populates_multi_table_job_and_commits_draft() {
             }
             let body_bytes = req.into_body().collect().await.unwrap().to_bytes();
             let body_json: Value = serde_json::from_slice(&body_bytes).unwrap();
-            let inline_mime =
-                body_json["contents"][0]["parts"][0]["inlineData"]["mimeType"]
-                    .as_str()
-                    .unwrap_or("");
+            let inline_mime = body_json["contents"][0]["parts"][0]["inlineData"]["mimeType"]
+                .as_str()
+                .unwrap_or("");
             assert_eq!(inline_mime, "application/pdf");
 
             let extracted = json!({
@@ -424,7 +420,10 @@ async fn test_gemini_extractor_populates_multi_table_job_and_commits_draft() {
         "extracted_ai"
     );
     assert_eq!(ready_job["parsed_payload"]["reference_hint"], "PAY-APP-02");
-    assert_eq!(ready_job["parsed_payload"]["reconciliation"]["matches"], true);
+    assert_eq!(
+        ready_job["parsed_payload"]["reconciliation"]["matches"],
+        true
+    );
     assert_eq!(
         ready_job["parsed_payload"]["additional_tables"]
             .as_array()
@@ -440,7 +439,10 @@ async fn test_gemini_extractor_populates_multi_table_job_and_commits_draft() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/organizations/1/document-imports/{}/commit", job_id))
+                .uri(format!(
+                    "/api/v1/organizations/1/document-imports/{}/commit",
+                    job_id
+                ))
                 .header("Authorization", format!("Bearer {}", owner1))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
@@ -564,10 +566,7 @@ async fn test_sse_stream_pushes_import_status_and_enforces_tenant_isolation() {
                     format!("multipart/form-data; boundary={}", boundary),
                 )
                 .body(Body::from(multipart_body(
-                    boundary,
-                    "org2.csv",
-                    "text/csv",
-                    csv_bytes,
+                    boundary, "org2.csv", "text/csv", csv_bytes,
                 )))
                 .unwrap(),
         )
@@ -588,10 +587,7 @@ async fn test_sse_stream_pushes_import_status_and_enforces_tenant_isolation() {
                     format!("multipart/form-data; boundary={}", boundary),
                 )
                 .body(Body::from(multipart_body(
-                    boundary,
-                    "org1.csv",
-                    "text/csv",
-                    csv_bytes,
+                    boundary, "org1.csv", "text/csv", csv_bytes,
                 )))
                 .unwrap(),
         )
@@ -606,12 +602,12 @@ async fn test_sse_stream_pushes_import_status_and_enforces_tenant_isolation() {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline - tokio::time::Instant::now();
-        if let Ok(Some(Ok(frame))) = tokio::time::timeout(remaining, body.frame()).await {
-            if let Some(bytes) = frame.data_ref() {
-                collected.push_str(&String::from_utf8_lossy(bytes));
-                if collected.contains("\"status\":\"ready\"") && collected.contains(&org1_job_id) {
-                    break;
-                }
+        if let Ok(Some(Ok(frame))) = tokio::time::timeout(remaining, body.frame()).await
+            && let Some(bytes) = frame.data_ref()
+        {
+            collected.push_str(&String::from_utf8_lossy(bytes));
+            if collected.contains("\"status\":\"ready\"") && collected.contains(&org1_job_id) {
+                break;
             }
         }
     }

@@ -194,3 +194,22 @@ test("India organization shows GST slabs, breakdown, and Indian GST compliance",
     screen.getByText("Indian GST Compliance Active:"),
   ).toBeInTheDocument();
 });
+
+test("India or UAE org with missing tax registration shows setup incomplete warning instead of active compliance", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/tax-rates`, () => HttpResponse.json([])),
+  );
+  await coreSetup(
+    "/org/21/settings/taxes",
+    "owner",
+    ["clients", "customer_accounts"],
+    {
+      ...coreOrg,
+      currency: "INR",
+      tax_id: "",
+      meta_json: { country: "IN" },
+    },
+  );
+  expect(await screen.findByText("Indian GST setup incomplete")).toBeInTheDocument();
+  expect(screen.queryByText("Indian GST Compliance Active:")).not.toBeInTheDocument();
+});

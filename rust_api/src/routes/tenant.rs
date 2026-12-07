@@ -209,39 +209,58 @@ pub async fn approve_notification_draft(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let mut draft =
-        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+    let send_email = body.is_some_and(|b| b.0.send_email);
+    let existing = automation::get_draft(&conn, ctx.org_id, draft_id).await?;
+    let status = existing
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status != "pending" {
+        return Err(AppError::Conflict(
+            "Draft has already been decided".to_string(),
+        ));
+    }
 
-    if body.is_some_and(|b| b.0.send_email) {
-        let recipient = draft
+    let delivery = if send_email {
+        let recipient = existing
             .get("recipient")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim()
             .to_string();
-        if !recipient.is_empty() {
-            let entity_type = draft
-                .get("entity_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("documents")
-                .to_string();
-            let mapped_entity = if entity_type == "documents" {
-                "document".to_string()
-            } else {
-                entity_type
-            };
-            let entity_id = draft.get("entity_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let title = draft
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Notification")
-                .to_string();
-            let text_body = draft
-                .get("body")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let delivery = crate::email::send_org_email(
+        if recipient.is_empty() || !recipient.contains('@') {
+            return Err(AppError::UnprocessableEntity(
+                "Cannot send email: no valid recipient email is set on this reminder. Update the customer email or approve without sending."
+                    .to_string(),
+            ));
+        }
+
+        let entity_type = existing
+            .get("entity_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("documents")
+            .to_string();
+        let mapped_entity = if entity_type == "documents" {
+            "document".to_string()
+        } else {
+            entity_type
+        };
+        let entity_id = existing
+            .get("entity_id")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let title = existing
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Notification")
+            .to_string();
+        let text_body = existing
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        Some(
+            crate::email::send_org_email(
                 &conn,
                 &state.config,
                 &state.storage,
@@ -259,11 +278,18 @@ pub async fn approve_notification_draft(
                     attachment_filename: None,
                 },
             )
-            .await?;
-            if let Some(obj) = draft.as_object_mut() {
-                obj.insert("email_delivery".to_string(), delivery);
-            }
-        }
+            .await?,
+        )
+    } else {
+        None
+    };
+
+    let mut draft =
+        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+    if let Some(delivery_json) = delivery
+        && let Some(obj) = draft.as_object_mut()
+    {
+        obj.insert("email_delivery".to_string(), delivery_json);
     }
 
     Ok(Json(draft))

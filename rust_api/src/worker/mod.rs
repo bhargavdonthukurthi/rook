@@ -163,7 +163,7 @@ pub async fn emit_system_event(
         .await;
 
     match res {
-        Ok(_) => Ok(true),
+        Ok(affected) => Ok(affected > 0),
         Err(_) => Ok(false),
     }
 }
@@ -425,6 +425,31 @@ pub async fn create_draft(
     dedupe_key: &str,
     meta: Option<&JsonValue>,
 ) -> Result<bool, AppError> {
+    if kind == "invoice_reminder"
+        && channel == "email"
+        && (recipient.trim().is_empty() || !recipient.contains('@'))
+    {
+        return Ok(false);
+    }
+
+    if kind == "invoice_reminder"
+        && let Some(eid) = entity_id
+    {
+        let mut pending = conn
+            .query(
+                "SELECT 1 FROM notification_drafts \
+                 WHERE org_id = ? AND kind = 'invoice_reminder' AND entity_id = ? AND status = 'pending' \
+                 LIMIT 1",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(eid)],
+            )
+            .await?;
+        let exists = pending.next().await?.is_some();
+        while pending.next().await?.is_some() {}
+        if exists {
+            return Ok(false);
+        }
+    }
+
     let meta_str = meta
         .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
         .unwrap_or_else(|| "{}".to_string());
@@ -457,7 +482,7 @@ pub async fn create_draft(
         .await;
 
     match res {
-        Ok(_) => Ok(true),
+        Ok(affected) => Ok(affected > 0),
         Err(_) => Ok(false),
     }
 }
@@ -522,7 +547,26 @@ pub async fn draft_for_event(
                 .map(|s| s.to_string())
                 .unwrap_or_default();
 
-            if status == "void" || bal_m <= 0 {
+            if status == "void" || status == "draft" || bal_m <= 0 {
+                return Ok(None);
+            }
+
+            let trimmed_email = email.trim();
+            if trimmed_email.is_empty() || !trimmed_email.contains('@') {
+                return Ok(None);
+            }
+
+            let mut existing_pending = conn
+                .query(
+                    "SELECT 1 FROM notification_drafts \
+                     WHERE org_id = ? AND kind = 'invoice_reminder' AND entity_id = ? AND status = 'pending' \
+                     LIMIT 1",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+                )
+                .await?;
+            let has_pending = existing_pending.next().await?.is_some();
+            while existing_pending.next().await?.is_some() {}
+            if has_pending {
                 return Ok(None);
             }
 
@@ -617,7 +661,7 @@ pub async fn draft_for_event(
                 "source_event_id": event_id,
                 "dedupe_key": dedupe_key,
                 "recipient": "",
-                "channel": "email",
+                "channel": "internal",
                 "title": title,
                 "body": body,
                 "meta": { "event_type": event_type }

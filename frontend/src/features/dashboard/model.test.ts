@@ -25,14 +25,14 @@ const row = (values: Record<string, unknown>) =>
     retention_release_date: "2026-10-31",
     ...values,
   });
-test("source UTC created month includes draft but excludes void, previous month and quote; retention requires paid_retention held", () => {
+test("source UTC created month excludes draft, open, pending_approval, void, previous month and quote; retention requires paid_retention held", () => {
   expect(
     groupedInvoiceMetrics(
       [
         row({}),
         row({ id: 2, status: "void", total_minor: 900 }),
-        row({ id: 3, created_at: "2026-10-31T23:59:59Z", total_minor: 800 }),
-        row({ id: 4, kind: "quote", total_minor: 700 }),
+        row({ id: 3, status: "approved", created_at: "2026-10-31T23:59:59Z", total_minor: 800 }),
+        row({ id: 4, kind: "quote", status: "approved", total_minor: 700 }),
         row({ id: 5, status: "paid_retention", total_minor: 50 }),
         row({
           id: 6,
@@ -41,19 +41,21 @@ test("source UTC created month includes draft but excludes void, previous month 
           total_minor: 20,
         }),
         row({ id: 7, status: "open", total_minor: 10 }),
+        row({ id: 8, status: "pending_approval", total_minor: 40 }),
+        row({ id: 9, status: "approved", total_minor: 123 }),
       ],
       "USD",
       now,
     ),
-  ).toEqual([{ currency: "USD", month: 203, held: 12 }]);
+  ).toEqual([{ currency: "USD", month: 193, held: 12 }]);
 });
 test("0/2/3 exponent groups preserve saved minors; never combine currencies or use rounded major values", () => {
   expect(
     groupedInvoiceMetrics(
       [
-        row({ currency: "JPY", total_minor: 123, total: 999 }),
-        row({ currency: "USD", total_minor: 123, total: 999 }),
-        row({ currency: "KWD", total_minor: 123, total: 999 }),
+        row({ status: "approved", currency: "JPY", total_minor: 123, total: 999 }),
+        row({ status: "approved", currency: "USD", total_minor: 123, total: 999 }),
+        row({ status: "approved", currency: "KWD", total_minor: 123, total: 999 }),
       ],
       "USD",
       now,

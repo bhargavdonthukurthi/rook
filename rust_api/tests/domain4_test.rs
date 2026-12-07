@@ -1601,7 +1601,10 @@ async fn test_sale_split_tender_creates_multiple_payments() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri(format!("/api/v1/organizations/1/customer-accounts/{}/statement", cid))
+                .uri(format!(
+                    "/api/v1/organizations/1/customer-accounts/{}/statement",
+                    cid
+                ))
                 .header("Authorization", format!("Bearer {}", token))
                 .body(Body::empty())
                 .unwrap(),
@@ -1734,7 +1737,10 @@ async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v1/organizations/1/suppliers/{}/bills", sup_id))
+                .uri(format!(
+                    "/api/v1/organizations/1/suppliers/{}/bills",
+                    sup_id
+                ))
                 .header("Authorization", format!("Bearer {}", token))
                 .header("Content-Type", "application/json")
                 .body(Body::from(

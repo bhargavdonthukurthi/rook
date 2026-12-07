@@ -3367,6 +3367,7 @@ pub async fn list_customer_accounts(
     let mut total_owed_minor = 0i64;
     let mut customers_owing = 0i64;
     let mut total_overdue_minor = 0i64;
+    let mut overdue_accounts_count = 0i64;
     let mut customers_over_limit = 0i64;
 
     for client in &clients {
@@ -3413,6 +3414,9 @@ pub async fn list_customer_accounts(
             customers_owing += 1;
         }
         total_overdue_minor += overdue_amt;
+        if overdue_amt > 0 {
+            overdue_accounts_count += 1;
+        }
         if is_over {
             customers_over_limit += 1;
         }
@@ -3442,13 +3446,15 @@ pub async fn list_customer_accounts(
     let mut filtered: Vec<Value> = accounts
         .into_iter()
         .filter(|a| {
-            if !include_walk_in && a["_walk_in"].as_bool().unwrap_or(false) {
+            let bal = a["balance_minor"].as_i64().unwrap_or(0);
+            let ov = a["overdue_minor"].as_i64().unwrap_or(0);
+            if !include_walk_in && a["_walk_in"].as_bool().unwrap_or(false) && bal == 0 && ov == 0 {
                 return false;
             }
-            if only_owing && a["balance_minor"].as_i64().unwrap_or(0) <= 0 {
+            if only_owing && bal <= 0 {
                 return false;
             }
-            if overdue && a["overdue_minor"].as_i64().unwrap_or(0) <= 0 {
+            if overdue && ov <= 0 {
                 return false;
             }
             if over_limit && !a["over_limit"].as_bool().unwrap_or(false) {
@@ -3503,6 +3509,7 @@ pub async fn list_customer_accounts(
             "total_owed_minor": total_owed_minor,
             "customers_owing": customers_owing,
             "overdue_minor": total_overdue_minor,
+            "overdue_accounts_count": overdue_accounts_count,
             "customers_over_limit": customers_over_limit,
         }
     }))
@@ -3523,7 +3530,8 @@ pub async fn get_customer_accounts_overview(
     let next_ym: String = add_days(&month_start, 31).chars().take(7).collect();
     let next_month_start = format!("{}-01", next_ym);
 
-    let accounts_fut = list_customer_accounts(db, org_id, None, false, false, true, 10000, 0, false);
+    let accounts_fut =
+        list_customer_accounts(db, org_id, None, false, false, true, 10000, 0, false);
 
     let trend_fut = async {
         let trend_sql = r#"
@@ -3699,7 +3707,9 @@ pub async fn get_customer_accounts_overview(
         "totals": {
             "owed_minor": summary["total_owed_minor"],
             "overdue_minor": summary["overdue_minor"],
+            "overdue_accounts_count": summary["overdue_accounts_count"],
             "customers_owing": summary["customers_owing"],
+            "customers_over_limit": summary["customers_over_limit"],
             "sales_today_minor": today_slot.0,
             "sales_month_minor": month_sales,
             "sales_count_month": month_sales_count,

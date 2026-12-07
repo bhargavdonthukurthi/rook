@@ -231,10 +231,16 @@ pub async fn create_job(
 
     find_job(db, org_id, job_id)
         .await?
-        .ok_or(AppError::Internal("Failed to load created import job".to_string()))
+        .ok_or(AppError::Internal(
+            "Failed to load created import job".to_string(),
+        ))
 }
 
-pub async fn find_job(db: &Connection, org_id: i64, job_id: &str) -> Result<Option<Value>, AppError> {
+pub async fn find_job(
+    db: &Connection,
+    org_id: i64,
+    job_id: &str,
+) -> Result<Option<Value>, AppError> {
     let mut rows = db
         .query(
             "SELECT id, org_id, user_id, source_name, mime_type, file_size_bytes, storage_key,
@@ -294,8 +300,9 @@ pub async fn mark_ready(
     job_id: &str,
     parsed_payload: &Value,
 ) -> Result<(), AppError> {
-    let serialized = serde_json::to_string(parsed_payload)
-        .map_err(|e| AppError::Internal(format!("Failed to serialize parsed import payload: {}", e)))?;
+    let serialized = serde_json::to_string(parsed_payload).map_err(|e| {
+        AppError::Internal(format!("Failed to serialize parsed import payload: {}", e))
+    })?;
     db.execute(
         "UPDATE document_import_jobs
          SET status = 'ready', parsed_payload_json = ?, error_message = NULL, updated_at = datetime('now')
@@ -511,11 +518,20 @@ mod tests {
     #[test]
     fn supported_file_types_and_filename_sanitization() {
         assert!(is_supported_import_file("invoice.pdf", "application/pdf"));
-        assert!(is_supported_import_file("boq.xlsx", "application/octet-stream"));
+        assert!(is_supported_import_file(
+            "boq.xlsx",
+            "application/octet-stream"
+        ));
         assert!(is_supported_import_file("items.csv", "text/csv"));
         assert!(is_supported_import_file("scan.PNG", "image/png"));
-        assert!(!is_supported_import_file("malware.exe", "application/x-msdownload"));
-        assert_eq!(sanitize_filename("../../my boq (final).csv"), "my_boq__final_.csv");
+        assert!(!is_supported_import_file(
+            "malware.exe",
+            "application/x-msdownload"
+        ));
+        assert_eq!(
+            sanitize_filename("../../my boq (final).csv"),
+            "my_boq__final_.csv"
+        );
     }
 
     #[test]
@@ -525,7 +541,10 @@ mod tests {
         assert_eq!(payload["kind"], "invoice");
         assert_eq!(payload["extraction_status"], "parsed_csv");
         assert_eq!(payload["custom_table"]["amount_column_index"], 2);
-        assert_eq!(payload["custom_table"]["rows"][0][1], "Supply, install & test");
+        assert_eq!(
+            payload["custom_table"]["rows"][0][1],
+            "Supply, install & test"
+        );
     }
 
     #[test]

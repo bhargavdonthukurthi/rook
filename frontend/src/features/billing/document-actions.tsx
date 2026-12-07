@@ -178,17 +178,31 @@ function QuoteActions({
           Create project from quote
         </Button>
       )}
-      {projectEnabled && approved && ratesOnly && (
-        <Link
-          className={buttonVariants({
-            variant: presentation === "detail" ? "secondary" : "ghost",
-          })}
-          to={`/org/${context.orgId}/projects?new=1&clientId=${row.client_id ?? ""}&name=${encodeURIComponent(row.recipient || "")}&tagline=${encodeURIComponent(`Scope from Quote ${row.reference || row.id}`)}`}
-        >
-          {presentation === "detail" && <FolderPlus aria-hidden="true" />}
-          Create manual project
-        </Link>
-      )}
+      {projectEnabled && approved && ratesOnly && (() => {
+        const search = new URLSearchParams({ new: "1" });
+        if (row.client_id) search.set("clientId", String(row.client_id));
+        if (row.recipient) search.set("clientName", row.recipient);
+        const suggestedName =
+          (row.project || "").trim() ||
+          (row.reference ? `${row.reference} Project` : "");
+        if (suggestedName) search.set("name", suggestedName);
+        search.set(
+          "tagline",
+          `Scope from Quote ${row.reference || row.id}${row.recipient ? ` · ${row.recipient}` : ""}`,
+        );
+        if (row.client_address) search.set("siteAddress", row.client_address);
+        return (
+          <Link
+            className={buttonVariants({
+              variant: presentation === "detail" ? "secondary" : "ghost",
+            })}
+            to={`/org/${context.orgId}/projects?${search.toString()}`}
+          >
+            {presentation === "detail" && <FolderPlus aria-hidden="true" />}
+            Create manual project
+          </Link>
+        );
+      })()}
       {open && (
         <Dialog
           open

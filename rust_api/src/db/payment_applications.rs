@@ -646,6 +646,12 @@ pub async fn save_payment_application(
     let tax_m = (overall_current_m as f64 * (payload.tax_percent / 100.0)).round() as i64;
     let total_m = overall_current_m + tax_m;
 
+    if payload.status.trim().to_lowercase() != "draft" && (current_work_m <= 0 || total_m <= 0) {
+        return Err(AppError::UnprocessableEntity(
+            "Payment applications with zero or negative claim value cannot be submitted; save as draft or add positive work progress first".to_string(),
+        ));
+    }
+
     let mut meta = match payload.meta_json {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),
@@ -815,6 +821,12 @@ pub async fn update_payment_application(
     let overall_current_m = current_work_m - retention_m;
     let tax_m = (overall_current_m as f64 * (payload.tax_percent / 100.0)).round() as i64;
     let total_m = overall_current_m + tax_m;
+
+    if payload.status.trim().to_lowercase() != "draft" && (current_work_m <= 0 || total_m <= 0) {
+        return Err(AppError::UnprocessableEntity(
+            "Payment applications with zero or negative claim value cannot be submitted; save as draft or add positive work progress first".to_string(),
+        ));
+    }
 
     let old_meta = existing
         .get("meta_json")
@@ -1018,6 +1030,23 @@ pub async fn update_payment_application_status(
         ));
     }
 
+    if (target_status == "submitted" || target_status == "certified")
+        && (existing
+            .get("current_work_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            <= 0
+            || existing
+                .get("total_amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                <= 0)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Zero-value or negative payment applications cannot be submitted or certified; use retention release for retention-only claims".to_string(),
+        ));
+    }
+
     if curr_status == target_status {
         return Ok(existing);
     }
@@ -1077,6 +1106,21 @@ pub async fn convert_payment_application_to_invoice(
         return Err(AppError::UnprocessableEntity(
             "Only submitted or certified payment applications can be converted to an invoice"
                 .to_string(),
+        ));
+    }
+    if pay_app
+        .get("current_work_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        <= 0
+        || pay_app
+            .get("total_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            <= 0
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Zero-value payment applications cannot be converted to an invoice; use retention release for retention-only claims".to_string(),
         ));
     }
     if payload.kind != "invoice" {

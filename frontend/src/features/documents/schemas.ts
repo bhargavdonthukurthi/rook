@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { dateOnlySchema } from "../../domain/dates";
-import { normalizeCurrency } from "../../domain/money";
+import { exponentForCurrency, normalizeCurrency } from "../../domain/money";
 import { documentDraft, type DocumentDraft } from "../../domain/document";
 import { TEMPLATE_REF_KEY } from "./templates/template-model";
+/** Matches backend MAX_MINOR (10^13 minor units). */
+export const MAX_DOCUMENT_MINOR = 10_000_000_000_000;
 const calendar = z
   .string()
   .refine((v) => dateOnlySchema.safeParse(v).success, "Enter a valid date");
@@ -73,6 +75,50 @@ export const documentFormSchema = z.object({
   templateRef: z.string().nullable().optional(),
   /** Canvas design the document prints from (`LAYOUT_SNAPSHOT_KEY`); `null` means the fixed-section layout. */
   templateLayoutV2: z.record(z.string(), z.unknown()).optional().nullable(),
+}).superRefine((value, context) => {
+  const factor = 10 ** exponentForCurrency(value.currencyCode);
+  let subtotalMinor = 0;
+  value.items.forEach((item, index) => {
+    if (item.type === "descriptionOnly") return;
+    const qty = item.type === "flatFee" ? 1 : Number(item.quantity);
+    const price = Number(item.unitPrice);
+    if (!Number.isFinite(qty) || !Number.isFinite(price)) return;
+    const lineMinor = Math.round(qty * price * factor);
+    if (!Number.isFinite(lineMinor) || Math.abs(lineMinor) > MAX_DOCUMENT_MINOR) {
+      context.addIssue({
+        code: "custom",
+        path: ["items", index, "unitPrice"],
+        message: "Line amount exceeds maximum supported document limit",
+      });
+      return;
+    }
+    subtotalMinor += lineMinor;
+  });
+  if (Math.abs(subtotalMinor) > MAX_DOCUMENT_MINOR) {
+    context.addIssue({
+      code: "custom",
+      path: ["items"],
+      message: "Document subtotal exceeds maximum supported limit",
+    });
+  }
+  const extraFields = [
+    ["shippingCharges", Number(value.shippingCharges)],
+    ["adjustment", Number(value.adjustment)],
+    ["roundOff", Number(value.roundOff)],
+    ...(value.discountIsPercent ? [] : ([["discountValue", Number(value.discountValue)]] as const)),
+  ] as const;
+  for (const [field, amount] of extraFields) {
+    if (
+      Number.isFinite(amount) &&
+      Math.abs(Math.round(amount * factor)) > MAX_DOCUMENT_MINOR
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: [field],
+        message: "Amount exceeds maximum supported document limit",
+      });
+    }
+  }
 });
 export type DocumentForm = z.infer<typeof documentFormSchema>;
 export function formDefaults(d: DocumentDraft): DocumentForm {

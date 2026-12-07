@@ -44,7 +44,7 @@ export function NewModulesNotice() {
   if (
     dismissed ||
     !canManage(role) ||
-    organization.business_type === "retail" ||
+    organization.business_type !== "custom" ||
     RETAIL_MODULES.some((id) => modules.includes(id))
   )
     return null;

@@ -740,3 +740,91 @@ test("daily shop expenses: confirms before deleting an expense", async () => {
 
   await waitFor(() => expect(deleted).toBe(true));
 });
+
+test("India organization hides UAE VAT 201 summary boxes even if vat_201 appears on tax summary", async () => {
+  const indiaOrg = {
+    ...reportsOrg,
+    currency: "INR",
+    tax_id: "",
+    meta_json: { country: "IN" },
+  };
+  await coreSetup(
+    "/org/21/sales/reports/tax",
+    "owner",
+    reportsModules,
+    indiaOrg,
+  );
+  serveReports(
+    {
+      tax: () => ({
+        currency: "INR",
+        as_of: REPORTS_TODAY,
+        date_from: "2026-10-01",
+        date_to: REPORTS_TODAY,
+        other_currency_count: 0,
+        tax_regime: "india",
+        tax: {
+          enabled: true,
+          label: "GST",
+          registration_number: "",
+          prices_include_tax: false,
+          default_rate: 18,
+        },
+        sales_count: 2,
+        returns_count: 0,
+        b2b_invoices_count: 0,
+        b2b_credit_notes_count: 0,
+        input_purchases_count: 0,
+        vat_201: {
+          standard_rated_supplies_minor: 10000,
+          standard_rated_vat_minor: 500,
+          zero_rated_supplies_minor: 0,
+          exempt_supplies_minor: 0,
+          reverse_charge_supplies_minor: 0,
+          total_output_vat_minor: 500,
+          recoverable_input_base_minor: 0,
+          recoverable_input_vat_minor: 0,
+          net_vat_payable_minor: 500,
+        },
+        totals: {
+          sales_taxable_minor: 10000,
+          sales_tax_minor: 1800,
+          returns_taxable_minor: 0,
+          returns_tax_minor: 0,
+          net_taxable_minor: 10000,
+          net_tax_minor: 1800,
+        },
+        by_rate: [],
+        by_month: [],
+      }),
+    },
+    emptyReportsRequests(),
+    new Map(),
+  );
+
+  expect(await screen.findByText("India GST Summary")).toBeVisible();
+  expect(screen.getByText("GSTIN not configured")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "VAT 201 Output & Input Summary" })).toBeNull();
+});
+
+test("stock value warns clearly when stock value is zero due to unset costs or negative stock exists", async () => {
+  await setup("/org/21/sales/reports/stock", {
+    serve: {
+      stock: (url) => ({
+        ...stockFor(url),
+        totals: {
+          tracked_items: 5,
+          stock_value_minor: 0,
+          archived_stock_value_minor: 0,
+          archived_items_with_stock: 0,
+          items_without_cost: 5,
+          negative_count: 2,
+        },
+      }),
+    },
+  });
+  expect(
+    await screen.findByText("Stock valuation is incomplete (cost prices unset)"),
+  ).toBeVisible();
+  expect(screen.getByText("Negative stock detected")).toBeVisible();
+});

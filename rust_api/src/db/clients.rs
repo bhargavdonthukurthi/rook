@@ -14,7 +14,8 @@ pub async fn list_by_org_paginated(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
-    let mut sql = "SELECT * FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC".to_string();
+    let mut sql =
+        "SELECT * FROM clients WHERE org_id = ? ORDER BY created_at DESC, id DESC".to_string();
     let mut args = vec![LibsqlValue::Integer(org_id)];
     crate::db::append_pagination(&mut sql, &mut args, limit, offset);
     let stmt = db.prepare(&sql).await?;

@@ -2086,6 +2086,52 @@ object.document-preview > iframe {
   padding-top: var(--space-8);
   border-top: 1px solid var(--border);
 }
+.dashboard-view > .page > .page-header {
+  order: 1;
+}
+.dashboard-view > .page > .metric-grid {
+  order: 2;
+}
+.dashboard-view > .page > .dashboard-urgent-slot {
+  order: 3;
+}
+.dashboard-view > .page > .page-content {
+  order: 4;
+}
+.retail-overview-stack {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.retail-overview-stack > .retail-slot-getting-started {
+  order: 1;
+}
+.retail-overview-stack > .retail-slot-metrics {
+  order: 2;
+}
+.retail-overview-stack > .retail-slot-urgent {
+  order: 3;
+}
+.retail-overview-stack > .retail-main-grid {
+  order: 4;
+}
+.retail-overview-stack > .retail-slot-recent {
+  order: 5;
+}
+@media (max-width: 767px) {
+  .dashboard-view > .page > .dashboard-urgent-slot {
+    order: 2;
+  }
+  .dashboard-view > .page > .metric-grid {
+    order: 3;
+  }
+  .retail-overview-stack > .retail-slot-urgent {
+    order: 2;
+  }
+  .retail-overview-stack > .retail-slot-metrics {
+    order: 3;
+  }
+}
 @media (max-width: 1099px) and (min-width: 840px) {
   .sidebar-brand {
     display: flex;

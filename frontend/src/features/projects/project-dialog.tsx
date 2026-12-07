@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { mapFormError } from "../../auth/form-errors";
 import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -35,7 +36,14 @@ export function ProjectDialog({
   close,
 }: {
   current?: Project;
-  prefill?: { name?: string; tagline?: string; client_id?: string };
+  prefill?: {
+    name?: string;
+    tagline?: string;
+    client_id?: string;
+    client_name?: string;
+    site_address?: string;
+    po_number?: string;
+  };
   close: () => void;
 }) {
   const { store } = useAuth();
@@ -50,13 +58,38 @@ export function ProjectDialog({
       contract_value: String(current?.contract_value ?? ""),
       status: current?.status ?? "Active",
       priority: String(current?.meta_json.priority ?? "Medium"),
-      po_number: String(current?.meta_json.po_number ?? ""),
-      site_address: String(current?.meta_json.site_address ?? ""),
+      po_number: String(current?.meta_json.po_number ?? prefill?.po_number ?? ""),
+      site_address: String(
+        current?.meta_json.site_address ?? prefill?.site_address ?? "",
+      ),
       start_date:
         current?.start_date.slice(0, 10) ?? localCalendarDate(new Date()),
       end_date: current?.end_date?.slice(0, 10) ?? "",
     },
   });
+  useEffect(() => {
+    if (current || !clients.data || clients.data.length === 0) return;
+    const currentId = form.getValues("client_id");
+    if (currentId) return;
+    if (prefill?.client_id) {
+      const hasExact = clients.data.some(
+        (c) => String(c.id) === prefill.client_id,
+      );
+      if (hasExact) {
+        form.setValue("client_id", prefill.client_id);
+        return;
+      }
+    }
+    const targetName = prefill?.client_name?.trim().toLowerCase();
+    if (targetName) {
+      const matched = clients.data.find(
+        (c) => c.name.trim().toLowerCase() === targetName,
+      );
+      if (matched) {
+        form.setValue("client_id", String(matched.id));
+      }
+    }
+  }, [clients.data, current, form, prefill?.client_id, prefill?.client_name]);
   const action = useResourceAction((e) =>
     mapFormError(
       e,

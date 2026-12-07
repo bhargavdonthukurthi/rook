@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
   Button,
+  buttonVariants,
   Checkbox,
   DateText,
   DetailPanel,
@@ -18,7 +20,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
-import { communicationsApi } from "../../api/communications";
+import { communicationsApi, type EmailDelivery } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { savedMinor, type AnyDocumentRow } from "./model";
@@ -48,6 +50,7 @@ export function SendDocumentEmailDialog({
   reference,
   kind,
   defaultEmail,
+  defaultSubject,
   recipientName,
 }: {
   open: boolean;
@@ -56,6 +59,7 @@ export function SendDocumentEmailDialog({
   reference: string;
   kind: "quote" | "invoice" | "credit_note";
   defaultEmail: string;
+  defaultSubject?: string;
   recipientName: string;
 }) {
   const { store } = useAuth();
@@ -64,7 +68,9 @@ export function SendDocumentEmailDialog({
 
   const label = kind === "quote" ? "Quote" : kind === "credit_note" ? "Credit Note" : "Invoice";
   const [email, setEmail] = useState(defaultEmail);
-  const [subject, setSubject] = useState(`${label} ${reference} from ${organization.name}`);
+  const [subject, setSubject] = useState(
+    defaultSubject ?? `${label} ${reference} from ${organization.name}`,
+  );
   const [message, setMessage] = useState(
     `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${reference} from ${organization.name}.`,
   );
@@ -512,12 +518,13 @@ export function DocumentActivityTimelinePanel({
   canEdit: boolean;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
   const queryClient = useQueryClient();
   const [channel, setChannel] = useState("note");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryTarget, setRetryTarget] = useState<EmailDelivery | null>(null);
 
   const timeline = useQuery({
     queryKey: queryKey(context, "doc-timeline", String(documentId)),
@@ -584,23 +591,73 @@ export function DocumentActivityTimelinePanel({
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Email Deliveries
             </p>
-            {deliveries.map((d) => (
-              <div
-                key={d.id}
-                className="flex flex-wrap items-center justify-between gap-2 border border-border p-2.5 text-sm"
-              >
-                <div className="flex items-center gap-2">
-                  <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  <span className="font-medium">{d.recipient_email}</span>
-                  <span className="text-muted-foreground">{d.subject}</span>
+            {deliveries.map((d) => {
+              const failed = d.status === "failed" || d.status === "bounced";
+              return (
+                <div
+                  key={d.id}
+                  className="flex flex-col gap-2 border border-border p-2.5 text-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                      <span className="font-medium">{d.recipient_email}</span>
+                      <span className="text-muted-foreground">{d.subject}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={deliveryTone(d.status)}>{d.status}</Badge>
+                      <DateText value={d.sent_at || d.created_at} />
+                    </div>
+                  </div>
+                  {failed && (
+                    <InlineAlert
+                      tone="error"
+                      action={
+                        <>
+                          {canEdit && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setRetryTarget(d)}
+                            >
+                              Retry send
+                            </Button>
+                          )}
+                          {canManage(role) && (
+                            <Link
+                              className={buttonVariants({ variant: "ghost", size: "sm" })}
+                              to={`/org/${context.orgId}/settings/email`}
+                            >
+                              Check email settings
+                            </Link>
+                          )}
+                        </>
+                      }
+                    >
+                      {d.error_message ||
+                        "Email delivery failed. Verify your email provider settings or recipient address."}
+                    </InlineAlert>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Badge tone={deliveryTone(d.status)}>{d.status}</Badge>
-                  <DateText value={d.sent_at || d.created_at} />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+        )}
+        {retryTarget && (
+          <SendDocumentEmailDialog
+            key={`retry-${retryTarget.id}`}
+            open
+            onOpenChange={(open) => {
+              if (!open) setRetryTarget(null);
+            }}
+            documentId={documentId}
+            reference={retryTarget.subject}
+            kind="invoice"
+            defaultEmail={retryTarget.recipient_email}
+            defaultSubject={retryTarget.subject}
+            recipientName=""
+          />
         )}
 
         <div className="space-y-2">

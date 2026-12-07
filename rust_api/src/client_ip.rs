@@ -71,10 +71,7 @@ mod tests {
     #[test]
     fn prefers_cf_connecting_ip_over_forwarded_and_peer() {
         let mut headers = HeaderMap::new();
-        headers.insert(
-            "cf-connecting-ip",
-            HeaderValue::from_static("203.0.113.10"),
-        );
+        headers.insert("cf-connecting-ip", HeaderValue::from_static("203.0.113.10"));
         headers.insert(
             "x-forwarded-for",
             HeaderValue::from_static("198.51.100.1, 10.0.0.1"),

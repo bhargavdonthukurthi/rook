@@ -692,7 +692,11 @@ pub async fn leaks_by_ref(
             .query(&sql, vec![int(org_id), int(value)])
             .await
             .unwrap_or_else(|err| panic!("reference query failed for {}: {}", table, err));
-        let row = rows.next().await.unwrap().expect("COUNT(*) returned no row");
+        let row = rows
+            .next()
+            .await
+            .unwrap()
+            .expect("COUNT(*) returned no row");
         let count: i64 = row.get(0).unwrap();
         if count > 0 {
             offenders.push(format!("{}.{}={} ({} rows)", table, column, value, count));

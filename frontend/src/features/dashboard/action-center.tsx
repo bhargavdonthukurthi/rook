@@ -47,17 +47,30 @@ function activityRoute(
   modules: readonly string[],
 ): string | null {
   if (!entityId) return null;
-  if (entityType === "invoice" && modules.includes("invoices"))
+  if ((entityType === "invoice" || entityType === "credit_note" || entityType === "credit_notes") && modules.includes("invoices"))
     return `${base}/invoices/${entityId}`;
   if (entityType === "quote" && modules.includes("quotes"))
     return `${base}/quotes/${entityId}`;
-  if (entityType === "document") {
+  if (entityType === "document" || entityType === "documents") {
     if (eventType.includes("quote") && modules.includes("quotes"))
       return `${base}/quotes/${entityId}`;
     if (modules.includes("invoices")) return `${base}/invoices/${entityId}`;
   }
+  if ((entityType === "payment_application" || entityType === "payment_applications") && modules.includes("payment_applications"))
+    return `${base}/payment-applications/${entityId}`;
   if (entityType === "payment" && modules.includes("payments"))
     return `${base}/payments`;
+  if ((entityType === "stock_movement" || entityType === "stock_movements") && modules.includes("inventory"))
+    return `${base}/inventory`;
+  if ((entityType === "account_entry" || entityType === "account_entries") && modules.includes("customer_accounts"))
+    return `${base}/customer_accounts`;
+  if ((entityType === "purchase_entry" || entityType === "purchase_entries") && modules.includes("suppliers"))
+    return `${base}/suppliers`;
+  if ((entityType === "contract" || entityType === "contracts" || entityType === "contract_change_order" || entityType === "contract_change_orders") && modules.includes("projects"))
+    return `${base}/projects`;
+  if (entityType === "letter" || entityType === "letters") {
+    if (modules.includes("letters")) return `${base}/letters/${entityId}`;
+  }
   if (
     (entityType === "project" ||
       entityType === "milestone" ||
@@ -73,6 +86,8 @@ function activityRoute(
     return `${base}/timesheets`;
   if (entityType === "employee" && modules.includes("employees"))
     return `${base}/employees/${entityId}`;
+  if (eventType.startsWith("org.") && modules.includes("settings"))
+    return `${base}/settings/organization`;
   return null;
 }
 
@@ -498,15 +513,30 @@ export function WorkspaceActivityFeedPanel({
   base: string;
 }) {
   const feed = data.recent_activity_feed.filter((item) => {
-    if (item.entity_type === "invoice") return modules.includes("invoices");
+    if (item.entity_type === "invoice" || item.entity_type === "credit_note" || item.entity_type === "credit_notes")
+      return modules.includes("invoices");
     if (item.entity_type === "quote") return modules.includes("quotes");
-    if (item.entity_type === "document")
+    if (item.entity_type === "document" || item.entity_type === "documents")
       return modules.includes("invoices") || modules.includes("quotes");
+    if (item.entity_type === "payment_application" || item.entity_type === "payment_applications")
+      return modules.includes("payment_applications");
     if (item.entity_type === "payment") return modules.includes("payments");
+    if (item.entity_type === "stock_movement" || item.entity_type === "stock_movements")
+      return modules.includes("inventory");
+    if (item.entity_type === "account_entry" || item.entity_type === "account_entries")
+      return modules.includes("customer_accounts");
+    if (item.entity_type === "purchase_entry" || item.entity_type === "purchase_entries")
+      return modules.includes("suppliers");
+    if (item.entity_type === "letter" || item.entity_type === "letters")
+      return modules.includes("letters");
     if (
       item.entity_type === "project" ||
       item.entity_type === "milestone" ||
-      item.entity_type === "expense"
+      item.entity_type === "expense" ||
+      item.entity_type === "contract" ||
+      item.entity_type === "contracts" ||
+      item.entity_type === "contract_change_order" ||
+      item.entity_type === "contract_change_orders"
     )
       return modules.includes("projects");
     if (item.entity_type === "client") return modules.includes("clients");

@@ -87,7 +87,7 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
                  COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
                  COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
                  COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
-                 COALESCE(SUM(CASE WHEN status != 'void' AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
+                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'open', 'pending_approval', 'void') AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
                  FROM documents WHERE org_id = ?1 AND kind = 'invoice'",
                 [LibsqlValue::Integer(org_id)],
             )
@@ -339,30 +339,80 @@ async fn currency_bucket_rows(
     Ok((total_count, out))
 }
 
+fn friendly_entity_label(entity_type: &str) -> String {
+    match entity_type.trim() {
+        "invoice" | "invoices" => "invoice".to_string(),
+        "quote" | "quotes" => "quote".to_string(),
+        "credit_note" => "credit note".to_string(),
+        "document" | "documents" => "document".to_string(),
+        "payment" | "invoice_payments" => "payment".to_string(),
+        "payment_applications" | "payment_application" => "payment application".to_string(),
+        "project" | "projects" => "project".to_string(),
+        "milestone" | "project_milestones" => "project milestone".to_string(),
+        "expense" | "project_expenses" => "project expense".to_string(),
+        "client" | "clients" => "client".to_string(),
+        "timesheet" | "timesheets" => "timesheet".to_string(),
+        "employee" | "employees" => "employee".to_string(),
+        "stock_movements" | "stock" => "stock movement".to_string(),
+        "account_entries" | "customer_account" => "customer account entry".to_string(),
+        "purchase_entries" | "purchases" => "supplier bill".to_string(),
+        "contracts" | "contract" => "contract".to_string(),
+        "contract_change_orders" => "variation order".to_string(),
+        "document_follow_ups" => "follow-up".to_string(),
+        "notification_drafts" => "notification draft".to_string(),
+        "orgs" | "org" => "workspace settings".to_string(),
+        other => other.replace('_', " "),
+    }
+}
+
 fn describe_event(event_type: &str, entity_type: &str, entity_id: i64) -> String {
-    let target = if entity_type.is_empty() {
+    let label = friendly_entity_label(entity_type);
+    let target = if label.is_empty() {
         "record".to_string()
     } else if entity_id > 0 {
-        format!("{} #{}", entity_type.replace('_', " "), entity_id)
+        format!("{label} #{entity_id}")
     } else {
-        entity_type.replace('_', " ")
+        label
     };
     match event_type {
         "document.created" => format!("Created {target}"),
         "document.updated" => format!("Updated {target}"),
         "document.status_changed" => format!("Updated status on {target}"),
         "document.voided" => format!("Voided {target}"),
+        "credit_note.created" => format!("Issued credit note ({target})"),
         "quote.converted_to_invoice" => format!("Converted quote to {target}"),
         "quote.converted_to_project" => format!("Created project from quote ({target})"),
+        "quote.responded" => format!("Customer responded to {target}"),
         "payment.recorded" => format!("Recorded payment on {target}"),
         "payment.deleted" => format!("Removed payment on {target}"),
+        "payment.allocated" => format!("Allocated multi-invoice payment ({target})"),
         "retention.released" => format!("Released retention on {target}"),
+        "retention.due" => format!("Retention release due for {target}"),
         "expense.created" => format!("Logged expense ({target})"),
         "project.created" => format!("Created {target}"),
         "milestone.created" => format!("Added milestone ({target})"),
         "timesheet.submitted" => format!("Submitted {target} for approval"),
         "timesheet.approved" => format!("Approved {target}"),
-        _ => format!("{} on {target}", event_type.replace(['.', '_'], " ")),
+        "payment_application.created" => format!("Created {target}"),
+        "payment_application.updated" => format!("Updated {target}"),
+        "payment_application.invoiced" => format!("Converted {target} to invoice"),
+        "stock.adjusted" => format!("Recorded stock adjustment ({target})"),
+        "stock.deducted" => format!("Deducted stock for sale ({target})"),
+        "stock.restored" => format!("Restored stock from return/void ({target})"),
+        "email.sent" => format!("Sent email for {target}"),
+        "email.failed" => format!("Email delivery failed for {target}"),
+        "portal.payment_settled" => format!("Settled online portal payment ({target})"),
+        "invoice.overdue" => format!("Invoice marked overdue ({target})"),
+        "budget.threshold_crossed" => format!("Project budget threshold reached ({target})"),
+        "org.email_settings_updated" => "Updated workspace email delivery settings".to_string(),
+        "org.updated" => "Updated organization settings".to_string(),
+        other => {
+            let mut action = other.replace(['.', '_'], " ");
+            if let Some(first) = action.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            format!("{action} ({target})")
+        }
     }
 }
 
@@ -515,7 +565,9 @@ async fn build_action_center(
              substr(due_date, 1, 10) AS due_d, COALESCE(NULLIF(currency, ''), ?2) AS cur, \
              CASE WHEN kind = 'invoice' THEN balance_due_minor ELSE total_minor END AS amt, status \
              FROM documents \
-             WHERE org_id = ?1 AND status NOT IN ('void', 'paid', 'rejected') \
+             WHERE org_id = ?1 \
+             AND ((kind = 'invoice' AND status IN ('approved', 'overdue', 'partially_paid')) \
+                  OR (kind = 'quote' AND status IN ('draft', 'open', 'pending_approval'))) \
              AND due_date IS NOT NULL AND due_date <> '' \
              AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
              ORDER BY due_d ASC, id DESC LIMIT 8",

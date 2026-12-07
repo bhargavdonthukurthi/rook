@@ -6,10 +6,12 @@ import {
   Badge,
   Button,
   ButtonGroup,
+  buttonVariants,
   DataTable,
   DateText,
   DetailPanel,
   ErrorState,
+  InlineAlert,
   MoneyText,
   RelatedList,
   SkeletonCard,
@@ -217,6 +219,59 @@ function entryColumns(base: string, currency: string): ColumnDef<OverviewEntry>[
   ];
 }
 
+function RetailAttentionBanner({
+  overview,
+  accountsPath,
+  currency,
+}: {
+  overview?: AccountsOverview;
+  accountsPath: string;
+  currency: string;
+}) {
+  if (!overview) return null;
+  const overdueMinor = overview.totals.overdue_minor ?? 0;
+  const overdueAccounts = overview.totals.overdue_accounts_count ?? 0;
+  const overLimitCount = overview.totals.customers_over_limit ?? 0;
+  if (overdueMinor <= 0 && overLimitCount <= 0) return null;
+
+  const parts: string[] = [];
+  if (overdueMinor > 0) {
+    parts.push(
+      `${formatMoney(overdueMinor, currency)} overdue${
+        overdueAccounts > 0
+          ? ` across ${formatNumber(overdueAccounts)} ${plural(overdueAccounts, "customer", "customers")}`
+          : ""
+      }`,
+    );
+  }
+  if (overLimitCount > 0) {
+    parts.push(
+      `${formatNumber(overLimitCount)} ${plural(overLimitCount, "account", "accounts")} over credit limit`,
+    );
+  }
+
+  return (
+    <div className="retail-slot-urgent">
+      <section aria-label="Needs attention">
+        <InlineAlert
+          tone="error"
+          title="Needs attention"
+          action={
+            <Link
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+              to={`${accountsPath}?show=overdue`}
+            >
+              Review overdue accounts
+            </Link>
+          }
+        >
+          {parts.join(" · ")}. Follow up with customers or review overdue credit balances.
+        </InlineAlert>
+      </section>
+    </div>
+  );
+}
+
 /**
  * Everything the customer accounts overview feeds: the four figures, the sales chart, who owes, recent entries and
  * the getting-started card. One request; a failure shows one retry panel and leaves the other sections alone.
@@ -257,17 +312,27 @@ export function AccountsOverviewSections({
 
   const pending = query.isPending;
   const accounts = `${base}/customer_accounts`;
+
   return (
-    <>
+    <div className="retail-overview-stack">
       {overview && canEdit && (
-        <GettingStarted
-          base={base}
-          entries={overview.recent.length}
-          priceBook={priceBook}
-          clients={clients}
-        />
+        <div className="retail-slot-getting-started">
+          <GettingStarted
+            base={base}
+            entries={overview.recent.length}
+            priceBook={priceBook}
+            clients={clients}
+          />
+        </div>
       )}
-      <Tiles overview={overview} currency={currency} pending={pending} />
+      <RetailAttentionBanner
+        overview={overview}
+        accountsPath={accounts}
+        currency={currency}
+      />
+      <div className="retail-slot-metrics">
+        <Tiles overview={overview} currency={currency} pending={pending} />
+      </div>
       <div className="retail-main-grid">
         <DetailPanel
           title="Sales and money in"
@@ -330,33 +395,35 @@ export function AccountsOverviewSections({
           />
         </RelatedList>
       </div>
-      <RelatedList
-        title="Recent activity"
-        state={
-          pending
-            ? "loading"
-            : overview && overview.recent.length === 0
-              ? "empty"
-              : "ready"
-        }
-        emptyText={
-          canEdit
-            ? "No sales or payments yet. Record a sale to see it here."
-            : "No sales or payments have been recorded yet."
-        }
-        viewAllTo={sales ? `${base}/sales` : undefined}
-        viewAllLabel={sales ? "View all sales" : undefined}
-        flush
-      >
-        <DataTable
-          mode="client"
-          variant="embedded"
-          label="Recent activity"
-          data={overview?.recent ?? []}
-          columns={entryColumns(base, currency)}
-          getRowId={(entry) => String(entry.id)}
-        />
-      </RelatedList>
-    </>
+      <div className="retail-slot-recent">
+        <RelatedList
+          title="Recent activity"
+          state={
+            pending
+              ? "loading"
+              : overview && overview.recent.length === 0
+                ? "empty"
+                : "ready"
+          }
+          emptyText={
+            canEdit
+              ? "No sales or payments yet. Record a sale to see it here."
+              : "No sales or payments have been recorded yet."
+          }
+          viewAllTo={sales ? `${base}/sales` : undefined}
+          viewAllLabel={sales ? "View all sales" : undefined}
+          flush
+        >
+          <DataTable
+            mode="client"
+            variant="embedded"
+            label="Recent activity"
+            data={overview?.recent ?? []}
+            columns={entryColumns(base, currency)}
+            getRowId={(entry) => String(entry.id)}
+          />
+        </RelatedList>
+      </div>
+    </div>
   );
 }

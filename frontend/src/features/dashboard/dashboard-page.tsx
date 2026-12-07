@@ -552,16 +552,18 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         description="Your business intelligence, receivables, projects, and cashflow at a glance."
         actions={actions}
         metrics={kpis}
+        urgent={
+          <NeedsAttentionQueue
+            data={data}
+            maturedCount={matured.length}
+            maturedByCurrency={maturedByCurrency}
+            modules={modules}
+            base={base}
+            userRole={role}
+          />
+        }
       >
         {retail}
-        <NeedsAttentionQueue
-          data={data}
-          maturedCount={matured.length}
-          maturedByCurrency={maturedByCurrency}
-          modules={modules}
-          base={base}
-          userRole={role}
-        />
         <ModuleSetupPrompts
           data={data}
           modules={modules}

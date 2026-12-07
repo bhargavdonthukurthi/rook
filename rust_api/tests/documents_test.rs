@@ -1609,7 +1609,10 @@ async fn test_custom_table_and_additional_tables_round_trip_and_compute_totals()
     let stored_items = parse_items(&created["items_json"]);
     assert_eq!(stored_items["isCustomTable"], true);
     assert_eq!(stored_items["amountColumnIndex"], 4);
-    assert_eq!(stored_items["additionalTables"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        stored_items["additionalTables"].as_array().unwrap().len(),
+        1
+    );
     assert_eq!(stored_items["additionalTables"][0]["showTotal"], true);
 
     // Updating metadata/template while re-sending `items: []` + `custom_table` must preserve tables and totals.
@@ -1636,7 +1639,10 @@ async fn test_custom_table_and_additional_tables_round_trip_and_compute_totals()
     assert_eq!(updated["balance_due"], 3370.5);
     let updated_items = parse_items(&updated["items_json"]);
     assert_eq!(updated_items["isCustomTable"], true);
-    assert_eq!(updated_items["additionalTables"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        updated_items["additionalTables"].as_array().unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1722,7 +1728,12 @@ async fn test_draft_switches_between_standard_items_and_custom_tables_preserving
         .unwrap();
     assert_eq!(to_custom_resp.status(), StatusCode::OK);
     let custom_doc: Value = serde_json::from_slice(
-        &to_custom_resp.into_body().collect().await.unwrap().to_bytes(),
+        &to_custom_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
     )
     .unwrap();
     assert_eq!(custom_doc["total"], 2000.5);
@@ -1736,10 +1747,7 @@ async fn test_draft_switches_between_standard_items_and_custom_tables_preserving
     assert_eq!(custom_items["hideHeaders"], false);
     assert_eq!(custom_items["amountColumnIndex"], 3);
     assert_eq!(custom_items["additionalTables"][0]["hideHeaders"], true);
-    assert_eq!(
-        custom_items["additionalTables"][0]["amountColumnIndex"],
-        3
-    );
+    assert_eq!(custom_items["additionalTables"][0]["amountColumnIndex"], 3);
 
     // 3. Switch back to standard line items.
     let standard_payload = json!({

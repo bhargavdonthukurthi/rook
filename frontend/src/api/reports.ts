@@ -144,6 +144,7 @@ const stockTotals = z.object({
   archived_stock_value_minor: nullableMinor,
   archived_items_with_stock: count,
   items_without_cost: count,
+  negative_count: count.optional().default(0),
 });
 const stockEnvelope = {
   currency: text,
@@ -191,13 +192,14 @@ export const taxSummarySchema = z.object({
   date_from: z.string(),
   date_to: z.string(),
   other_currency_count: count.optional().default(0),
+  tax_regime: z.string().nullish(),
   tax: taxReceiptSchema,
   sales_count: count,
   returns_count: count,
   b2b_invoices_count: count.optional().default(0),
   b2b_credit_notes_count: count.optional().default(0),
   input_purchases_count: count.optional().default(0),
-  vat_201: vat201Schema.optional(),
+  vat_201: vat201Schema.nullish(),
   totals: taxSlot,
   by_rate: z.array(taxSlot.extend({ rate: z.number().finite() })),
   by_month: z.array(taxSlot.extend({ month: z.string() })),

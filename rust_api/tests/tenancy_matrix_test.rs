@@ -22,8 +22,8 @@ use axum::http::StatusCode;
 use std::collections::BTreeSet;
 use tenancy_support::matrix::{self, Auth, Expect};
 use tenancy_support::{
-    CASHIER_A, Harness, MEMBER_A, ORG_PREFIX, OUTSIDER, OWNER_A, OWNER_B, TENANT_A, TENANT_B,
-    Tenant, VIEWER_A, ADMIN_A, actor_for_role, fill_path, first_diff, fingerprint, leaks_by_ref,
+    ADMIN_A, CASHIER_A, Harness, MEMBER_A, ORG_PREFIX, OUTSIDER, OWNER_A, OWNER_B, TENANT_A,
+    TENANT_B, Tenant, VIEWER_A, actor_for_role, fill_path, fingerprint, first_diff, leaks_by_ref,
     ordered_org_routes, org_url, registered_routes, tenant_vals, user_fingerprint,
 };
 
@@ -92,7 +92,10 @@ fn route_table_is_fully_catalogued() {
             ));
         }
         if reason.trim().is_empty() {
-            problems.push(format!("EXEMPT_ROUTES row {} {} has no reason", method, path));
+            problems.push(format!(
+                "EXEMPT_ROUTES row {} {} has no reason",
+                method, path
+            ));
         }
         let key = (method.to_string(), path.to_string());
         if !catalogued.insert(key.clone()) {
@@ -224,8 +227,8 @@ async fn non_members_are_refused_on_every_org_route() {
             for (who, user) in callers.iter() {
                 let resp = h.call(method, &url, Some(*user), None).await;
                 checked += 1;
-                let refused = resp.status == StatusCode::NOT_FOUND
-                    || resp.status == StatusCode::FORBIDDEN;
+                let refused =
+                    resp.status == StatusCode::NOT_FOUND || resp.status == StatusCode::FORBIDDEN;
                 if !refused || !resp.has_app_error_body() {
                     failures.push(format!(
                         "{} {} as {} -> {} (wanted 403/404 from the app) body: {}",
@@ -287,7 +290,10 @@ async fn other_tenants_child_ids_are_unreachable_and_unmodified() {
             let url = org_url(suffix, attacker.org_id, victim);
             let resp = h.call(method, &url, Some(user), *body).await;
             checked += 1;
-            let label = format!("{} {} (ids of {} via {})", method, url, victim.tag, attacker.tag);
+            let label = format!(
+                "{} {} (ids of {} via {})",
+                method, url, victim.tag, attacker.tag
+            );
 
             let status_ok = match expect {
                 Expect::NotFound => resp.status == StatusCode::NOT_FOUND,
@@ -304,7 +310,12 @@ async fn other_tenants_child_ids_are_unreachable_and_unmodified() {
                 ));
             }
             if resp.text.contains(victim.tag) {
-                failures.push(format!("{} LEAKED {} data: {}", label, victim.tag, resp.snippet()));
+                failures.push(format!(
+                    "{} LEAKED {} data: {}",
+                    label,
+                    victim.tag,
+                    resp.snippet()
+                ));
             }
 
             if *method != "GET" {
@@ -467,7 +478,9 @@ async fn sampled_role_floors_hold() {
     for (method, suffix, body, denied) in matrix::ROLE_FLOOR_ROWS {
         let url = org_url(suffix, TENANT_A.org_id, &TENANT_A);
         for role in denied.iter() {
-            let resp = h.call(method, &url, Some(actor_for_role(role)), *body).await;
+            let resp = h
+                .call(method, &url, Some(actor_for_role(role)), *body)
+                .await;
             checked += 1;
             if resp.status != StatusCode::FORBIDDEN {
                 failures.push(format!(
@@ -566,7 +579,12 @@ async fn user_scoped_routes_only_show_the_callers_orgs() {
         let resp = h
             .call("GET", "/api/v1/organizations", Some(user), None)
             .await;
-        assert_eq!(resp.status, StatusCode::OK, "GET /organizations: {}", resp.snippet());
+        assert_eq!(
+            resp.status,
+            StatusCode::OK,
+            "GET /organizations: {}",
+            resp.snippet()
+        );
         assert!(
             resp.text.contains(&format!("{}-org", own.tag)),
             "owner of {} does not see its own org: {}",

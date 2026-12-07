@@ -58,6 +58,9 @@ export default function ProjectsPage() {
       name: params.get("name") ?? "",
       tagline: params.get("tagline") ?? "",
       client_id: params.get("clientId") ?? "",
+      client_name: params.get("clientName") ?? "",
+      site_address: params.get("siteAddress") ?? "",
+      po_number: params.get("poNumber") ?? "",
     }),
     [params],
   );
@@ -67,13 +70,19 @@ export default function ProjectsPage() {
       params.has("new") ||
       params.has("name") ||
       params.has("tagline") ||
-      params.has("clientId")
+      params.has("clientId") ||
+      params.has("clientName") ||
+      params.has("siteAddress") ||
+      params.has("poNumber")
     ) {
       const next = new URLSearchParams(params);
       next.delete("new");
       next.delete("name");
       next.delete("tagline");
       next.delete("clientId");
+      next.delete("clientName");
+      next.delete("siteAddress");
+      next.delete("poNumber");
       setParams(next, { replace: true });
     }
   };
