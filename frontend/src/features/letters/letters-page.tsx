@@ -67,7 +67,7 @@ import {
   type LetterForm,
   type LetterRecord,
 } from "./model";
-import { LetterWorkflow } from "./workflow";
+import { LetterWorkflow, describeLetterError } from "./workflow";
 import { LetterPreviewDialog } from "./letter-preview";
 const VIEWS = ["generator", "history"] as const;
 /** A letter saved from the composer carries its text (`has_body`) and the template it was written on. */
@@ -495,7 +495,8 @@ function Generator() {
         values: structuredClone(values),
       });
     } catch (e) {
-      setError(safeMessage(e));
+      console.error("[letters] Preview failed:", e);
+      setError(describeLetterError(e));
     }
   };
   const generate = async (values: LetterForm) => {
@@ -541,11 +542,12 @@ function Generator() {
       }
       await finish(values);
     } catch (e) {
+      console.error("[letters] Generate failed:", e);
       printable.current = [];
       submitted.current = undefined;
       if (current()) {
         setBusy(false);
-        setError(safeMessage(e));
+        setError(describeLetterError(e));
       }
     }
   };

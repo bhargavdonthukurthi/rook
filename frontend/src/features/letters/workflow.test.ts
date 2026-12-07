@@ -1,5 +1,6 @@
 import { test, expect } from "vitest";
-import { LetterWorkflow } from "./workflow";
+import { DocumentEngineError } from "../../document-engine";
+import { LetterWorkflow, describeLetterError } from "./workflow";
 test("successful archive followed by failed local download retries only download, never archival", async () => {
   let archives = 0,
     downloads = 0;
@@ -66,4 +67,17 @@ test("late render after owner close does not archive or download", async () => {
   release(new Blob(["pdf"]));
   await pending;
   expect(calls).toBe(0);
+});
+
+test("describeLetterError surfaces DocumentEngineError and stale chunk reload hints", () => {
+  expect(
+    describeLetterError(
+      new DocumentEngineError("invalid-layout", "A table word cannot fit."),
+    ),
+  ).toBe("A table word cannot fit.");
+  expect(
+    describeLetterError(
+      new TypeError("error loading dynamically imported module: /assets/x.js"),
+    ),
+  ).toBe("The app was updated after this page loaded. Refresh the page and try again.");
 });

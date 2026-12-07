@@ -1,4 +1,34 @@
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
+import { DocumentEngineError } from "../../document-engine";
+
+const SAFE_LOCAL_ERROR_PATTERNS = [
+  /^Selected workers are unavailable\.$/i,
+  /^PDF is unavailable\.$/i,
+  /document font/i,
+  /document branding/i,
+  /native text rendering/i,
+  /text shaping/i,
+  /worker is older/i,
+];
+
+export function describeLetterError(error: unknown): string {
+  if (error instanceof ApiError) return safeMessage(error);
+  if (error instanceof DocumentEngineError) return error.message;
+  if (error instanceof Error) {
+    if (
+      /dynamically imported module|Importing a module script failed|Loading chunk/i.test(
+        error.message,
+      )
+    ) {
+      return "The app was updated after this page loaded. Refresh the page and try again.";
+    }
+    if (SAFE_LOCAL_ERROR_PATTERNS.some((re) => re.test(error.message))) {
+      return error.message;
+    }
+  }
+  return safeMessage(error);
+}
+
 export type ArchivePorts = {
   render: () => Promise<Blob>;
   archive: (pdf: Blob) => Promise<{ id: number }>;
@@ -34,9 +64,10 @@ export class LetterWorkflow {
         const archived = await this.ports.archive(pdf);
         this.archivedId = archived.id;
       } catch (e) {
+        console.error("[letters] Archive failed:", e);
         if (this.ports.current()) {
           this.state = "archive-uncertain";
-          this.error = safeMessage(e);
+          this.error = describeLetterError(e);
         }
         this.pdf = undefined;
         return;
@@ -47,9 +78,10 @@ export class LetterWorkflow {
       }
       await this.retryDownload();
     } catch (e) {
+      console.error("[letters] Render failed:", e);
       if (this.ports.current()) {
         this.state = "editing";
-        this.error = safeMessage(e);
+        this.error = describeLetterError(e);
       }
     }
   }
@@ -69,9 +101,10 @@ export class LetterWorkflow {
         this.pdf = undefined;
       }
     } catch (e) {
+      console.error("[letters] Download failed:", e);
       if (this.ports.current()) {
         this.state = "download-failed";
-        this.error = safeMessage(e);
+        this.error = describeLetterError(e);
       }
     }
   }

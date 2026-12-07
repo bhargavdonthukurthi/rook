@@ -1,4 +1,5 @@
 import { test, expect } from "vitest";
+import { readFile } from "node:fs/promises";
 import {
   letterTypes,
   letterFormSchema,
@@ -337,4 +338,79 @@ test("undertaking_inline template places centered Page-1-only header and table b
   expect(titleRegions[0]!.page).toBe(0);
   const titleCenter = titleRegions[0]!.x + titleRegions[0]!.w / 2;
   expect(Math.abs(titleCenter - 595 / 2)).toBeLessThan(80);
+});
+
+test("undertaking_inline renders with Inter fonts, classic header chrome, and Arabic org name", async () => {
+  const regular = new Uint8Array(
+    await readFile("public/fonts/documents/Inter.ttf"),
+  );
+  const bold = new Uint8Array(
+    await readFile("public/fonts/documents/Inter-Bold-latin.woff"),
+  );
+  const workers = Array.from({ length: 12 }, (_, i) =>
+    employeeSchema.parse({
+      id: 300 + i,
+      org_id: 1,
+      name: `Mohammed Al-Rashid Worker ${i + 1}`,
+      role: "Senior Electrician",
+      nationality: "Indian",
+      national_id: "7841992907177455",
+      pii_masked: false,
+    }),
+  );
+
+  const spec = undertakingSpec(
+    {
+      id: 1,
+      name: "Nikith Nova Technical Services L.L.C",
+      name_arabic: "نيكث نوفا للخدمات الفنية ذ.م.م",
+      currency: "AED",
+    },
+    {
+      ...letterDefaults("Nikith Nova Tech", "2026-12-07"),
+      type: "undertaking",
+      pdf_layout: "undertaking_inline",
+      client_name: "Carawan HSE",
+      client_short_name: "Carawan",
+      attn: "Manager",
+      project: "Bayn Phase 01 - Package 01 Residential Buildings",
+      project_site: "Bayn Phase 01",
+      worker_ids: workers.map((w) => w.id),
+    },
+    workers,
+  );
+  spec.fonts = { regular, bold };
+  spec.shaper = {
+    measure: (s, sz) => s.length * sz * 0.55,
+    rasterize: async () => ({
+      image: {
+        bytes: Uint8Array.from(
+          Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        ),
+        format: "png",
+      },
+      width: 40,
+      height: 14,
+      baselineFromTop: 11,
+      offsetX: 0,
+    }),
+  };
+  spec.branding.header = {
+    align: "left",
+    nameSizePt: 14,
+    detailSizePt: 9,
+    color: "accent",
+    logoPosition: "left",
+    logoMaxWidthPt: 80,
+    logoMaxHeightPt: 40,
+    offsetTopPt: 0,
+    look: "classic",
+  };
+
+  const { bytes, layout } = await renderPdfWithLayout(spec);
+  expect(bytes.byteLength).toBeGreaterThan(1000);
+  expect(layout.regions.filter((r) => r.kind === "title")).toHaveLength(1);
 });

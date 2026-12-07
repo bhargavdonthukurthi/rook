@@ -424,6 +424,9 @@ export function defaultCompanyCode(name: string): string {
   return name.slice(0, 4).toUpperCase();
 }
 
+const cleanUndertakingText = (value: string) =>
+  value.replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\t+/g, " ").trim();
+
 export function undertakingSpec(
   org: Org,
   v: LetterForm,
@@ -433,13 +436,20 @@ export function undertakingSpec(
     ? v.issue_date.split("-").reverse().join("/")
     : v.issue_date;
   const issueDateDot = issueDateFormatted.replaceAll("/", ".");
+  const cleanClientName = cleanUndertakingText(v.client_name);
   const clientShort =
-    v.client_short_name?.trim() ||
-    v.client_name.trim().split(/\s+/)[0] ||
-    v.client_name.trim();
-  const companyName = v.company_name?.trim() || org.name;
+    cleanUndertakingText(v.client_short_name ?? "") ||
+    cleanClientName.split(/\s+/)[0] ||
+    cleanClientName;
+  const companyName = cleanUndertakingText(v.company_name ?? "") || cleanUndertakingText(org.name);
+  const cleanProject = cleanUndertakingText(v.project ?? "");
   const projectSite =
-    v.project_site?.trim() || v.project?.trim() || "project";
+    cleanUndertakingText(v.project_site ?? "") || cleanProject || "project";
+  const cleanAttn = cleanUndertakingText(v.attn ?? "");
+  const cleanAddress = cleanUndertakingText(v.client_address ?? "");
+  const cleanPoBox = cleanUndertakingText(v.po_box ?? "");
+  const cleanHrName = cleanUndertakingText(v.hr_name ?? "");
+  const cleanDetails = cleanUndertakingText(v.details ?? "");
 
   const withPageOneTitle = (
     spec: PdfDocumentSpec,
@@ -455,10 +465,12 @@ export function undertakingSpec(
     return spec;
   };
 
+  const cleanUpper = (value: string) => cleanUndertakingText(value).toUpperCase();
+
   if (v.pdf_layout === "undertaking_inline") {
-    const attentionLine = v.attn?.trim()
-      ? `Attention: ${v.client_name.trim()} (${v.attn.trim()}),`
-      : `Attention: ${v.client_name.trim()},`;
+    const attentionLine = cleanAttn
+      ? `Attention: ${cleanClientName} (${cleanAttn}),`
+      : `Attention: ${cleanClientName},`;
 
     const inlineBlocks: PdfBlock[] = [
       {
@@ -468,8 +480,8 @@ export function undertakingSpec(
             widthPct: 62,
             blocks: [
               text(attentionLine, true),
-              ...(v.client_address?.trim() ? [text(v.client_address.trim())] : []),
-              ...(v.po_box?.trim() ? [text(`PO.BOX.NO. ${v.po_box.trim()}`)] : []),
+              ...(cleanAddress ? [text(cleanAddress)] : []),
+              ...(cleanPoBox ? [text(`PO.BOX.NO. ${cleanPoBox}`)] : []),
             ],
           },
           {
@@ -479,13 +491,13 @@ export function undertakingSpec(
         ],
       },
       { type: "spacer", height: 6 },
-      ...(v.project?.trim() ? [text(`Project : ${v.project.trim()}`, true)] : []),
-      text(`Subject : Undertaking letter for ${clientShort || v.client_name}.`, true),
+      ...(cleanProject ? [text(`Project : ${cleanProject}`, true)] : []),
+      text(`Subject : Undertaking letter for ${clientShort || cleanClientName}.`, true),
       text("Dear Sir,"),
       text(
         `We, hereby confirm that our company (M/s ${companyName}) has mobilized the following employees with valid Visa, Labor Card, Emirates ID, and insurance card to work at the above-mentioned project as part of our team, complying with all applicable rules and regulations of UAE.`,
       ),
-      ...(v.details?.trim() ? [text(v.details.trim())] : []),
+      ...(cleanDetails ? [text(cleanDetails)] : []),
       {
         type: "table",
         currency: org.currency,
@@ -501,24 +513,19 @@ export function undertakingSpec(
           columnWidths: [38, 122, 75, 85, 105, 70],
           rows: workers.map((e, i) => {
             const override = v.worker_overrides?.[String(e.id)] ?? {};
-            const name = (override.name?.trim() || e.name).toUpperCase();
-            const designation = (
-              override.designation?.trim() ||
-              e.role ||
-              "WORKER"
-            ).toUpperCase();
-            const nationality = (
-              override.nationality?.trim() ||
-              e.nationality ||
-              "INDIAN"
-            ).toUpperCase();
-            const eidOrPassport = (
-              override.national_id?.trim() ||
-              documentId(e)
-            ).toUpperCase();
-            const company = (
-              override.company_name?.trim() || defaultCompanyCode(org.name)
-            ).toUpperCase();
+            const name = cleanUpper(override.name?.trim() || e.name);
+            const designation = cleanUpper(
+              override.designation?.trim() || e.role || "WORKER",
+            );
+            const nationality = cleanUpper(
+              override.nationality?.trim() || e.nationality || "INDIAN",
+            );
+            const eidOrPassport = cleanUpper(
+              override.national_id?.trim() || documentId(e),
+            );
+            const company = cleanUpper(
+              override.company_name?.trim() || defaultCompanyCode(org.name),
+            );
             return [
               `${i + 1}.`,
               name,
@@ -545,7 +552,7 @@ export function undertakingSpec(
       { type: "spacer", height: 8 },
       text("Thank You", true),
       text(`For M/s ${companyName}`, true),
-      ...(v.hr_name?.trim() ? [text(v.hr_name.trim(), true)] : []),
+      ...(cleanHrName ? [text(cleanHrName, true)] : []),
       text("Authorised Signatory"),
     ];
 
@@ -561,12 +568,12 @@ export function undertakingSpec(
   const blocks: PdfBlock[] = [
     text(`Date:${issueDateFormatted}`, true, "right"),
     text("To", true),
-    text(v.client_name, true),
-    ...(v.client_address?.trim() ? [text(v.client_address.trim())] : []),
-    ...(v.po_box?.trim() ? [text(`PO.BOX.NO. ${v.po_box.trim()}`)] : []),
-    ...(v.attn?.trim() ? [text(`Kind: Attn: ${v.attn.trim()}`, true)] : []),
+    text(cleanClientName, true),
+    ...(cleanAddress ? [text(cleanAddress)] : []),
+    ...(cleanPoBox ? [text(`PO.BOX.NO. ${cleanPoBox}`)] : []),
+    ...(cleanAttn ? [text(`Kind: Attn: ${cleanAttn}`, true)] : []),
     text("Subject: Undertaking for the Employees", true),
-    ...(v.project?.trim() ? [text(`Project: ${v.project.trim()}`, true)] : []),
+    ...(cleanProject ? [text(`Project: ${cleanProject}`, true)] : []),
     text(
       `I would like the following workers of our organization (M/s ${companyName}) to work with your company (M/s. ${clientShort}) for the above-mentioned project.`,
     ),
@@ -604,34 +611,30 @@ export function undertakingSpec(
         columnWidths: [35, 105, 65, 60, 110, 70, 60],
         rows: workers.map((e, i) => {
           const override = v.worker_overrides?.[String(e.id)] ?? {};
-          const name = (override.name?.trim() || e.name).toUpperCase();
-          const designation = (
-            override.designation?.trim() ||
-            e.role ||
-            "WORKER"
-          ).toUpperCase();
-          const nationality = (
-            override.nationality?.trim() ||
-            e.nationality ||
-            "INDIAN"
-          ).toUpperCase();
-          const eid = (
-            override.national_id?.trim() ||
-            documentId(e)
-          ).toUpperCase();
-          const rawExpiry =
+          const name = cleanUpper(override.name?.trim() || e.name);
+          const designation = cleanUpper(
+            override.designation?.trim() || e.role || "WORKER",
+          );
+          const nationality = cleanUpper(
+            override.nationality?.trim() || e.nationality || "INDIAN",
+          );
+          const eid = cleanUpper(
+            override.national_id?.trim() || documentId(e),
+          );
+          const rawExpiry = cleanUndertakingText(
             override.eid_expiry?.trim() ||
-            (e as { passport_expiry?: string; visa_expiry?: string })
-              .passport_expiry ||
-            (e as { passport_expiry?: string; visa_expiry?: string })
-              .visa_expiry ||
-            "";
+              (e as { passport_expiry?: string; visa_expiry?: string })
+                .passport_expiry ||
+              (e as { passport_expiry?: string; visa_expiry?: string })
+                .visa_expiry ||
+              "",
+          );
           const formattedExpiry = rawExpiry.includes("-")
             ? rawExpiry.split("-").reverse().join("/")
             : rawExpiry;
-          const company = (
-            override.company_name?.trim() || defaultCompanyCode(org.name)
-          ).toUpperCase();
+          const company = cleanUpper(
+            override.company_name?.trim() || defaultCompanyCode(org.name),
+          );
           return [
             String(i + 1),
             name,
