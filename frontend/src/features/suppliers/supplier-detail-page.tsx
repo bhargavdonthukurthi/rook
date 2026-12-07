@@ -17,6 +17,7 @@ import {
   Breadcrumbs,
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -40,6 +41,9 @@ import {
   TabsList,
   TabsTrigger,
   buttonVariants,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useOptionalToast,
   useTabParam,
   type DetailGridItem,
@@ -154,18 +158,21 @@ export default function SupplierDetailPage() {
 
   const columns = useMemo<ColumnDef<PurchaseEntry>[]>(
     () => [
-      {
+      tableTokenColumn({
         id: "entry_date",
         header: "Date",
         accessorKey: "entry_date",
         cell: ({ row }) => <DateText value={row.original.entry_date} />,
-      },
-      {
-        id: "reference_no",
-        header: "Reference",
-        accessorKey: "reference_no",
-      },
-      {
+      }),
+      tableTokenColumn(
+        {
+          id: "reference_no",
+          header: "Reference",
+          accessorKey: "reference_no",
+        },
+        "reference",
+      ),
+      tableTokenColumn({
         id: "entry_type",
         header: "Type",
         accessorKey: "entry_type",
@@ -176,24 +183,23 @@ export default function SupplierDetailPage() {
             {row.original.entry_type === "BILL" ? "Purchase bill" : "Payment"}
           </Badge>
         ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "note",
         header: "Details",
         accessorKey: "note",
         cell: ({ row }) =>
           row.original.note ||
           (row.original.method ? `Method: ${row.original.method}` : "—"),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "amount_minor",
         header: "Amount",
         accessorKey: "amount_minor",
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText minor={row.original.amount_minor} currency={currency} />
+          <CurrencyAmount minor={row.original.amount_minor} currency={currency} />
         ),
-      },
+      }),
     ],
     [currency],
   );

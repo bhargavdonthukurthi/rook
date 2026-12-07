@@ -1,8 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, FileDown, Plus } from "lucide-react";
+import { Building2, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
+import { communicationsApi } from "../../api/communications";
+import { SharePortalDialog } from "../documents/document-communications";
+import { AllocatePaymentDialog } from "../documents/allocate-payment-dialog";
 import {
+  Badge,
   Breadcrumbs,
   Button,
   buttonVariants,
@@ -10,10 +14,13 @@ import {
   DetailPanel,
   Dialog,
   ErrorState,
+  FormField,
   HighlightsPanel,
   InlineAlert,
+  Input,
   LoadingState,
   MoneyText,
+  Select,
   StatusBadge,
   Tabs,
   TabsContent,
@@ -38,6 +45,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useDocumentStyle } from "../documents/document-style";
 import { canEditRecords } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
+import { formatMoney } from "../../domain/money";
 import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
 import { ClientDocumentDesigns } from "./client-document-designs";
@@ -80,6 +88,10 @@ function ClientDetail({ id }: { id: number }) {
   const documentStyle = useDocumentStyle();
   const [tab, setTab] = useTabParam(CLIENT_TABS, "details");
   const [edit, setEdit] = useState(false);
+  const [followUpOpen, setFollowUpOpen] = useState(false);
+  const [statementEmailOpen, setStatementEmailOpen] = useState(false);
+  const [statementPortalOpen, setStatementPortalOpen] = useState(false);
+  const [allocateOpen, setAllocateOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const abort = useRef(new AbortController());
   const urlRef = useRef<string | null>(null);
@@ -190,12 +202,22 @@ function ClientDetail({ id }: { id: number }) {
         none
       ) : (
         <span className="grid gap-1">
-          {model.groups.map((g) => (
-            <span key={g.currency}>
-              <span className="text-secondary">{g.currency}</span>{" "}
-              <MoneyText currency={g.currency} minor={g[key]} />
-            </span>
-          ))}
+          {model.groups.map((g) => {
+            const formatted = formatMoney(g[key], g.currency);
+            const hasCodePrefix = formatted
+              .toUpperCase()
+              .startsWith(g.currency.toUpperCase());
+            return (
+              <span key={g.currency}>
+                {!hasCodePrefix && (
+                  <>
+                    <span className="text-secondary">{g.currency}</span>{" "}
+                  </>
+                )}
+                <MoneyText currency={g.currency} minor={g[key]} />
+              </span>
+            );
+          })}
         </span>
       );
     return billingPending && !moneyError ? "Loading…" : "Unavailable";
@@ -312,6 +334,33 @@ function ClientDetail({ id }: { id: number }) {
                       <FileDown aria-hidden="true" />
                       View Statement of Account PDF
                     </Button>
+                    {canEdit && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => setStatementEmailOpen(true)}
+                      >
+                        <Mail aria-hidden="true" />
+                        Email statement
+                      </Button>
+                    )}
+                    {canEdit && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => setStatementPortalOpen(true)}
+                      >
+                        <Link2 aria-hidden="true" />
+                        Portal link
+                      </Button>
+                    )}
+                    {canEdit && modules.includes("payments") && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => setAllocateOpen(true)}
+                      >
+                        <Split aria-hidden="true" />
+                        Allocate payment
+                      </Button>
+                    )}
                     {!model && (
                       <span id={reasonId} className="sr-only">
                         {statementUnavailable}
@@ -391,6 +440,14 @@ function ClientDetail({ id }: { id: number }) {
             />
           </DetailPanel>
           <ClientDocumentDesigns clientId={id} modules={modules} />
+          {showInvoiceStatement && (
+            <ClientCollectionPanel
+              client={client}
+              invoices={invoices.data ?? []}
+              canEdit={canEdit}
+              onEditFollowUp={() => setFollowUpOpen(true)}
+            />
+          )}
         </TabsContent>
         <TabsContent value="related" className="page-content">
           <ClientRelatedTab
@@ -440,6 +497,34 @@ function ClientDetail({ id }: { id: number }) {
         </TabsContent>
       </RecordPage>
       {edit && <ClientDialog current={client} close={() => setEdit(false)} />}
+      {followUpOpen && (
+        <ClientCollectionFollowUpDialog
+          client={client}
+          close={() => setFollowUpOpen(false)}
+        />
+      )}
+      {statementEmailOpen && (
+        <ClientStatementEmailDialog
+          clientId={id}
+          clientName={name}
+          defaultEmail={client.email}
+          close={() => setStatementEmailOpen(false)}
+        />
+      )}
+      <SharePortalDialog
+        open={statementPortalOpen}
+        onOpenChange={setStatementPortalOpen}
+        entityType="statement"
+        entityId={id}
+        title={name}
+      />
+      {modules.includes("payments") && (
+        <AllocatePaymentDialog
+          open={allocateOpen}
+          onOpenChange={setAllocateOpen}
+          defaultClientId={id}
+        />
+      )}
       {preview && (
         <Dialog
           open
@@ -473,5 +558,303 @@ function ClientDetail({ id }: { id: number }) {
         </Dialog>
       )}
     </Tabs>
+  );
+}
+
+const COLLECTION_STATUS_LABELS: Record<
+  string,
+  { label: string; tone: "neutral" | "success" | "warning" | "danger" }
+> = {
+  current: { label: "Current", tone: "success" },
+  follow_up_needed: { label: "Follow-up needed", tone: "warning" },
+  disputed: { label: "Disputed", tone: "danger" },
+  on_hold: { label: "On hold", tone: "neutral" },
+};
+
+function ClientCollectionPanel({
+  client,
+  invoices,
+  canEdit,
+  onEditFollowUp,
+}: {
+  client: import("../../api/resource-schemas").Client;
+  invoices: readonly import("../../api/resource-schemas").ClientDocument[];
+  canEdit: boolean;
+  onEditFollowUp: () => void;
+}) {
+  const overdueInvoices = invoices.filter(
+    (d) =>
+      d.kind === "invoice" &&
+      (d.status === "overdue" ||
+        (d.status === "partially_paid" &&
+          Number(d.balance_due_minor ?? d.balance_due ?? 0) > 0)),
+  );
+  const rawStatus =
+    typeof client.meta_json.collection_status === "string" &&
+    client.meta_json.collection_status.trim()
+      ? client.meta_json.collection_status.trim()
+      : overdueInvoices.length > 0
+        ? "follow_up_needed"
+        : "current";
+  const statusInfo = COLLECTION_STATUS_LABELS[rawStatus] ?? {
+    label: rawStatus,
+    tone: "neutral" as const,
+  };
+  const nextFollowUp =
+    typeof client.meta_json.next_follow_up_date === "string"
+      ? client.meta_json.next_follow_up_date.trim()
+      : "";
+  const note =
+    typeof client.meta_json.collection_note === "string"
+      ? client.meta_json.collection_note.trim()
+      : "";
+
+  return (
+    <DetailPanel
+      title="Collection status & follow-up"
+      actions={
+        canEdit ? (
+          <Button variant="secondary" size="sm" onClick={onEditFollowUp}>
+            Update follow-up
+          </Button>
+        ) : undefined
+      }
+    >
+      <DetailGrid
+        items={[
+          {
+            label: "Collection status",
+            value: <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>,
+          },
+          {
+            label: "Overdue invoices",
+            value:
+              overdueInvoices.length > 0
+                ? `${overdueInvoices.length} ${overdueInvoices.length === 1 ? "invoice" : "invoices"} past due`
+                : "None overdue",
+          },
+          {
+            label: "Next follow-up date",
+            value: nextFollowUp || "Not scheduled",
+          },
+          ...(note ? [{ label: "Collection note", value: note }] : []),
+        ]}
+      />
+    </DetailPanel>
+  );
+}
+
+function ClientCollectionFollowUpDialog({
+  client,
+  close,
+}: {
+  client: import("../../api/resource-schemas").Client;
+  close: () => void;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const action = useResourceAction();
+  const [collectionStatus, setCollectionStatus] = useState(
+    typeof client.meta_json.collection_status === "string"
+      ? client.meta_json.collection_status
+      : "current",
+  );
+  const [nextDate, setNextDate] = useState(
+    typeof client.meta_json.next_follow_up_date === "string"
+      ? client.meta_json.next_follow_up_date
+      : "",
+  );
+  const [note, setNote] = useState(
+    typeof client.meta_json.collection_note === "string"
+      ? client.meta_json.collection_note
+      : "",
+  );
+
+  async function saveFollowUp(event: FormEvent) {
+    event.preventDefault();
+    const ok = await action.run(
+      () =>
+        clientsApi.save(
+          store.api,
+          context,
+          {
+            name: client.name,
+            contact_name: client.contact_name,
+            email: client.email,
+            phone: client.phone,
+            address: client.address,
+            industry: client.industry,
+            website: client.website,
+            tax_id: client.tax_id,
+            notes: client.notes,
+            status: client.status,
+            meta_json: {
+              ...client.meta_json,
+              collection_status: collectionStatus,
+              next_follow_up_date: nextDate.trim(),
+              collection_note: note.trim(),
+            },
+          },
+          client.id,
+        ),
+      ["clients"],
+      "Collection follow-up updated.",
+    );
+    if (ok) close();
+  }
+
+  return (
+    <Dialog
+      open
+      title="Update collection follow-up"
+      description={`Track receivable follow-up for ${client.name}.`}
+      onOpenChange={(open) => {
+        if (!open && !action.pending) close();
+      }}
+      footer={
+        <>
+          <Button
+            variant="ghost"
+            disabled={action.pending}
+            onClick={close}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="client-followup-form"
+            pending={action.pending}
+          >
+            Save follow-up
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="client-followup-form"
+        className="grid gap-4"
+        onSubmit={(e) => void saveFollowUp(e)}
+      >
+        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        <FormField label="Collection status">
+          <Select
+            id="collection-status-select"
+            value={collectionStatus}
+            onChange={(e) => setCollectionStatus(e.target.value)}
+          >
+            <option value="current">Current</option>
+            <option value="follow_up_needed">Follow-up needed</option>
+            <option value="disputed">Disputed</option>
+            <option value="on_hold">On hold</option>
+          </Select>
+        </FormField>
+        <FormField label="Next follow-up date">
+          <Input
+            id="collection-next-date"
+            type="date"
+            value={nextDate}
+            onChange={(e) => setNextDate(e.target.value)}
+          />
+        </FormField>
+        <FormField label="Collection note">
+          <Input
+            id="collection-note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="E.g. Spoke with AP; promised settlement Friday"
+          />
+        </FormField>
+      </form>
+    </Dialog>
+  );
+}
+
+function ClientStatementEmailDialog({
+  clientId,
+  clientName,
+  defaultEmail,
+  close,
+}: {
+  clientId: number;
+  clientName: string;
+  defaultEmail: string;
+  close: () => void;
+}) {
+  const { store } = useAuth();
+  const { context, organization } = useWorkspace();
+  const [email, setEmail] = useState(defaultEmail);
+  const [subject, setSubject] = useState(`Account Statement — ${organization.name}`);
+  const [message, setMessage] = useState(
+    `Dear ${clientName},\n\nPlease find your updated account statement link from ${organization.name}.`,
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentUrl, setSentUrl] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim()) {
+      setError("Enter a recipient email address.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await communicationsApi.sendStatementEmail(store.api, context, clientId, {
+        recipient_email: email.trim(),
+        subject: subject.trim(),
+        message: message.trim(),
+        include_portal_link: true,
+      });
+      setSentUrl(typeof res.portal_url === "string" ? res.portal_url : "");
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      title={`Email Statement to ${clientName}`}
+      description="Email a tokenized account statement link to this client."
+      onOpenChange={(v) => {
+        if (!v && !busy) close();
+      }}
+    >
+      <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {sentUrl !== null && (
+          <InlineAlert tone="success">
+            Statement email dispatched cleanly.
+          </InlineAlert>
+        )}
+        <FormField label="Recipient email" required>
+          <Input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <FormField label="Subject">
+          <Input value={subject} onChange={(e) => setSubject(e.target.value)} disabled={busy} />
+        </FormField>
+        <FormField label="Message">
+          <Input value={message} onChange={(e) => setMessage(e.target.value)} disabled={busy} />
+        </FormField>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={close} disabled={busy}>
+            {sentUrl !== null ? "Close" : "Cancel"}
+          </Button>
+          {sentUrl === null && (
+            <Button type="submit" pending={busy}>
+              Send Statement
+            </Button>
+          )}
+        </div>
+      </form>
+    </Dialog>
   );
 }

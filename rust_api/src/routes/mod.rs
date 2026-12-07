@@ -3,6 +3,7 @@ pub mod attachments;
 pub mod auth;
 pub mod branding;
 pub mod clients;
+pub mod communications;
 pub mod contracts;
 pub mod customer_accounts;
 pub mod document_imports;
@@ -21,6 +22,7 @@ pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
 pub mod payroll;
+pub mod portal;
 pub mod price_lists;
 pub mod projects;
 pub mod recurring;
@@ -272,6 +274,18 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/invoices/{invoice_id}/payments",
             get(payments::list_invoice_payments).post(payments::record_payment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/{invoice_id}/credit-notes",
+            post(documents::create_credit_note),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payments/allocate",
+            post(payments::allocate_payment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payments/{payment_id}/allocations",
+            get(payments::get_payment_allocations),
         )
         .route(
             "/api/v1/organizations/{org_id}/payments/{payment_id}",
@@ -877,6 +891,38 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/goods-ledger/export",
             get(exports::export_goods_held),
         )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/export",
+            get(exports::export_invoices),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/export",
+            get(exports::export_quotes),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/credit-notes/export",
+            get(exports::export_credit_notes),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payments/export",
+            get(exports::export_invoice_payments),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/purchases/export",
+            get(exports::export_purchases),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/exports/accounting/xero",
+            get(exports::export_accounting_xero),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/exports/accounting/quickbooks",
+            get(exports::export_accounting_quickbooks),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/exports/accounting/tally",
+            get(exports::export_accounting_tally_b2b),
+        )
         // Analytics & Dashboard & Events
         .route(
             "/api/v1/organizations/{org_id}/dashboard",
@@ -926,6 +972,55 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss",
             post(tenant::dismiss_notification_draft),
+        )
+        // Outbound Email, Follow-ups, Customer Portal Share Links & Public Webhooks
+        .route(
+            "/api/v1/organizations/{org_id}/email-settings",
+            get(communications::get_email_settings).put(communications::update_email_settings),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/deliveries",
+            get(communications::get_document_timeline),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/send",
+            post(communications::send_document_email),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/follow-ups",
+            post(communications::add_follow_up),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/clients/{client_id}/statement/send",
+            post(communications::send_client_statement_email),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/share-links",
+            get(portal::list_org_share_links).post(portal::create_org_share_link),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/share-links/{link_id}",
+            delete(portal::revoke_org_share_link),
+        )
+        .route(
+            "/api/v1/public/portal/{token}",
+            get(portal::get_public_portal_view),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/respond",
+            post(portal::respond_public_quote),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/pay",
+            post(portal::pay_public_invoice),
+        )
+        .route(
+            "/api/v1/webhooks/email/{provider}",
+            post(communications::email_webhook),
+        )
+        .route(
+            "/api/v1/webhooks/stripe",
+            post(portal::stripe_webhook),
         )
         .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state)

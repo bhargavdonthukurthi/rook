@@ -28,6 +28,9 @@ declare module "@tanstack/react-table" {
   interface ColumnMeta<TData extends RowData, TValue> {
     align?: "left" | "right" | "center";
     mobileLabel?: string;
+    headerClassName?: string;
+    cellClassName?: string;
+    sticky?: "left" | "right";
     _rowType?: TData;
     _valueType?: TValue;
   }
@@ -370,72 +373,88 @@ export function DataTable<T>({
               <thead role="rowgroup">
                 {table.getHeaderGroups().map((group) => (
                   <tr key={group.id} role="row">
-                    {group.headers.map((header) => (
-                      <th
-                        key={header.id}
-                        scope="col"
-                        role="columnheader"
-                        className={`align-${header.column.columnDef.meta?.align ?? "left"}`}
-                        aria-sort={
-                          header.column.getCanSort()
-                            ? header.column.getIsSorted() === "asc"
-                              ? "ascending"
-                              : header.column.getIsSorted() === "desc"
-                                ? "descending"
-                                : "none"
-                            : undefined
-                        }
-                      >
-                        {header.isPlaceholder ? null : header.column.getCanSort() ? (
-                          <button
-                            className="sort-button"
-                            onClick={header.column.getToggleSortingHandler()}
-                            aria-label={`Sort by ${columnTitle(header.column)}`}
-                          >
-                            {flexRender(
+                    {group.headers.map((header) => {
+                      const meta = header.column.columnDef.meta;
+                      return (
+                        <th
+                          key={header.id}
+                          scope="col"
+                          role="columnheader"
+                          className={cn(
+                            `align-${meta?.align ?? "left"}`,
+                            meta?.sticky === "right" && "data-table-sticky-right",
+                            meta?.sticky === "left" && "data-table-sticky-left",
+                            meta?.headerClassName,
+                          )}
+                          aria-sort={
+                            header.column.getCanSort()
+                              ? header.column.getIsSorted() === "asc"
+                                ? "ascending"
+                                : header.column.getIsSorted() === "desc"
+                                  ? "descending"
+                                  : "none"
+                              : undefined
+                          }
+                        >
+                          {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                            <button
+                              className="sort-button"
+                              onClick={header.column.getToggleSortingHandler()}
+                              aria-label={`Sort by ${columnTitle(header.column)}`}
+                            >
+                              {flexRender(
+                                header.column.columnDef.header,
+                                header.getContext(),
+                              )}
+                              <span aria-hidden="true">
+                                {header.column.getIsSorted() === "asc"
+                                  ? " ↑"
+                                  : header.column.getIsSorted() === "desc"
+                                    ? " ↓"
+                                    : " ↕"}
+                              </span>
+                            </button>
+                          ) : (
+                            flexRender(
                               header.column.columnDef.header,
                               header.getContext(),
-                            )}
-                            <span aria-hidden="true">
-                              {header.column.getIsSorted() === "asc"
-                                ? " ↑"
-                                : header.column.getIsSorted() === "desc"
-                                  ? " ↓"
-                                  : " ↕"}
-                            </span>
-                          </button>
-                        ) : (
-                          flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )
-                        )}
-                      </th>
-                    ))}
+                            )
+                          )}
+                        </th>
+                      );
+                    })}
                   </tr>
                 ))}
               </thead>
               <tbody role="rowgroup">
                 {table.getRowModel().rows.map((row) => (
                   <tr key={row.id} role="row">
-                    {row.getVisibleCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        role="cell"
-                        className={`align-${cell.column.columnDef.meta?.align ?? "left"}`}
-                        data-label={
-                          cell.column.columnDef.meta?.mobileLabel ??
-                          (typeof cell.column.columnDef.header === "string"
-                            ? cell.column.columnDef.header
-                            : undefined)
-                        }
-                      >
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )}
-                      </td>
-                    ))}
+                    {row.getVisibleCells().map((cell) => {
+                      const meta = cell.column.columnDef.meta;
+                      return (
+                        <td
+                          key={cell.id}
+                          role="cell"
+                          className={cn(
+                            `align-${meta?.align ?? "left"}`,
+                            meta?.sticky === "right" && "data-table-sticky-right",
+                            meta?.sticky === "left" && "data-table-sticky-left",
+                            meta?.cellClassName,
+                          )}
+                          data-label={
+                            meta?.mobileLabel ??
+                            (typeof cell.column.columnDef.header === "string"
+                              ? cell.column.columnDef.header
+                              : undefined)
+                          }
+                        >
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

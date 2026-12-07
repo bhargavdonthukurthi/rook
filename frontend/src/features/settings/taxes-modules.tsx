@@ -42,6 +42,9 @@ import {
   RHFCheckbox,
   RowActions,
   InlineAlert,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
@@ -277,25 +280,24 @@ export function TaxesSection() {
 
   const columns = useMemo<ColumnDef<TaxRate>[]>(
     () => [
-      {
+      tableTextColumn({
         accessorKey: "name",
         header: "Tax Rate Name",
         cell: ({ row }) => (
           <span className="font-medium">{row.original.name}</span>
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         accessorKey: "percent",
         header: "Percentage",
-        meta: { align: "right" },
         cell: ({ row }) => formatPercentagePoints(Number(row.original.percent)),
-      },
+      }),
       ...(showIndianGst
         ? [
-            {
+            tableTextColumn<TaxRate>({
               id: "gst_profile",
               header: "GST Profile Breakdown",
-              cell: ({ row }: { row: { original: TaxRate } }) => {
+              cell: ({ row }) => {
                 const p = Number(row.original.percent);
                 if (p <= 0)
                   return (
@@ -316,14 +318,14 @@ export function TaxesSection() {
                   </div>
                 );
               },
-            },
+            }),
           ]
         : isUae
           ? [
-              {
+              tableTextColumn<TaxRate>({
                 id: "vat_treatment",
                 header: "UAE VAT Treatment",
-                cell: ({ row }: { row: { original: TaxRate } }) => {
+                cell: ({ row }) => {
                   const p = Number(row.original.percent);
                   return (
                     <span className="text-xs text-muted">
@@ -331,10 +333,10 @@ export function TaxesSection() {
                     </span>
                   );
                 },
-              },
+              }),
             ]
           : []),
-      {
+      tableTokenColumn({
         accessorKey: "is_default",
         header: "Default Status",
         cell: ({ row }) =>
@@ -345,40 +347,43 @@ export function TaxesSection() {
           ) : (
             <span className="text-muted">-</span>
           ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        cell: ({ row }) => {
-          const rate = row.original;
-          const items: RowActionItem[] = canManage(role)
-            ? [
-                {
-                  label: "Delete tax rate",
-                  icon: <Trash2 />,
-                  destructive: true,
-                  onSelect: () => setRemoval(rate),
-                },
-              ]
-            : [];
-          return (
-            <RowActions
-              subject={rate.name}
-              primary={
-                role !== "viewer"
-                  ? {
-                      label: "Edit",
-                      icon: <Pencil />,
-                      onSelect: () => setEditing(rate),
-                    }
-                  : undefined
-              }
-              items={items}
-            />
-          );
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const rate = row.original;
+            const items: RowActionItem[] = canManage(role)
+              ? [
+                  {
+                    label: "Delete tax rate",
+                    icon: <Trash2 />,
+                    destructive: true,
+                    onSelect: () => setRemoval(rate),
+                  },
+                ]
+              : [];
+            return (
+              <RowActions
+                subject={rate.name}
+                primary={
+                  role !== "viewer"
+                    ? {
+                        label: "Edit",
+                        icon: <Pencil />,
+                        onSelect: () => setEditing(rate),
+                      }
+                    : undefined
+                }
+                items={items}
+              />
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [role, showIndianGst, isUae],
   );

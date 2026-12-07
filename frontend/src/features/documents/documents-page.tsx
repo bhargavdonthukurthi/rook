@@ -6,6 +6,7 @@ import { Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
 import {
   Button,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateField,
   FilterField,
@@ -23,6 +24,9 @@ import {
   TabsTrigger,
   readTableState,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -30,14 +34,14 @@ import {
 import { ListPage } from "../../layouts";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useDocuments } from "./hooks";
+import { useAnyDocuments } from "./hooks";
 import {
   filterDocuments,
   financialSummary,
   effectiveCurrency,
   currencyConflict,
   savedMinor,
-  type DocumentRow,
+  type AnyDocumentRow,
 } from "./model";
 import { safeMessage } from "../../api/errors";
 import { DraftImportDialog } from "./draft-import-dialog";
@@ -68,19 +72,20 @@ const STATUS_TABS = {
     "paid",
     "void",
   ],
+  credit_note: [ALL, "draft", "pending_approval", "approved", "void"],
 } as const;
 
-function tabLabel(kind: "quote" | "invoice", value: string) {
+function tabLabel(kind: "quote" | "invoice" | "credit_note", value: string) {
   if (value === ALL) return "All";
   if (value === "unpaid") return "Unpaid";
   if (kind === "quote" && value === "pending") return "Pending";
-  return statusLabel(kind, value);
+  return statusLabel(kind === "credit_note" ? "invoice" : kind, value);
 }
 
 type Filters = { status: string; client: string; from: string; to: string };
 
 /** Display name shown in the Client column; also what the client filter compares. */
-function clientName(row: DocumentRow) {
+function clientName(row: AnyDocumentRow) {
   const display = row.meta_json.client_display_name;
   return typeof display === "string" && display.trim()
     ? display.trim()
@@ -103,12 +108,22 @@ function applyFilters(params: URLSearchParams, filters: Filters) {
 
 export default function DocumentsPage() {
   const location = useLocation();
-  const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
-  const noun = kind === "quote" ? "quote" : "invoice";
+  const kind: "quote" | "invoice" | "credit_note" =
+    location.pathname.includes("/credit-notes")
+      ? "credit_note"
+      : location.pathname.includes("/quotes")
+        ? "quote"
+        : "invoice";
+  const noun =
+    kind === "quote"
+      ? "quote"
+      : kind === "credit_note"
+        ? "credit note"
+        : "invoice";
   const { context, organization, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
   const [importOpen, setImportOpen] = useState(false);
-  const query = useDocuments(kind);
+  const query = useAnyDocuments(kind);
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
     status: params.get(STATUS_PARAM) ?? ALL,
@@ -133,110 +148,131 @@ export default function DocumentsPage() {
   const clearFilters = () =>
     changeFilters({ status: ALL, client: "", from: "", to: "" });
 
-  const path = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const path = `/org/${context.orgId}/${
+    kind === "quote"
+      ? "quotes"
+      : kind === "credit_note"
+        ? "credit-notes"
+        : "invoices"
+  }`;
   const canEdit = role !== "viewer";
 
-  const columns = useMemo<ColumnDef<DocumentRow>[]>(
+  const columns = useMemo<ColumnDef<AnyDocumentRow>[]>(
     () => [
-      {
-        accessorKey: "reference",
-        header: "Reference",
-        cell: ({ row }) => (
-          <Link to={`${path}/${row.original.id}`}>{row.original.reference}</Link>
-        ),
-      },
-      {
+      tableTokenColumn(
+        {
+          accessorKey: "reference",
+          header: "Reference",
+          cell: ({ row }) => (
+            <Link to={`${path}/${row.original.id}`}>{row.original.reference}</Link>
+          ),
+        },
+        "reference",
+      ),
+      tableTextColumn({
         id: "recipient",
         accessorFn: (r) => `${clientName(r)} ${r.recipient}`,
         cell: ({ row }) => clientName(row.original),
         header: "Client",
-      },
+      }),
       ...(capabilities.projects
-        ? [{ accessorKey: "project", header: "Project" } as ColumnDef<DocumentRow>]
+        ? [
+            tableTextColumn<AnyDocumentRow>({
+              accessorKey: "project",
+              header: "Project",
+            }),
+          ]
         : []),
-      {
+      tableTokenColumn({
         accessorKey: "issue_date",
         header: "Issue date",
         cell: ({ row }) => <DateText value={row.original.issue_date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "due_date",
         header: kind === "quote" ? "Valid until" : "Due date",
         cell: ({ row }) => <DateText value={row.original.due_date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => (
-          <StatusBadge domain={kind} value={row.original.status} />
+          <StatusBadge
+            domain={kind === "credit_note" ? "invoice" : kind}
+            value={row.original.status}
+          />
         ),
-      },
+      }),
       ...(["total", "balance_due"] as const)
         .filter((key) => kind === "invoice" || key === "total")
-        .map((key) => ({
-          id: key,
-          accessorFn: (r: DocumentRow) =>
-            isRatesOnly(r.kind, r.meta_json)
-              ? undefined
-              : savedMinor(
-                  r[`${key}_minor`],
-                  r[key],
-                  effectiveCurrency(r, organization.currency),
-                ),
-          header: key === "total" ? "Total" : "Outstanding",
-          meta: { align: "right" as const },
-          cell: ({ row }: { row: { original: DocumentRow } }) =>
-            isRatesOnly(row.original.kind, row.original.meta_json) ? (
-              "Rates only"
-            ) : (
-              <MoneyText
-                currency={effectiveCurrency(
-                  row.original,
-                  organization.currency,
-                )}
-                minor={savedMinor(
-                  row.original[`${key}_minor`],
-                  row.original[key],
-                  effectiveCurrency(row.original, organization.currency),
-                )}
+        .map((key) =>
+          tableAmountColumn<AnyDocumentRow>({
+            id: key,
+            accessorFn: (r) =>
+              isRatesOnly(r.kind, r.meta_json)
+                ? undefined
+                : savedMinor(
+                    r[`${key}_minor`],
+                    r[key],
+                    effectiveCurrency(r, organization.currency),
+                  ),
+            header: key === "total" ? "Total" : "Outstanding",
+            cell: ({ row }) =>
+              isRatesOnly(row.original.kind, row.original.meta_json) ? (
+                "Rates only"
+              ) : (
+                <CurrencyAmount
+                  currency={effectiveCurrency(
+                    row.original,
+                    organization.currency,
+                  )}
+                  minor={savedMinor(
+                    row.original[`${key}_minor`],
+                    row.original[key],
+                    effectiveCurrency(row.original, organization.currency),
+                  )}
+                />
+              ),
+          }),
+        ),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: () => <span className="sr-only">Actions</span>,
+          enableSorting: false,
+          enableHiding: false,
+          cell: ({ row }) => {
+            const doc = row.original;
+            const items: RowActionItem[] =
+              canEdit && kind !== "credit_note"
+                ? [
+                    {
+                      label: `Edit ${noun}`,
+                      icon: <Pencil />,
+                      href: `${path}/${doc.id}/edit`,
+                    },
+                    {
+                      label: "Duplicate as draft",
+                      icon: <Copy />,
+                      href: `${path}/${doc.id}/edit?duplicate=1`,
+                    },
+                  ]
+                : [];
+            return (
+              <RowActions
+                subject={doc.reference}
+                primary={{
+                  label: "View",
+                  icon: <FileText />,
+                  href: `${path}/${doc.id}`,
+                }}
+                items={items}
               />
-            ),
-        })),
-      {
-        id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
-        enableSorting: false,
-        enableHiding: false,
-        meta: { align: "right" as const },
-        cell: ({ row }) => {
-          const doc = row.original;
-          const items: RowActionItem[] = canEdit
-            ? [
-                {
-                  label: `Edit ${noun}`,
-                  icon: <Pencil />,
-                  href: `${path}/${doc.id}/edit`,
-                },
-                {
-                  label: "Duplicate as draft",
-                  icon: <Copy />,
-                  href: `${path}/${doc.id}/edit?duplicate=1`,
-                },
-              ]
-            : [];
-          return (
-            <RowActions
-              subject={doc.reference}
-              primary={{
-                label: "View",
-                icon: <FileText />,
-                href: `${path}/${doc.id}`,
-              }}
-              items={items}
-            />
-          );
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [path, kind, noun, organization.currency, canEdit, capabilities.projects],
   );
@@ -327,36 +363,52 @@ export default function DocumentsPage() {
       : []),
   ];
 
-  const newDocument = canEdit ? (
-    <div className="flex flex-wrap items-center gap-2">
+  const newDocument =
+    kind === "credit_note" ? (
       <Link
-        to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
+        to={`/org/${context.orgId}/invoices`}
         className={buttonVariants({ variant: "secondary" })}
       >
-        Templates
+        Invoices
       </Link>
-      {kind === "invoice" && (
+    ) : canEdit ? (
+      <div className="flex flex-wrap items-center gap-2">
         <Link
-          to={`${path}/recurring`}
+          to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
           className={buttonVariants({ variant: "secondary" })}
         >
-          Recurring
+          Templates
         </Link>
-      )}
-      <Button
-        type="button"
-        variant="secondary"
-        onClick={() => setImportOpen(true)}
-      >
-        <Upload aria-hidden="true" />
-        Import draft
-      </Button>
-      <Link to={`${path}/new`} className={buttonVariants()}>
-        <Plus aria-hidden="true" />
-        New {noun}
-      </Link>
-    </div>
-  ) : undefined;
+        {kind === "invoice" && (
+          <>
+            <Link
+              to={`/org/${context.orgId}/credit-notes`}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              Credit notes
+            </Link>
+            <Link
+              to={`${path}/recurring`}
+              className={buttonVariants({ variant: "secondary" })}
+            >
+              Recurring
+            </Link>
+          </>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => setImportOpen(true)}
+        >
+          <Upload aria-hidden="true" />
+          Import draft
+        </Button>
+        <Link to={`${path}/new`} className={buttonVariants()}>
+          <Plus aria-hidden="true" />
+          New {noun}
+        </Link>
+      </div>
+    ) : undefined;
   const metricLabels = {
     total: "Total quoted",
     approved: "Approved quotes",
@@ -388,25 +440,47 @@ export default function DocumentsPage() {
       style={{ display: "contents" }}
     >
       <ListPage
-        title={kind === "quote" ? "Quotes" : "Invoices"}
+        title={
+          kind === "quote"
+            ? "Quotes"
+            : kind === "credit_note"
+              ? "Credit notes"
+              : "Invoices"
+        }
         description={
           kind === "quote"
             ? "Create, track, and convert client proposals and cost estimates."
-            : capabilities.progressiveInvoices
-              ? "Manage billing, track outstanding receivables, and record retention."
-              : "Manage billing and track outstanding receivables."
+            : kind === "credit_note"
+              ? "Issued credit notes reducing approved invoice balances and VAT liabilities."
+              : capabilities.progressiveInvoices
+                ? "Manage billing, track outstanding receivables, and record retention."
+                : "Manage billing and track outstanding receivables."
         }
         filters={
           <>
             <ListHeader
               icon={kind === "quote" ? <FileText /> : <Receipt />}
-              objectLabel={kind === "quote" ? "Quotes" : "Invoices"}
+              objectLabel={
+                kind === "quote"
+                  ? "Quotes"
+                  : kind === "credit_note"
+                    ? "Credit notes"
+                    : "Invoices"
+              }
               title={`All ${noun}s`}
               primaryAction={newDocument}
               chips={chips}
               onClearChips={clearFilters}
             />
-            <TabsList label={`${kind === "quote" ? "Quote" : "Invoice"} status`}>
+            <TabsList
+              label={`${
+                kind === "quote"
+                  ? "Quote"
+                  : kind === "credit_note"
+                    ? "Credit note"
+                    : "Invoice"
+              } status`}
+            >
               {tabValues.map((value) => (
                 <TabsTrigger
                   key={value}
@@ -555,7 +629,7 @@ export default function DocumentsPage() {
           />
         </TabsContent>
       </ListPage>
-      {importOpen && (
+      {importOpen && kind !== "credit_note" && (
         <DraftImportDialog
           kind={kind}
           onClose={() => setImportOpen(false)}

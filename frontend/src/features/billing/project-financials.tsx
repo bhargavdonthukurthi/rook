@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Badge,
+  CurrencyAmount,
   DataTable,
   DetailGrid,
   MoneyText,
@@ -10,6 +11,9 @@ import {
   StatusBadge,
   InlineAlert,
   RelatedList,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type DetailGridItem,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
@@ -45,50 +49,51 @@ function LinkedDocuments({ projectId }: { projectId: number }) {
   const { context, organization } = useWorkspace();
   const query = useDocuments("invoice");
   const columns: ColumnDef<DocumentRow>[] = [
-    {
-      accessorKey: "reference",
-      header: "Invoice",
-      cell: ({ row }) => (
-        <Link to={`/org/${context.orgId}/invoices/${row.original.id}`}>
-          {row.original.reference}
-        </Link>
-      ),
-    },
-    { accessorKey: "recipient", header: "Client" },
-    {
+    tableTokenColumn(
+      {
+        accessorKey: "reference",
+        header: "Invoice",
+        cell: ({ row }) => (
+          <Link to={`/org/${context.orgId}/invoices/${row.original.id}`}>
+            {row.original.reference}
+          </Link>
+        ),
+      },
+      "reference",
+    ),
+    tableTextColumn({ accessorKey: "recipient", header: "Client" }),
+    tableTokenColumn({
       accessorKey: "issue_date",
       header: "Issued",
       cell: ({ row }) => <DateText value={row.original.issue_date} />,
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="invoice" value={row.original.status} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "total",
       header: "Total",
-      meta: { align: "right" },
       cell: ({ row }) => {
         const c = effectiveCurrency(row.original, organization.currency);
         return (
-          <MoneyText
+          <CurrencyAmount
             currency={c}
             minor={savedMinor(row.original.total_minor, row.original.total, c)}
           />
         );
       },
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "balance_due",
       header: "Balance",
-      meta: { align: "right" },
       cell: ({ row }) => {
         const c = effectiveCurrency(row.original, organization.currency);
         return (
-          <MoneyText
+          <CurrencyAmount
             currency={c}
             minor={savedMinor(
               row.original.balance_due_minor,
@@ -98,15 +103,14 @@ function LinkedDocuments({ projectId }: { projectId: number }) {
           />
         );
       },
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "retention_amount",
       header: "Retention",
-      meta: { align: "right" },
       cell: ({ row }) => {
         const c = effectiveCurrency(row.original, organization.currency);
         return (
-          <MoneyText
+          <CurrencyAmount
             currency={c}
             minor={savedMinor(
               row.original.retention_amount_minor,
@@ -116,27 +120,30 @@ function LinkedDocuments({ projectId }: { projectId: number }) {
           />
         );
       },
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "retention_release_date",
       header: "Release date",
       cell: ({ row }) => (
         <DateText value={row.original.retention_release_date} />
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "retention_status",
       header: "Retention status",
       cell: ({ row }) => (
         <StatusBadge domain="retention" value={row.original.retention_status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      cell: ({ row }) => <DocumentBillingActions row={row.original} />,
-    },
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => <DocumentBillingActions row={row.original} />,
+      },
+      "actions",
+    ),
   ];
   const rows = (query.data ?? []).filter((r) => r.project_id === projectId);
   return (
@@ -165,15 +172,17 @@ function LinkedDocuments({ projectId }: { projectId: number }) {
     </RelatedList>
   );
 }
-const moneyMetrics = [
+const contractBillingMetrics = [
   ["contract_value_minor", "Original contract"],
   ["revised_contract_value_minor", "Revised contract"],
   ["revenue_minor", "Billed revenue"],
-  ["cost_minor", "Job costs"],
-  ["profit_minor", "Gross profit"],
   ["cash_collected_minor", "Cash collected"],
   ["outstanding_receivable_minor", "Outstanding receivable"],
   ["retention_held_minor", "Retention held"],
+] as const;
+const profitabilityMetrics = [
+  ["cost_minor", "Job costs"],
+  ["profit_minor", "Gross profit"],
   ["unbilled_work_minor", "Unbilled work"],
   ["subcontractor_commitments_minor", "Subcontractor commitments"],
   ["projected_profit_minor", "Projected profit"],
@@ -218,12 +227,53 @@ function Profitability({ projectId }: { projectId: number }) {
   const unsafe = contracts.data.some(
     (c) => c.status !== "TERMINATED" && c.currency !== p.currency,
   );
-  const moneyItems: DetailGridItem[] = moneyMetrics.flatMap(([key, label]) => {
-    const minor = p[key];
-    return minor === undefined
-      ? []
-      : [{ label, value: <MoneyText currency={p.currency} minor={minor} /> }];
-  });
+  const contractItems: DetailGridItem[] = [
+    ...contractBillingMetrics.flatMap(([key, label]) => {
+      const minor = p[key];
+      return minor === undefined
+        ? []
+        : [{ label, value: <MoneyText currency={p.currency} minor={minor} /> }];
+    }),
+    ...(p.contract_value_minor !== undefined &&
+    p.revised_contract_value_minor !== undefined
+      ? [
+          {
+            label: "Approved variations",
+            value: (
+              <MoneyText
+                currency={p.currency}
+                minor={p.revised_contract_value_minor - p.contract_value_minor}
+              />
+            ),
+          },
+        ]
+      : []),
+    ...(p.revised_contract_value_minor !== undefined &&
+    p.revenue_minor !== undefined
+      ? [
+          {
+            label: "Remaining to bill",
+            value: (
+              <MoneyText
+                currency={p.currency}
+                minor={Math.max(
+                  0,
+                  p.revised_contract_value_minor - p.revenue_minor,
+                )}
+              />
+            ),
+          },
+        ]
+      : []),
+  ];
+  const profitItems: DetailGridItem[] = profitabilityMetrics.flatMap(
+    ([key, label]) => {
+      const minor = p[key];
+      return minor === undefined
+        ? []
+        : [{ label, value: <MoneyText currency={p.currency} minor={minor} /> }];
+    },
+  );
   const percentItems: DetailGridItem[] = metrics.flatMap(([key, label]) => {
     const value = p[key];
     return value === undefined
@@ -259,8 +309,21 @@ function Profitability({ projectId }: { projectId: number }) {
               {p.is_over_budget ? "Job is over budget." : "Job is at risk."}
             </InlineAlert>
           )}
-          <DetailGrid aria-label="Job financials" items={moneyItems} />
+          <h3>Contract &amp; billing position</h3>
+          <DetailGrid aria-label="Contract and billing position" items={contractItems} />
+          <h3>Job profitability</h3>
+          <DetailGrid aria-label="Job financials" items={profitItems} />
           <DetailGrid aria-label="Job health metrics" items={percentItems} />
+          <div className="border-t border-border pt-3 text-xs text-muted-foreground grid gap-1">
+            <p>
+              <strong>Billed revenue:</strong> Issued/approved invoices excluding
+              drafts and voids. <strong>Cash collected:</strong> Posted
+              payments received. <strong>Outstanding receivable:</strong> Unpaid
+              invoice balances due. <strong>Retention held:</strong> Withheld
+              amounts awaiting release date. <strong>Projected profit:</strong>{" "}
+              Revised contract minus logged costs and subcontractor commitments.
+            </p>
+          </div>
           {costItems.length > 0 && (
             <>
               <h3>Cost composition</h3>
@@ -318,7 +381,7 @@ export function PortfolioProfitability() {
     );
   type Row = (typeof p.projects)[number];
   const columns: ColumnDef<Row>[] = [
-    {
+    tableTextColumn({
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
@@ -326,14 +389,14 @@ export function PortfolioProfitability() {
           {row.original.name}
         </Link>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="project" value={row.original.status} />
       ),
-    },
+    }),
     ...(
       [
         "revised_contract_value_minor",
@@ -342,23 +405,24 @@ export function PortfolioProfitability() {
         "profit_minor",
         "cash_collected_minor",
       ] as const
-    ).map((key) => ({
-      accessorKey: key,
-      header: sentence(key.replace(/_minor$/, "")),
-      meta: { align: "right" as const },
-      cell: ({ row }: { row: { original: Row } }) =>
-        unsafeIds.has(row.original.id) ? (
-          "Unavailable"
-        ) : row.original[key] === undefined ? (
-          "—"
-        ) : (
-          <MoneyText
-            currency={row.original.currency}
-            minor={row.original[key]}
-          />
-        ),
-    })),
-    {
+    ).map((key) =>
+      tableAmountColumn<Row>({
+        accessorKey: key,
+        header: sentence(key.replace(/_minor$/, "")),
+        cell: ({ row }) =>
+          unsafeIds.has(row.original.id) ? (
+            "Unavailable"
+          ) : row.original[key] === undefined ? (
+            "—"
+          ) : (
+            <CurrencyAmount
+              currency={row.original.currency}
+              minor={row.original[key]}
+            />
+          ),
+      }),
+    ),
+    tableTokenColumn({
       id: "health",
       header: "Health",
       cell: ({ row }) =>
@@ -371,7 +435,7 @@ export function PortfolioProfitability() {
         ) : (
           <Badge tone="success">On track</Badge>
         ),
-    },
+    }),
   ];
   return (
     <RelatedList title="Portfolio profitability">

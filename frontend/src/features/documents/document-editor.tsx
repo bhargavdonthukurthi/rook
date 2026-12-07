@@ -287,6 +287,10 @@ export function DocumentEditor({
             ...item,
             quantity: Number(item.quantity),
             unitPrice: Number(item.unitPrice),
+            taxRate:
+              item.taxRate !== undefined && item.taxRate !== ""
+                ? Number(item.taxRate)
+                : undefined,
           }));
         else {
           d.customTable = tables[0] ?? null;

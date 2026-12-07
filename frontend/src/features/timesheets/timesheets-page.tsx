@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   FilterBar,
@@ -25,6 +26,9 @@ import {
   TabsList,
   TabsTrigger,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
   type RowActionItem,
 } from "../../design-system";
@@ -596,7 +600,7 @@ function Timesheets({
 
         {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
         <div className="table-surface">
-        <DataTable
+        <DataTable<WeeklyRow>
           mode="client"
           label="Weekly timesheets"
           mobileCards={false}
@@ -614,12 +618,12 @@ function Timesheets({
           emptyTitle="No timesheets this week"
           emptyDescription="Log hours for a worker to see them here."
           columns={[
-            {
+            tableTextColumn({
               accessorKey: "employee_name",
               header: "Worker",
               cell: ({ row }) => <WorkerName name={row.original.employee_name} />,
-            },
-            {
+            }),
+            tableTextColumn({
               accessorKey: "project_name",
               header: "Project",
               cell: ({ row }) => (
@@ -628,16 +632,15 @@ function Timesheets({
                   <span>{row.original.project_name}</span>
                 </span>
               ),
-            },
+            }),
             ...dates.map((date, i) => {
               const rest = isRestDay(i, orgStandards);
-              return {
+              return tableAmountColumn<WeeklyRow>({
                 id: date,
                 header: formatDayHeading(date, i),
-                accessorFn: (r: WeeklyRow) =>
+                accessorFn: (r) =>
                   r.entries.find((e) => e.work_date === date)?.total_hours ?? 0,
-                meta: { align: "right" as const },
-                cell: ({ row }: { row: { original: WeeklyRow } }) => {
+                cell: ({ row }) => {
                   const e = row.original.entries.find(
                     (e) => e.work_date === date,
                   );
@@ -669,14 +672,13 @@ function Timesheets({
                     </span>
                   );
                 },
-              };
+              });
             }),
-            {
+            tableAmountColumn({
               id: "total",
               header: "Total",
               accessorFn: (r) =>
                 sumHours(r.entries.map((e) => e.total_hours)),
-              meta: { align: "right" },
               cell: ({ row }) => (
                 <strong className="timesheets-num">
                   {formatHours(
@@ -684,8 +686,8 @@ function Timesheets({
                   )}
                 </strong>
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               id: "billable",
               header: "Billable Value",
               cell: ({ row }) => {
@@ -698,16 +700,20 @@ function Timesheets({
                     .map((e) => e.total_hours),
                 );
                 return (
-                  <span className="timesheets-num">
-                    <TimesheetMoney minor={minor} currency={currency} />{" "}
+                  <div className="timesheets-num text-right">
+                    {currency ? (
+                      <CurrencyAmount minor={minor} currency={currency} />
+                    ) : (
+                      <span>Currency unavailable</span>
+                    )}
                     <span className="field-hint">
                       ({formatHours(billableHours)})
                     </span>
-                  </span>
+                  </div>
                 );
               },
-            },
-            {
+            }),
+            tableTokenColumn({
               id: "status",
               header: "Status",
               cell: ({ row }) => (
@@ -716,11 +722,13 @@ function Timesheets({
                   value={weeklyStatus(row.original.entries)}
                 />
               ),
-            },
-            {
-              id: "actions",
-              header: "Actions",
-              cell: ({ row }) => {
+            }),
+            tableTokenColumn(
+              {
+                id: "actions",
+                header: "Actions",
+                enableSorting: false,
+                cell: ({ row }) => {
                 const r = row.original,
                   st = weeklyStatus(r.entries),
                   locked = r.entries.some((e) => e.status === "LOCKED");
@@ -814,12 +822,14 @@ function Timesheets({
                 );
               },
             },
+            "actions",
+            ),
           ]}
         />
         </div>
 
         {rows.length > 0 && (
-          <DataTable
+          <DataTable<(typeof totals)[number]>
             mode="client"
             variant="embedded"
             label="Week totals"
@@ -827,48 +837,52 @@ function Timesheets({
             data={totals}
             getRowId={(r) => r.key}
             columns={[
-              {
+              tableTextColumn({
                 id: "label",
                 header: "Week totals",
                 cell: () => <strong>All workers</strong>,
-              },
-              ...dates.map((date, i) => ({
-                id: date,
-                header: formatDayHeading(date, i),
-                meta: { align: "right" as const },
-                cell: ({ row }: { row: { original: (typeof totals)[number] } }) => (
-                  <span className="timesheets-num">
-                    {row.original.days[i]! > 0
-                      ? formatHours(row.original.days[i]!)
-                      : "—"}
-                  </span>
-                ),
-              })),
-              {
+              }),
+              ...dates.map((date, i) =>
+                tableAmountColumn<(typeof totals)[number]>({
+                  id: date,
+                  header: formatDayHeading(date, i),
+                  cell: ({ row }) => (
+                    <span className="timesheets-num">
+                      {row.original.days[i]! > 0
+                        ? formatHours(row.original.days[i]!)
+                        : "—"}
+                    </span>
+                  ),
+                }),
+              ),
+              tableAmountColumn({
                 id: "total",
                 header: "Total",
-                meta: { align: "right" },
                 cell: ({ row }) => (
                   <strong className="timesheets-num">
                     {formatHours(row.original.total)}
                   </strong>
                 ),
-              },
-              {
+              }),
+              tableAmountColumn({
                 id: "billable",
                 header: "Billable Value",
                 cell: ({ row }) => (
-                  <span className="timesheets-num">
-                    <TimesheetMoney
-                      minor={row.original.billableMinor}
-                      currency={currency}
-                    />{" "}
+                  <div className="timesheets-num text-right">
+                    {currency ? (
+                      <CurrencyAmount
+                        minor={row.original.billableMinor}
+                        currency={currency}
+                      />
+                    ) : (
+                      <span>Currency unavailable</span>
+                    )}
                     <span className="field-hint">
                       ({formatHours(row.original.billableHours)})
                     </span>
-                  </span>
+                  </div>
                 ),
-              },
+              }),
             ]}
           />
         )}

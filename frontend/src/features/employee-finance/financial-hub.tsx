@@ -2,6 +2,7 @@ import { useWriteRecovery, financeRecoveryKey } from "./recovery";
 import { useState, type ReactNode } from "react";
 import {
   Button,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -20,6 +21,9 @@ import {
   TabsList,
   TabsTrigger,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
   type DetailGridItem,
 } from "../../design-system";
@@ -415,6 +419,9 @@ function FinancialHub({
         <ErrorState description={financeCurrencyError} onRetry={refresh} />
       );
     const balances = ledgerBalances(rows, currency);
+    const ledgerRows = rows
+      .map((r, i) => ({ ...r, balance: balances[i] }))
+      .filter((r) => !direction || r.direction === direction);
     return (
       <>
         {balances.some((b) => b === null) && (
@@ -423,12 +430,10 @@ function FinancialHub({
             Each transaction retains its original currency.
           </InlineAlert>
         )}
-        <DataTable
+        <DataTable<(typeof ledgerRows)[number]>
           mode="client"
           label="Employee financial ledger"
-          data={rows
-            .map((r, i) => ({ ...r, balance: balances[i] }))
-            .filter((r) => !direction || r.direction === direction)}
+          data={ledgerRows}
           getRowId={(r) => String(r.id)}
           isFiltered={!!direction}
           onResetFilters={() => setDirection("")}
@@ -448,12 +453,12 @@ function FinancialHub({
             </FilterField>
           }
           columns={[
-            {
+            tableTokenColumn({
               accessorKey: "entry_date",
               header: "Date",
               cell: ({ row }) => <DateText value={row.original.entry_date} />,
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "entry_type",
               header: "Event type",
               cell: ({ row }) => (
@@ -462,13 +467,13 @@ function FinancialHub({
                   value={row.original.entry_type}
                 />
               ),
-            },
-            {
+            }),
+            tableTextColumn({
               id: "description",
               header: "Description",
               accessorFn: (r) => r.description || r.notes,
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "direction",
               header: "Direction",
               cell: ({ row }) => (
@@ -477,44 +482,45 @@ function FinancialHub({
                   value={row.original.direction}
                 />
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               id: "amount",
               header: "Amount",
-              meta: { align: "right" },
               cell: ({ row }) => (
-                <MoneyText
+                <CurrencyAmount
                   minor={row.original.amount_minor}
                   currency={
                     normalizeCurrency(row.original.currency) ?? currency
                   }
                 />
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               id: "balance",
               header: "Net balance",
-              meta: { align: "right" },
               cell: ({ row }) =>
                 row.original.balance == null ? (
                   "Unavailable"
                 ) : (
-                  <MoneyText
+                  <CurrencyAmount
                     minor={row.original.balance}
                     currency={
                       normalizeCurrency(row.original.currency) ?? currency
                     }
                   />
                 ),
-            },
-            {
-              id: "reference",
-              header: "Reference",
-              accessorFn: (r) =>
-                r.reference_type
-                  ? `${typeLabel(r.reference_type)} #${r.reference_id ?? ""}`
-                  : "",
-            },
+            }),
+            tableTokenColumn(
+              {
+                id: "reference",
+                header: "Reference",
+                accessorFn: (r) =>
+                  r.reference_type
+                    ? `${typeLabel(r.reference_type)} #${r.reference_id ?? ""}`
+                    : "",
+              },
+              "reference",
+            ),
           ]}
         />
       </>
@@ -543,7 +549,7 @@ function FinancialHub({
             </Button>
           </div>
         )}
-        <DataTable
+        <DataTable<FinanceRecord>
           mode="client"
           label={
             kind === "advances"
@@ -582,8 +588,11 @@ function FinancialHub({
             ) : undefined
           }
           columns={[
-            { id: "number", header: "Reference", accessorFn: recordName },
-            {
+            tableTokenColumn(
+              { id: "number", header: "Reference", accessorFn: recordName },
+              "reference",
+            ),
+            tableTokenColumn({
               id: "type",
               header: "Type",
               accessorFn: (r) =>
@@ -592,13 +601,12 @@ function FinancialHub({
                     recordText(r, "loan_type") ||
                     recordText(r, "category"),
                 ),
-            },
-            {
+            }),
+            tableAmountColumn({
               id: "amount",
               header: kind === "loans" ? "Principal" : "Amount",
-              meta: { align: "right" },
               cell: ({ row }) => (
-                <MoneyText
+                <CurrencyAmount
                   minor={
                     "principal_minor" in row.original
                       ? row.original.principal_minor
@@ -607,8 +615,8 @@ function FinancialHub({
                   currency={financeCurrency(row.original, currency)}
                 />
               ),
-            },
-            {
+            }),
+            tableTokenColumn({
               id: "status",
               header: "Status",
               cell: ({ row }) => (
@@ -623,8 +631,8 @@ function FinancialHub({
                   value={row.original.status}
                 />
               ),
-            },
-            {
+            }),
+            tableTextColumn({
               id: "details",
               header: "Details",
               enableSorting: false,
@@ -643,26 +651,29 @@ function FinancialHub({
                   )}
                 </details>
               ),
-            },
-            {
-              id: "actions",
-              header: "Actions",
-              enableSorting: false,
-              cell: ({ row }) => (
-                <FinanceRowActions
-                  name={recordName(row.original)}
-                  actions={financeActions(
-                    kind,
-                    role,
-                    row.original.status,
-                    outstanding(row.original),
-                  )}
-                  onAction={(a) =>
-                    setDialog({ kind, action: a, row: row.original })
-                  }
-                />
-              ),
-            },
+            }),
+            tableTokenColumn(
+              {
+                id: "actions",
+                header: "Actions",
+                enableSorting: false,
+                cell: ({ row }) => (
+                  <FinanceRowActions
+                    name={recordName(row.original)}
+                    actions={financeActions(
+                      kind,
+                      role,
+                      row.original.status,
+                      outstanding(row.original),
+                    )}
+                    onAction={(a) =>
+                      setDialog({ kind, action: a, row: row.original })
+                    }
+                  />
+                ),
+              },
+              "actions",
+            ),
           ]}
         />
       </>

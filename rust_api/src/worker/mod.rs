@@ -180,7 +180,7 @@ pub async fn detect_overdue_invoices(
         .join(",");
 
     let sql = format!(
-        "SELECT d.id, d.org_id, d.reference, d.due_date, d.balance_due_minor, d.currency \
+        "SELECT d.id, d.org_id, d.reference, d.due_date, d.balance_due_minor, d.currency, o.meta_json \
          FROM documents d \
          JOIN orgs o ON o.id = d.org_id AND o.status = 'active' \
          JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'invoices' AND m.enabled = 1 \
@@ -211,6 +211,21 @@ pub async fn detect_overdue_invoices(
             .as_text()
             .map(|s| s.to_string())
             .unwrap_or_default();
+        let org_meta: JsonValue = r
+            .get_value(6)?
+            .as_text()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| json!({}));
+
+        if org_meta.get("auto_reminders").and_then(|v| v.as_bool()) == Some(false) {
+            continue;
+        }
+        let custom_thresholds: Option<Vec<i64>> = org_meta
+            .get("reminder_days")
+            .and_then(|v| v.as_array())
+            .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+            .filter(|v: &Vec<i64>| !v.is_empty());
+        let active_thresholds: &[i64] = custom_thresholds.as_deref().unwrap_or(thresholds);
 
         let date_part = if due_date_str.len() >= 10 {
             &due_date_str[..10]
@@ -221,7 +236,7 @@ pub async fn detect_overdue_invoices(
         if let Ok(due) = NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
             let days = (today - due).num_days();
             let mut matched_threshold = None;
-            for &t in thresholds {
+            for &t in active_thresholds {
                 if days >= t {
                     matched_threshold = Some(t);
                 }

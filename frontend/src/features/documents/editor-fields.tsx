@@ -498,8 +498,8 @@ export function EditorFields({
                           />
                         </td>
 
-                        {/* Type */}
-                        <td className="py-1 px-1 border border-border/80 align-top">
+                        {/* Type & Tax Category */}
+                        <td className="py-1 px-1 border border-border/80 align-top space-y-1">
                           <Controller
                             control={form.control}
                             name={`items.${index}.type`}
@@ -525,6 +525,29 @@ export function EditorFields({
                               </Select>
                             )}
                           />
+                          {itemType !== "descriptionOnly" && (
+                            <Controller
+                              control={form.control}
+                              name={`items.${index}.taxCategory`}
+                              render={({ field }) => (
+                                <Select
+                                  name={field.name}
+                                  value={field.value ?? "standard"}
+                                  disabled={locked}
+                                  aria-label={`Item ${number} VAT category`}
+                                  className="document-editor-cell-input text-xs"
+                                  onChange={(event) =>
+                                    field.onChange(event.target.value)
+                                  }
+                                >
+                                  <option value="standard">Std VAT</option>
+                                  <option value="zero_rated">Zero-rated</option>
+                                  <option value="exempt">Exempt</option>
+                                  <option value="reverse_charge">Reverse chg</option>
+                                </Select>
+                              )}
+                            />
+                          )}
                           <CellError
                             id={errorId("type")}
                             message={rowErrors?.type?.message}

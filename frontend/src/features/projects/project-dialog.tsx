@@ -31,9 +31,11 @@ const fieldLabels: Record<string, string> = {
 };
 export function ProjectDialog({
   current,
+  prefill,
   close,
 }: {
   current?: Project;
+  prefill?: { name?: string; tagline?: string; client_id?: string };
   close: () => void;
 }) {
   const { store } = useAuth();
@@ -42,9 +44,9 @@ export function ProjectDialog({
   const form = useForm<ProjectForm>({
     resolver: zodResolver(projectFormSchema),
     defaultValues: {
-      name: current?.name ?? "",
-      tagline: current?.tagline ?? "",
-      client_id: String(current?.client_id ?? ""),
+      name: current?.name ?? prefill?.name ?? "",
+      tagline: current?.tagline ?? prefill?.tagline ?? "",
+      client_id: String(current?.client_id ?? prefill?.client_id ?? ""),
       contract_value: String(current?.contract_value ?? ""),
       status: current?.status ?? "Active",
       priority: String(current?.meta_json.priority ?? "Medium"),
@@ -119,6 +121,7 @@ export function ProjectDialog({
         control={form.control}
         name="tagline"
         label="Short description / Scope"
+        hint="Briefly describe the deliverables (for example, Exterior MEP works)."
         required
       />
       <RHFSelect

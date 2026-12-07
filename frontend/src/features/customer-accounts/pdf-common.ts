@@ -191,12 +191,22 @@ export function resolveSaleDocumentTitle({
   isComposition = false,
   totalTaxMinor = 0,
   isPaid = false,
+  isUae = false,
+  isSimplified = false,
 }: {
   hasGstin: boolean;
   isComposition?: boolean;
   totalTaxMinor?: number | null;
   isPaid?: boolean;
-}): "TAX INVOICE" | "BILL OF SUPPLY" | "CASH MEMO" | "INVOICE" {
+  isUae?: boolean;
+  isSimplified?: boolean;
+}): "TAX INVOICE" | "SIMPLIFIED TAX INVOICE" | "BILL OF SUPPLY" | "CASH MEMO" | "INVOICE" {
+  if (isUae) {
+    if (hasGstin) {
+      return isSimplified ? "SIMPLIFIED TAX INVOICE" : "TAX INVOICE";
+    }
+    return isPaid ? "CASH MEMO" : "INVOICE";
+  }
   if (hasGstin) {
     if (isComposition) return "BILL OF SUPPLY";
     return (totalTaxMinor ?? 0) > 0 ? "TAX INVOICE" : "BILL OF SUPPLY";

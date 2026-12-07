@@ -10,6 +10,7 @@ import {
   lineTotalMinor,
   computeBreakdown,
   formatMoney,
+  formatMoneyParts,
 } from "./money";
 describe("unchanged Python/Dart money fixtures", () => {
   it("uses source currency tables", () => {
@@ -68,4 +69,27 @@ it("formats exact safe boundary with the domain exponent including unknown ISO C
   expect(formatMoney(1234, "KWD", "en-US")).toContain("1.234");
   expect(formatMoney(1234, "JPY", "en-US")).toBe("¥1,234");
   expect(formatMoney(1234, "CLF", "en-US")).toContain("12.34");
+});
+
+it("splits currency code and grouped digits cleanly via formatMoneyParts", () => {
+  expect(formatMoneyParts(13692000, "AED", "en-IN")).toEqual({
+    currency: "AED",
+    digits: "1,36,920.00",
+  });
+  expect(formatMoneyParts(103948738737795, "AED", "en-IN")).toEqual({
+    currency: "AED",
+    digits: "10,39,48,73,87,377.95",
+  });
+  expect(formatMoneyParts(-1, "USD", "en-US")).toEqual({
+    currency: "USD",
+    digits: "-0.01",
+  });
+  expect(formatMoneyParts(1250, "JPY", "en-US")).toEqual({
+    currency: "JPY",
+    digits: "1,250",
+  });
+  expect(formatMoneyParts(1250, "KWD", "en-US")).toEqual({
+    currency: "KWD",
+    digits: "1.250",
+  });
 });

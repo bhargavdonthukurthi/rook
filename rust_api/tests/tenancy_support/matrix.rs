@@ -87,12 +87,24 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/contracts/{contract_id}/items/{item_id}"),
     ("GET", "/contracts/{contract_id}/change-orders"),
     ("POST", "/contracts/{contract_id}/change-orders"),
-    ("PUT", "/contracts/{contract_id}/change-orders/{change_order_id}"),
-    ("DELETE", "/contracts/{contract_id}/change-orders/{change_order_id}"),
-    ("POST", "/contracts/{contract_id}/change-orders/{change_order_id}/status"),
+    (
+        "PUT",
+        "/contracts/{contract_id}/change-orders/{change_order_id}",
+    ),
+    (
+        "DELETE",
+        "/contracts/{contract_id}/change-orders/{change_order_id}",
+    ),
+    (
+        "POST",
+        "/contracts/{contract_id}/change-orders/{change_order_id}/status",
+    ),
     ("GET", "/contracts/{contract_id}/unbilled-work"),
     ("POST", "/contracts/{contract_id}/generate-invoice"),
-    ("GET", "/contracts/{contract_id}/payment-applications/next-baseline"),
+    (
+        "GET",
+        "/contracts/{contract_id}/payment-applications/next-baseline",
+    ),
     ("GET", "/payment-applications"),
     ("POST", "/payment-applications"),
     ("GET", "/payment-applications/{app_id}"),
@@ -118,9 +130,15 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/quotes/{quote_id}/convert-to-invoice"),
     ("POST", "/documents/{quote_id}/convert-to-invoice"),
     ("POST", "/quotes/{quote_id}/create-project"),
-    ("POST", "/projects/{project_id}/milestones/{milestone_id}/invoice"),
+    (
+        "POST",
+        "/projects/{project_id}/milestones/{milestone_id}/invoice",
+    ),
     ("GET", "/invoices/{invoice_id}/payments"),
     ("POST", "/invoices/{invoice_id}/payments"),
+    ("POST", "/invoices/{invoice_id}/credit-notes"),
+    ("POST", "/payments/allocate"),
+    ("GET", "/payments/{payment_id}/allocations"),
     ("DELETE", "/payments/{payment_id}"),
     ("GET", "/payments"),
     ("POST", "/invoices/{invoice_id}/retention-release"),
@@ -268,8 +286,14 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/document-templates/usage"),
     ("PUT", "/document-templates/defaults/{kind}"),
     ("GET", "/document-templates/{template_id}/versions"),
-    ("GET", "/document-templates/{template_id}/versions/{version}"),
-    ("POST", "/document-templates/{template_id}/versions/{version}/restore"),
+    (
+        "GET",
+        "/document-templates/{template_id}/versions/{version}",
+    ),
+    (
+        "POST",
+        "/document-templates/{template_id}/versions/{version}/restore",
+    ),
     ("GET", "/document-templates/{template_id}"),
     ("PUT", "/document-templates/{template_id}"),
     ("DELETE", "/document-templates/{template_id}"),
@@ -307,6 +331,14 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/stock/export"),
     ("GET", "/price-lists/{price_list_id}/export"),
     ("GET", "/goods-ledger/export"),
+    ("GET", "/invoices/export"),
+    ("GET", "/quotes/export"),
+    ("GET", "/credit-notes/export"),
+    ("GET", "/payments/export"),
+    ("GET", "/purchases/export"),
+    ("GET", "/exports/accounting/xero"),
+    ("GET", "/exports/accounting/quickbooks"),
+    ("GET", "/exports/accounting/tally"),
     ("GET", "/dashboard"),
     ("GET", "/events"),
     ("GET", "/export"),
@@ -318,6 +350,15 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/notification-drafts"),
     ("POST", "/notification-drafts/{draft_id}/approve"),
     ("POST", "/notification-drafts/{draft_id}/dismiss"),
+    ("GET", "/email-settings"),
+    ("PUT", "/email-settings"),
+    ("GET", "/documents/{document_id}/deliveries"),
+    ("POST", "/documents/{document_id}/send"),
+    ("POST", "/documents/{document_id}/follow-ups"),
+    ("POST", "/clients/{client_id}/statement/send"),
+    ("GET", "/share-links"),
+    ("POST", "/share-links"),
+    ("DELETE", "/share-links/{link_id}"),
 ];
 
 /// Routes that are intentionally not `{org_id}`-scoped: `(METHOD, full path, auth, reason)`.
@@ -406,6 +447,36 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
         Auth::Bearer,
         "restore is gated on the same owner-of-pending-org list as the GET above",
     ),
+    (
+        "GET",
+        "/api/v1/public/portal/{token}",
+        Auth::Public,
+        "public share-link token access validated via SHA-256 token_hash",
+    ),
+    (
+        "POST",
+        "/api/v1/public/portal/{token}/respond",
+        Auth::Public,
+        "customer quote accept/reject authorized by active share-link token_hash",
+    ),
+    (
+        "POST",
+        "/api/v1/public/portal/{token}/pay",
+        Auth::Public,
+        "customer Stripe checkout creation authorized by active share-link token_hash with allow_payment=1",
+    ),
+    (
+        "POST",
+        "/api/v1/webhooks/email/{provider}",
+        Auth::Public,
+        "outbound email provider delivery webhook matched by provider_message_id",
+    ),
+    (
+        "POST",
+        "/api/v1/webhooks/stripe",
+        Auth::Public,
+        "Stripe payment webhook verified via Stripe-Signature HMAC-SHA256",
+    ),
 ];
 
 /// Sampled child-id probes. The attacker is the OWNER of one org calling its OWN org path with
@@ -413,26 +484,81 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
 /// `(METHOD, path after ORG_PREFIX, optional JSON body, expectation)`.
 pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
     // clients
-    ("GET", "/clients/{client_id}/overview", None, Expect::NotFound),
-    ("GET", "/clients/{client_id}/template-defaults", None, Expect::NotFound),
-    ("PUT", "/clients/{client_id}", Some(r#"{"name":"INTRUDER"}"#), Expect::NotFound),
+    (
+        "GET",
+        "/clients/{client_id}/overview",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/clients/{client_id}/template-defaults",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "PUT",
+        "/clients/{client_id}",
+        Some(r#"{"name":"INTRUDER"}"#),
+        Expect::NotFound,
+    ),
     ("DELETE", "/clients/{client_id}", None, Expect::NotFound),
     // projects and their sub-resources
     ("GET", "/projects/{project_id}", None, Expect::NotFound),
-    ("GET", "/projects/{project_id}/profitability", None, Expect::NotFound),
-    ("GET", "/projects/{project_id}/expenses", None, Expect::NotFound),
-    ("GET", "/projects/{project_id}/milestones", None, Expect::NotFound),
-    ("PUT", "/projects/{project_id}", Some(r#"{"name":"INTRUDER"}"#), Expect::NotFound),
+    (
+        "GET",
+        "/projects/{project_id}/profitability",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/projects/{project_id}/expenses",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/projects/{project_id}/milestones",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "PUT",
+        "/projects/{project_id}",
+        Some(r#"{"name":"INTRUDER"}"#),
+        Expect::NotFound,
+    ),
     ("DELETE", "/projects/{project_id}", None, Expect::NotFound),
     // contracts
     ("GET", "/contracts/{contract_id}", None, Expect::NotFound),
-    ("GET", "/contracts/{contract_id}/items", None, Expect::NotFound),
-    ("GET", "/contracts/{contract_id}/unbilled-work", None, Expect::NotFound),
+    (
+        "GET",
+        "/contracts/{contract_id}/items",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/contracts/{contract_id}/unbilled-work",
+        None,
+        Expect::NotFound,
+    ),
     ("DELETE", "/contracts/{contract_id}", None, Expect::NotFound),
     // documents
     ("GET", "/documents/{document_id}", None, Expect::NotFound),
-    ("GET", "/documents/{document_id}/transitions", None, Expect::NotFound),
-    ("GET", "/documents/{document_id}/pdf", None, Expect::NotFound),
+    (
+        "GET",
+        "/documents/{document_id}/transitions",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/documents/{document_id}/pdf",
+        None,
+        Expect::NotFound,
+    ),
     // letters
     ("GET", "/letters/{letter_id}", None, Expect::NotFound),
     ("GET", "/letters/{letter_id}/pdf", None, Expect::NotFound),
@@ -450,13 +576,43 @@ pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
     ("POST", "/items/{item_id}/restore", None, Expect::NotFound),
     // employees and attachments
     ("GET", "/employees/{employee_id}", None, Expect::NotFound),
-    ("GET", "/employees/{employee_id}/pii", None, Expect::NotFound),
-    ("GET", "/employees/{employee_id}/compensations", None, Expect::NotFound),
-    ("GET", "/employees/{employee_id}/attachments", None, Expect::NotFound),
-    ("POST", "/employees/{employee_id}/archive", None, Expect::NotFound),
+    (
+        "GET",
+        "/employees/{employee_id}/pii",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/employees/{employee_id}/compensations",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/employees/{employee_id}/attachments",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "POST",
+        "/employees/{employee_id}/archive",
+        None,
+        Expect::NotFound,
+    ),
     ("DELETE", "/employees/{employee_id}", None, Expect::NotFound),
-    ("GET", "/attachments/{attachment_id}/content", None, Expect::NotFound),
-    ("DELETE", "/attachments/{attachment_id}", None, Expect::NotFound),
+    (
+        "GET",
+        "/attachments/{attachment_id}/content",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "DELETE",
+        "/attachments/{attachment_id}",
+        None,
+        Expect::NotFound,
+    ),
     // suppliers and tax rates
     ("GET", "/suppliers/{supplier_id}", None, Expect::NotFound),
     ("DELETE", "/suppliers/{supplier_id}", None, Expect::NotFound),
@@ -468,21 +624,71 @@ pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
     ),
     ("DELETE", "/tax-rates/{tax_rate_id}", None, Expect::NotFound),
     // price lists
-    ("GET", "/price-lists/{price_list_id}", None, Expect::NotFound),
-    ("GET", "/price-lists/{price_list_id}/items", None, Expect::NotFound),
-    ("POST", "/price-lists/{price_list_id}/archive", None, Expect::NotFound),
-    ("DELETE", "/price-lists/{price_list_id}", None, Expect::NotFound),
+    (
+        "GET",
+        "/price-lists/{price_list_id}",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/price-lists/{price_list_id}/items",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "POST",
+        "/price-lists/{price_list_id}/archive",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "DELETE",
+        "/price-lists/{price_list_id}",
+        None,
+        Expect::NotFound,
+    ),
     // document templates (string ids)
-    ("GET", "/document-templates/{template_id}", None, Expect::NotFound),
-    ("GET", "/document-templates/{template_id}/versions", None, Expect::NotFound),
-    ("DELETE", "/document-templates/{template_id}", None, Expect::NotFound),
+    (
+        "GET",
+        "/document-templates/{template_id}",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/document-templates/{template_id}/versions",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "DELETE",
+        "/document-templates/{template_id}",
+        None,
+        Expect::NotFound,
+    ),
     // document import jobs (string ids)
     ("GET", "/document-imports/{job_id}", None, Expect::NotFound),
-    ("POST", "/document-imports/{job_id}/commit", Some("{}"), Expect::NotFound),
+    (
+        "POST",
+        "/document-imports/{job_id}/commit",
+        Some("{}"),
+        Expect::NotFound,
+    ),
     // sales and customer accounts
     ("GET", "/sales/{entry_id}", None, Expect::NotFound),
-    ("GET", "/customer-accounts/{client_id}/statement", None, Expect::NotFound),
-    ("GET", "/customer-accounts/{client_id}/credit-check", None, Expect::NotFound),
+    (
+        "GET",
+        "/customer-accounts/{client_id}/statement",
+        None,
+        Expect::NotFound,
+    ),
+    (
+        "GET",
+        "/customer-accounts/{client_id}/credit-check",
+        None,
+        Expect::NotFound,
+    ),
     (
         "GET",
         "/customer-accounts/{client_id}/settlement-preview?amount_minor=100",
@@ -510,7 +716,11 @@ pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
 /// `(METHOD, path after ORG_PREFIX, JSON body)`. Each must be refused with a 4xx and must leave
 /// no row in the caller's org referencing the victim's ids.
 pub const CROSS_REF_ROWS: &[(&str, &str, &str)] = &[
-    ("POST", "/projects", r#"{"name":"x-ref","client_id":@CLIENT@}"#),
+    (
+        "POST",
+        "/projects",
+        r#"{"name":"x-ref","client_id":@CLIENT@}"#,
+    ),
     (
         "POST",
         "/contracts",
@@ -539,9 +749,24 @@ pub const CROSS_REF_ROWS: &[(&str, &str, &str)] = &[
 /// Roles: `viewer`, `member`, `cashier`, `admin` (the owner is always allowed).
 pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     // Edit floor (owner/admin/member): viewer and cashier are refused
-    ("POST", "/clients", Some(r#"{"name":"x"}"#), &["viewer", "cashier"]),
-    ("PUT", "/clients/{client_id}", Some(r#"{"name":"x"}"#), &["viewer", "cashier"]),
-    ("POST", "/projects", Some(r#"{"name":"x"}"#), &["viewer", "cashier"]),
+    (
+        "POST",
+        "/clients",
+        Some(r#"{"name":"x"}"#),
+        &["viewer", "cashier"],
+    ),
+    (
+        "PUT",
+        "/clients/{client_id}",
+        Some(r#"{"name":"x"}"#),
+        &["viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/projects",
+        Some(r#"{"name":"x"}"#),
+        &["viewer", "cashier"],
+    ),
     (
         "POST",
         "/projects/{project_id}/expenses",
@@ -561,19 +786,84 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         &["viewer", "cashier"],
     ),
     // Manage floor (owner/admin): member, viewer and cashier are refused
-    ("DELETE", "/clients/{client_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/projects/{project_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/expenses/{expense_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/milestones/{milestone_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/contracts/{contract_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/letters/{letter_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/items/{item_id}", None, &["member", "viewer", "cashier"]),
-    ("POST", "/items/{item_id}/archive", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/tax-rates/{tax_rate_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/suppliers/{supplier_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/recurring-invoices/{id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/payments/{payment_id}", None, &["member", "viewer", "cashier"]),
-    ("DELETE", "/attachments/{attachment_id}", None, &["member", "viewer", "cashier"]),
+    (
+        "DELETE",
+        "/clients/{client_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/projects/{project_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/expenses/{expense_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/milestones/{milestone_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/contracts/{contract_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/letters/{letter_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/items/{item_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/items/{item_id}/archive",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/tax-rates/{tax_rate_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/suppliers/{supplier_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/recurring-invoices/{id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/payments/{payment_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/attachments/{attachment_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
     (
         "POST",
         "/price-lists/{price_list_id}/archive",
@@ -601,7 +891,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     // Workforce: owner/admin only for the sensitive routes, cashier excluded from all reads
     ("GET", "/employees", None, &["cashier"]),
     ("GET", "/employees/{employee_id}", None, &["cashier"]),
-    ("GET", "/employees/{employee_id}/pii", None, &["member", "viewer", "cashier"]),
+    (
+        "GET",
+        "/employees/{employee_id}/pii",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
     (
         "GET",
         "/employees/{employee_id}/compensations",
@@ -614,7 +909,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         None,
         &["member", "viewer", "cashier"],
     ),
-    ("DELETE", "/employees/{employee_id}", None, &["member", "viewer", "cashier"]),
+    (
+        "DELETE",
+        "/employees/{employee_id}",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
     ("GET", "/payroll-runs", None, &["cashier"]),
     (
         "POST",
@@ -627,11 +927,51 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ("GET", "/letters", None, &["cashier"]),
     ("GET", "/suppliers", None, &["cashier"]),
     ("GET", "/members", None, &["cashier"]),
-    ("GET", "/reports/profit-margin", None, &["viewer", "cashier"]),
+    (
+        "GET",
+        "/reports/profit-margin",
+        None,
+        &["viewer", "cashier"],
+    ),
     // Admin/owner-only org administration
     ("GET", "/api-keys", None, &["member", "viewer", "cashier"]),
     ("GET", "/events", None, &["member", "viewer", "cashier"]),
-    ("GET", "/export", None, &["admin", "member", "viewer", "cashier"]),
+    (
+        "GET",
+        "/export",
+        None,
+        &["admin", "member", "viewer", "cashier"],
+    ),
+    (
+        "GET",
+        "/email-settings",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "PUT",
+        "/email-settings",
+        Some(r#"{"mode":"platform"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "GET",
+        "/documents/{document_id}/deliveries",
+        None,
+        &["cashier"],
+    ),
+    (
+        "POST",
+        "/documents/{document_id}/send",
+        Some(r#"{"recipient_email":"a@b.com","subject":"s"}"#),
+        &["viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/share-links",
+        Some(r#"{"entity_type":"document","entity_id":1}"#),
+        &["viewer", "cashier"],
+    ),
     (
         "POST",
         "/notification-drafts/{draft_id}/approve",

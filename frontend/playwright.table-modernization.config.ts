@@ -4,7 +4,7 @@ import { defineConfig } from "@playwright/test";
 const node = process.env.SOLOHQ_NODE_PATH ?? process.execPath;
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "table-modernization.spec.ts",
+  testMatch: ["table-modernization.spec.ts", "table-wrapping.spec.ts"],
   workers: 1,
   retries: 0,
   use: {
@@ -37,7 +37,8 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: `${node} node_modules/vite/bin/vite.js preview --outDir /tmp/solohq-table-build --host 127.0.0.1 --port 4176 --strictPort`,
+      command: `${node} node_modules/vite/bin/vite.js build --outDir /tmp/solohq-table-build && ${node} node_modules/vite/bin/vite.js preview --outDir /tmp/solohq-table-build --host 127.0.0.1 --port 4176 --strictPort`,
+      env: { VITE_API_BASE_URL: "http://127.0.0.1:4183" },
       url: "http://127.0.0.1:4176",
       reuseExistingServer: false,
     },

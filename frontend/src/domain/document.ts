@@ -13,6 +13,14 @@ export { dateOnly } from "./dates";
 const id = z.number().int().positive().safe().nullable().default(null);
 const text = z.string().default(""),
   number = z.number().finite().default(0);
+export const TAX_CATEGORIES = [
+  "standard",
+  "zero_rated",
+  "exempt",
+  "reverse_charge",
+] as const;
+export type TaxCategory = (typeof TAX_CATEGORIES)[number];
+
 export const lineItemSchema = z.object({
   description: text,
   quantity: z.number().finite().default(1),
@@ -20,6 +28,8 @@ export const lineItemSchema = z.object({
   type: z.enum(["standard", "flatFee", "descriptionOnly"]).catch("standard"),
   /** Price-book item this line was picked from; absent for free-text lines so stored `items_json` stays unchanged. */
   itemId: z.number().int().positive().safe().optional(),
+  taxCategory: z.enum(TAX_CATEGORIES).optional(),
+  taxRate: z.number().finite().min(0).max(100).optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
 export const documentDraftSchema = z
@@ -29,6 +39,8 @@ export const documentDraftSchema = z
     clientId: id,
     projectId: id,
     kind: z.enum(["invoice", "quote"]),
+    creditedDocumentId: id.optional(),
+    pricesIncludeTax: z.boolean().default(false),
     reference: text,
     clientName: text,
     clientEmail: text,

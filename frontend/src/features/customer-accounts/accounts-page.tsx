@@ -14,6 +14,7 @@ import {
   Badge,
   Button,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   FilterField,
@@ -25,6 +26,9 @@ import {
   StatusBadge,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -174,7 +178,7 @@ export default function AccountsPage() {
   // dialog opened from one could not give focus back to it.
   const columns = useMemo<ColumnDef<AccountRow>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "name",
         header: "Customer",
         accessorFn: (row) => row.name,
@@ -193,23 +197,22 @@ export default function AccountsPage() {
             )}
           </div>
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "balance",
         header: "Balance owed",
         accessorFn: (row) => row.balance_minor,
         enableSorting: true,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const balance = row.original.balance_minor;
           const owed =
             balance < 0 ? (
-              <span>
-                <MoneyText minor={-balance} currency={currency} />{" "}
-                <span className="text-secondary">credit</span>
+              <span className="inline-flex flex-col items-end">
+                <CurrencyAmount minor={-balance} currency={currency} />
+                <span className="text-secondary text-xs">credit</span>
               </span>
             ) : (
-              <MoneyText minor={balance} currency={currency} />
+              <CurrencyAmount minor={balance} currency={currency} />
             );
           // Only a customer with a credit limit that they are over (docs/retail-api-contract.md, "Credit terms and limits").
           return row.original.over_limit === true ? (
@@ -221,20 +224,19 @@ export default function AccountsPage() {
             owed
           );
         },
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "overdue",
         header: "Overdue",
         accessorFn: (row) => row.overdue_minor,
         enableSorting: true,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const { overdue_minor: overdue, oldest_overdue_days: days } =
             row.original;
           if (overdue <= 0) return <Unset />;
           return (
             <span className="flex flex-wrap items-center justify-end gap-2">
-              <MoneyText minor={overdue} currency={currency} />
+              <CurrencyAmount minor={overdue} currency={currency} />
               {days !== null && (
                 <Badge tone="danger">
                   {days === 1 ? "1 day overdue" : `${days} days overdue`}
@@ -243,8 +245,8 @@ export default function AccountsPage() {
             </span>
           );
         },
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "last_payment",
         header: "Last payment",
         accessorFn: (row) => row.last_payment_date ?? "",
@@ -255,47 +257,49 @@ export default function AccountsPage() {
           ) : (
             <Unset />
           ),
-      },
-      {
-        id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
-        enableSorting: false,
-        enableHiding: false,
-        meta: { align: "right" },
-        cell: ({ row }) => {
-          const account = row.original;
-          const items: RowActionItem[] = [];
-          if (canEdit)
-            items.push(
-              {
-                label: "Record sale",
-                icon: <Plus />,
-                href: saleNewPath(context.orgId!, {
-                  clientId: account.client_id,
-                }),
-              },
-              {
-                label: "Record payment",
-                icon: <Banknote />,
-                onSelect: () =>
-                  openFromMenu(() =>
-                    setDialog({ kind: "payment", row: account }),
-                  ),
-              },
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: () => <span className="sr-only">Actions</span>,
+          enableSorting: false,
+          enableHiding: false,
+          cell: ({ row }) => {
+            const account = row.original;
+            const items: RowActionItem[] = [];
+            if (canEdit)
+              items.push(
+                {
+                  label: "Record sale",
+                  icon: <Plus />,
+                  href: saleNewPath(context.orgId!, {
+                    clientId: account.client_id,
+                  }),
+                },
+                {
+                  label: "Record payment",
+                  icon: <Banknote />,
+                  onSelect: () =>
+                    openFromMenu(() =>
+                      setDialog({ kind: "payment", row: account }),
+                    ),
+                },
+              );
+            return (
+              <RowActions
+                subject={account.name}
+                primary={{
+                  label: "Statement",
+                  icon: <ReceiptText />,
+                  href: `${base}/${account.client_id}`,
+                }}
+                items={items}
+              />
             );
-          return (
-            <RowActions
-              subject={account.name}
-              primary={{
-                label: "Statement",
-                icon: <ReceiptText />,
-                href: `${base}/${account.client_id}`,
-              }}
-              items={items}
-            />
-          );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [base, context.orgId, currency, canEdit],
   );

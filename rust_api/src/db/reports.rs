@@ -682,12 +682,29 @@ pub async fn sales_by(
         );
     }
 
+    let mut other_rows = conn
+        .query(
+            "SELECT COUNT(*) FROM account_entries WHERE org_id = ? AND entry_type = 'SALE' AND status = 'active' AND currency <> ? AND entry_date >= ? AND entry_date <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await?;
+    let other_currency_count = other_rows
+        .next()
+        .await?
+        .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+        .unwrap_or(0);
+
     Ok(json!({
         "currency": currency,
         "group_by": group_by,
         "date_from": first,
         "date_to": last,
-        "other_currency_count": 0,
+        "other_currency_count": other_currency_count,
         "data": shown,
         "total": rows.len(),
         "limit": limit.unwrap_or(rows.len()),
@@ -897,6 +914,7 @@ pub async fn stock_valuation(
 
     Ok(json!({
         "currency": currency,
+        "other_currency_count": 0,
         "group_by": group_by,
         "data": page,
         "total": total_len,
@@ -940,6 +958,91 @@ pub async fn tax_summary(
     let first = date_from.unwrap_or(&start_of_month);
     let last = date_to.unwrap_or(&today);
 
+    let mut org_tax_rows = conn
+        .query(
+            "SELECT account_sales_tax_enabled, account_sales_tax_label, tax_id, account_sales_prices_include_tax, account_sales_tax_rate FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let (tax_enabled, tax_label, reg_number, prices_include_tax, default_rate) =
+        if let Some(r) = org_tax_rows.next().await? {
+            (
+                r.get_value(0)?.as_integer().copied().unwrap_or(0) != 0,
+                r.get_value(1)?
+                    .as_text()
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Tax".to_string()),
+                r.get_value(2)?
+                    .as_text()
+                    .map(|s| s.to_string())
+                    .filter(|s| !s.is_empty()),
+                r.get_value(3)?.as_integer().copied().unwrap_or(0) != 0,
+                match r.get_value(4)? {
+                    LibsqlValue::Real(f) => Some(f),
+                    LibsqlValue::Integer(i) => Some(i as f64),
+                    _ => None,
+                },
+            )
+        } else {
+            (false, "Tax".to_string(), None, false, None)
+        };
+
+    let mut other_tax_rows = conn
+        .query(
+            "SELECT COUNT(*) FROM account_entries WHERE org_id = ? AND entry_type IN ('SALE', 'RETURN') AND status = 'active' AND currency <> ? AND entry_date >= ? AND entry_date <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await?;
+    let mut other_currency_count = other_tax_rows
+        .next()
+        .await?
+        .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+        .unwrap_or(0);
+
+    if let Ok(mut doc_other) = conn
+        .query(
+            "SELECT COUNT(*) FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
+             AND status NOT IN ('draft', 'open', 'pending_approval', 'void') \
+             AND COALESCE(NULLIF(currency, ''), ?) <> ? \
+             AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ? \
+             AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await
+        && let Some(r) = doc_other.next().await?
+    {
+        other_currency_count += r.get_value(0)?.as_integer().copied().unwrap_or(0);
+    }
+
+    if let Ok(mut pur_other) = conn
+        .query(
+            "SELECT COUNT(*) FROM purchase_entries WHERE org_id = ? AND entry_type = 'BILL' \
+             AND currency <> ? AND entry_date >= ? AND entry_date <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await
+        && let Some(r) = pur_other.next().await?
+    {
+        other_currency_count += r.get_value(0)?.as_integer().copied().unwrap_or(0);
+    }
+
     let mut scan_rows = conn
         .query(
             "SELECT e.id, e.client_id, e.entry_type, e.direction, e.amount_minor, e.currency, e.entry_date, \
@@ -961,6 +1064,17 @@ pub async fn tax_summary(
     let mut totals = TaxSlot::default();
     let mut sales_count = 0_i64;
     let mut returns_count = 0_i64;
+
+    let mut std_out_base_minor = 0_i64;
+    let mut std_out_vat_minor = 0_i64;
+    let mut zero_rated_base_minor = 0_i64;
+    let mut exempt_base_minor = 0_i64;
+    let mut reverse_charge_base_minor = 0_i64;
+    let mut input_base_minor = 0_i64;
+    let mut input_vat_minor = 0_i64;
+    let mut b2b_invoices_count = 0_i64;
+    let mut b2b_credit_notes_count = 0_i64;
+    let mut input_purchases_count = 0_i64;
 
     while let Some(r) = scan_rows.next().await? {
         let row_json = crate::db::row::row_to_json(&r)?;
@@ -1090,6 +1204,12 @@ pub async fn tax_summary(
                     month_slot.sales_tax += tax;
                     totals.sales_taxable += taxable;
                     totals.sales_tax += tax;
+                    if rate_f > 0.0 || tax > 0 {
+                        std_out_base_minor += taxable;
+                        std_out_vat_minor += tax;
+                    } else {
+                        zero_rated_base_minor += taxable;
+                    }
                 } else {
                     rate_slot.returns_taxable += taxable;
                     rate_slot.returns_tax += tax;
@@ -1097,6 +1217,12 @@ pub async fn tax_summary(
                     month_slot.returns_tax += tax;
                     totals.returns_taxable += taxable;
                     totals.returns_tax += tax;
+                    if rate_f > 0.0 || tax > 0 {
+                        std_out_base_minor -= taxable;
+                        std_out_vat_minor -= tax;
+                    } else {
+                        zero_rated_base_minor -= taxable;
+                    }
                 }
             }
         } else {
@@ -1115,12 +1241,160 @@ pub async fn tax_summary(
                 month_slot.sales_tax += tax;
                 totals.sales_taxable += taxable;
                 totals.sales_tax += tax;
+                if tax > 0 {
+                    std_out_base_minor += taxable;
+                    std_out_vat_minor += tax;
+                } else {
+                    zero_rated_base_minor += taxable;
+                }
             } else {
                 month_slot.returns_taxable += taxable;
                 month_slot.returns_tax += tax;
                 totals.returns_taxable += taxable;
                 totals.returns_tax += tax;
+                if tax > 0 {
+                    std_out_base_minor -= taxable;
+                    std_out_vat_minor -= tax;
+                } else {
+                    zero_rated_base_minor -= taxable;
+                }
             }
+        }
+    }
+
+    // Include B2B Invoices & Credit Notes in Output VAT and VAT 201 buckets
+    if let Ok(mut b2b_rows) = conn
+        .query(
+            "SELECT kind, COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) AS doc_date, \
+             subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, tax_summary_json \
+             FROM documents \
+             WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
+             AND status NOT IN ('draft', 'open', 'pending_approval', 'void') \
+             AND COALESCE(NULLIF(currency, ''), ?) = ? \
+             AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ? \
+             AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await
+    {
+        while let Some(r) = b2b_rows.next().await? {
+            let row_json = crate::db::row::row_to_json(&r)?;
+            let kind = row_json.get("kind").and_then(|v| v.as_str()).unwrap_or("invoice");
+            let is_inv = kind == "invoice";
+            if is_inv {
+                b2b_invoices_count += 1;
+                sales_count += 1;
+            } else {
+                b2b_credit_notes_count += 1;
+                returns_count += 1;
+            }
+            let doc_date = row_json.get("doc_date").and_then(|v| v.as_str()).unwrap_or("");
+            let month = if doc_date.len() >= 7 { &doc_date[..7] } else { doc_date };
+            let month_slot = by_month.entry(month.to_string()).or_default();
+
+            let parsed_summary = row_json
+                .get("tax_summary_json")
+                .and_then(|v| match v {
+                    JsonValue::String(s) => serde_json::from_str::<JsonValue>(s).ok(),
+                    JsonValue::Object(_) => Some(v.clone()),
+                    _ => None,
+                });
+            let categories = parsed_summary
+                .as_ref()
+                .and_then(|s| s.get("categories"))
+                .and_then(|c| c.as_array())
+                .cloned()
+                .filter(|a| !a.is_empty());
+
+            let sign = if is_inv { 1_i64 } else { -1_i64 };
+            let buckets = categories.unwrap_or_else(|| {
+                let net_m = row_json.get("subtotal_minor").and_then(|v| v.as_i64()).unwrap_or(0)
+                    - row_json.get("discount_amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let tax_m = row_json.get("tax_amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let rate = row_json.get("tax_percent").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                if net_m == 0 && tax_m == 0 {
+                    vec![]
+                } else {
+                    vec![json!({
+                        "category": "standard",
+                        "rate": rate,
+                        "taxable_minor": net_m,
+                        "tax_minor": tax_m,
+                    })]
+                }
+            });
+
+            for cat_obj in buckets {
+                let cat = cat_obj
+                    .get("category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard");
+                let rate_f = cat_obj.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let taxable = cat_obj.get("taxable_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let tax = cat_obj.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+                let rate_key = format!("{:.2}", rate_f);
+                let rate_slot = by_rate.entry(rate_key).or_default();
+
+                if is_inv {
+                    rate_slot.sales_taxable += taxable;
+                    rate_slot.sales_tax += tax;
+                    month_slot.sales_taxable += taxable;
+                    month_slot.sales_tax += tax;
+                    totals.sales_taxable += taxable;
+                    totals.sales_tax += tax;
+                } else {
+                    rate_slot.returns_taxable += taxable;
+                    rate_slot.returns_tax += tax;
+                    month_slot.returns_taxable += taxable;
+                    month_slot.returns_tax += tax;
+                    totals.returns_taxable += taxable;
+                    totals.returns_tax += tax;
+                }
+
+                match cat {
+                    "zero_rated" => zero_rated_base_minor += sign * taxable,
+                    "exempt" => exempt_base_minor += sign * taxable,
+                    "reverse_charge" => reverse_charge_base_minor += sign * taxable,
+                    _ => {
+                        if rate_f > 0.0 || tax > 0 {
+                            std_out_base_minor += sign * taxable;
+                            std_out_vat_minor += sign * tax;
+                        } else {
+                            zero_rated_base_minor += sign * taxable;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Include Supplier Input Purchases for Recoverable Input VAT
+    if let Ok(mut pur_rows) = conn
+        .query(
+            "SELECT amount_minor, COALESCE(tax_minor, 0) AS tax_minor \
+             FROM purchase_entries WHERE org_id = ? AND entry_type = 'BILL' \
+             AND currency = ? AND entry_date >= ? AND entry_date <= ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(first.to_string()),
+                LibsqlValue::Text(last.to_string()),
+            ],
+        )
+        .await
+    {
+        while let Some(r) = pur_rows.next().await? {
+            input_purchases_count += 1;
+            let amt = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+            let tx = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+            input_base_minor += (amt - tx).max(0);
+            input_vat_minor += tx;
         }
     }
 
@@ -1143,17 +1417,38 @@ pub async fn tax_summary(
         by_month_arr.push(obj);
     }
 
+    let net_output_vat_minor = std_out_vat_minor;
+    let net_vat_payable_minor = net_output_vat_minor - input_vat_minor;
+
     Ok(json!({
         "currency": currency,
         "as_of": today,
         "date_from": first,
         "date_to": last,
+        "other_currency_count": other_currency_count,
         "tax": {
-            "label": "Tax",
-            "number": null
+            "enabled": tax_enabled,
+            "label": tax_label,
+            "registration_number": reg_number,
+            "prices_include_tax": prices_include_tax,
+            "default_rate": default_rate
         },
         "sales_count": sales_count,
         "returns_count": returns_count,
+        "b2b_invoices_count": b2b_invoices_count,
+        "b2b_credit_notes_count": b2b_credit_notes_count,
+        "input_purchases_count": input_purchases_count,
+        "vat_201": {
+            "standard_rated_supplies_minor": std_out_base_minor,
+            "standard_rated_vat_minor": std_out_vat_minor,
+            "zero_rated_supplies_minor": zero_rated_base_minor,
+            "exempt_supplies_minor": exempt_base_minor,
+            "reverse_charge_supplies_minor": reverse_charge_base_minor,
+            "total_output_vat_minor": net_output_vat_minor,
+            "recoverable_input_base_minor": input_base_minor,
+            "recoverable_input_vat_minor": input_vat_minor,
+            "net_vat_payable_minor": net_vat_payable_minor,
+        },
         "totals": totals.to_json(),
         "by_rate": by_rate_arr,
         "by_month": by_month_arr
@@ -1230,7 +1525,10 @@ pub async fn profit_margin(
     limit: Option<usize>,
     offset: usize,
 ) -> Result<JsonValue, AppError> {
-    let mut res = sales_by(conn, org_id, "item", date_from, date_to, limit, offset, true).await?;
+    let mut res = sales_by(
+        conn, org_id, "item", date_from, date_to, limit, offset, true,
+    )
+    .await?;
     if let JsonValue::Object(ref mut map) = res
         && let Some(JsonValue::Object(totals)) = map.get_mut("totals")
     {

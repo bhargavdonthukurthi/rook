@@ -5,6 +5,9 @@ import {
   DataTable,
   StatusBadge,
   selectionColumn,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type DataTableState,
 } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
@@ -49,25 +52,25 @@ export function MonthlyReviewTable({
       : row.name;
   const columns: ColumnDef<MonthlyEmployeeRow>[] = [
     selectionColumn(employeeLabel),
-    {
+    tableTextColumn({
       accessorKey: "name",
       header: "Employee",
       meta: { mobileLabel: "Employee" },
       cell: ({ row }) => employeeLabel(row.original),
-    },
-    ...(["regular", "overtime", "total"] as const).map((key) => ({
-      accessorKey: key,
-      header:
-        key === "regular"
-          ? "Regular hours"
-          : key === "overtime"
-            ? "Overtime"
-            : "Total hours",
-      meta: { align: "right" as const },
-      cell: ({ row }: { row: { original: MonthlyEmployeeRow } }) =>
-        formatHours(row.original[key]),
-    })),
-    {
+    }),
+    ...(["regular", "overtime", "total"] as const).map((key) =>
+      tableAmountColumn<MonthlyEmployeeRow>({
+        accessorKey: key,
+        header:
+          key === "regular"
+            ? "Regular hours"
+            : key === "overtime"
+              ? "Overtime"
+              : "Total hours",
+        cell: ({ row }) => formatHours(row.original[key]),
+      }),
+    ),
+    tableTokenColumn({
       id: "states",
       header: "Entry states",
       meta: { mobileLabel: "Status" },
@@ -80,22 +83,25 @@ export function MonthlyReviewTable({
               </span>
             ))
           : <span className="text-muted">No entries</span>,
-    },
-    {
-      id: "review",
-      header: "Review",
-      meta: { mobileLabel: "Review" },
-      cell: ({ row }) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          aria-label={`Review ${employeeLabel(row.original)}`}
-          onClick={() => onReview(row.original)}
-        >
-          Review
-        </Button>
-      ),
-    },
+    }),
+    tableTokenColumn(
+      {
+        id: "review",
+        header: "Review",
+        meta: { mobileLabel: "Review" },
+        cell: ({ row }) => (
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label={`Review ${employeeLabel(row.original)}`}
+            onClick={() => onReview(row.original)}
+          >
+            Review
+          </Button>
+        ),
+      },
+      "actions",
+    ),
   ];
   return (
     <div className="timesheets-monthly-table table-surface">

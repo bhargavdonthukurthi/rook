@@ -4,6 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import {
   Badge,
   Button,
+  CurrencyAmount,
   DataTable,
   DateText,
   FilterField,
@@ -12,6 +13,9 @@ import {
   Select,
   StatCard,
   buttonVariants,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAccountPayments } from "../../api/account-payments";
@@ -99,70 +103,71 @@ export function ReceivedPayments({
 
   const columns = useMemo<ColumnDef<ReceivedRow>[]>(
     () => [
-      {
-        id: "source",
-        header: "Source",
-        accessorFn: (r) => (r.source === "invoice" ? r.invoiceRef : "Customer account"),
-        cell: ({ row }) => {
-          const r = row.original;
-          return r.source === "invoice" ? (
-            <Link
-              to={`/org/${context.orgId}/invoices/${r.invoiceId}`}
-              className="font-semibold text-brand hover:underline"
-            >
-              {`Invoice ${r.invoiceRef}`}
-            </Link>
-          ) : (
-            <span className="flex flex-col">
+      tableTokenColumn(
+        {
+          id: "source",
+          header: "Source",
+          accessorFn: (r) => (r.source === "invoice" ? r.invoiceRef : "Customer account"),
+          cell: ({ row }) => {
+            const r = row.original;
+            return r.source === "invoice" ? (
               <Link
-                to={`/org/${context.orgId}/customer_accounts/${r.clientId}`}
+                to={`/org/${context.orgId}/invoices/${r.invoiceId}`}
                 className="font-semibold text-brand hover:underline"
-                aria-label={`Customer account: ${r.customer}`}
               >
-                Customer account
+                {`Invoice ${r.invoiceRef}`}
               </Link>
-              {r.reference && (
-                <span className="text-muted-foreground text-xs">{r.reference}</span>
-              )}
-            </span>
-          );
+            ) : (
+              <span className="flex flex-col">
+                <Link
+                  to={`/org/${context.orgId}/customer_accounts/${r.clientId}`}
+                  className="font-semibold text-brand hover:underline"
+                  aria-label={`Customer account: ${r.customer}`}
+                >
+                  Customer account
+                </Link>
+                {r.reference && (
+                  <span className="text-muted-foreground text-xs">{r.reference}</span>
+                )}
+              </span>
+            );
+          },
         },
-      },
-      {
+        "reference",
+      ),
+      tableTextColumn({
         accessorKey: "customer",
         header: "Customer",
         cell: ({ row }) => (
           <span className="font-medium text-foreground">{row.original.customer}</span>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "date",
         header: "Payment date",
         cell: ({ row }) => <DateText value={row.original.date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "method",
         header: "Method",
         cell: ({ row }) => <Badge>{row.original.method}</Badge>,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "amount",
         header: "Amount",
-        meta: { align: "right" },
         accessorFn: (r) => r.amountMinor,
         cell: ({ row }) =>
           row.original.currency ? (
-            <span className="font-bold tabular-nums text-foreground">
-              <MoneyText
-                currency={row.original.currency}
-                minor={row.original.amountMinor}
-              />
-            </span>
+            <CurrencyAmount
+              bold
+              currency={row.original.currency}
+              minor={row.original.amountMinor}
+            />
           ) : (
             <span className="text-muted-foreground text-xs">Review currency</span>
           ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "notes",
         header: "Notes",
         accessorFn: (r) =>
@@ -173,10 +178,7 @@ export function ReceivedPayments({
           const r = row.original;
           const settled = r.source === "account" ? r.settledRefs : [];
           return (
-            <span
-              className="text-muted-foreground text-xs truncate max-w-[200px] block"
-              title={r.note || undefined}
-            >
+            <span className="text-secondary text-xs">
               {r.note || (settled.length === 0 ? "-" : "")}
               {settled.length > 0 && (
                 <span className="block">{`Settled ${settled.join(", ")}`}</span>
@@ -184,7 +186,7 @@ export function ReceivedPayments({
             </span>
           );
         },
-      },
+      }),
     ],
     [context.orgId],
   );

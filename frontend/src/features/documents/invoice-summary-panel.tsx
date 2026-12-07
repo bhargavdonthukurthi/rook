@@ -175,10 +175,11 @@ export function DocumentFinancials({
         className="document-editor-section"
         aria-label="Rates-only pricing"
       >
-        <InlineAlert tone="info">
-          Rates only. No fixed quote total. Quantities are for reference; final
-          value depends on measured quantities. Amounts and totals are hidden in
-          the quote and PDF.
+        <InlineAlert tone="warning">
+          Rates-only quote: no fixed quote total or project budget. Reference
+          quantities stay editable for unit pricing, and automatic project
+          creation will remain unavailable after approval — convert to a
+          measured invoice or create a budgeted project manually instead.
         </InlineAlert>
         <RHFField
           control={form.control}

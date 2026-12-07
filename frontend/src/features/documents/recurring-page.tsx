@@ -7,6 +7,7 @@ import {
   Breadcrumbs,
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   Dialog,
@@ -16,8 +17,10 @@ import {
   Input,
   ListHeader,
   MoneyInput,
-  MoneyText,
   Select,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useOptionalToast,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
@@ -63,101 +66,103 @@ export default function RecurringInvoicesPage() {
 
   const columns = useMemo<ColumnDef<RecurringSchedule>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "title",
         header: "Schedule",
         accessorKey: "title",
-      },
-      {
+      }),
+      tableTextColumn({
         id: "client_name",
         header: "Client",
         accessorKey: "client_name",
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "frequency",
         header: "Frequency",
         accessorKey: "frequency",
         cell: ({ row }) => (
           <Badge tone="neutral">{row.original.frequency}</Badge>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "next_run_date",
         header: "Next invoice",
         accessorKey: "next_run_date",
         cell: ({ row }) => <DateText value={row.original.next_run_date} />,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "amount",
         header: "Amount",
-        meta: { align: "right" },
         cell: ({ row }) => {
           const total = row.original.lines_json.reduce(
             (sum, l) => sum + Math.round(l.quantity * l.unit_price_minor),
             0,
           );
-          return <MoneyText minor={total} currency={currency} />;
+          return <CurrencyAmount minor={total} currency={currency} />;
         },
-      },
-      {
-        id: "actions",
-        header: "",
-        cell: ({ row }) => {
-          const item = row.original;
-          return (
-            <div className="flex items-center justify-end gap-1">
-              {canEdit && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="secondary"
-                  pending={action.pending}
-                  onClick={() => {
-                    void (async () => {
-                      let generatedId: number | null = null;
-                      let refNo = "";
-                      const ok = await action.run(
-                        async () => {
-                          const res = await recurringApi.generateNow(
-                            store.api,
-                            context,
-                            item.id,
-                          );
-                          generatedId = res.document_id;
-                          refNo = res.reference_no;
-                        },
-                        ["recurring-invoices", "documents"],
-                        "",
-                      );
-                      if (ok && generatedId) {
-                        toast?.notify({
-                          tone: "success",
-                          title: `Draft ${refNo} created`,
-                        });
-                        void navigate(`/org/${context.orgId}/invoices/${generatedId}`);
-                      }
-                    })();
-                  }}
-                >
-                  <Play size={12} aria-hidden="true" />
-                  Issue now
-                </Button>
-              )}
-              {canDelete && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  aria-label={`Delete ${item.title}`}
-                  onClick={() => setRemoving(item)}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                </Button>
-              )}
-            </div>
-          );
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "",
+          cell: ({ row }) => {
+            const item = row.original;
+            return (
+              <div className="flex items-center justify-end gap-1">
+                {canEdit && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    pending={action.pending}
+                    onClick={() => {
+                      void (async () => {
+                        let generatedId: number | null = null;
+                        let refNo = "";
+                        const ok = await action.run(
+                          async () => {
+                            const res = await recurringApi.generateNow(
+                              store.api,
+                              context,
+                              item.id,
+                            );
+                            generatedId = res.document_id;
+                            refNo = res.reference_no;
+                          },
+                          ["recurring-invoices", "documents"],
+                          "",
+                        );
+                        if (ok && generatedId) {
+                          toast?.notify({
+                            tone: "success",
+                            title: `Draft ${refNo} created`,
+                          });
+                          void navigate(`/org/${context.orgId}/invoices/${generatedId}`);
+                        }
+                      })();
+                    }}
+                  >
+                    <Play size={12} aria-hidden="true" />
+                    Issue now
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`Delete ${item.title}`}
+                    onClick={() => setRemoving(item)}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [action, canDelete, canEdit, context, currency, navigate, store.api, toast],
   );

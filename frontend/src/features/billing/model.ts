@@ -136,6 +136,40 @@ export function contractTotals(contracts: readonly Contract[]) {
   }
   return [...groups.values()];
 }
+
+export function contractBillingTotals(contracts: readonly Contract[]) {
+  const groups = new Map<
+    string,
+    {
+      currency: string;
+      original: number;
+      revised: number;
+      changes: number;
+      billed: number;
+      remaining: number;
+    }
+  >();
+  for (const c of contracts) {
+    const g = groups.get(c.currency) ?? {
+      currency: c.currency,
+      original: 0,
+      revised: 0,
+      changes: 0,
+      billed: 0,
+      remaining: 0,
+    };
+    const billed = c.billed_minor ?? 0;
+    const remaining =
+      c.remaining_minor ?? Math.max(0, c.revised_value_minor - billed);
+    g.original = sumMinor([g.original, c.original_value_minor]);
+    g.revised = sumMinor([g.revised, c.revised_value_minor]);
+    g.changes = sumMinor([g.changes, c.approved_change_orders_minor]);
+    g.billed = sumMinor([g.billed, billed]);
+    g.remaining = sumMinor([g.remaining, remaining]);
+    groups.set(c.currency, g);
+  }
+  return [...groups.values()];
+}
 export type ItemForm = {
   description: string;
   item_number: string;

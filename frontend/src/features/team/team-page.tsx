@@ -16,6 +16,8 @@ import {
   StatusBadge,
   readTableState,
   statusLabel,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type FilterChip,
 } from "../../design-system";
@@ -100,18 +102,18 @@ export default function TeamPage() {
       ]
     : [];
   const columns: ColumnDef<Member>[] = [
-    { accessorKey: "display_name", header: "Name" },
-    {
+    tableTextColumn({ accessorKey: "display_name", header: "Name" }),
+    tableTokenColumn({
       accessorKey: "username",
       header: "Username",
       cell: ({ getValue }) => String(getValue() ?? "—"),
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "email",
       header: "Email",
       cell: ({ getValue }) => String(getValue() ?? "Not provided"),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "role",
       header: "Role",
       cell: ({ getValue }) => (
@@ -120,8 +122,8 @@ export default function TeamPage() {
           value={String(getValue() ?? "member")}
         />
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "joined_at",
       header: "Joined",
       cell: ({ getValue }) => {
@@ -133,54 +135,58 @@ export default function TeamPage() {
           />
         );
       },
-    },
+    }),
   ];
   if (manager)
-    columns.push({
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const member = row.original;
-        const allowed = canManageMember(role, member);
-        const protectedOwner = lastOwner(member, query.data ?? []);
-        const roleReason = !allowed
-          ? NOT_ALLOWED
-          : protectedOwner
-            ? LAST_OWNER
-            : undefined;
-        return (
-          <RowActions
-            subject={member.display_name}
-            items={[
-              {
-                label: "Change role",
-                icon: <Shield />,
-                disabled: roleReason !== undefined,
-                disabledReason: roleReason,
-                onSelect: () => setEditing({ kind: "role", member }),
-              },
-              {
-                label: "Reset password",
-                icon: <KeyRound />,
-                disabled: !allowed,
-                disabledReason: allowed ? undefined : NOT_ALLOWED,
-                onSelect: () => setEditing({ kind: "password", member }),
-              },
-              {
-                label: "Remove member",
-                icon: <UserX />,
-                destructive: true,
-                disabled: roleReason !== undefined,
-                disabledReason: roleReason,
-                onSelect: () => setEditing({ kind: "remove", member }),
-              },
-            ]}
-          />
-        );
-      },
-    });
+    columns.push(
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const member = row.original;
+            const allowed = canManageMember(role, member);
+            const protectedOwner = lastOwner(member, query.data ?? []);
+            const roleReason = !allowed
+              ? NOT_ALLOWED
+              : protectedOwner
+                ? LAST_OWNER
+                : undefined;
+            return (
+              <RowActions
+                subject={member.display_name}
+                items={[
+                  {
+                    label: "Change role",
+                    icon: <Shield />,
+                    disabled: roleReason !== undefined,
+                    disabledReason: roleReason,
+                    onSelect: () => setEditing({ kind: "role", member }),
+                  },
+                  {
+                    label: "Reset password",
+                    icon: <KeyRound />,
+                    disabled: !allowed,
+                    disabledReason: allowed ? undefined : NOT_ALLOWED,
+                    onSelect: () => setEditing({ kind: "password", member }),
+                  },
+                  {
+                    label: "Remove member",
+                    icon: <UserX />,
+                    destructive: true,
+                    disabled: roleReason !== undefined,
+                    disabledReason: roleReason,
+                    onSelect: () => setEditing({ kind: "remove", member }),
+                  },
+                ]}
+              />
+            );
+          },
+        },
+        "actions",
+      ),
+    );
   return (
     <ListPage
       title="Team & Accounts"

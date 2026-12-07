@@ -7,14 +7,17 @@ import {
   ButtonGroup,
   buttonVariants,
   Combobox,
+  CurrencyAmount,
   DataTable,
   DateText,
   FilterField,
   IconButton,
-  MoneyText,
   RowActions,
   StatusBadge,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type ComboboxOption,
   type RowActionItem,
@@ -181,33 +184,36 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
 
   // Not memoized: the row actions close over the receipt hook and the current role.
   const columns: ColumnDef<SaleRow>[] = [
-    {
+    tableTokenColumn({
       id: "date",
       header: "Date",
       enableSorting: true,
       accessorFn: (sale) => sale.entry_date,
       cell: ({ row }) => <DateText value={row.original.entry_date} />,
-    },
-    {
-      id: "reference",
-      header: "Bill no",
-      enableSorting: false,
-      cell: ({ row }) => {
-        const outlet =
-          row.original.outlet?.trim() || extractNoteTag(row.original.note, "Outlet");
-        return (
-          <div className="flex flex-col">
-            <Link to={`${base}/sales/${row.original.id}`} data-sale-link>
-              {row.original.reference_no || `Sale ${row.original.id}`}
-            </Link>
-            {outlet && (
-              <span className="text-xs text-muted font-medium">{outlet}</span>
-            )}
-          </div>
-        );
+    }),
+    tableTokenColumn(
+      {
+        id: "reference",
+        header: "Bill no",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const outlet =
+            row.original.outlet?.trim() || extractNoteTag(row.original.note, "Outlet");
+          return (
+            <div className="flex flex-col">
+              <Link to={`${base}/sales/${row.original.id}`} data-sale-link>
+                {row.original.reference_no || `Sale ${row.original.id}`}
+              </Link>
+              {outlet && (
+                <span className="text-xs text-muted font-medium">{outlet}</span>
+              )}
+            </div>
+          );
+        },
       },
-    },
-    {
+      "reference",
+    ),
+    tableTextColumn({
       id: "customer",
       header: "Customer",
       enableSorting: false,
@@ -219,66 +225,61 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
           {row.original.client_name || `Customer ${row.original.client_id}`}
         </Link>
       ),
-    },
-    {
+    }),
+    tableTextColumn({
       id: "items",
       header: "Items",
       enableSorting: false,
       cell: ({ row }) =>
         row.original.items_summary ? (
-          <span title={row.original.items_summary}>
-            {row.original.items_summary}
-          </span>
+          <span>{row.original.items_summary}</span>
         ) : (
           <Unset />
         ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "amount",
       header: "Total",
       enableSorting: true,
-      meta: { align: "right" },
       accessorFn: (sale) => sale.amount_minor,
       cell: ({ row }) => (
         <span className={isVoidSale(row.original) ? "sales-void-amount" : undefined}>
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.amount_minor}
             currency={row.original.currency || organization.currency}
           />
         </span>
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "paid",
       header: "Paid",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) =>
         isVoidSale(row.original) ? (
           <Unset />
         ) : (
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.settled_minor}
             currency={row.original.currency || organization.currency}
           />
         ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "balance",
       header: "Balance",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) =>
         isVoidSale(row.original) ? (
           <Unset />
         ) : (
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.remaining_minor}
             currency={row.original.currency || organization.currency}
           />
         ),
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "status",
       header: "Status",
       enableSorting: false,
@@ -297,8 +298,8 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
           </span>
         );
       },
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "method",
       header: "Method",
       enableSorting: false,
@@ -308,14 +309,14 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
         ) : (
           <Unset />
         ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        cell: ({ row }) => {
         const sale = row.original;
         const items: RowActionItem[] = [];
         if (hasReceipt(sale))
@@ -373,7 +374,9 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
           </div>
         );
       },
-    },
+      },
+      "actions",
+    ),
   ];
 
   // Clicking anywhere on a row opens the sale. Links, buttons and menus keep their own behaviour.

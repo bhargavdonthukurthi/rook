@@ -25,6 +25,14 @@ const ledgerRows = [
   ["released", "Retention released"],
   ["outstanding", "Net outstanding"],
 ] as const;
+
+function cashPaidMinor(g: {
+  billed: number;
+  held: number;
+  outstanding: number;
+}): number {
+  return Math.max(0, g.billed - g.outstanding - g.held);
+}
 /**
  * Statement of account: read-only per-currency ledger. Each currency keeps its own labelled
  * region ("USD summary"); amounts are never combined or converted.
@@ -75,10 +83,29 @@ export function ClientStatementTab({
         <section key={g.currency} aria-label={`${g.currency} summary`}>
           <DetailPanel title={`${g.currency} ledger`}>
             <DetailGrid
-              items={ledgerRows.map(([key, label]) => ({
-                label,
-                value: <MoneyText currency={g.currency} minor={g[key]} />,
-              }))}
+              items={[
+                {
+                  label: "Contracted",
+                  value: <MoneyText currency={g.currency} minor={g.contract} />,
+                },
+                {
+                  label: "Gross billed",
+                  value: <MoneyText currency={g.currency} minor={g.billed} />,
+                },
+                {
+                  label: "Cash paid",
+                  value: (
+                    <MoneyText
+                      currency={g.currency}
+                      minor={cashPaidMinor(g)}
+                    />
+                  ),
+                },
+                ...ledgerRows.slice(2).map(([key, label]) => ({
+                  label,
+                  value: <MoneyText currency={g.currency} minor={g[key]} />,
+                })),
+              ]}
             />
           </DetailPanel>
         </section>

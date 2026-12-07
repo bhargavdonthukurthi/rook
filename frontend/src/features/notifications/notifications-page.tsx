@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Bell, Check, Copy, Mail, RefreshCw, X } from "lucide-react";
+import { Bell, Check, Copy, Mail, RefreshCw, Send, X } from "lucide-react";
 import {
   Button,
   DataTable,
@@ -10,6 +10,8 @@ import {
   ListHeader,
   RowActions,
   StatusBadge,
+  tableTextColumn,
+  tableTokenColumn,
   type FilterChip,
   type ListView,
   type RowActionItem,
@@ -79,21 +81,19 @@ export default function NotificationsPage() {
   }
 
   const columns: ColumnDef<NotificationDraft>[] = [
-    {
+    tableTextColumn({
       accessorKey: "title",
       header: "Title",
       cell: ({ row }) => (
         <span className="font-medium">{row.original.title}</span>
       ),
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "body",
       header: "Message",
-      cell: ({ row }) => (
-        <span className="line-clamp-2">{row.original.body}</span>
-      ),
-    },
-    {
+      cell: ({ row }) => <span>{row.original.body}</span>,
+    }),
+    tableTextColumn({
       accessorKey: "recipient",
       header: "Recipient",
       cell: ({ row }) => (
@@ -109,90 +109,110 @@ export default function NotificationsPage() {
           )}
         </div>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="notification" value={row.original.status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const draft = row.original;
-        const decide = (decision: "approve" | "dismiss", message: string) =>
-          void action.run(
-            () =>
-              settingsApi.decideNotification(
-                store.api,
-                context,
-                draft.id,
-                decision,
-              ),
-            ["notifications"],
-            message,
-          );
-        const reviewable = draft.status === "pending" && canManage(role);
-        const items: RowActionItem[] = [
-          ...(reviewable
-            ? [
-                {
-                  label: "Dismiss",
-                  icon: <X />,
-                  disabled: action.pending,
-                  disabledReason: "Another action is in progress.",
-                  onSelect: () => decide("dismiss", "Dismissal recorded."),
-                },
-              ]
-            : []),
-          {
-            label: "Copy draft message",
-            icon: <Copy />,
-            onSelect: () =>
-              void action.run(
-                () =>
-                  navigator.clipboard.writeText(
-                    draft.title + "\n\n" + draft.body,
-                  ),
-                [],
-                "Copied to clipboard.",
-              ),
-          },
-          {
-            label: "Open in email app",
-            icon: <Mail />,
-            href:
-              "mailto:" +
-              encodeURIComponent(draft.recipient) +
-              "?subject=" +
-              encodeURIComponent(draft.title) +
-              "&body=" +
-              encodeURIComponent(draft.body),
-          },
-        ];
-        return (
-          <RowActions
-            subject={draft.title}
-            primary={
-              reviewable
-                ? {
-                    label: "Approve",
-                    icon: <Check />,
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const draft = row.original;
+          const decide = (
+            decision: "approve" | "dismiss",
+            message: string,
+            sendEmail?: boolean,
+          ) =>
+            void action.run(
+              () =>
+                settingsApi.decideNotification(
+                  store.api,
+                  context,
+                  draft.id,
+                  decision,
+                  sendEmail ? { send_email: true } : undefined,
+                ),
+              ["notifications"],
+              message,
+            );
+          const reviewable = draft.status === "pending" && canManage(role);
+          const canSendEmail = reviewable && Boolean(draft.recipient?.trim());
+          const items: RowActionItem[] = [
+            ...(canSendEmail
+              ? [
+                  {
+                    label: "Approve & Send",
+                    icon: <Send />,
                     disabled: action.pending,
                     disabledReason: "Another action is in progress.",
-                    onSelect: () => decide("approve", "Approval recorded."),
-                  }
-                : undefined
-            }
-            items={items}
-          />
-        );
+                    onSelect: () =>
+                      decide("approve", "Reminder approved and sent by email.", true),
+                  },
+                ]
+              : []),
+            ...(reviewable
+              ? [
+                  {
+                    label: "Dismiss",
+                    icon: <X />,
+                    disabled: action.pending,
+                    disabledReason: "Another action is in progress.",
+                    onSelect: () => decide("dismiss", "Dismissal recorded."),
+                  },
+                ]
+              : []),
+            {
+              label: "Copy draft message",
+              icon: <Copy />,
+              onSelect: () =>
+                void action.run(
+                  () =>
+                    navigator.clipboard.writeText(
+                      draft.title + "\n\n" + draft.body,
+                    ),
+                  [],
+                  "Copied to clipboard.",
+                ),
+            },
+            {
+              label: "Open in email app",
+              icon: <Mail />,
+              href:
+                "mailto:" +
+                encodeURIComponent(draft.recipient) +
+                "?subject=" +
+                encodeURIComponent(draft.title) +
+                "&body=" +
+                encodeURIComponent(draft.body),
+            },
+          ];
+          return (
+            <RowActions
+              subject={draft.title}
+              primary={
+                reviewable
+                  ? {
+                      label: "Approve",
+                      icon: <Check />,
+                      disabled: action.pending,
+                      disabledReason: "Another action is in progress.",
+                      onSelect: () => decide("approve", "Approval recorded."),
+                    }
+                  : undefined
+              }
+              items={items}
+            />
+          );
+        },
       },
-    },
+      "actions",
+    ),
   ];
 
   const chips: FilterChip[] =

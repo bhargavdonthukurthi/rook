@@ -6,12 +6,15 @@ import {
   Badge,
   Button,
   ButtonGroup,
+  CurrencyAmount,
   DataTable,
   ErrorState,
   MoneyText,
   SummaryStrip,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
   writeTableState,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
@@ -71,7 +74,7 @@ export function StockPanel() {
 
   const itemColumns = useMemo<ColumnDef<StockItemRow>[]>(() => {
     const out: ColumnDef<StockItemRow>[] = [
-      {
+      tableTextColumn({
         id: "item",
         header: "Item",
         enableSorting: false,
@@ -86,29 +89,27 @@ export function StockPanel() {
             )}
           </span>
         ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "category",
         header: "Category",
         enableSorting: false,
         cell: ({ row }) => row.original.category || "Uncategorised",
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "on_hand",
         header: "In stock",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           formatQuantity(row.original.on_hand_milli, row.original.unit),
-      },
+      }),
     ];
     if (valued)
       out.push(
-        {
+        tableAmountColumn({
           id: "cost",
           header: "Cost each",
           enableSorting: false,
-          meta: { align: "right" },
           cell: ({ row }) =>
             row.original.unit_cost_minor === null ? (
               <>
@@ -116,50 +117,49 @@ export function StockPanel() {
                 <span className="sr-only">No cost price</span>
               </>
             ) : (
-              <MoneyText minor={row.original.unit_cost_minor} currency={reportCurrency} />
+              <CurrencyAmount minor={row.original.unit_cost_minor} currency={reportCurrency} />
             ),
-        },
-        {
+        }),
+        tableAmountColumn({
           id: "value",
           header: "Value",
           enableSorting: false,
-          meta: { align: "right" },
           cell: ({ row }) =>
             row.original.value_minor === null ? dash : (
-              <MoneyText minor={row.original.value_minor} currency={reportCurrency} />
+              <CurrencyAmount minor={row.original.value_minor} currency={reportCurrency} />
             ),
-        },
+        }),
       );
     return out;
   }, [base, valued, reportCurrency]);
 
   const categoryColumns = useMemo<ColumnDef<StockCategoryRow>[]>(() => {
     const out: ColumnDef<StockCategoryRow>[] = [
-      {
+      tableTextColumn({
         id: "category",
         header: "Category",
         enableSorting: false,
         cell: ({ row }) => row.original.label,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "items",
         header: "Items",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => formatNumber(row.original.item_count),
-      },
+      }),
     ];
     if (valued)
-      out.push({
-        id: "value",
-        header: "Value",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.value_minor === null ? dash : (
-            <MoneyText minor={row.original.value_minor} currency={reportCurrency} />
-          ),
-      });
+      out.push(
+        tableAmountColumn({
+          id: "value",
+          header: "Value",
+          enableSorting: false,
+          cell: ({ row }) =>
+            row.original.value_minor === null ? dash : (
+              <CurrencyAmount minor={row.original.value_minor} currency={reportCurrency} />
+            ),
+        }),
+      );
     return out;
   }, [valued, reportCurrency]);
 

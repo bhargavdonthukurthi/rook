@@ -84,12 +84,12 @@
 .sales-cards-grid > * {
   min-width: 0;
 }
-/* A long customer or item name is cut with an ellipsis (the full name is in the title) so the figures stay in view. */
+/* Tier 2 tableTextColumn wraps multi-word customer/item labels cleanly without ellipsis truncation. */
 .sales-cards-grid .data-table td:first-child {
-  max-width: calc(var(--space-64) * 3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 140px;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .sales-panel-toggle {
   display: flex;
@@ -153,15 +153,7 @@
 .sales-table tbody tr:has(a[data-sale-link]) {
   cursor: pointer;
 }
-/* Long customer names and item lists are cut with an ellipsis (the full text is in the title) so the register keeps a
-   workable width; the actions never wrap. */
-.sales-table .data-table td:nth-child(3),
-.sales-table .data-table td:nth-child(4) {
-  max-width: calc(var(--space-64) * 2.5);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* Long customer names and item lists wrap via tableTextColumn so 100% of every value stays visible. */
 .sales-void-amount {
   text-decoration: line-through;
   color: var(--text-secondary);

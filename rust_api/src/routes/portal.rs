@@ -1,0 +1,140 @@
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+};
+use serde::Deserialize;
+use serde_json::{Value as JsonValue, json};
+
+use crate::{
+    auth::OrgContext,
+    client_ip,
+    db::documents::find_by_id,
+    db::portal::{
+        CreateShareLinkPayload, QuoteRespondPayload, create_share_link,
+        create_stripe_checkout_session, get_public_portal, handle_stripe_webhook, list_share_links,
+        respond_to_public_quote, revoke_share_link,
+    },
+    error::AppError,
+    routes::documents::document_module,
+    state::AppState,
+};
+
+#[derive(Deserialize)]
+pub struct ShareLinksQuery {
+    pub entity_type: String,
+    pub entity_id: i64,
+}
+
+pub async fn list_org_share_links(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(q): Query<ShareLinksQuery>,
+) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    if q.entity_type == "document" {
+        let doc = find_by_id(&conn, ctx.org_id, q.entity_id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        let kind = doc
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("invoice");
+        ctx.require_module(&conn, document_module(kind)).await?;
+    } else {
+        ctx.require_module(&conn, "clients").await?;
+    }
+    let rows = list_share_links(&conn, ctx.org_id, &q.entity_type, q.entity_id).await?;
+    Ok(Json(rows))
+}
+
+pub async fn create_org_share_link(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<CreateShareLinkPayload>,
+) -> Result<(StatusCode, Json<JsonValue>), AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    if payload.entity_type == "document" {
+        let doc = find_by_id(&conn, ctx.org_id, payload.entity_id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        let kind = doc
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("invoice");
+        ctx.require_module(&conn, document_module(kind)).await?;
+    } else {
+        ctx.require_module(&conn, "clients").await?;
+    }
+    let created = create_share_link(&conn, ctx.org_id, ctx.user_id, payload).await?;
+    let full_url = format!("{}{}", state.config.public_app_url(), created.portal_path);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": created.id,
+            "entity_type": created.entity_type,
+            "entity_id": created.entity_id,
+            "allow_payment": created.allow_payment,
+            "expires_at": created.expires_at,
+            "portal_path": created.portal_path,
+            "portal_url": full_url
+        })),
+    ))
+}
+
+pub async fn revoke_org_share_link(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, link_id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    revoke_share_link(&conn, ctx.org_id, ctx.user_id, link_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn get_public_portal_view(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    let data = get_public_portal(&conn, &state.config, &token).await?;
+    Ok(Json(data))
+}
+
+pub async fn respond_public_quote(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    Json(payload): Json<QuoteRespondPayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    let ip = client_ip::extract_client_ip(&headers, None).map(|ip| ip.to_string());
+    let res = respond_to_public_quote(&conn, &token, payload, ip.as_deref()).await?;
+    Ok(Json(res))
+}
+
+pub async fn pay_public_invoice(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    let res = create_stripe_checkout_session(&conn, &state.config, &token).await?;
+    Ok(Json(res))
+}
+
+pub async fn stripe_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    let sig = headers
+        .get("stripe-signature")
+        .and_then(|v| v.to_str().ok());
+    let res = handle_stripe_webhook(&conn, &state.config, sig, &body).await?;
+    Ok(Json(res))
+}

@@ -67,6 +67,7 @@ import {
 } from "./schemas";
 
 import { profileCountries } from "./profile-countries";
+import { EmailSettingsCard } from "./email-settings-card";
 
 /* =========================================================================
    1. Profile Section
@@ -692,23 +693,24 @@ export function PreferencesSection() {
   );
 
   return (
-    <form
-      onSubmit={form.handleSubmit(async (v) => {
-        if (
-          await action.run(
-            () =>
-              settingsApi.saveOrganization(
-                store.api,
-                context,
-                organizationPayload(organization, preferencesPatch(v)),
-              ),
-            ["organization"],
+    <div className="settings-section-stack">
+      <form
+        onSubmit={form.handleSubmit(async (v) => {
+          if (
+            await action.run(
+              () =>
+                settingsApi.saveOrganization(
+                  store.api,
+                  context,
+                  organizationPayload(organization, preferencesPatch(v)),
+                ),
+              ["organization"],
+            )
           )
-        )
-          form.reset(v);
-      })}
-      className="settings-section-stack"
-    >
+            form.reset(v);
+        })}
+        className="settings-section-stack"
+      >
       <UnsavedChangesGuard unsaved={dirty} />
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
@@ -926,6 +928,8 @@ export function PreferencesSection() {
         )}
       </SettingsFormActions>
     </form>
+    <EmailSettingsCard />
+    </div>
   );
 }
 

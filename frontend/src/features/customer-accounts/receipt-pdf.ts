@@ -118,13 +118,24 @@ function legacyCashSaleReceiptPdfSpec(
 ): PdfDocumentSpec {
   const taxView = entryTaxView(sale);
   const isPaid = Boolean(payment && payment.amount_minor > 0);
-  const docTitle = taxView
-    ? taxView.taxMinor > 0
-      ? "TAX INVOICE"
-      : "BILL OF SUPPLY"
-    : isPaid
-      ? "CASH SALE RECEIPT"
-      : "SALE INVOICE";
+  const isUae = orgTaxJurisdiction(org) === "uae";
+  const docTitle = isUae
+    ? resolveSaleDocumentTitle({
+        hasGstin: Boolean(org.tax?.registrationNumber?.trim()) || Boolean(taxView),
+        totalTaxMinor: taxView?.taxMinor ?? 0,
+        isPaid,
+        isUae: true,
+        isSimplified:
+          (size === "thermal_80mm" || size === "thermal_58mm") &&
+          !(customer.tax_id || customer.gstin),
+      })
+    : taxView
+      ? taxView.taxMinor > 0
+        ? "TAX INVOICE"
+        : "BILL OF SUPPLY"
+      : isPaid
+        ? "CASH SALE RECEIPT"
+        : "SALE INVOICE";
   const { spec, blocks } = legacyHeader(
     org,
     docTitle,
@@ -132,7 +143,6 @@ function legacyCashSaleReceiptPdfSpec(
     customer,
     "SOLD TO:",
   );
-  const isUae = orgTaxJurisdiction(org) === "uae";
   const rawTaxName = org.tax?.label || (isUae ? "VAT" : "Tax");
   const taxName = isUae && rawTaxName.trim().toUpperCase() === "GST" ? "VAT" : rawTaxName;
   const isGst =

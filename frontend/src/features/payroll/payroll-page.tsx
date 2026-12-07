@@ -4,6 +4,7 @@ import { Banknote, Plus, RefreshCw } from "lucide-react";
 import {
   Button,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -17,6 +18,9 @@ import {
   StatCard,
   StatusBadge,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
@@ -197,7 +201,7 @@ export default function PayrollPage() {
           </FilterField>
         }
         columns={[
-          {
+          tableTextColumn({
             accessorKey: "title",
             header: "Pay run",
             cell: ({ row }) => (
@@ -206,8 +210,8 @@ export default function PayrollPage() {
                 <p className="text-muted">{row.original.run_number}</p>
               </div>
             ),
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "period_start",
             header: "Pay period",
             cell: ({ row }) => (
@@ -216,79 +220,77 @@ export default function PayrollPage() {
                 <DateText value={row.original.period_end} />
               </span>
             ),
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "pay_date",
             header: "Pay date",
             cell: ({ row }) => <DateText value={row.original.pay_date} />,
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "status",
             header: "Status",
             cell: ({ row }) => (
               <StatusBadge domain="payroll" value={row.original.status} />
             ),
-          },
-          {
+          }),
+          tableAmountColumn({
             accessorKey: "employees_count",
             header: "Workers",
-            meta: { align: "right" },
             cell: ({ row }) => (
               <span className="tabular-nums">
                 {row.original.employees_count}
               </span>
             ),
-          },
-          {
+          }),
+          tableAmountColumn({
             accessorKey: "total_gross_minor",
             header: "Gross pay",
-            meta: { align: "right" },
             cell: ({ row }) => (
-              <MoneyText
+              <CurrencyAmount
                 minor={row.original.total_gross_minor}
                 currency={row.original.currency}
               />
             ),
-          },
-          {
+          }),
+          tableAmountColumn({
             accessorKey: "total_deductions_minor",
             header: "Deductions",
-            meta: { align: "right" },
             cell: ({ row }) => (
               <span className="text-destructive">
-                {row.original.total_deductions_minor > 0 ? "-" : ""}
-                <MoneyText
+                <CurrencyAmount
                   minor={row.original.total_deductions_minor}
                   currency={row.original.currency}
+                  sign={row.original.total_deductions_minor > 0 ? "-" : undefined}
                 />
               </span>
             ),
-          },
-          {
+          }),
+          tableAmountColumn({
             accessorKey: "total_net_minor",
             header: "Net pay",
-            meta: { align: "right" },
             cell: ({ row }) => (
-              <strong>
-                <MoneyText
-                  minor={row.original.total_net_minor}
-                  currency={row.original.currency}
-                />
-              </strong>
-            ),
-          },
-          {
-            id: "actions",
-            // Visually hidden text: an empty header cell fails the empty-table-header axe rule.
-            header: () => <span className="sr-only">Actions</span>,
-            meta: { align: "right", mobileLabel: "Actions" },
-            cell: ({ row }) => (
-              <RowActions
-                subject={row.original.title}
-                primary={{ label: "View", href: runPath(row.original.id) }}
+              <CurrencyAmount
+                bold
+                minor={row.original.total_net_minor}
+                currency={row.original.currency}
               />
             ),
-          },
+          }),
+          tableTokenColumn(
+            {
+              id: "actions",
+              // Visually hidden text: an empty header cell fails the empty-table-header axe rule.
+              header: () => <span className="sr-only">Actions</span>,
+              meta: { mobileLabel: "Actions" },
+              cell: ({ row }) => (
+                <RowActions
+                  subject={row.original.title}
+                  primary={{ label: "View", href: runPath(row.original.id) }}
+                />
+              ),
+            },
+            "actions",
+          ),
         ]}
       />
 

@@ -5,19 +5,22 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { FolderKanban, Plus, Trash2 } from "lucide-react";
 import {
   Button,
+  CurrencyAmount,
   DataTable,
   DateText,
   ConfirmDialog,
   FilterField,
   InlineAlert,
   ListHeader,
-  MoneyText,
   RowActions,
   Select,
   StatusBadge,
   readTableState,
   statusLabel,
   statusRegistry,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type DataTableState,
   type FilterChip,
@@ -39,7 +42,7 @@ import { normalizeCurrency } from "../../domain/money";
 import { savedMinor } from "../clients/statement";
 import { clientDisplayName } from "../clients/schemas";
 import { ProjectDialog } from "./project-dialog";
-import "./projects.css";
+import { formatProjectScope } from "./schemas";
 const STATUS_PARAM = "status";
 export default function ProjectsPage() {
   const { store } = useAuth();
@@ -50,6 +53,30 @@ export default function ProjectsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
+  const prefill = useMemo(
+    () => ({
+      name: params.get("name") ?? "",
+      tagline: params.get("tagline") ?? "",
+      client_id: params.get("clientId") ?? "",
+    }),
+    [params],
+  );
+  const closeEditor = () => {
+    setEditing(null);
+    if (
+      params.has("new") ||
+      params.has("name") ||
+      params.has("tagline") ||
+      params.has("clientId")
+    ) {
+      const next = new URLSearchParams(params);
+      next.delete("new");
+      next.delete("name");
+      next.delete("tagline");
+      next.delete("clientId");
+      setParams(next, { replace: true });
+    }
+  };
   useNewDeepLink(() => setEditing("new"));
   const currency = normalizeCurrency(organization.currency);
   const status = params.get(STATUS_PARAM) ?? "";
@@ -100,7 +127,7 @@ export default function ProjectsPage() {
   const canClientLink = modules.includes("clients");
   const columns = useMemo<ColumnDef<Project>[]>(
     () => [
-      {
+      tableTextColumn({
         accessorKey: "name",
         header: "Project",
         cell: ({ row }) => (
@@ -108,8 +135,8 @@ export default function ProjectsPage() {
             {row.original.name}
           </Link>
         ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "client",
         header: "Client",
         accessorFn: (project) =>
@@ -125,26 +152,29 @@ export default function ProjectsPage() {
             name
           );
         },
-      },
-      { accessorKey: "tagline", header: "Scope" },
-      {
+      }),
+      tableTextColumn({
+        accessorKey: "tagline",
+        header: "Scope",
+        cell: ({ row }) => formatProjectScope(row.original.tagline),
+      }),
+      tableTokenColumn({
         accessorKey: "start_date",
         header: "Start date",
         cell: ({ row }) => <DateText value={row.original.start_date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => (
           <StatusBadge domain="project" value={row.original.status} />
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         accessorKey: "contract_value",
         header: "Contract value",
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText
+          <CurrencyAmount
             currency={currency!}
             minor={savedMinor(
               row.original.contract_value_minor,
@@ -153,38 +183,40 @@ export default function ProjectsPage() {
             )}
           />
         ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => (
-          <RowActions
-            subject={row.original.name}
-            primary={
-              role !== "viewer"
-                ? {
-                    label: "Edit",
-                    onSelect: () => setEditing(row.original),
-                  }
-                : undefined
-            }
-            items={
-              canManage(role)
-                ? [
-                    {
-                      label: "Delete project",
-                      icon: <Trash2 />,
-                      destructive: true,
-                      onSelect: () => setDeleting(row.original),
-                    },
-                  ]
-                : []
-            }
-          />
-        ),
-      },
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => (
+            <RowActions
+              subject={row.original.name}
+              primary={
+                role !== "viewer"
+                  ? {
+                      label: "Edit",
+                      onSelect: () => setEditing(row.original),
+                    }
+                  : undefined
+              }
+              items={
+                canManage(role)
+                  ? [
+                      {
+                        label: "Delete project",
+                        icon: <Trash2 />,
+                        destructive: true,
+                        onSelect: () => setDeleting(row.original),
+                      },
+                    ]
+                  : []
+              }
+            />
+          ),
+        },
+        "actions",
+      ),
     ],
     [
       currency,
@@ -271,7 +303,8 @@ export default function ProjectsPage() {
       {editing && (
         <ProjectDialog
           current={editing === "new" ? undefined : editing}
-          close={() => setEditing(null)}
+          prefill={editing === "new" ? prefill : undefined}
+          close={closeEditor}
         />
       )}
       {deleting && (

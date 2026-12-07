@@ -21,6 +21,9 @@ import {
   DetailPanel,
   Select,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { Plus, Download, Trash2 } from "lucide-react";
@@ -310,7 +313,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
           )
         }
       >
-        <DataTable
+        <DataTable<(typeof filtered)[number]>
           mode="client"
           variant="embedded"
           label="Employee documents"
@@ -347,24 +350,24 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
             </>
           }
           columns={[
-            { accessorKey: "title", header: "Title" },
-            {
+            tableTextColumn({ accessorKey: "title", header: "Title" }),
+            tableTokenColumn({
               accessorKey: "document_type",
               header: "Type",
               cell: ({ row }) => typeLabel(row.original.document_type),
-            },
-            { accessorKey: "document_number_masked", header: "Number" },
-            {
+            }),
+            tableTokenColumn({ accessorKey: "document_number_masked", header: "Number" }),
+            tableTokenColumn({
               accessorKey: "issue_date",
               header: "Issued",
               cell: ({ row }) => <DateText value={row.original.issue_date} />,
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "expiry_date",
               header: "Expiry",
               cell: ({ row }) => <DateText value={row.original.expiry_date} />,
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "status",
               header: "Verification",
               cell: ({ row }) => (
@@ -373,8 +376,8 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                   value={row.original.status}
                 />
               ),
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "temporal_status",
               header: "Validity",
               cell: ({ row }) => (
@@ -383,36 +386,36 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                   value={row.original.temporal_status}
                 />
               ),
-            },
-            { accessorKey: "notes", header: "Notes" },
-            {
-              id: "actions",
-              header: "Actions",
-              enableSorting: false,
-              meta: { align: "right" },
-              cell: ({ row }) => {
-                const doc = row.original;
-                const attachment = known.find(
-                  (a) => a.id === doc.attachment_id,
-                );
-                return (
-                  <div className="row-actions">
-                    {attachment ? (
-                      <RowActions
-                        subject={doc.title}
-                        primary={{
-                          label: "Download",
-                          icon: <Download />,
-                          disabled: pending,
-                          onSelect: () => void read(attachment),
-                        }}
-                        items={
-                          manage
-                            ? [
-                                {
-                                  label: "Delete",
-                                  icon: <Trash2 />,
-                                  destructive: true,
+            }),
+            tableTextColumn({ accessorKey: "notes", header: "Notes" }),
+            tableTokenColumn(
+              {
+                id: "actions",
+                header: "Actions",
+                enableSorting: false,
+                cell: ({ row }) => {
+                  const doc = row.original;
+                  const attachment = known.find(
+                    (a) => a.id === doc.attachment_id,
+                  );
+                  return (
+                    <div className="row-actions">
+                      {attachment ? (
+                        <RowActions
+                          subject={doc.title}
+                          primary={{
+                            label: "Download",
+                            icon: <Download />,
+                            disabled: pending,
+                            onSelect: () => void read(attachment),
+                          }}
+                          items={
+                            manage
+                              ? [
+                                  {
+                                    label: "Delete",
+                                    icon: <Trash2 />,
+                                    destructive: true,
                                   disabled: pending || action.pending,
                                   onSelect: () =>
                                     setRemoving({ document: doc }),
@@ -446,6 +449,8 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                 );
               },
             },
+            "actions",
+            ),
           ]}
         />
       </DetailPanel>
@@ -464,7 +469,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
             }}
           />
         )}
-        <DataTable
+        <DataTable<(typeof known)[number]>
           mode="client"
           variant="embedded"
           label="Employee files"
@@ -478,8 +483,8 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
           emptyTitle="No files uploaded"
           emptyDescription="Uploaded verification files appear here."
           columns={[
-            { accessorKey: "filename", header: "File" },
-            {
+            tableTextColumn({ accessorKey: "filename", header: "File" }),
+            tableTokenColumn({
               accessorKey: "mime_type",
               header: "Type",
               cell: ({ row }) => (
@@ -487,44 +492,45 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                   {row.original.mime_type}
                 </span>
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "size_bytes",
               header: "Size",
-              meta: { align: "right" },
               cell: ({ row }) => formatFileSize(row.original.size_bytes),
-            },
-            {
-              id: "actions",
-              header: "Actions",
-              enableSorting: false,
-              meta: { align: "right" },
-              cell: ({ row }) => (
-                <RowActions
-                  subject={row.original.filename}
-                  primary={{
-                    label: "Download",
-                    icon: <Download />,
-                    disabled: pending,
-                    onSelect: () => void read(row.original),
-                  }}
-                  items={
-                    manage
-                      ? [
-                          {
-                            label: "Delete",
-                            icon: <Trash2 />,
-                            destructive: true,
-                            disabled: pending || action.pending,
-                            onSelect: () =>
-                              setRemoving({ attachment: row.original }),
-                          },
-                        ]
-                      : []
-                  }
-                />
-              ),
-            },
+            }),
+            tableTokenColumn(
+              {
+                id: "actions",
+                header: "Actions",
+                enableSorting: false,
+                cell: ({ row }) => (
+                  <RowActions
+                    subject={row.original.filename}
+                    primary={{
+                      label: "Download",
+                      icon: <Download />,
+                      disabled: pending,
+                      onSelect: () => void read(row.original),
+                    }}
+                    items={
+                      manage
+                        ? [
+                            {
+                              label: "Delete",
+                              icon: <Trash2 />,
+                              destructive: true,
+                              disabled: pending || action.pending,
+                              onSelect: () =>
+                                setRemoving({ attachment: row.original }),
+                            },
+                          ]
+                        : []
+                    }
+                  />
+                ),
+              },
+              "actions",
+            ),
           ]}
         />
       </DetailPanel>

@@ -25,6 +25,8 @@ export const milestoneFormSchema = z.object({
     "Must be greater than 0 and at most 100",
   ),
   status: z.string(),
+  owner_name: z.string().default(""),
+  due_date: z.union([z.literal(""), dateOnlySchema]).default(""),
 });
 export const expenseFormSchema = z.object({
   type: z.string(),
@@ -33,7 +35,7 @@ export const expenseFormSchema = z.object({
   date_logged: dateOnlySchema,
 });
 export type ProjectForm = z.input<typeof projectFormSchema>;
-export type MilestoneForm = z.infer<typeof milestoneFormSchema>;
+export type MilestoneForm = z.input<typeof milestoneFormSchema>;
 export type ExpenseForm = z.input<typeof expenseFormSchema>;
 export function projectPayload(
   v: ProjectForm,
@@ -78,9 +80,21 @@ export function milestonePayload(
         : Math.round(contractValue * (percentage / 100) * 100) / 100,
     status: v.status,
     invoice_id: current?.invoice_id ?? null,
-    meta_json: { ...current?.meta_json },
+    meta_json: {
+      ...current?.meta_json,
+      owner_name: (v.owner_name ?? "").trim(),
+      due_date: (v.due_date ?? "").trim(),
+    },
   };
 }
+export function formatProjectScope(tagline?: string | null): string {
+  const trimmed = (tagline ?? "").trim();
+  if (!trimmed || /^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return "Scope not specified";
+  }
+  return trimmed;
+}
+
 export function expensePayload(
   v: ExpenseForm,
   current?: { meta_json: Record<string, unknown> },

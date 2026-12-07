@@ -7,6 +7,7 @@ import {
   Breadcrumbs,
   Button,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -22,6 +23,9 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
@@ -182,30 +186,30 @@ function LineTable({
         getRowId={(r) => String(r.key)}
         data={items.map((i, key) => ({ ...i, key }))}
         columns={[
-          { accessorKey: "name", header: "Description" },
-          {
+          tableTextColumn({ accessorKey: "name", header: "Description" }),
+          tableAmountColumn({
             id: "quantity",
             header: "Quantity",
-            meta: { align: "right" },
             cell: ({ row }) =>
               lineQuantityText(row.original) || (
                 <span className="text-muted">—</span>
               ),
-          },
-          {
+          }),
+          tableAmountColumn({
             accessorKey: "amount_minor",
             header: "Amount",
-            meta: { align: "right" },
             cell: ({ row }) => (
               <span className={negative ? "text-destructive" : undefined}>
-                {negative && row.original.amount_minor > 0 ? "-" : ""}
-                <MoneyText
+                <CurrencyAmount
                   minor={row.original.amount_minor}
                   currency={currency}
+                  sign={
+                    negative && row.original.amount_minor > 0 ? "-" : undefined
+                  }
                 />
               </span>
             ),
-          },
+          }),
         ]}
       />
     </DetailPanel>
@@ -471,16 +475,15 @@ function PayslipDetail({ row }: { row: Payslip }) {
               getRowId={(r) => String(r.key)}
               data={row.line_items.map((i, key) => ({ ...i, key }))}
               columns={[
-                { accessorKey: "name", header: "Line item" },
-                {
+                tableTextColumn({ accessorKey: "name", header: "Line item" }),
+                tableTokenColumn({
                   accessorKey: "category",
                   header: "Category",
                   cell: ({ row: r }) => payslipCategoryLabel(r.original.category),
-                },
-                {
+                }),
+                tableAmountColumn({
                   accessorKey: "amount_minor",
                   header: "Amount",
-                  meta: { align: "right" },
                   cell: ({ row: r }) => (
                     <span
                       className={
@@ -489,15 +492,17 @@ function PayslipDetail({ row }: { row: Payslip }) {
                           : undefined
                       }
                     >
-                      {r.original.category === "DEDUCTION" ? "-" : ""}
-                      <MoneyText
+                      <CurrencyAmount
                         minor={r.original.amount_minor}
                         currency={row.currency}
+                        sign={
+                          r.original.category === "DEDUCTION" ? "-" : undefined
+                        }
                       />
                     </span>
                   ),
-                },
-                {
+                }),
+                tableTextColumn({
                   id: "trace",
                   header: "Calculation trace",
                   cell: ({ row: r }) => (
@@ -529,7 +534,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                       )}
                     </div>
                   ),
-                },
+                }),
               ]}
             />
           </DetailPanel>

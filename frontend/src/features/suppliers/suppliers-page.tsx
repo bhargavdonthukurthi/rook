@@ -6,6 +6,7 @@ import { Pencil, Plus, Trash2, Truck, Wallet } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   ErrorState,
   ListHeader,
@@ -13,6 +14,9 @@ import {
   RowActions,
   SummaryStrip,
   SummaryTile,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useOptionalToast,
 } from "../../design-system";
 import { queryKey } from "../../auth/session";
@@ -49,7 +53,7 @@ export default function SuppliersPage() {
 
   const columns = useMemo<ColumnDef<Supplier>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "name",
         header: "Supplier",
         accessorKey: "name",
@@ -61,75 +65,76 @@ export default function SuppliersPage() {
             {row.original.name}
           </Link>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "phone",
         header: "Phone",
         accessorKey: "phone",
         cell: ({ row }) => row.original.phone || "—",
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "tax_id",
         header: "Tax / GST ID",
         accessorKey: "tax_id",
         cell: ({ row }) => row.original.tax_id || "—",
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "bill_count",
         header: "Bills",
         accessorKey: "bill_count",
-        meta: { align: "right" },
         cell: ({ row }) => row.original.bill_count ?? 0,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "payable_minor",
         header: "Balance payable",
         accessorKey: "payable_minor",
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.payable_minor ?? 0}
             currency={currency}
           />
         ),
-      },
+      }),
       ...(canCreate || canDelete
         ? [
-            {
-              id: "actions",
-              header: "",
-              cell: ({ row }: { row: { original: Supplier } }) => (
-                <RowActions
-                  subject={row.original.name}
-                  primary={
-                    canCreate
-                      ? {
-                          label: "Edit",
-                          icon: <Pencil />,
-                          onSelect: () => setEditing(row.original),
-                        }
-                      : undefined
-                  }
-                  items={
-                    canDelete
-                      ? [
-                          {
-                            label: "Delete supplier",
-                            icon: <Trash2 />,
-                            destructive: true,
-                            disabled: (row.original.bill_count ?? 0) > 0,
-                            disabledReason:
-                              (row.original.bill_count ?? 0) > 0
-                                ? "Suppliers with recorded bills cannot be deleted."
-                                : undefined,
-                            onSelect: () => setRemoving(row.original),
-                          },
-                        ]
-                      : []
-                  }
-                />
-              ),
-            },
+            tableTokenColumn<Supplier>(
+              {
+                id: "actions",
+                header: "",
+                cell: ({ row }) => (
+                  <RowActions
+                    subject={row.original.name}
+                    primary={
+                      canCreate
+                        ? {
+                            label: "Edit",
+                            icon: <Pencil />,
+                            onSelect: () => setEditing(row.original),
+                          }
+                        : undefined
+                    }
+                    items={
+                      canDelete
+                        ? [
+                            {
+                              label: "Delete supplier",
+                              icon: <Trash2 />,
+                              destructive: true,
+                              disabled: (row.original.bill_count ?? 0) > 0,
+                              disabledReason:
+                                (row.original.bill_count ?? 0) > 0
+                                  ? "Suppliers with recorded bills cannot be deleted."
+                                  : undefined,
+                              onSelect: () => setRemoving(row.original),
+                            },
+                          ]
+                        : []
+                    }
+                  />
+                ),
+              },
+              "actions",
+            ),
           ]
         : []),
     ],

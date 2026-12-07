@@ -148,9 +148,9 @@ function QuoteActions({
       )}
       {ratesOnly && (
         <InlineAlert tone="info">
-          Rates only: review billed quantities and amounts before invoicing. A
-          priced quote with an agreed budget is required for automatic project
-          creation.
+          Rates-only quote: automatic project creation is disabled because no
+          fixed contract budget exists. Review measured quantities to convert to
+          an invoice, or create a project manually with a budget.
         </InlineAlert>
       )}
       {invoiceEnabled && (
@@ -177,6 +177,17 @@ function QuoteActions({
           {presentation === "detail" && <FolderPlus aria-hidden="true" />}
           Create project from quote
         </Button>
+      )}
+      {projectEnabled && approved && ratesOnly && (
+        <Link
+          className={buttonVariants({
+            variant: presentation === "detail" ? "secondary" : "ghost",
+          })}
+          to={`/org/${context.orgId}/projects?new=1&clientId=${row.client_id ?? ""}&name=${encodeURIComponent(row.recipient || "")}&tagline=${encodeURIComponent(`Scope from Quote ${row.reference || row.id}`)}`}
+        >
+          {presentation === "detail" && <FolderPlus aria-hidden="true" />}
+          Create manual project
+        </Link>
       )}
       {open && (
         <Dialog

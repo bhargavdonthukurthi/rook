@@ -171,12 +171,12 @@ export function computeBreakdown(
     balance: sumMinor([total, -retention]),
   };
 }
-/** Intl supplies locale grouping/symbols only. Domain exponents determine the scale. */
-export function formatMoney(
+function formatMoneyNumberParts(
   minor: number,
   currency: string,
+  style: "currency" | "decimal",
   locale?: string,
-): string {
+): { code: string; formatted: string } {
   safeMinor(minor);
   const code = normalizeCurrency(currency);
   if (!code)
@@ -187,8 +187,8 @@ export function formatMoney(
     whole = absolute / divisor;
   const signedWhole = minor < 0 ? (whole === 0n ? -0 : -whole) : whole;
   const formatter = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: code,
+    style,
+    ...(style === "currency" ? { currency: code } : {}),
     minimumFractionDigits: exponent,
     maximumFractionDigits: exponent,
   });
@@ -197,10 +197,35 @@ export function formatMoney(
     minimumIntegerDigits: Math.max(1, exponent),
     maximumFractionDigits: 0,
   }).format(absolute % divisor);
-  return formatter
+  const formatted = formatter
     .formatToParts(signedWhole)
     .map((part) => (part.type === "fraction" ? fraction : part.value))
     .join("");
+  return { code, formatted };
+}
+
+/** Intl supplies locale grouping/symbols only. Domain exponents determine the scale. */
+export function formatMoney(
+  minor: number,
+  currency: string,
+  locale?: string,
+): string {
+  return formatMoneyNumberParts(minor, currency, "currency", locale).formatted;
+}
+
+/** Separates ISO currency code and formatted grouped digits for multi-line table cells. */
+export function formatMoneyParts(
+  minor: number,
+  currency: string,
+  locale?: string,
+): { currency: string; digits: string } {
+  const { code, formatted } = formatMoneyNumberParts(
+    minor,
+    currency,
+    "decimal",
+    locale,
+  );
+  return { currency: code, digits: formatted };
 }
 /** Exact plain decimal for PDF/table cells without currency symbol or locale grouping. */
 export function decimalMoney(minor: number, exponent: number): string {

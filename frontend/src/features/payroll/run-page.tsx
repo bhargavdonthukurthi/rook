@@ -11,6 +11,7 @@ import {
   Button,
   buttonVariants,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -26,6 +27,9 @@ import {
   RowActions,
   StatusBadge,
   selectionColumn,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
@@ -499,7 +503,7 @@ function RunOwner({ id }: { id: number }) {
           emptyTitle="No payslips yet"
           emptyDescription="Payslips appear here after the pay run is calculated."
           columns={[
-            {
+            tableTextColumn({
               accessorKey: "employee_name",
               header: "Employee",
               cell: ({ row }) => (
@@ -515,16 +519,15 @@ function RunOwner({ id }: { id: number }) {
                   </p>
                 </div>
               ),
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "employee_code",
               header: "Code",
               cell: ({ row }) => row.original.employee_code || "—",
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "regular_hours",
               header: "Logged hours",
-              meta: { align: "right" },
               cell: ({ row }) => (
                 <span className="tabular-nums">
                   {formatHours(row.original.regular_hours)}
@@ -538,80 +541,80 @@ function RunOwner({ id }: { id: number }) {
                   )}
                 </span>
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "basic_salary_minor",
               header: "Basic pay",
-              meta: { align: "right" },
               cell: ({ row }) => (
-                <MoneyText
+                <CurrencyAmount
                   minor={row.original.basic_salary_minor}
                   currency={row.original.currency}
                 />
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "gross_pay_minor",
               header: "Gross pay",
-              meta: { align: "right" },
               cell: ({ row }) => (
-                <MoneyText
+                <CurrencyAmount
                   minor={row.original.gross_pay_minor}
                   currency={row.original.currency}
                 />
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "total_deductions_minor",
               header: "Deductions",
-              meta: { align: "right" },
               cell: ({ row }) => (
                 <span className="text-destructive">
-                  {row.original.total_deductions_minor > 0 ? "-" : ""}
-                  <MoneyText
+                  <CurrencyAmount
                     minor={row.original.total_deductions_minor}
                     currency={row.original.currency}
+                    sign={
+                      row.original.total_deductions_minor > 0 ? "-" : undefined
+                    }
                   />
                 </span>
               ),
-            },
-            {
+            }),
+            tableAmountColumn({
               accessorKey: "net_pay_minor",
               header: "Net pay",
-              meta: { align: "right" },
               cell: ({ row }) => (
-                <strong>
-                  <MoneyText
-                    minor={row.original.net_pay_minor}
-                    currency={row.original.currency}
-                  />
-                </strong>
+                <CurrencyAmount
+                  bold
+                  minor={row.original.net_pay_minor}
+                  currency={row.original.currency}
+                />
               ),
-            },
-            {
+            }),
+            tableTokenColumn({
               accessorKey: "status",
               header: "Status",
               cell: ({ row }) => (
                 <StatusBadge domain="payroll" value={row.original.status} />
               ),
-            },
-            {
-              id: "actions",
-              // Visually hidden text: an empty header cell fails the empty-table-header axe rule.
-              header: () => <span className="sr-only">Actions</span>,
-              meta: { align: "right", mobileLabel: "Actions" },
-              cell: ({ row }) => (
-                <RowActions
-                  subject={
-                    row.original.employee_name || `payslip ${row.original.id}`
-                  }
-                  primary={{
-                    label: "View payslip",
-                    href: `${runsPath}/${id}/payslips/${row.original.id}`,
-                  }}
-                />
-              ),
-            },
+            }),
+            tableTokenColumn(
+              {
+                id: "actions",
+                // Visually hidden text: an empty header cell fails the empty-table-header axe rule.
+                header: () => <span className="sr-only">Actions</span>,
+                meta: { mobileLabel: "Actions" },
+                cell: ({ row }) => (
+                  <RowActions
+                    subject={
+                      row.original.employee_name || `payslip ${row.original.id}`
+                    }
+                    primary={{
+                      label: "View payslip",
+                      href: `${runsPath}/${id}/payslips/${row.original.id}`,
+                    }}
+                  />
+                ),
+              },
+              "actions",
+            ),
           ]}
         />
       </DetailPanel>

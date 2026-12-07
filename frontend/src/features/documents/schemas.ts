@@ -42,6 +42,7 @@ export const documentFormSchema = z.object({
   pdfLayout: z.string(),
   tableLabel: z.string(),
   taxPercent: positive,
+  pricesIncludeTax: z.boolean(),
   retentionPercent: percent,
   retentionReleaseDate: z.union([calendar, z.literal("")]),
   discountValue: decimal,
@@ -59,6 +60,8 @@ export const documentFormSchema = z.object({
       unitPrice: decimal,
       type: z.enum(["standard", "flatFee", "descriptionOnly"]),
       itemId: z.number().int().positive().safe().optional(),
+      taxCategory: z.enum(["standard", "zero_rated", "exempt", "reverse_charge"]).optional(),
+      taxRate: positive.optional(),
     }),
   ),
   customFields: z.array(z.object({ label: z.string(), value: z.string() })),
@@ -94,6 +97,7 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     tableLabel:
       typeof d.metaJson.table_label === "string" ? d.metaJson.table_label : "",
     taxPercent: String(d.taxPercent),
+    pricesIncludeTax: Boolean(d.pricesIncludeTax),
     retentionPercent: String(d.retentionPercent),
     discountValue: String(d.discountValue),
     shippingCharges: String(d.shippingCharges),
@@ -112,10 +116,12 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
             type: "standard" as const,
           },
         ]
-    ).map((i) => ({
-      ...i,
-      quantity: String(i.quantity),
-      unitPrice: String(i.unitPrice),
+    ).map(({ taxRate, taxCategory, quantity, unitPrice, ...rest }) => ({
+      ...rest,
+      quantity: String(quantity),
+      unitPrice: String(unitPrice),
+      taxCategory,
+      ...(taxRate !== undefined ? { taxRate: String(taxRate) } : {}),
     })),
     customFields: Array.isArray(d.metaJson.custom_fields)
       ? d.metaJson.custom_fields.filter(
@@ -193,6 +199,7 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
       ...i,
       quantity: Number(i.quantity),
       unitPrice: Number(i.unitPrice),
+      taxRate: i.taxRate !== undefined && i.taxRate !== "" ? Number(i.taxRate) : undefined,
     })),
     metaJson,
   });

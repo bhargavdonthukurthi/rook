@@ -3,6 +3,7 @@ import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
   ButtonGroup,
+  Checkbox,
   FormField,
   IconButton,
   RHFField,
@@ -194,6 +195,16 @@ export function InvoiceExtras({
             )}
           </Select>
         </FormField>
+        {!isNoTax && (
+          <Checkbox
+            checked={Boolean(form.watch("pricesIncludeTax"))}
+            onCheckedChange={(v) =>
+              form.setValue("pricesIncludeTax", v === true, { shouldDirty: true })
+            }
+            disabled={locked}
+            label="Prices include tax (VAT-inclusive rates)"
+          />
+        )}
       </fieldset>
 
       {/* Quick action chips; each one reveals an optional adjustment row. */}

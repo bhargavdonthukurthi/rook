@@ -54,6 +54,8 @@ pub struct PurchaseLinePayload {
     pub description: String,
     pub quantity: f64,
     pub unit_cost_minor: i64,
+    #[serde(default)]
+    pub tax_minor: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +71,12 @@ pub struct PurchaseBillPayload {
     pub lines: Option<Vec<PurchaseLinePayload>>,
     #[serde(default)]
     pub amount_minor: Option<i64>,
+    #[serde(default)]
+    pub tax_minor: Option<i64>,
+    #[serde(default)]
+    pub tax_rate: Option<f64>,
+    #[serde(default)]
+    pub tax_category: Option<String>,
     #[serde(default)]
     pub paid_now_minor: Option<i64>,
     #[serde(default)]
@@ -96,9 +104,7 @@ fn opt_text(s: Option<&str>) -> LibsqlValue {
 }
 
 async fn org_currency(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT currency FROM orgs WHERE id = ?")
-        .await?;
+    let stmt = db.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
     let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let cur = if let Some(row) = rows.next().await? {
         row.get::<String>(0).unwrap_or_else(|_| "INR".to_string())
@@ -258,12 +264,19 @@ pub async fn create_supplier(
     get_supplier_row(db, org_id, id).await
 }
 
-async fn get_supplier_row(db: &Connection, org_id: i64, supplier_id: i64) -> Result<Value, AppError> {
+async fn get_supplier_row(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+) -> Result<Value, AppError> {
     let stmt = db
         .prepare("SELECT * FROM suppliers WHERE org_id = ? AND id = ?")
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
     let row = rows.next().await?.ok_or(AppError::NotFound)?;
     let val = row_to_json(&row)?;
@@ -283,7 +296,10 @@ pub async fn get_supplier_statement(
         )
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
 
     let mut entries = Vec::new();
@@ -402,7 +418,10 @@ pub async fn delete_supplier(
         .prepare("SELECT COUNT(*) FROM purchase_entries WHERE org_id = ? AND supplier_id = ?")
         .await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ])
         .await?;
     let count = if let Some(row) = rows.next().await? {
         row.get::<i64>(0).unwrap_or(0)
@@ -417,7 +436,10 @@ pub async fn delete_supplier(
     }
     db.execute(
         "DELETE FROM suppliers WHERE org_id = ? AND id = ?",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(supplier_id)],
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+        ],
     )
     .await?;
     Ok(())
@@ -547,29 +569,82 @@ pub async fn record_purchase_bill(
         None => next_purchase_ref(&tx, org_id, "PB").await?,
     };
 
-    tx.execute(
-        r#"INSERT INTO purchase_entries (
-            org_id, supplier_id, entry_type, direction, amount_minor, currency,
-            entry_date, due_date, reference_no, method, note, items_json, project_id, created_by_user_id
-        ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)"#,
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(supplier_id),
-            LibsqlValue::Integer(computed_total),
-            LibsqlValue::Text(currency.clone()),
-            LibsqlValue::Text(entry_date.clone()),
-            opt_text(payload.due_date.as_deref()),
-            LibsqlValue::Text(bill_ref.clone()),
-            LibsqlValue::Text(payload.note.trim().to_string()),
-            LibsqlValue::Text(Value::Array(stored_lines).to_string()),
-            payload
-                .project_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
-        ],
-    )
-    .await?;
+    let bill_tax_minor = payload.tax_minor.filter(|&v| v >= 0).unwrap_or_else(|| {
+        payload
+            .lines
+            .as_ref()
+            .map(|ls| ls.iter().filter_map(|l| l.tax_minor).sum::<i64>())
+            .unwrap_or(0)
+    });
+    let bill_tax_rate = payload.tax_rate.unwrap_or(0.0).max(0.0);
+    let bill_tax_category = payload
+        .tax_category
+        .as_deref()
+        .map(|s| crate::db::documents::normalize_tax_category(Some(s)).to_string())
+        .unwrap_or_else(|| "standard".to_string());
+
+    let mut has_tax_cols = false;
+    if let Ok(mut p_rows) = tx.query("PRAGMA table_info(purchase_entries)", ()).await {
+        while let Ok(Some(r)) = p_rows.next().await {
+            if r.get::<String>(1).ok().as_deref() == Some("tax_minor") {
+                has_tax_cols = true;
+                break;
+            }
+        }
+    }
+
+    if has_tax_cols {
+        tx.execute(
+            r#"INSERT INTO purchase_entries (
+                org_id, supplier_id, entry_type, direction, amount_minor, tax_minor, tax_rate, tax_category,
+                currency, entry_date, due_date, reference_no, method, note, items_json, project_id, created_by_user_id
+            ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(computed_total),
+                LibsqlValue::Integer(bill_tax_minor),
+                LibsqlValue::Real(bill_tax_rate),
+                LibsqlValue::Text(bill_tax_category),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(entry_date.clone()),
+                opt_text(payload.due_date.as_deref()),
+                LibsqlValue::Text(bill_ref.clone()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(Value::Array(stored_lines).to_string()),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await?;
+    } else {
+        tx.execute(
+            r#"INSERT INTO purchase_entries (
+                org_id, supplier_id, entry_type, direction, amount_minor, currency,
+                entry_date, due_date, reference_no, method, note, items_json, project_id, created_by_user_id
+            ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(computed_total),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(entry_date.clone()),
+                opt_text(payload.due_date.as_deref()),
+                LibsqlValue::Text(bill_ref.clone()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(Value::Array(stored_lines).to_string()),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await?;
+    }
     let bill_id = tx.last_insert_rowid();
 
     for (item_id, qty_milli, unit_cost_minor) in stock_moves {
@@ -586,7 +661,9 @@ pub async fn record_purchase_bill(
                 LibsqlValue::Integer(unit_cost_minor),
                 LibsqlValue::Text(format!("Purchase bill {}", bill_ref)),
                 LibsqlValue::Text(entry_date.clone()),
-                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
             ],
         )
         .await?;
@@ -626,7 +703,9 @@ pub async fn record_purchase_bill(
                 LibsqlValue::Text(pay_ref),
                 LibsqlValue::Text(method.to_string()),
                 LibsqlValue::Text(format!("Payment on {}", bill_ref)),
-                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
             ],
         )
         .await?;
@@ -697,7 +776,9 @@ pub async fn record_supplier_payment(
             LibsqlValue::Text(pay_ref.clone()),
             LibsqlValue::Text(method.to_string()),
             LibsqlValue::Text(payload.note.trim().to_string()),
-            user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            user_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
         ],
     )
     .await?;

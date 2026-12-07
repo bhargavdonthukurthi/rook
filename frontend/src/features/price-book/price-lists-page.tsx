@@ -22,6 +22,9 @@ import {
   SummaryStrip,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -111,7 +114,7 @@ export default function PriceListsPage() {
   ) : undefined;
 
   const columns: ColumnDef<PriceList>[] = [
-    {
+    tableTextColumn({
       id: "name",
       header: "Price list",
       enableSorting: false,
@@ -130,25 +133,25 @@ export default function PriceListsPage() {
           )}
         </div>
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "items",
       header: "Items priced",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => formatNumber(row.original.item_count),
-    },
+    }),
   ];
   if (showCustomers)
-    columns.push({
-      id: "customers",
-      header: "Customers",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => formatNumber(row.original.assigned_customer_count),
-    });
+    columns.push(
+      tableAmountColumn({
+        id: "customers",
+        header: "Customers",
+        enableSorting: false,
+        cell: ({ row }) => formatNumber(row.original.assigned_customer_count),
+      }),
+    );
   columns.push(
-    {
+    tableTokenColumn({
       id: "status",
       header: "Status",
       enableSorting: false,
@@ -158,57 +161,59 @@ export default function PriceListsPage() {
           value={row.original.archived_at ? "archived" : "active"}
         />
       ),
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const list = row.original;
-        const items: RowActionItem[] = [];
-        if (manager)
-          items.push(
-            {
-              label: "Rename",
-              icon: <Pencil />,
-              // Open after the modal kebab menu has fully closed (Radix leaves pointer-events: none on the body).
-              onSelect: () => window.setTimeout(() => setDialog(list), 0),
-            },
-            list.archived_at
-              ? {
-                  label: "Restore",
-                  icon: <ArchiveRestore />,
-                  disabled: rowsBusy,
-                  onSelect: () => void restore.run(list.id),
-                }
-              : {
-                  label: "Archive",
-                  icon: <Archive />,
-                  disabled: rowsBusy,
-                  onSelect: () => void archive.run(list.id),
-                },
-            {
-              label: "Delete",
-              icon: <Trash2 />,
-              destructive: true,
-              onSelect: () => window.setTimeout(() => setDeleting(list), 0),
-            },
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        cell: ({ row }) => {
+          const list = row.original;
+          const items: RowActionItem[] = [];
+          if (manager)
+            items.push(
+              {
+                label: "Rename",
+                icon: <Pencil />,
+                // Open after the modal kebab menu has fully closed (Radix leaves pointer-events: none on the body).
+                onSelect: () => window.setTimeout(() => setDialog(list), 0),
+              },
+              list.archived_at
+                ? {
+                    label: "Restore",
+                    icon: <ArchiveRestore />,
+                    disabled: rowsBusy,
+                    onSelect: () => void restore.run(list.id),
+                  }
+                : {
+                    label: "Archive",
+                    icon: <Archive />,
+                    disabled: rowsBusy,
+                    onSelect: () => void archive.run(list.id),
+                  },
+              {
+                label: "Delete",
+                icon: <Trash2 />,
+                destructive: true,
+                onSelect: () => window.setTimeout(() => setDeleting(list), 0),
+              },
+            );
+          return (
+            <RowActions
+              subject={list.name}
+              primary={{
+                label: "Open prices",
+                icon: <ListOrdered />,
+                href: `${base}/price-lists/${list.id}`,
+              }}
+              items={items}
+            />
           );
-        return (
-          <RowActions
-            subject={list.name}
-            primary={{
-              label: "Open prices",
-              icon: <ListOrdered />,
-              href: `${base}/price-lists/${list.id}`,
-            }}
-            items={items}
-          />
-        );
+        },
       },
-    },
+      "actions",
+    ),
   );
 
   return (

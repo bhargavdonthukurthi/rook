@@ -5,6 +5,7 @@ import { Landmark, Percent, ReceiptText } from "lucide-react";
 import {
   Button,
   ButtonGroup,
+  CurrencyAmount,
   DataTable,
   ErrorState,
   InlineAlert,
@@ -13,6 +14,8 @@ import {
   SkeletonCard,
   SummaryStrip,
   SummaryTile,
+  tableAmountColumn,
+  tableTextColumn,
   type RelatedListState,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
@@ -65,7 +68,7 @@ export function SalesByPanel() {
 
   const columns = useMemo<ColumnDef<SalesByRow>[]>(() => {
     const out: ColumnDef<SalesByRow>[] = [
-      {
+      tableTextColumn({
         id: "label",
         header: groupColumn[group],
         enableSorting: false,
@@ -82,66 +85,70 @@ export function SalesByPanel() {
               {group === "method" ? methodText(row.original) : row.original.label}
             </span>
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "count",
         header: "Sales",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => formatNumber(row.original.count),
-      },
+      }),
     ];
     if (items)
-      out.push({
-        id: "quantity",
-        header: "Quantity",
+      out.push(
+        tableAmountColumn({
+          id: "quantity",
+          header: "Quantity",
+          enableSorting: false,
+          cell: ({ row }) => quantityLabel(row.original.quantity ?? 0),
+        }),
+      );
+    out.push(
+      tableAmountColumn({
+        id: "revenue",
+        header: showTax ? "Sales before tax" : "Sales",
         enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => quantityLabel(row.original.quantity ?? 0),
-      });
-    out.push({
-      id: "revenue",
-      header: showTax ? "Sales before tax" : "Sales",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => (
-        <MoneyText minor={row.original.revenue_minor} currency={reportCurrency} />
-      ),
-    });
-    if (showTax)
-      out.push({
-        id: "tax",
-        header: "Tax",
-        enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText minor={row.original.tax_minor} currency={reportCurrency} />
+          <CurrencyAmount minor={row.original.revenue_minor} currency={reportCurrency} />
         ),
-      });
-    if (showMargin)
-      out.push({
-        id: "margin",
-        header: "Margin (estimate)",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) =>
-          row.original.margin_minor === null ? (
-            <>
-              <span aria-hidden="true">{"—"}</span>
-              <span className="sr-only">Cost not known</span>
-            </>
-          ) : (
-            <MoneyText minor={row.original.margin_minor} currency={reportCurrency} />
+      }),
+    );
+    if (showTax)
+      out.push(
+        tableAmountColumn({
+          id: "tax",
+          header: "Tax",
+          enableSorting: false,
+          cell: ({ row }) => (
+            <CurrencyAmount minor={row.original.tax_minor} currency={reportCurrency} />
           ),
-      });
-    out.push({
-      id: "share",
-      header: "Share",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        `${formatNumber(row.original.share_percent, { maximumFractionDigits: 1 })}%`,
-    });
+        }),
+      );
+    if (showMargin)
+      out.push(
+        tableAmountColumn({
+          id: "margin",
+          header: "Margin (estimate)",
+          enableSorting: false,
+          cell: ({ row }) =>
+            row.original.margin_minor === null ? (
+              <>
+                <span aria-hidden="true">{"—"}</span>
+                <span className="sr-only">Cost not known</span>
+              </>
+            ) : (
+              <CurrencyAmount minor={row.original.margin_minor} currency={reportCurrency} />
+            ),
+        }),
+      );
+    out.push(
+      tableAmountColumn({
+        id: "share",
+        header: "Share",
+        enableSorting: false,
+        cell: ({ row }) =>
+          `${formatNumber(row.original.share_percent, { maximumFractionDigits: 1 })}%`,
+      }),
+    );
     return out;
   }, [group, items, showTax, showMargin, base, reportCurrency]);
 

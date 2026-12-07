@@ -195,15 +195,77 @@ pub async fn list_notification_drafts(
     Ok(Json(drafts))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ApproveDraftPayload {
+    #[serde(default)]
+    pub send_email: bool,
+}
+
 pub async fn approve_notification_draft(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, draft_id)): Path<(i64, i64)>,
+    body: Option<Json<ApproveDraftPayload>>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let draft =
+    let mut draft =
         automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+
+    if body.is_some_and(|b| b.0.send_email) {
+        let recipient = draft
+            .get("recipient")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !recipient.is_empty() {
+            let entity_type = draft
+                .get("entity_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("documents")
+                .to_string();
+            let mapped_entity = if entity_type == "documents" {
+                "document".to_string()
+            } else {
+                entity_type
+            };
+            let entity_id = draft.get("entity_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let title = draft
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Notification")
+                .to_string();
+            let text_body = draft
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let delivery = crate::email::send_org_email(
+                &conn,
+                &state.config,
+                &state.storage,
+                crate::email::SendEmailInput {
+                    org_id: ctx.org_id,
+                    user_id: Some(ctx.user_id),
+                    entity_type: mapped_entity,
+                    entity_id,
+                    draft_id: Some(draft_id),
+                    recipient_email: recipient,
+                    subject: title,
+                    text_body,
+                    html_body: None,
+                    attachment_storage_key: None,
+                    attachment_filename: None,
+                },
+            )
+            .await?;
+            if let Some(obj) = draft.as_object_mut() {
+                obj.insert("email_delivery".to_string(), delivery);
+            }
+        }
+    }
+
     Ok(Json(draft))
 }
 

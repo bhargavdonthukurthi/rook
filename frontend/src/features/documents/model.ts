@@ -7,7 +7,7 @@ import {
   minorSchema,
 } from "../../api/resource-schemas";
 import { idSchema } from "../../api/contracts";
-import type { DocumentPayload } from "../../api/generated";
+import type { SaveDocumentBody } from "../../api/documents";
 import { documentDraft, type DocumentDraft } from "../../domain/document";
 import { customTable, type CustomTable } from "../../domain/custom-table";
 import { dateOnlySchema } from "../../domain/dates";
@@ -24,6 +24,26 @@ export const documentRowSchema = z.object({
   client_id: idSchema.nullish(),
   project_id: idSchema.nullish(),
   kind: z.enum(["quote", "invoice"]),
+  credited_document_id: idSchema.nullish(),
+  prices_include_tax: z
+    .union([z.boolean(), z.number()])
+    .optional()
+    .transform((v) => v === true || v === 1),
+  tax_summary_json: z
+    .union([z.string(), z.record(z.string(), z.unknown())])
+    .nullish()
+    .transform((v) => {
+      if (typeof v === "string") {
+        try {
+          return JSON.parse(v) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      }
+      return v ?? null;
+    }),
+  credit_notes: z.array(z.record(z.string(), z.unknown())).optional(),
+  credited_invoice: z.record(z.string(), z.unknown()).optional(),
   reference: rowText,
   recipient: rowText,
   client_email: rowText,
@@ -69,8 +89,12 @@ export const documentRowSchema = z.object({
   updated_at: rowText,
 });
 export type DocumentRow = z.infer<typeof documentRowSchema>;
+export const anyDocumentRowSchema = documentRowSchema.omit({ kind: true }).extend({
+  kind: z.enum(["quote", "invoice", "credit_note"]),
+});
+export type AnyDocumentRow = z.infer<typeof anyDocumentRowSchema>;
 export const transitionsSchema = z.object({
-  kind: z.enum(["invoice", "quote"]),
+  kind: z.enum(["invoice", "quote", "credit_note"]),
   status: z.string(),
   allowed: z.array(z.string()),
   money_locked: z.boolean(),
@@ -82,6 +106,8 @@ export const paymentRowSchema = z.object({
   org_id: idSchema.optional(),
   amount: rowNumber,
   amount_minor: minorSchema,
+  unapplied_minor: minorSchema.optional(),
+  payment_group_id: z.string().nullish(),
   payment_date: z.string(),
   method: rowText,
   notes: rowText,
@@ -119,7 +145,7 @@ export function effectiveCurrency(
   return code;
 }
 export function currencyConflict(
-  row: Pick<DocumentRow, "currency" | "currency_code" | "meta_json">,
+  row: Pick<AnyDocumentRow, "currency" | "currency_code" | "meta_json">,
 ) {
   const stored = normalizeCurrency(row.currency || row.currency_code);
   const meta =
@@ -181,18 +207,24 @@ export function newDocument(
     items: [{ description: "", quantity: 1, unitPrice: 0, type: "standard" }],
   });
 }
-export function toDraft(row: DocumentRow, fallback: string): DocumentDraft {
+export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
   const raw: unknown = JSON.parse(row.items_json);
   const object =
     raw && !Array.isArray(raw) && typeof raw === "object"
       ? (raw as Record<string, unknown>)
       : null;
+  const metaJson =
+    row.kind === "credit_note" && !row.meta_json?.document_title
+      ? { ...row.meta_json, document_title: "TAX CREDIT NOTE" }
+      : row.meta_json;
   return documentDraft({
     id: row.id,
     orgId: row.org_id,
     clientId: row.client_id ?? null,
     projectId: row.project_id ?? null,
-    kind: row.kind,
+    kind: row.kind === "quote" ? "quote" : "invoice",
+    creditedDocumentId: row.credited_document_id ?? null,
+    pricesIncludeTax: Boolean(row.prices_include_tax),
     reference: row.reference,
     clientName: row.recipient,
     clientEmail: row.client_email,
@@ -209,6 +241,12 @@ export function toDraft(row: DocumentRow, fallback: string): DocumentDraft {
           unitPrice: i.unit_price ?? i.unitPrice,
           type: i.type,
           ...((i.itemId ?? i.item_id) ? { itemId: i.itemId ?? i.item_id } : {}),
+          ...((i.taxCategory ?? i.tax_category)
+            ? { taxCategory: i.taxCategory ?? i.tax_category }
+            : {}),
+          ...(typeof (i.taxRate ?? i.tax_rate) === "number"
+            ? { taxRate: i.taxRate ?? i.tax_rate }
+            : {}),
         }))
       : [],
     project: row.project,
@@ -217,7 +255,7 @@ export function toDraft(row: DocumentRow, fallback: string): DocumentDraft {
     pdfLayout: row.pdf_layout,
     subject: row.meta_json.subject ?? "",
     salutation: row.meta_json.salutation ?? "",
-    metaJson: row.meta_json,
+    metaJson,
     isCustomTable: !!object,
     customTable: object ? customTable(object) : null,
     additionalTables:
@@ -307,8 +345,8 @@ export function extraFields(meta: Record<string, unknown>) {
 export function documentPayload(
   d: DocumentDraft,
   version?: string | null,
-): DocumentPayload {
-  const payload: DocumentPayload = {
+): SaveDocumentBody {
+  const payload: SaveDocumentBody = {
     client_id: d.clientId,
     project_id: d.projectId,
     kind: d.kind,
@@ -321,6 +359,8 @@ export function documentPayload(
     due_date: d.dueDate,
     notes: d.notes.trim(),
     tax_percent: d.taxPercent,
+    ...(d.pricesIncludeTax ? { prices_include_tax: true } : {}),
+    ...(d.creditedDocumentId ? { credited_document_id: d.creditedDocumentId } : {}),
     items: d.items
       .filter((i) => i.description.trim() || i.unitPrice > 0)
       .map((i) => ({
@@ -330,6 +370,8 @@ export function documentPayload(
         type: i.type,
         // Only lines picked from the price book carry an item id.
         ...(i.itemId ? { item_id: i.itemId } : {}),
+        ...(i.taxCategory ? { taxCategory: i.taxCategory } : {}),
+        ...(i.taxRate !== undefined ? { taxRate: i.taxRate } : {}),
       })),
     custom_table:
       d.isCustomTable && d.customTable ? tablePayload(d.customTable) : null,
@@ -364,7 +406,7 @@ export function documentPayload(
   return payload;
 }
 export function financialSummary(
-  rows: readonly DocumentRow[],
+  rows: readonly AnyDocumentRow[],
   fallback: string,
   today = calendarToday(),
 ) {
@@ -467,8 +509,8 @@ export function paymentFormSchema(currency: string, balance: number) {
 
 /** Preserve source list predicates separately from source summary inclusion. Calendar overdue compares due-day midnight to now. */
 export function filterDocuments(
-  rows: readonly DocumentRow[],
-  kind: "quote" | "invoice",
+  rows: readonly AnyDocumentRow[],
+  kind: "quote" | "invoice" | "credit_note",
   filter: string,
   today = calendarToday(),
 ) {
@@ -478,7 +520,7 @@ export function filterDocuments(
       if (filter === "pending")
         return ["open", "pending_approval"].includes(r.status);
       if (filter === "approved") return ["approved", "paid"].includes(r.status);
-    } else {
+    } else if (kind === "invoice") {
       if (filter === "unpaid")
         return (
           (r.balance_due_minor ?? r.balance_due) > 0 && r.status !== "draft"

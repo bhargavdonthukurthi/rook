@@ -8,8 +8,8 @@ use crate::db::retail_items;
 use crate::db::sales;
 use crate::error::AppError;
 use crate::export::{
-    build_csv, build_tally_sales_xml, milli_to_decimal, minor_to_decimal, phone_cell,
-    safe_filename, sanitize_cell,
+    build_csv, build_tally_sales_xml_for_regime, is_uae_tax_regime, milli_to_decimal,
+    minor_to_decimal, phone_cell, safe_filename, sanitize_cell,
 };
 
 pub struct ExportResult {
@@ -45,6 +45,133 @@ pub async fn org_currency_and_stamp(
     };
     let stamp = chrono::Utc::now().format("%Y-%m-%d").to_string();
     Ok((cur, stamp))
+}
+
+async fn org_export_context(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<(String, String, Option<String>, String), AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT name, currency, meta_json FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let (name, currency, country) = if let Some(r) = rows.next().await? {
+        let name = r
+            .get_value(0)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "Organization".to_string());
+        let currency = r
+            .get_value(1)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "AED".to_string());
+        let meta_str = r
+            .get_value(2)
+            .ok()
+            .and_then(|v| v.as_text().map(|s| s.to_string()))
+            .unwrap_or_default();
+        let meta: serde_json::Value =
+            serde_json::from_str(&meta_str).unwrap_or(serde_json::Value::Null);
+        let country = meta
+            .get("country")
+            .or_else(|| meta.get("address_country"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        (name, currency, country)
+    } else {
+        ("Organization".to_string(), "AED".to_string(), None)
+    };
+    let stamp = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    Ok((name, currency, country, stamp))
+}
+
+async fn load_client_tax_ids(conn: &Connection, org_id: i64) -> HashMap<i64, String> {
+    let mut map = HashMap::new();
+    if let Ok(mut rows) = conn
+        .query(
+            "SELECT id, meta_json FROM clients WHERE org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await
+    {
+        while let Ok(Some(r)) = rows.next().await {
+            let cid = r
+                .get_value(0)
+                .ok()
+                .and_then(|v| v.as_integer().copied())
+                .unwrap_or(0);
+            let meta_str = r
+                .get_value(1)
+                .ok()
+                .and_then(|v| v.as_text().map(|s| s.to_string()))
+                .unwrap_or_default();
+            if let Ok(meta) = serde_json::from_str::<serde_json::Value>(&meta_str)
+                && let Some(trn) = meta
+                    .get("tax_id")
+                    .or_else(|| meta.get("trn"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            {
+                map.insert(cid, trn.trim().to_string());
+            }
+        }
+    }
+    map
+}
+
+async fn load_entry_audit_meta(
+    conn: &Connection,
+    org_id: i64,
+) -> HashMap<i64, (String, String, bool)> {
+    let mut map = HashMap::new();
+    if let Ok(mut rows) = conn
+        .query(
+            "SELECT e.id, e.meta_json, COALESCE(NULLIF(u.display_name, ''), u.username, '') AS staff \
+             FROM account_entries e LEFT JOIN users u ON u.id = e.created_by_user_id WHERE e.org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await
+    {
+        while let Ok(Some(r)) = rows.next().await {
+            let eid = r
+                .get_value(0)
+                .ok()
+                .and_then(|v| v.as_integer().copied())
+                .unwrap_or(0);
+            let meta_str = r
+                .get_value(1)
+                .ok()
+                .and_then(|v| v.as_text().map(|s| s.to_string()))
+                .unwrap_or_default();
+            let staff = r
+                .get_value(2)
+                .ok()
+                .and_then(|v| v.as_text().map(|s| s.to_string()))
+                .unwrap_or_default();
+            let meta: serde_json::Value =
+                serde_json::from_str(&meta_str).unwrap_or(serde_json::Value::Null);
+            let outlet = meta
+                .get("outlet")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let salesperson = meta
+                .get("salesperson")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&staff)
+                .to_string();
+            let is_interstate = meta
+                .get("is_interstate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            map.insert(eid, (outlet, salesperson, is_interstate));
+        }
+    }
+    map
 }
 
 // ---------------------------------------------------------------------- Customers Export
@@ -350,7 +477,11 @@ pub async fn export_customer_statement(
         let lines_str = lines_arr
             .iter()
             .filter_map(|l| {
-                let desc = l.get("description").and_then(|d| d.as_str()).unwrap_or("").trim();
+                let desc = l
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .trim();
                 let sku = l.get("sku").and_then(|s| s.as_str()).unwrap_or("").trim();
                 if desc.is_empty() && sku.is_empty() {
                     None
@@ -488,7 +619,10 @@ pub async fn export_sales_daybook(
     q: Option<&str>,
     sort: Option<&str>,
 ) -> Result<ExportResult, AppError> {
-    let (_, stamp) = org_currency_and_stamp(conn, org_id).await?;
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
+    let entry_audit = load_entry_audit_meta(conn, org_id).await;
 
     let page = sales::list_sales(
         conn,
@@ -507,26 +641,46 @@ pub async fn export_sales_daybook(
     )
     .await?;
 
-    let header = [
-        "Date",
-        "Bill No",
-        "Customer",
-        "Customer GSTIN",
-        "Outlet",
-        "Salesperson",
-        "Currency",
-        "Taxable Subtotal",
-        "Total Tax",
-        "CGST",
-        "SGST",
-        "IGST",
-        "Invoice Total",
-        "Paid Amount",
-        "Balance Due",
-        "Payment Method",
-        "Status",
-        "Note",
-    ];
+    let header: Vec<&str> = if is_uae {
+        vec![
+            "Date",
+            "Bill No",
+            "Customer",
+            "Customer TRN",
+            "Outlet",
+            "Salesperson",
+            "Currency",
+            "Taxable Subtotal",
+            "VAT",
+            "Invoice Total",
+            "Paid Amount",
+            "Balance Due",
+            "Payment Method",
+            "Status",
+            "Note",
+        ]
+    } else {
+        vec![
+            "Date",
+            "Bill No",
+            "Customer",
+            "Customer GSTIN",
+            "Outlet",
+            "Salesperson",
+            "Currency",
+            "Taxable Subtotal",
+            "Total Tax",
+            "CGST",
+            "SGST",
+            "IGST",
+            "Invoice Total",
+            "Paid Amount",
+            "Balance Due",
+            "Payment Method",
+            "Status",
+            "Note",
+        ]
+    };
 
     let mut rows = Vec::new();
     let data = page
@@ -536,7 +690,16 @@ pub async fn export_sales_daybook(
         .unwrap_or_default();
 
     for r in &data {
-        let cur = r.get("currency").and_then(|s| s.as_str()).unwrap_or("USD");
+        let cur = r
+            .get("currency")
+            .and_then(|s| s.as_str())
+            .unwrap_or(&currency);
+        let eid = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let cid = r.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let customer_tax_id = client_tax_ids.get(&cid).map(|s| s.as_str()).unwrap_or("");
+        let (outlet, salesperson, meta_interstate) =
+            entry_audit.get(&eid).cloned().unwrap_or_default();
+
         let total_minor = r.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
         let tax_minor = r.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
         let subtotal_minor = r
@@ -545,7 +708,7 @@ pub async fn export_sales_daybook(
             .unwrap_or(total_minor - tax_minor);
 
         let note = r.get("note").and_then(|s| s.as_str()).unwrap_or("");
-        let is_interstate = note.to_lowercase().contains("inter-state");
+        let is_interstate = meta_interstate || note.to_lowercase().contains("inter-state");
 
         let (cgst, sgst, igst) = if tax_minor > 0 {
             if is_interstate {
@@ -567,7 +730,7 @@ pub async fn export_sales_daybook(
             ("0.00".to_string(), "0.00".to_string(), "0.00".to_string())
         };
 
-        rows.push(vec![
+        let mut row = vec![
             sanitize_cell(
                 r.get("entry_date").and_then(|s| s.as_str()).unwrap_or(""),
                 false,
@@ -580,15 +743,19 @@ pub async fn export_sales_daybook(
                 r.get("client_name").and_then(|s| s.as_str()).unwrap_or(""),
                 false,
             ),
-            String::new(), // Customer GSTIN
-            String::new(), // Outlet
-            String::new(), // Salesperson
+            sanitize_cell(customer_tax_id, false),
+            sanitize_cell(&outlet, false),
+            sanitize_cell(&salesperson, false),
             sanitize_cell(cur, false),
             sanitize_cell(&minor_to_decimal(subtotal_minor, Some(cur)), true),
             sanitize_cell(&minor_to_decimal(tax_minor, Some(cur)), true),
-            sanitize_cell(&cgst, true),
-            sanitize_cell(&sgst, true),
-            sanitize_cell(&igst, true),
+        ];
+        if !is_uae {
+            row.push(sanitize_cell(&cgst, true));
+            row.push(sanitize_cell(&sgst, true));
+            row.push(sanitize_cell(&igst, true));
+        }
+        row.extend([
             sanitize_cell(&minor_to_decimal(total_minor, Some(cur)), true),
             sanitize_cell(
                 &minor_to_decimal(
@@ -616,6 +783,7 @@ pub async fn export_sales_daybook(
             ),
             sanitize_cell(note, false),
         ]);
+        rows.push(row);
     }
 
     let count = rows.len();
@@ -642,7 +810,8 @@ pub async fn export_sales_tally(
     q: Option<&str>,
     sort: Option<&str>,
 ) -> Result<ExportResult, AppError> {
-    let (currency, stamp) = org_currency_and_stamp(conn, org_id).await?;
+    let (org_name, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
 
     let page = sales::list_sales(
         conn,
@@ -661,27 +830,23 @@ pub async fn export_sales_tally(
     )
     .await?;
 
-    let mut org_rows = conn
-        .query(
-            "SELECT name FROM orgs WHERE id = ?",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await?;
-    let org_name = if let Some(r) = org_rows.next().await? {
-        r.get_value(0)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "Organization".to_string())
-    } else {
-        "Organization".to_string()
-    };
-
-    let sales_records = page
+    let mut sales_records = page
         .get("data")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let xml = build_tally_sales_xml(&org_name, &currency, &sales_records);
+
+    for rec in &mut sales_records {
+        if let Some(obj) = rec.as_object_mut()
+            && let Some(cid) = obj.get("client_id").and_then(|v| v.as_i64())
+            && let Some(trn) = client_tax_ids.get(&cid)
+        {
+            obj.insert("customer_tax_id".to_string(), serde_json::json!(trn));
+        }
+    }
+
+    let xml =
+        build_tally_sales_xml_for_regime(&org_name, &currency, country.as_deref(), &sales_records);
 
     let count = sales_records.len();
     Ok(ExportResult {
@@ -1272,6 +1437,848 @@ pub async fn export_goods(
         filename: safe_filename(&format!("goods-held-{}.csv", stamp)),
         content: build_csv(&header, &rows),
         is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_documents(
+    conn: &Connection,
+    org_id: i64,
+    kind: &str,
+    status: Option<&str>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
+
+    let mut sql = "SELECT id, client_id, kind, reference, recipient, client_email, status, issue_date, due_date, \
+        currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
+        total_minor, balance_due_minor, total, balance_due, project \
+        FROM documents WHERE org_id = ? AND kind = ?"
+        .to_string();
+    let mut args = vec![
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Text(kind.to_string()),
+    ];
+    if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND status = ?");
+        args.push(LibsqlValue::Text(st.to_string()));
+    }
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) DESC, id DESC LIMIT 100000");
+
+    let trn_header = if is_uae {
+        "Customer TRN"
+    } else {
+        "Customer Tax ID"
+    };
+    let tax_header = if is_uae { "VAT Amount" } else { "Tax Amount" };
+    let header = [
+        "Reference",
+        "Kind",
+        "Status",
+        "Issue Date",
+        "Due Date",
+        "Customer",
+        trn_header,
+        "Project",
+        "Currency",
+        "Subtotal",
+        "Discount",
+        "Tax %",
+        tax_header,
+        "Retention Held",
+        "Total",
+        "Balance Due",
+    ];
+
+    let mut rows = Vec::new();
+    let mut q_rows = conn.query(&sql, args).await?;
+    while let Some(row) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&row)?;
+        let cur = j
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&currency);
+        let cid = j.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let customer_trn = client_tax_ids.get(&cid).map(|s| s.as_str()).unwrap_or("");
+        rows.push(vec![
+            sanitize_cell(
+                j.get("reference").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind),
+                false,
+            ),
+            sanitize_cell(
+                j.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("issue_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("due_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("recipient").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(customer_trn, false),
+            sanitize_cell(
+                j.get("project").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(cur, false),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("subtotal_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("discount_amount_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &format!(
+                    "{:.2}",
+                    j.get("tax_percent").and_then(|v| v.as_f64()).unwrap_or(0.0)
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("tax_amount_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("retention_amount_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("balance_due_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+        ]);
+    }
+
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: format!("documents_{}", kind),
+        filename: safe_filename(&format!("{}-{}.csv", kind, stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_invoice_payments(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (currency, stamp) = org_currency_and_stamp(conn, org_id).await?;
+    let mut sql = "SELECT p.id, p.invoice_id, p.amount_minor, COALESCE(p.unapplied_minor, 0) AS unapplied_minor, \
+        p.payment_group_id, p.payment_date, p.method, p.notes, \
+        d.reference AS invoice_ref, d.recipient AS client_name, d.currency \
+        FROM invoice_payments p JOIN documents d ON d.id = p.invoice_id WHERE p.org_id = ?"
+        .to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(p.payment_date, 1, 10) >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(p.payment_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    sql.push_str(" ORDER BY p.payment_date DESC, p.id DESC LIMIT 100000");
+
+    let header = [
+        "Payment Date",
+        "Invoice Ref",
+        "Customer",
+        "Currency",
+        "Amount Allocated",
+        "Unapplied Credit",
+        "Method",
+        "Payment Group",
+        "Notes",
+    ];
+    let mut rows = Vec::new();
+    let mut q_rows = conn.query(&sql, args).await?;
+    while let Some(row) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&row)?;
+        let cur = j
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&currency);
+        rows.push(vec![
+            sanitize_cell(
+                j.get("payment_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("invoice_ref").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("client_name").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(cur, false),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("unapplied_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                j.get("method").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("payment_group_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(j.get("notes").and_then(|v| v.as_str()).unwrap_or(""), false),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "invoice_payments".to_string(),
+        filename: safe_filename(&format!("invoice-payments-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_purchases(
+    conn: &Connection,
+    org_id: i64,
+    supplier_id: Option<i64>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let mut sql = "SELECT pe.entry_date, pe.due_date, pe.reference_no, pe.entry_type, pe.currency, \
+        pe.amount_minor, COALESCE(pe.tax_minor, 0) AS tax_minor, COALESCE(pe.tax_rate, 0) AS tax_rate, \
+        COALESCE(pe.tax_category, 'standard') AS tax_category, pe.method, pe.note, \
+        s.name AS supplier_name, COALESCE(s.tax_id, '') AS supplier_tax_id \
+        FROM purchase_entries pe JOIN suppliers s ON s.id = pe.supplier_id AND s.org_id = pe.org_id \
+        WHERE pe.org_id = ?"
+        .to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(sid) = supplier_id {
+        sql.push_str(" AND pe.supplier_id = ?");
+        args.push(LibsqlValue::Integer(sid));
+    }
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(pe.entry_date, 1, 10) >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(pe.entry_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    sql.push_str(" ORDER BY pe.entry_date DESC, pe.id DESC LIMIT 100000");
+
+    let trn_col = if is_uae {
+        "Supplier TRN"
+    } else {
+        "Supplier Tax ID"
+    };
+    let tax_col = if is_uae { "Input VAT" } else { "Input Tax" };
+    let header = [
+        "Date",
+        "Due Date",
+        "Reference",
+        "Type",
+        "Supplier",
+        trn_col,
+        "Currency",
+        "Amount",
+        tax_col,
+        "Tax Rate %",
+        "Tax Category",
+        "Method",
+        "Note",
+    ];
+    let mut rows = Vec::new();
+    let mut q_rows = conn.query(&sql, args).await?;
+    while let Some(row) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&row)?;
+        let cur = j
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&currency);
+        rows.push(vec![
+            sanitize_cell(
+                j.get("entry_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("due_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("reference_no").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("entry_type").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("supplier_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("supplier_tax_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(cur, false),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &minor_to_decimal(
+                    j.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0),
+                    Some(cur),
+                ),
+                true,
+            ),
+            sanitize_cell(
+                &format!(
+                    "{:.2}",
+                    j.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0)
+                ),
+                true,
+            ),
+            sanitize_cell(
+                j.get("tax_category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard"),
+                false,
+            ),
+            sanitize_cell(
+                j.get("method").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(j.get("note").and_then(|v| v.as_str()).unwrap_or(""), false),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "purchases".to_string(),
+        filename: safe_filename(&format!("purchases-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+async fn load_b2b_for_accounting(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let mut sql =
+        "SELECT id, client_id, kind, reference, recipient, client_email, client_address, \
+        status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, \
+        subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes \
+        FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
+        AND status NOT IN ('draft', 'open', 'pending_approval', 'void')"
+            .to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) ASC, id ASC LIMIT 100000");
+
+    let mut q_rows = conn.query(&sql, args).await?;
+    let mut list = Vec::new();
+    while let Some(r) = q_rows.next().await? {
+        list.push(crate::db::row::row_to_json(&r)?);
+    }
+    Ok(list)
+}
+
+pub async fn export_xero_invoices(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+
+    let header = [
+        "*ContactName",
+        "EmailAddress",
+        "POAddressLine1",
+        "*InvoiceNumber",
+        "Reference",
+        "*InvoiceDate",
+        "*DueDate",
+        "Total",
+        "*Description",
+        "*Quantity",
+        "*UnitAmount",
+        "*AccountCode",
+        "*TaxType",
+        "TaxAmount",
+        "Currency",
+    ];
+    let mut rows = Vec::new();
+
+    for doc in &docs {
+        let cur = doc
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&currency);
+        let is_cn = doc.get("kind").and_then(|v| v.as_str()) == Some("credit_note");
+        let doc_tax_pct = doc
+            .get("tax_percent")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let total_minor = doc.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+        let signed_total = if is_cn { -total_minor } else { total_minor };
+        let tax_minor = doc
+            .get("tax_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let signed_tax = if is_cn { -tax_minor } else { tax_minor };
+
+        let items = doc
+            .get("items_json")
+            .and_then(|v| match v {
+                serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
+                _ => Some(v.clone()),
+            })
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+
+        let contact = doc
+            .get("recipient")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Customer");
+        let email = doc
+            .get("client_email")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let addr = doc
+            .get("client_address")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let inv_no = doc.get("reference").and_then(|v| v.as_str()).unwrap_or("");
+        let inv_date = doc.get("issue_date").and_then(|v| v.as_str()).unwrap_or("");
+        let due_date = doc
+            .get("due_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or(inv_date);
+
+        let tax_type_for = |cat: &str, rate: f64| -> &'static str {
+            if is_uae {
+                match cat {
+                    "zero_rated" => "Zero Rated Output",
+                    "exempt" => "Exempt Output",
+                    "reverse_charge" => "Reverse Charge Output",
+                    _ if rate > 0.0 => "Output VAT (5%)",
+                    _ => "Zero Rated Output",
+                }
+            } else if rate > 0.0 {
+                "Tax on Sales"
+            } else {
+                "Tax Exempt"
+            }
+        };
+
+        if items.is_empty() {
+            let subtotal_minor = doc
+                .get("subtotal_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                - doc
+                    .get("discount_amount_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+            rows.push(vec![
+                sanitize_cell(contact, false),
+                sanitize_cell(email, false),
+                sanitize_cell(addr, false),
+                sanitize_cell(inv_no, false),
+                sanitize_cell(inv_no, false),
+                sanitize_cell(inv_date, false),
+                sanitize_cell(due_date, false),
+                sanitize_cell(&minor_to_decimal(signed_total, Some(cur)), true),
+                sanitize_cell(inv_no, false),
+                sanitize_cell(if is_cn { "-1" } else { "1" }, true),
+                sanitize_cell(&minor_to_decimal(subtotal_minor, Some(cur)), true),
+                sanitize_cell("200", false),
+                sanitize_cell(tax_type_for("standard", doc_tax_pct), false),
+                sanitize_cell(&minor_to_decimal(signed_tax, Some(cur)), true),
+                sanitize_cell(cur, false),
+            ]);
+        } else {
+            for (idx, item) in items.iter().enumerate() {
+                let desc = item
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Line item");
+                let qty = item.get("quantity").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let signed_qty = if is_cn { -qty.abs() } else { qty };
+                let unit_price = item
+                    .get("unitPrice")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let cat = item
+                    .get("taxCategory")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard");
+                let rate = item
+                    .get("taxRate")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(doc_tax_pct);
+                let line_tax_str = if idx == 0 {
+                    minor_to_decimal(signed_tax, Some(cur))
+                } else {
+                    "0.00".to_string()
+                };
+                rows.push(vec![
+                    sanitize_cell(contact, false),
+                    sanitize_cell(email, false),
+                    sanitize_cell(addr, false),
+                    sanitize_cell(inv_no, false),
+                    sanitize_cell(inv_no, false),
+                    sanitize_cell(inv_date, false),
+                    sanitize_cell(due_date, false),
+                    sanitize_cell(&minor_to_decimal(signed_total, Some(cur)), true),
+                    sanitize_cell(desc, false),
+                    sanitize_cell(&format!("{:.3}", signed_qty), true),
+                    sanitize_cell(&format!("{:.2}", unit_price), true),
+                    sanitize_cell("200", false),
+                    sanitize_cell(tax_type_for(cat, rate), false),
+                    sanitize_cell(&line_tax_str, true),
+                    sanitize_cell(cur, false),
+                ]);
+            }
+        }
+    }
+
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "xero_csv".to_string(),
+        filename: safe_filename(&format!("xero-invoices-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_quickbooks_invoices(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+
+    let header = [
+        "*InvoiceNo",
+        "*Customer",
+        "*InvoiceDate",
+        "*DueDate",
+        "Terms",
+        "Memo",
+        "Item(Product/Service)",
+        "ItemDescription",
+        "ItemQuantity",
+        "ItemRate",
+        "*ItemAmount",
+        "TaxCode",
+        "TaxAmount",
+        "Currency",
+    ];
+    let mut rows = Vec::new();
+
+    for doc in &docs {
+        let cur = doc
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&currency);
+        let is_cn = doc.get("kind").and_then(|v| v.as_str()) == Some("credit_note");
+        let doc_tax_pct = doc
+            .get("tax_percent")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let tax_minor = doc
+            .get("tax_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let signed_tax = if is_cn { -tax_minor } else { tax_minor };
+
+        let inv_no = doc.get("reference").and_then(|v| v.as_str()).unwrap_or("");
+        let customer = doc
+            .get("recipient")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Customer");
+        let inv_date = doc.get("issue_date").and_then(|v| v.as_str()).unwrap_or("");
+        let due_date = doc
+            .get("due_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or(inv_date);
+        let terms = doc
+            .get("payment_terms")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let memo = doc.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+
+        let items = doc
+            .get("items_json")
+            .and_then(|v| match v {
+                serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).ok(),
+                _ => Some(v.clone()),
+            })
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+
+        let qb_tax = |cat: &str, rate: f64| -> &'static str {
+            if is_uae {
+                match cat {
+                    "zero_rated" => "Zero-Rated",
+                    "exempt" => "Exempt",
+                    "reverse_charge" => "Out of Scope",
+                    _ if rate > 0.0 => "5% SR",
+                    _ => "Zero-Rated",
+                }
+            } else if rate > 0.0 {
+                "TAX"
+            } else {
+                "NON"
+            }
+        };
+
+        if items.is_empty() {
+            let subtotal_minor = doc
+                .get("subtotal_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                - doc
+                    .get("discount_amount_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+            let signed_sub = if is_cn {
+                -subtotal_minor
+            } else {
+                subtotal_minor
+            };
+            rows.push(vec![
+                sanitize_cell(inv_no, false),
+                sanitize_cell(customer, false),
+                sanitize_cell(inv_date, false),
+                sanitize_cell(due_date, false),
+                sanitize_cell(terms, false),
+                sanitize_cell(memo, false),
+                sanitize_cell("Services", false),
+                sanitize_cell(inv_no, false),
+                sanitize_cell(if is_cn { "-1" } else { "1" }, true),
+                sanitize_cell(&minor_to_decimal(subtotal_minor, Some(cur)), true),
+                sanitize_cell(&minor_to_decimal(signed_sub, Some(cur)), true),
+                sanitize_cell(qb_tax("standard", doc_tax_pct), false),
+                sanitize_cell(&minor_to_decimal(signed_tax, Some(cur)), true),
+                sanitize_cell(cur, false),
+            ]);
+        } else {
+            for (idx, item) in items.iter().enumerate() {
+                let desc = item
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Services");
+                let qty = item.get("quantity").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let rate = item
+                    .get("unitPrice")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let amount = if is_cn { -(qty * rate) } else { qty * rate };
+                let cat = item
+                    .get("taxCategory")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard");
+                let tax_rate = item
+                    .get("taxRate")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(doc_tax_pct);
+                let line_tax_str = if idx == 0 {
+                    minor_to_decimal(signed_tax, Some(cur))
+                } else {
+                    "0.00".to_string()
+                };
+                rows.push(vec![
+                    sanitize_cell(inv_no, false),
+                    sanitize_cell(customer, false),
+                    sanitize_cell(inv_date, false),
+                    sanitize_cell(due_date, false),
+                    sanitize_cell(terms, false),
+                    sanitize_cell(memo, false),
+                    sanitize_cell(desc, false),
+                    sanitize_cell(desc, false),
+                    sanitize_cell(
+                        &format!("{:.3}", if is_cn { -qty.abs() } else { qty }),
+                        true,
+                    ),
+                    sanitize_cell(&format!("{:.2}", rate), true),
+                    sanitize_cell(&format!("{:.2}", amount), true),
+                    sanitize_cell(qb_tax(cat, tax_rate), false),
+                    sanitize_cell(&line_tax_str, true),
+                    sanitize_cell(cur, false),
+                ]);
+            }
+        }
+    }
+
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "quickbooks_csv".to_string(),
+        filename: safe_filename(&format!("quickbooks-invoices-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_b2b_tally(
+    conn: &Connection,
+    org_id: i64,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (org_name, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+
+    let records: Vec<serde_json::Value> = docs
+        .into_iter()
+        .map(|d| {
+            let cid = d.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let trn = client_tax_ids.get(&cid).cloned().unwrap_or_default();
+            let sub_m = d
+                .get("subtotal_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                - d.get("discount_amount_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+            serde_json::json!({
+                "id": d.get("id"),
+                "kind": d.get("kind"),
+                "status": d.get("status"),
+                "entry_date": d.get("issue_date"),
+                "reference_no": d.get("reference"),
+                "client_name": d.get("recipient"),
+                "customer_tax_id": trn,
+                "currency": d.get("currency"),
+                "subtotal_minor": sub_m,
+                "tax_minor": d.get("tax_amount_minor"),
+                "amount_minor": d.get("total_minor"),
+                "note": d.get("notes"),
+                "is_cash_sale": false,
+            })
+        })
+        .collect();
+
+    let xml = build_tally_sales_xml_for_regime(&org_name, &currency, country.as_deref(), &records);
+    let count = records.len();
+    Ok(ExportResult {
+        kind: "b2b_tally_xml".to_string(),
+        filename: safe_filename(&format!("tally-b2b-{}.xml", stamp)),
+        content: xml.into_bytes(),
+        is_xml: true,
         rows_count: count,
         applied_filters: vec![],
     })

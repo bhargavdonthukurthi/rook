@@ -1,5 +1,5 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -26,6 +26,7 @@ import {
   Button,
   ButtonGroup,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -42,6 +43,9 @@ import {
   SkeletonStat,
   StatCard,
   StatusBadge,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
@@ -73,6 +77,15 @@ import {
 import RetailDashboard, { RetailSections } from "./retail-dashboard";
 import { dashboardMode } from "./retail-model";
 import { NewModulesNotice } from "./new-modules-notice";
+import {
+  ActiveProjectsSummaryPanel,
+  CashCollectionPanel,
+  ModuleSetupPrompts,
+  NeedsAttentionQueue,
+  TodayNextSevenDaysPanel,
+  WorkspaceActivityFeedPanel,
+} from "./action-center";
+import { sumMinor } from "../../domain/money";
 import "./dashboard.css";
 
 // Chart code stays out of the main bundle (AGENTS.md rule 16).
@@ -110,6 +123,9 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   const { context, organization, modules, role } = useWorkspace();
   const { store } = useAuth();
   const [period, setPeriod] = useTabParam(PERIODS, DEFAULT_PERIOD, "period");
+  const [recentFilter, setRecentFilter] = useState<"all" | "invoice" | "quote">(
+    "all",
+  );
 
   const invoicesEnabled = modules.includes("invoices");
 
@@ -276,12 +292,32 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   // The server returns the five newest documents; the period narrows those, it never re-queries.
   const recent = data.recent_documents
     .filter((r) => modules.includes(r.kind === "quote" ? "quotes" : "invoices"))
+    .filter((r) => recentFilter === "all" || r.kind === recentFilter)
     .filter((r) => inPeriod(r.issue_date, period, today))
     .slice(0, 5);
 
   const matured = invoicesEnabled
     ? maturedRetentions(data.upcoming_retentions, now)
     : [];
+  const maturedByCurrency = (() => {
+    const grouped = new Map<string, number[]>();
+    for (const row of matured) {
+      const c = effectiveCurrency(row, orgCurrency);
+      const list = grouped.get(c) ?? [];
+      list.push(
+        savedMinor(
+          row.retention_amount_minor,
+          row.retention_amount,
+          c,
+        ),
+      );
+      grouped.set(c, list);
+    }
+    return [...grouped.entries()].map(([currency, amounts]) => ({
+      currency,
+      total_minor: sumMinor(amounts),
+    }));
+  })();
 
   const invoiceSummaries = invoicesEnabled ? data.invoice_summaries : [];
   let groups: ReturnType<typeof groupedInvoiceMetrics> = [],
@@ -304,37 +340,39 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   const readError = !!metricError;
 
   const activityColumns: ColumnDef<DocumentRow>[] = [
-    {
-      id: "reference",
-      header: "Document",
-      cell: ({ row }) => (
-        <Link
-          to={`${base}/${row.original.kind === "quote" ? "quotes" : "invoices"}/${row.original.id}`}
-        >
-          {row.original.reference || `Draft ${row.original.kind}`}
-        </Link>
-      ),
-    },
-    {
+    tableTokenColumn(
+      {
+        id: "reference",
+        header: "Document",
+        cell: ({ row }) => (
+          <Link
+            to={`${base}/${row.original.kind === "quote" ? "quotes" : "invoices"}/${row.original.id}`}
+          >
+            {row.original.reference || `Draft ${row.original.kind}`}
+          </Link>
+        ),
+      },
+      "reference",
+    ),
+    tableTokenColumn({
       id: "kind",
       header: "Type",
       cell: ({ row }) => (row.original.kind === "quote" ? "Quote" : "Invoice"),
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "issue_date",
       header: "Issued",
       cell: ({ row }) => <DateText value={row.original.issue_date} />,
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "total",
       header: "Total",
-      meta: { align: "right" },
       cell: ({ row }) => {
         const currency = effectiveCurrency(row.original, orgCurrency);
         return isRatesOnly(row.original.kind, row.original.meta_json ?? {}) ? (
           "Rates only"
         ) : (
-          <MoneyText
+          <CurrencyAmount
             currency={currency}
             minor={savedMinor(
               row.original.total_minor,
@@ -344,18 +382,18 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           />
         );
       },
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain={row.original.kind} value={row.original.status} />
       ),
-    },
+    }),
   ];
 
   const projectColumns: ColumnDef<Project>[] = [
-    {
+    tableTextColumn({
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
@@ -363,14 +401,14 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           {row.original.name}
         </Link>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="project" value={row.original.status} />
       ),
-    },
+    }),
     ...(
       [
         ["contract_value_minor", "Contract value"],
@@ -378,15 +416,19 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         ["cost_minor", "Logged cost"],
         ["profit_minor", "Profit"],
       ] as const
-    ).map(([key, header]) => ({
-      accessorKey: key,
-      header,
-      meta: { align: "right" as const },
-      cell: ({ row }: { row: { original: Project } }) => (
-        <MoneyText currency={row.original.currency} minor={row.original[key]} />
-      ),
-    })),
-    {
+    ).map(([key, header]) =>
+      tableAmountColumn<Project>({
+        accessorKey: key,
+        header,
+        cell: ({ row }) => (
+          <CurrencyAmount
+            currency={row.original.currency}
+            minor={row.original[key]}
+          />
+        ),
+      }),
+    ),
+    tableTokenColumn({
       id: "margin",
       header: "Margin",
       meta: { align: "right" },
@@ -412,7 +454,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           </Badge>
         );
       },
-    },
+    }),
   ];
 
   const kpis =
@@ -430,7 +472,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               <StatCard
                 key={`${g.currency}:invoiced`}
                 label={`Invoiced ${g.currency}`}
-                scope={`Issued ${phrase} · excludes drafts and voids`}
+                scope={`Period flow (${phrase}) · excludes drafts & voids`}
                 icon={ReceiptText}
                 tone="info"
                 pending={periodPending}
@@ -445,7 +487,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               <StatCard
                 key={`${g.currency}:outstanding`}
                 label={`Outstanding ${g.currency}`}
-                scope="Balance due today · all time"
+                scope="Snapshot today · all-time unpaid balance"
                 icon={ArrowDownLeft}
                 tone="warning"
                 value={
@@ -458,7 +500,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               <StatCard
                 key={`${g.currency}:held`}
                 label={`Retention locked ${g.currency}`}
-                scope="Settled invoices · held retention · all time"
+                scope="Snapshot today · all-time held retention"
                 icon={LockKeyhole}
                 tone="neutral"
                 pending={false}
@@ -481,7 +523,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         {modules.includes("projects") && (
           <StatCard
             label={`Project expenses ${orgCurrency}`}
-            scope="Logged labour and material · all time"
+            scope="Cumulative · all-time logged labour & material"
             icon={BriefcaseBusiness}
             tone="neutral"
             value={
@@ -512,6 +554,20 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         metrics={kpis}
       >
         {retail}
+        <NeedsAttentionQueue
+          data={data}
+          maturedCount={matured.length}
+          maturedByCurrency={maturedByCurrency}
+          modules={modules}
+          base={base}
+          userRole={role}
+        />
+        <ModuleSetupPrompts
+          data={data}
+          modules={modules}
+          base={base}
+          userRole={role}
+        />
         {/* After `retail` so that element keeps its position (and its state) across loading, error and ready. */}
         <NewModulesNotice />
         {matured.length > 0 && (
@@ -571,6 +627,12 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
 
         <div className="dashboard-work-grid">
           <div className="page-content">
+            <TodayNextSevenDaysPanel data={data} modules={modules} base={base} />
+            <CashCollectionPanel
+              data={data}
+              orgCurrency={orgCurrency}
+              invoicesEnabled={invoicesEnabled}
+            />
             {(modules.includes("quotes") || invoicesEnabled) && (
               <RelatedList
                 title="Recent activity"
@@ -580,12 +642,40 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
                     ? "No recent documents. Create an invoice or quote to see activity here."
                     : `None of the latest documents were issued ${phrase}.`
                 }
-                viewAllTo={`${base}/${invoicesEnabled ? "invoices" : "quotes"}`}
+                viewAllTo={`${base}/${recentFilter === "quote" || !invoicesEnabled ? "quotes" : "invoices"}`}
                 viewAllLabel={
-                  invoicesEnabled ? "View all invoices" : "View all quotes"
+                  recentFilter === "quote" || !invoicesEnabled
+                    ? "View all quotes"
+                    : "View all invoices"
                 }
                 flush
               >
+                {invoicesEnabled && modules.includes("quotes") && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-border">
+                    <ButtonGroup label="Filter recent documents">
+                      {(
+                        [
+                          ["all", "All"],
+                          ["invoice", "Invoices"],
+                          ["quote", "Quotes"],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <Button
+                          key={val}
+                          variant={recentFilter === val ? "primary" : "ghost"}
+                          size="sm"
+                          onClick={() => setRecentFilter(val)}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </ButtonGroup>
+                    <div className="flex items-center gap-3 text-xs">
+                      <Link to={`${base}/invoices`}>All invoices</Link>
+                      <Link to={`${base}/quotes`}>All quotes</Link>
+                    </div>
+                  </div>
+                )}
                 <DataTable
                   mode="client"
                   variant="embedded"
@@ -594,13 +684,13 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
                   columns={activityColumns}
                   getRowId={(row) => `${row.kind}:${row.id}`}
                 />
-                {invoicesEnabled && modules.includes("quotes") && (
-                  <p className="dashboard-period-note dashboard-flush-note">
-                    <Link to={`${base}/quotes`}>View all quotes</Link>
-                  </p>
-                )}
               </RelatedList>
             )}
+            <ActiveProjectsSummaryPanel
+              data={data}
+              modules={modules}
+              base={base}
+            />
 
             {invoicesEnabled && (
               <RelatedList
@@ -658,6 +748,11 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           </div>
 
           <div className="page-content">
+            <WorkspaceActivityFeedPanel
+              data={data}
+              modules={modules}
+              base={base}
+            />
             {invoicesEnabled && (
               <DetailPanel title="Invoiced this period">
                 {metricError ? (

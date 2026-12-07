@@ -29,6 +29,8 @@ import {
   RowActions,
   StatusBadge,
   statusLabel,
+  tableTextColumn,
+  tableTokenColumn,
   Tabs,
   TabsContent,
   TabsList,
@@ -206,9 +208,9 @@ function History() {
         emptyTitle="No letters archived yet"
         emptyDescription="Generated letters are archived here with their PDFs."
         columns={[
-          { accessorKey: "candidate_name", header: "Recipient" },
-          { accessorKey: "subject", header: "Subject" },
-          {
+          tableTextColumn({ accessorKey: "candidate_name", header: "Recipient" }),
+          tableTextColumn({ accessorKey: "subject", header: "Subject" }),
+          tableTokenColumn({
             accessorKey: "letter_type",
             header: "Type",
             cell: ({ row }) => (
@@ -217,18 +219,19 @@ function History() {
                 value={row.original.letter_type}
               />
             ),
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "issue_date",
             header: "Issued",
             cell: ({ row }) => <DateText value={row.original.issue_date} />,
-          },
-          { accessorKey: "signatory_name", header: "Signatory" },
-          {
-            id: "actions",
-            header: "Actions",
-            enableSorting: false,
-            cell: ({ row }) => {
+          }),
+          tableTextColumn({ accessorKey: "signatory_name", header: "Signatory" }),
+          tableTokenColumn(
+            {
+              id: "actions",
+              header: "Actions",
+              enableSorting: false,
+              cell: ({ row }) => {
               const letter = row.original;
               return (
                 <RowActions
@@ -284,7 +287,9 @@ function History() {
                 />
               );
             },
-          },
+            },
+            "actions",
+          ),
         ]}
       />
       {download.error && (

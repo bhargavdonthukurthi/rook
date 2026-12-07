@@ -14,6 +14,7 @@ import {
   Breadcrumbs,
   Button,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -29,6 +30,9 @@ import {
   MoneyText,
   RelatedList,
   StatusBadge,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type HighlightField,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
@@ -97,7 +101,7 @@ function lineColumns(
   taxed: boolean,
 ): ColumnDef<AccountLine>[] {
   return [
-    {
+    tableTextColumn({
       id: "item",
       header: "Item",
       enableSorting: false,
@@ -117,61 +121,56 @@ function lineColumns(
           line.description
         );
       },
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "quantity",
       header: "Quantity",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => {
         const qty = quantityLabel(row.original.quantity);
         return row.original.unit ? `${qty} ${row.original.unit}` : qty;
       },
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "price",
       header: "Unit price",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText minor={row.original.unit_price_minor} currency={currency} />
+        <CurrencyAmount minor={row.original.unit_price_minor} currency={currency} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "amount",
       header: "Amount",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText minor={row.original.amount_minor} currency={currency} />
+        <CurrencyAmount minor={row.original.amount_minor} currency={currency} />
       ),
-    },
+    }),
     ...(taxed
       ? [
-          {
+          tableAmountColumn<AccountLine>({
             id: "tax",
             header: "Tax",
             enableSorting: false,
-            meta: { align: "right" },
             cell: ({ row }) =>
               typeof row.original.tax_rate === "number" ? (
-                <span>
-                  <span className="text-secondary">
-                    {formatTaxRate(row.original.tax_rate)}
-                    {" · "}
+                <div className="inline-flex flex-col items-end">
+                  <span className="text-secondary text-xs">
+                    {formatTaxRate(row.original.tax_rate)} ·{" "}
                   </span>
-                  <MoneyText
+                  <CurrencyAmount
                     minor={row.original.tax_minor ?? 0}
                     currency={currency}
                   />
-                </span>
+                </div>
               ) : (
                 <Unset />
               ),
-          } satisfies ColumnDef<AccountLine>,
+          }),
         ]
       : []),
-    {
+    tableTextColumn({
       id: "payment",
       header: "Payment",
       enableSorting: false,
@@ -196,7 +195,7 @@ function lineColumns(
         ) : (
           lineCoverageLabel(row.original)
         ),
-    },
+    }),
   ];
 }
 
@@ -206,73 +205,77 @@ function paidByColumns(
   onPaymentReceipt?: (settled: SettledBy) => void,
 ): ColumnDef<SettledBy>[] {
   return [
-    {
-      id: "payment",
-      header: "Payment",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <span className="sales-paid-by-ref">
-          <Link
-            to={`${statement}?from=${row.original.entry_date}&to=${row.original.entry_date}`}
-          >
-            {row.original.reference_no || `Payment ${row.original.id}`}
-          </Link>
-          {row.original.is_linked && <Badge>Paid with the sale</Badge>}
-        </span>
-      ),
-    },
-    {
+    tableTokenColumn(
+      {
+        id: "payment",
+        header: "Payment",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="sales-paid-by-ref">
+            <Link
+              to={`${statement}?from=${row.original.entry_date}&to=${row.original.entry_date}`}
+            >
+              {row.original.reference_no || `Payment ${row.original.id}`}
+            </Link>
+            {row.original.is_linked && <Badge>Paid with the sale</Badge>}
+          </span>
+        ),
+      },
+      "reference",
+    ),
+    tableTokenColumn({
       id: "date",
       header: "Date",
       enableSorting: false,
       cell: ({ row }) => <DateText value={row.original.entry_date} />,
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "method",
       header: "Method",
       enableSorting: false,
       cell: ({ row }) =>
         row.original.method ? methodLabel(row.original.method) : <Unset />,
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "applied",
       header: "Paid on this bill",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <span>
-          <MoneyText minor={row.original.amount_minor} currency={currency} />
+        <div className="inline-flex flex-col items-end">
+          <CurrencyAmount minor={row.original.amount_minor} currency={currency} />{" "}
           {row.original.payment_amount_minor !== row.original.amount_minor && (
-            <span className="text-secondary">
-              {" of "}
+            <span className="text-secondary text-xs">
+              of{" "}
               <MoneyText
                 minor={row.original.payment_amount_minor}
                 currency={currency}
               />
             </span>
           )}
-        </span>
+        </div>
       ),
-    },
+    }),
     ...(onPaymentReceipt
       ? [
-          {
-            id: "receipt",
-            header: () => <span className="sr-only">Receipt</span>,
-            enableSorting: false,
-            meta: { align: "right" as const },
-            cell: ({ row }) => (
-              <Button
-                variant="ghost"
-                size="xs"
-                aria-label={`Receipt ${row.original.reference_no || row.original.id}`}
-                onClick={() => onPaymentReceipt(row.original)}
-              >
-                <Printer aria-hidden="true" />
-                Receipt
-              </Button>
-            ),
-          } satisfies ColumnDef<SettledBy>,
+          tableTokenColumn<SettledBy>(
+            {
+              id: "receipt",
+              header: () => <span className="sr-only">Receipt</span>,
+              enableSorting: false,
+              cell: ({ row }) => (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-label={`Receipt ${row.original.reference_no || row.original.id}`}
+                  onClick={() => onPaymentReceipt(row.original)}
+                >
+                  <Printer aria-hidden="true" />
+                  Receipt
+                </Button>
+              ),
+            },
+            "actions",
+          ),
         ]
       : []),
   ];

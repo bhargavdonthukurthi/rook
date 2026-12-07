@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { AlarmClock, CalendarClock, Hourglass, Timer, TriangleAlert } from "lucide-react";
 import {
+  CurrencyAmount,
   DataTable,
   DateField,
   ErrorState,
@@ -12,6 +13,9 @@ import {
   SummaryStrip,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
@@ -70,7 +74,7 @@ function Amount({ minor, currency }: { minor: number; currency: string }) {
       <span className="sr-only">None</span>
     </>
   ) : (
-    <MoneyText minor={minor} currency={currency} />
+    <CurrencyAmount minor={minor} currency={currency} />
   );
 }
 
@@ -116,7 +120,7 @@ export function AgingPanel() {
 
   const columns = useMemo<ColumnDef<AgingRow>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "customer",
         header: "Customer",
         enableSorting: false,
@@ -128,35 +132,35 @@ export function AgingPanel() {
             {row.original.name || `Customer ${row.original.client_id}`}
           </Link>
         ),
-      },
-      ...agingBuckets.map(
-        (key): ColumnDef<AgingRow> => ({
+      }),
+      ...agingBuckets.map((key) =>
+        tableAmountColumn<AgingRow>({
           id: key,
           header: bucketLabels[key],
           enableSorting: false,
-          meta: { align: "right" },
           cell: ({ row }) => (
             <Amount minor={row.original.buckets[key]} currency={reportCurrency} />
           ),
         }),
       ),
-      {
+      tableAmountColumn({
         id: "total",
         header: "Total owed",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <strong>
-            <MoneyText minor={row.original.total_minor} currency={reportCurrency} />
-          </strong>
+          <CurrencyAmount
+            bold
+            minor={row.original.total_minor}
+            currency={reportCurrency}
+          />
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "late",
         header: "Oldest",
         enableSorting: false,
         cell: ({ row }) => lateText(row.original.oldest_days_past_due) || "On time",
-      },
+      }),
     ],
     [base, reportCurrency],
   );

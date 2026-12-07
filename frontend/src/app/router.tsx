@@ -164,6 +164,14 @@ export function createAppRoutes(): RouteObject[] {
           }),
         },
         {
+          path: "/portal/:token",
+          lazy: async () => ({
+            Component: (
+              await import("../features/portal/public-portal-page")
+            ).default,
+          }),
+        },
+        {
           element: <RequireSession />,
           children: [
             { path: "/", element: <Landing /> },
@@ -581,6 +589,28 @@ export function createAppRoutes(): RouteObject[] {
                         },
                       ],
                     })),
+                    {
+                      path: "credit-notes",
+                      element: <ModuleBoundary module="invoices" />,
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/documents-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":documentId",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/document-page")
+                            ).default,
+                          }),
+                        },
+                      ],
+                    },
                     {
                       path: "payments",
                       element: <ModuleBoundary module="payments" />,

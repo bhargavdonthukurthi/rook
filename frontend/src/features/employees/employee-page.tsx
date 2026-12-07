@@ -30,6 +30,8 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
   type DetailGridItem,
   type HighlightField,
@@ -375,16 +377,17 @@ function ReportingLines({ employee }: { employee: Employee }) {
 
 function Assignments({ id }: { id: number }) {
   const query = useEmployeeResource("assignments", id);
+  const rows = query.data ?? [];
   return (
     <DetailPanel title="Employment assignment history">
       <p className="text-secondary">
         Recorded automatically on role, department, or manager adjustments.
       </p>
-      <DataTable
+      <DataTable<(typeof rows)[number]>
         mode="client"
         variant="embedded"
         label="Assignment history"
-        data={query.data ?? []}
+        data={rows}
         getRowId={(r) => String(r.id)}
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
@@ -392,11 +395,11 @@ function Assignments({ id }: { id: number }) {
         emptyTitle="No assignment history"
         emptyDescription="Changes to role, department or manager will be recorded here."
         columns={[
-          { accessorKey: "job_title", header: "Role" },
-          { accessorKey: "department", header: "Department" },
-          { accessorKey: "manager_name", header: "Manager" },
-          { accessorKey: "location", header: "Location" },
-          {
+          tableTextColumn({ accessorKey: "job_title", header: "Role" }),
+          tableTextColumn({ accessorKey: "department", header: "Department" }),
+          tableTextColumn({ accessorKey: "manager_name", header: "Manager" }),
+          tableTextColumn({ accessorKey: "location", header: "Location" }),
+          tableTokenColumn({
             accessorKey: "employment_type",
             header: "Type",
             cell: ({ row }) => (
@@ -404,18 +407,18 @@ function Assignments({ id }: { id: number }) {
                 {row.original.employment_type}
               </span>
             ),
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "effective_from",
             header: "Effective From",
             cell: ({ row }) => <DateText value={row.original.effective_from} />,
-          },
-          {
+          }),
+          tableTokenColumn({
             accessorKey: "effective_to",
             header: "Effective To",
             cell: ({ row }) => <DateText value={row.original.effective_to} />,
-          },
-          { accessorKey: "notes", header: "Notes" },
+          }),
+          tableTextColumn({ accessorKey: "notes", header: "Notes" }),
         ]}
       />
     </DetailPanel>

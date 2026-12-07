@@ -17,6 +17,8 @@ import {
   RowActions,
   Select,
   StatusBadge,
+  tableTextColumn,
+  tableTokenColumn,
   type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
@@ -42,21 +44,19 @@ export function NotificationsSection() {
   });
 
   const columns: ColumnDef<NotificationDraft>[] = [
-    {
+    tableTextColumn({
       accessorKey: "title",
       header: "Title",
       cell: ({ row }) => (
         <span className="font-medium">{row.original.title}</span>
       ),
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "body",
       header: "Message",
-      cell: ({ row }) => (
-        <span className="settings-clamp">{row.original.body}</span>
-      ),
-    },
-    {
+      cell: ({ row }) => <span>{row.original.body}</span>,
+    }),
+    tableTextColumn({
       accessorKey: "recipient",
       header: "Recipient",
       cell: ({ row }) => (
@@ -72,19 +72,20 @@ export function NotificationsSection() {
           )}
         </div>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="notification" value={row.original.status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      cell: ({ row }) => {
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
         const draft = row.original;
         const decide = (decision: "approve" | "dismiss", message: string) =>
           void action.run(
@@ -154,7 +155,9 @@ export function NotificationsSection() {
           />
         );
       },
-    },
+      },
+      "actions",
+    ),
   ];
 
   return (
@@ -238,7 +241,7 @@ export function SecuritySection() {
   });
 
   const columns: ColumnDef<NonNullable<typeof query.data>[number]>[] = [
-    {
+    tableTokenColumn({
       accessorKey: "event_type",
       header: "Event",
       cell: ({ row }) => (
@@ -246,8 +249,8 @@ export function SecuritySection() {
           <code>{row.original.event_type}</code>
         </Badge>
       ),
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "actor_name",
       header: "Actor",
       cell: ({ row }) => (
@@ -255,8 +258,8 @@ export function SecuritySection() {
           {row.original.actor_name || "System"}
         </span>
       ),
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "entity_type",
       header: "Target Entity",
       cell: ({ row }) => (
@@ -269,21 +272,21 @@ export function SecuritySection() {
           )}
         </div>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "ip_address",
       header: "IP Address",
       cell: ({ row }) => (
         <code className="text-muted">{row.original.ip_address || "—"}</code>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "created_at",
       header: "Timestamp",
       cell: ({ row }) => (
         <DateText value={row.original.created_at} kind="timestamp" />
       ),
-    },
+    }),
   ];
 
   return (

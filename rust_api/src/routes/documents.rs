@@ -85,7 +85,10 @@ fn normalize_custom_table_object(
                     _ => None,
                 })
                 .collect();
-            table.insert("additionalTables".to_string(), Value::Array(normalized_extra));
+            table.insert(
+                "additionalTables".to_string(),
+                Value::Array(normalized_extra),
+            );
         }
     }
     Value::Object(table)
@@ -166,7 +169,7 @@ pub async fn list_documents(
     }
 
     let kind = match query.kind {
-        Some(ref k) if k == "quote" || k == "invoice" => k.as_str(),
+        Some(ref k) if k == "quote" || k == "invoice" || k == "credit_note" => k.as_str(),
         _ => {
             return Err(AppError::UnprocessableEntity(
                 "kind must be quote or invoice".to_string(),
@@ -225,7 +228,7 @@ pub async fn create_document(
 
     let payload = value_to_payload(raw)?;
 
-    if payload.kind != "quote" && payload.kind != "invoice" {
+    if payload.kind != "quote" && payload.kind != "invoice" && payload.kind != "credit_note" {
         return Err(AppError::UnprocessableEntity(
             "kind must be quote or invoice".to_string(),
         ));
@@ -367,6 +370,37 @@ pub async fn convert_quote_to_invoice(
     let res = db_convert_quote(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
 
     Ok(Json(res))
+}
+
+pub async fn create_credit_note(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, invoice_id)): Path<(i64, i64)>,
+    body: Option<Json<Value>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    if !ctx.can_edit() {
+        return Err(AppError::Forbidden);
+    }
+    ctx.require_module(&conn, "invoices").await?;
+
+    let payload = body.map(|b| b.0).unwrap_or_else(|| serde_json::json!({}));
+    if payload.get("status").and_then(|v| v.as_str()) == Some("approved") && !ctx.can_manage() {
+        return Err(AppError::Forbidden);
+    }
+
+    let doc = crate::db::documents::create_credit_note_for_invoice(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        ctx.can_manage(),
+        Some(&ctx.enabled_modules),
+        invoice_id,
+        payload,
+    )
+    .await?;
+
+    Ok(Json(doc))
 }
 
 pub async fn upload_document_pdf(

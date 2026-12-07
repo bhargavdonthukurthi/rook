@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import {
   Button,
+  CurrencyAmount,
   DataTable,
   DateText,
   MoneyText,
@@ -24,6 +25,9 @@ import {
   TabsTrigger,
   buttonVariants,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type DataTableState,
   useOptionalToast,
@@ -160,20 +164,23 @@ export function PaymentApplicationsListPage() {
 
   const columns = useMemo<ColumnDef<PaymentApplicationRecord>[]>(
     () => [
-      {
-        id: "application_number",
-        accessorKey: "application_number",
-        header: "App #",
-        cell: ({ row }) => (
-          <Link
-            to={`${basePath}/${row.original.id}`}
-            className="font-semibold text-primary payment-apps-ref-link"
-          >
-            #{row.original.application_number}
-          </Link>
-        ),
-      },
-      {
+      tableTokenColumn(
+        {
+          id: "application_number",
+          accessorKey: "application_number",
+          header: "App #",
+          cell: ({ row }) => (
+            <Link
+              to={`${basePath}/${row.original.id}`}
+              className="font-semibold text-primary payment-apps-ref-link"
+            >
+              #{row.original.application_number}
+            </Link>
+          ),
+        },
+        "reference",
+      ),
+      tableTokenColumn({
         id: "reference",
         accessorKey: "reference",
         header: "Reference",
@@ -185,73 +192,77 @@ export function PaymentApplicationsListPage() {
             {row.original.reference}
           </Link>
         ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "project_name",
         accessorKey: "project_name",
         header: "Project",
         cell: ({ row }) => row.original.project_name,
-      },
-      {
+      }),
+      tableTextColumn({
         id: "client_name",
         accessorKey: "client_name",
         header: "Client",
         cell: ({ row }) => row.original.client_name,
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "issue_date",
         accessorKey: "issue_date",
         header: "Date",
         cell: ({ row }) => <DateText value={row.original.issue_date} />,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "total_amount_minor",
         accessorKey: "total_amount_minor",
         header: "Claim Amount",
         cell: ({ row }) => (
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.total_amount_minor}
             currency={row.original.currency}
             locale="en-US"
           />
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "status",
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => <StatusBadge domain="payment_application" value={row.original.status} />,
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        cell: ({ row }) => {
-          const app = row.original;
-          return (
-            <div className="payment-apps-row-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  const spec = paymentApplicationSpec(organization, app);
-                  setPreviewSpec(spec);
-                }}
-              >
-                <Eye aria-hidden="true" />
-                View
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void handleDownload(app)}
-              >
-                <Download aria-hidden="true" />
-                PDF
-              </Button>
-            </div>
-          );
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const app = row.original;
+            return (
+              <div className="payment-apps-row-actions">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const spec = paymentApplicationSpec(organization, app);
+                    setPreviewSpec(spec);
+                  }}
+                >
+                  <Eye aria-hidden="true" />
+                  View
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleDownload(app)}
+                >
+                  <Download aria-hidden="true" />
+                  PDF
+                </Button>
+              </div>
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [organization, handleDownload, basePath],
   );

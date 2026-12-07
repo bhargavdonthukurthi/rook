@@ -341,8 +341,13 @@ pub async fn report_tax_summary(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_modules(&conn, &["sales", "customer_accounts"])
-        .await?;
+    let has_retail_tax =
+        ctx.has_module(&conn, "sales").await && ctx.has_module(&conn, "customer_accounts").await;
+    let has_b2b_tax = ctx.has_module(&conn, "invoices").await;
+    if !has_retail_tax && !has_b2b_tax {
+        ctx.require_modules(&conn, &["sales", "customer_accounts"])
+            .await?;
+    }
 
     let res = reports::tax_summary(
         &conn,

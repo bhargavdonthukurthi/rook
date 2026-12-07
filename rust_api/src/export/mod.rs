@@ -142,10 +142,26 @@ fn fmt_tally_date(date_str: &str) -> String {
     }
 }
 
-/// Build standard Tally Prime XML import envelope for Sales vouchers
+/// Build standard Tally Prime XML import envelope for Sales & Credit Note vouchers
 pub fn build_tally_sales_xml(
     company_name: &str,
-    _currency: &str,
+    currency: &str,
+    sales_records: &[serde_json::Value],
+) -> String {
+    build_tally_sales_xml_for_regime(company_name, currency, None, sales_records)
+}
+
+pub fn is_uae_tax_regime(country: Option<&str>, currency: &str) -> bool {
+    matches!(
+        country.map(|c| c.trim().to_ascii_uppercase()).as_deref(),
+        Some("AE") | Some("ARE") | Some("UAE") | Some("UNITED ARAB EMIRATES")
+    ) || currency.trim().eq_ignore_ascii_case("AED")
+}
+
+pub fn build_tally_sales_xml_for_regime(
+    company_name: &str,
+    default_currency: &str,
+    country: Option<&str>,
     sales_records: &[serde_json::Value],
 ) -> String {
     let safe_company = escape_xml(if company_name.is_empty() {
@@ -161,6 +177,13 @@ pub fn build_tally_sales_xml(
             continue;
         }
 
+        let rec_currency = r
+            .get("currency")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_currency);
+        let is_uae = is_uae_tax_regime(country, rec_currency);
+
         let raw_date = r.get("entry_date").and_then(|s| s.as_str()).unwrap_or("");
         let tally_date = fmt_tally_date(raw_date);
         let ref_no = escape_xml(r.get("reference_no").and_then(|s| s.as_str()).unwrap_or(""));
@@ -169,11 +192,18 @@ pub fn build_tally_sales_xml(
                 .and_then(|s| s.as_str())
                 .unwrap_or("Cash Customer"),
         );
+        let customer_trn = escape_xml(
+            r.get("customer_tax_id")
+                .and_then(|s| s.as_str())
+                .unwrap_or(""),
+        );
         let note = escape_xml(r.get("note").and_then(|s| s.as_str()).unwrap_or(""));
         let is_cash = r
             .get("is_cash_sale")
             .and_then(|b| b.as_bool())
             .unwrap_or(false);
+        let is_credit_note = r.get("entry_type").and_then(|s| s.as_str()) == Some("RETURN")
+            || r.get("kind").and_then(|s| s.as_str()) == Some("credit_note");
 
         let party_ledger = if !is_cash {
             client_name.clone()
@@ -184,83 +214,126 @@ pub fn build_tally_sales_xml(
         };
 
         let total_minor = r.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-        let total_amt = (total_minor as f64) / 100.0;
-
         let tax_minor = r.get("tax_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-        let tax_amt = (tax_minor as f64) / 100.0;
-
         let subtotal_minor = r
             .get("subtotal_minor")
             .and_then(|v| v.as_i64())
             .unwrap_or(total_minor - tax_minor);
-        let subtotal_amt = (subtotal_minor as f64) / 100.0;
+        let round_diff_minor = total_minor - (subtotal_minor + tax_minor);
 
+        let total_str = minor_to_decimal(total_minor, Some(rec_currency));
+        let subtotal_str = minor_to_decimal(subtotal_minor, Some(rec_currency));
+        let tax_str = minor_to_decimal(tax_minor, Some(rec_currency));
+
+        let meta_interstate = r
+            .get("meta_json")
+            .and_then(|m| {
+                m.get("is_interstate")
+                    .and_then(|v| v.as_bool())
+                    .or_else(|| {
+                        m.as_str().and_then(|s| {
+                            serde_json::from_str::<serde_json::Value>(s)
+                                .ok()
+                                .and_then(|v| v.get("is_interstate").and_then(|b| b.as_bool()))
+                        })
+                    })
+            })
+            .unwrap_or(false);
         let raw_note = r.get("note").and_then(|s| s.as_str()).unwrap_or("");
-        let is_interstate = raw_note.to_lowercase().contains("inter-state");
+        let is_interstate = meta_interstate || raw_note.to_lowercase().contains("inter-state");
 
         let mut ledgers_xml = Vec::new();
+        let (party_pos, sales_pos, party_amt, sales_amt) = if is_credit_note {
+            ("No", "Yes", total_str.clone(), format!("-{}", subtotal_str))
+        } else {
+            ("Yes", "No", format!("-{}", total_str), subtotal_str.clone())
+        };
 
-        // 1. Party Ledger (Debtor/Cash): Debit (negative in Tally)
         ledgers_xml.push(format!(
-            "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>{}</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>Yes</ISPARTYLEDGER>\n              <AMOUNT>-{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-            party_ledger, total_amt
+            "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>{}</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>Yes</ISPARTYLEDGER>\n              <AMOUNT>{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+            party_ledger, party_pos, party_amt
         ));
 
-        // 2. Sales Account: Credit (positive in Tally)
+        let sales_ledger = if is_uae && tax_minor == 0 {
+            "Zero Rated Sales"
+        } else if is_credit_note {
+            "Sales Returns"
+        } else {
+            "Sales Account"
+        };
+
         ledgers_xml.push(format!(
-            "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Sales Account</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-            subtotal_amt
+            "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>{}</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+            sales_ledger, sales_pos, sales_amt
         ));
 
-        // 3. Tax Ledgers
         if tax_minor > 0 {
-            if is_interstate {
+            let tax_sign = if is_credit_note { "-" } else { "" };
+            if is_uae {
                 ledgers_xml.push(format!(
-                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output IGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-                    tax_amt
+                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output VAT 5%</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+                    sales_pos, tax_sign, tax_str
+                ));
+            } else if is_interstate {
+                ledgers_xml.push(format!(
+                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output IGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+                    sales_pos, tax_sign, tax_str
                 ));
             } else {
                 let cgst_minor = tax_minor / 2;
                 let sgst_minor = tax_minor - cgst_minor;
-                let cgst_amt = (cgst_minor as f64) / 100.0;
-                let sgst_amt = (sgst_minor as f64) / 100.0;
+                let cgst_str = minor_to_decimal(cgst_minor, Some(rec_currency));
+                let sgst_str = minor_to_decimal(sgst_minor, Some(rec_currency));
                 ledgers_xml.push(format!(
-                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output CGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-                    cgst_amt
+                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output CGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+                    sales_pos, tax_sign, cgst_str
                 ));
                 ledgers_xml.push(format!(
-                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output SGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-                    sgst_amt
+                    "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Output SGST</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+                    sales_pos, tax_sign, sgst_str
                 ));
             }
         }
 
-        // 4. Round Off adjustment if needed
-        let calculated = subtotal_amt + tax_amt;
-        let diff = ((total_amt - calculated) * 100.0).round() / 100.0;
-        if diff.abs() >= 0.005 {
-            let pos = if diff < 0.0 { "Yes" } else { "No" };
-            let round_amt = diff.abs();
+        if round_diff_minor != 0 {
+            let signed_diff = if is_credit_note {
+                -round_diff_minor
+            } else {
+                round_diff_minor
+            };
+            let pos = if signed_diff < 0 { "Yes" } else { "No" };
+            let abs_str = minor_to_decimal(signed_diff.abs(), Some(rec_currency));
+            let val_str = if signed_diff < 0 {
+                format!("-{}", abs_str)
+            } else {
+                abs_str
+            };
             ledgers_xml.push(format!(
-                "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Round Off</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{:.2}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
-                pos, round_amt
+                "            <ALLLEDGERENTRIES.LIST>\n              <LEDGERNAME>Round Off</LEDGERNAME>\n              <ISDEEMEDPOSITIVE>{}</ISDEEMEDPOSITIVE>\n              <LEDGERFROMITEM>No</LEDGERFROMITEM>\n              <REMOVEZEROENTRIES>No</REMOVEZEROENTRIES>\n              <ISPARTYLEDGER>No</ISPARTYLEDGER>\n              <AMOUNT>{}</AMOUNT>\n            </ALLLEDGERENTRIES.LIST>",
+                pos, val_str
             ));
         }
 
         let ledgers_content = ledgers_xml.join("\n");
         let sale_id = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let vch_type = if is_credit_note {
+            "Credit Note"
+        } else {
+            "Sales"
+        };
+        let trn_tag = if customer_trn.is_empty() {
+            String::new()
+        } else if is_uae {
+            format!(
+                "\n            <VATTINNUMBER>{}</VATTINNUMBER>",
+                customer_trn
+            )
+        } else {
+            format!("\n            <PARTYGSTIN>{}</PARTYGSTIN>", customer_trn)
+        };
 
         let voucher = format!(
-            "        <TALLYMESSAGE xmlns:UDF=\"TallyUDF\">\n          <VOUCHER VCHTYPE=\"Sales\" ACTION=\"Create\" OBJVIEW=\"Invoice Voucher View\">\n            <DATE>{}</DATE>\n            <GUID>SOLOHQ-{}-{}</GUID>\n            <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>\n            <VOUCHERNUMBER>{}</VOUCHERNUMBER>\n            <REFERENCE>{}</REFERENCE>\n            <PARTYLEDGERNAME>{}</PARTYLEDGERNAME>\n            <BASICBASEPARTYNAME>{}</BASICBASEPARTYNAME>\n            <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>\n            <NARRATION>{}</NARRATION>\n{}\n          </VOUCHER>\n        </TALLYMESSAGE>",
-            tally_date,
-            sale_id,
-            tally_date,
-            ref_no,
-            ref_no,
-            party_ledger,
-            client_name,
-            note,
-            ledgers_content
+            "        <TALLYMESSAGE xmlns:UDF=\"TallyUDF\">\n          <VOUCHER VCHTYPE=\"{vch_type}\" ACTION=\"Create\" OBJVIEW=\"Invoice Voucher View\">\n            <DATE>{tally_date}</DATE>\n            <GUID>SOLOHQ-{sale_id}-{tally_date}</GUID>\n            <VOUCHERTYPENAME>{vch_type}</VOUCHERTYPENAME>\n            <VOUCHERNUMBER>{ref_no}</VOUCHERNUMBER>\n            <REFERENCE>{ref_no}</REFERENCE>\n            <PARTYLEDGERNAME>{party_ledger}</PARTYLEDGERNAME>\n            <BASICBASEPARTYNAME>{client_name}</BASICBASEPARTYNAME>{trn_tag}\n            <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>\n            <NARRATION>{note}</NARRATION>\n{ledgers_content}\n          </VOUCHER>\n        </TALLYMESSAGE>"
         );
         vouchers_xml.push(voucher);
     }

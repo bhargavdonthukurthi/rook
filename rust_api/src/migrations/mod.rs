@@ -2275,5 +2275,305 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 53: Outbound email deliveries, follow-up timeline, and org email config
+    if !versions.contains(&53) {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS email_deliveries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id INTEGER NOT NULL,
+                draft_id INTEGER,
+                recipient_email TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT 'platform',
+                provider_message_id TEXT,
+                status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sent','delivered','bounced','failed')),
+                error_message TEXT,
+                sent_at TEXT,
+                delivered_at TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_deliveries_entity ON email_deliveries(org_id, entity_type, entity_id, created_at DESC)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS document_follow_ups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                document_id INTEGER NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'email',
+                note TEXT NOT NULL DEFAULT '',
+                follow_up_at TEXT NOT NULL DEFAULT (datetime('now')),
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_document_follow_ups_doc ON document_follow_ups(org_id, document_id, created_at DESC)",
+            (),
+        )
+        .await?;
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE orgs ADD COLUMN email_settings_json TEXT NOT NULL DEFAULT '{}'",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (53)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 54: Customer portal share links, quote responses, credit_note document kind, and VAT metadata
+    if !versions.contains(&54) {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS document_share_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                token_hash TEXT NOT NULL UNIQUE,
+                entity_type TEXT NOT NULL CHECK(entity_type IN ('document','statement')),
+                entity_id INTEGER NOT NULL,
+                allow_payment INTEGER NOT NULL DEFAULT 0,
+                expires_at TEXT,
+                revoked_at TEXT,
+                last_viewed_at TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_share_links_entity ON document_share_links(org_id, entity_type, entity_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS quote_responses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                document_id INTEGER NOT NULL,
+                decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
+                responder_name TEXT NOT NULL DEFAULT '',
+                responder_email TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL DEFAULT '',
+                responder_ip TEXT,
+                responded_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_responses_doc ON quote_responses(org_id, document_id, responded_at DESC)",
+            (),
+        )
+        .await?;
+
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS documents_v54 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                client_id INTEGER,
+                project_id INTEGER,
+                contract_id INTEGER,
+                kind TEXT NOT NULL CHECK(kind IN ('quote','invoice','credit_note')),
+                credited_document_id INTEGER,
+                reference TEXT,
+                recipient TEXT,
+                client_email TEXT NOT NULL DEFAULT '',
+                client_address TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'draft',
+                issue_date TEXT,
+                due_date TEXT,
+                notes TEXT NOT NULL DEFAULT '',
+                tax_percent REAL NOT NULL DEFAULT 0,
+                prices_include_tax INTEGER NOT NULL DEFAULT 0,
+                tax_summary_json TEXT NOT NULL DEFAULT '{}',
+                payment_link_url TEXT,
+                items_json TEXT NOT NULL DEFAULT '[]',
+                currency TEXT NOT NULL DEFAULT '',
+                subtotal_minor INTEGER,
+                discount_value REAL NOT NULL DEFAULT 0,
+                discount_is_percent INTEGER NOT NULL DEFAULT 1,
+                discount_amount_minor INTEGER,
+                tax_amount_minor INTEGER,
+                shipping_charges REAL NOT NULL DEFAULT 0,
+                shipping_charges_minor INTEGER NOT NULL DEFAULT 0,
+                adjustment REAL NOT NULL DEFAULT 0,
+                adjustment_minor INTEGER NOT NULL DEFAULT 0,
+                round_off REAL NOT NULL DEFAULT 0,
+                round_off_minor INTEGER NOT NULL DEFAULT 0,
+                total REAL NOT NULL DEFAULT 0,
+                total_minor INTEGER NOT NULL DEFAULT 0,
+                balance_due REAL NOT NULL DEFAULT 0,
+                balance_due_minor INTEGER NOT NULL DEFAULT 0,
+                storage_key TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT,
+                project TEXT NOT NULL DEFAULT '',
+                payment_terms TEXT NOT NULL DEFAULT '',
+                bank_details TEXT NOT NULL DEFAULT '',
+                pdf_layout TEXT NOT NULL DEFAULT 'letterhead',
+                retention_percent REAL NOT NULL DEFAULT 0,
+                retention_amount REAL NOT NULL DEFAULT 0,
+                retention_amount_minor INTEGER NOT NULL DEFAULT 0,
+                retention_release_date TEXT,
+                retention_status TEXT NOT NULL DEFAULT 'held',
+                meta_json TEXT NOT NULL DEFAULT '{}'
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO documents_v54 (
+                id, org_id, client_id, project_id, contract_id, kind, reference, recipient,
+                client_email, client_address, status, issue_date, due_date, notes, tax_percent,
+                items_json, currency, subtotal_minor, discount_value, discount_is_percent,
+                discount_amount_minor, tax_amount_minor, shipping_charges, shipping_charges_minor,
+                adjustment, adjustment_minor, round_off, round_off_minor, total, total_minor,
+                balance_due, balance_due_minor, storage_key, created_by_user_id, created_at,
+                updated_at, project, payment_terms, bank_details, pdf_layout, retention_percent,
+                retention_amount, retention_amount_minor, retention_release_date, retention_status,
+                meta_json
+            )
+            SELECT
+                id, org_id, client_id, project_id, contract_id, kind, reference, recipient,
+                client_email, client_address, status, issue_date, due_date, notes, tax_percent,
+                items_json, currency, subtotal_minor, discount_value, discount_is_percent,
+                discount_amount_minor, tax_amount_minor, shipping_charges, shipping_charges_minor,
+                adjustment, adjustment_minor, round_off, round_off_minor, total, total_minor,
+                balance_due, balance_due_minor, storage_key, created_by_user_id, created_at,
+                updated_at, project, payment_terms, bank_details, pdf_layout, retention_percent,
+                retention_amount, retention_amount_minor, retention_release_date, retention_status,
+                meta_json
+            FROM documents",
+            (),
+        )
+        .await?;
+        tx.execute("DROP TABLE documents", ()).await?;
+        tx.execute("ALTER TABLE documents_v54 RENAME TO documents", ())
+            .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_currency ON documents(org_id, currency)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_kind_created ON documents(org_id, kind, created_at DESC, id DESC)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_kind_status_date ON documents(org_id, kind, status, issue_date)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_retention ON documents(org_id, kind, retention_status, retention_release_date) WHERE retention_percent > 0",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_credited ON documents(org_id, credited_document_id) WHERE credited_document_id IS NOT NULL",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (54)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 55: Multi-invoice payment allocations & online checkout sessions
+    if !versions.contains(&55) {
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS payment_allocations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                payment_id INTEGER NOT NULL,
+                invoice_id INTEGER NOT NULL,
+                amount_minor INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_payment_allocations_payment ON payment_allocations(org_id, payment_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_payment_allocations_invoice ON payment_allocations(org_id, invoice_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS online_payment_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                invoice_id INTEGER NOT NULL,
+                provider TEXT NOT NULL DEFAULT 'stripe',
+                external_session_id TEXT NOT NULL UNIQUE,
+                checkout_url TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','completed','expired','failed')),
+                amount_minor INTEGER NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'AED',
+                completed_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_online_pay_sessions_inv ON online_payment_sessions(org_id, invoice_id)",
+            (),
+        )
+        .await?;
+        for stmt in [
+            "ALTER TABLE invoice_payments ADD COLUMN unapplied_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE invoice_payments ADD COLUMN payment_group_id TEXT",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (55)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 56: Input VAT columns on supplier purchase_entries for UAE VAT 201 recovery
+    if !versions.contains(&56) {
+        for stmt in [
+            "ALTER TABLE purchase_entries ADD COLUMN tax_minor INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE purchase_entries ADD COLUMN tax_rate REAL NOT NULL DEFAULT 0",
+            "ALTER TABLE purchase_entries ADD COLUMN tax_category TEXT NOT NULL DEFAULT 'standard'",
+        ] {
+            execute_ignore_dup(conn, stmt).await?;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (56)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

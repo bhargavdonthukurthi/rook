@@ -20,6 +20,7 @@ import {
   Button,
   ButtonGroup,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   DateText,
   Dialog,
@@ -35,6 +36,9 @@ import {
   SummaryTile,
   readTableState,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type DataTableState,
 } from "../../design-system";
@@ -107,13 +111,12 @@ function SalaryCell({ row, fallback }: { row: Employee; fallback: string }) {
         : 0;
   if (minor > 0)
     return (
-      <span>
-        <MoneyText
-          minor={minor}
-          currency={cur}
-        />{" "}
-        <span className="text-secondary">{payPeriod(row)}</span>
-      </span>
+      <div className="inline-flex items-baseline justify-end gap-1">
+        <CurrencyAmount minor={minor} currency={cur} />
+        <span className="text-secondary text-xs whitespace-nowrap">
+          {payPeriod(row)}
+        </span>
+      </div>
     );
   return <span className="text-muted">Not configured</span>;
 }
@@ -289,7 +292,7 @@ export default function EmployeesPage() {
     `/org/${context.orgId}/employees/${row.id}`;
 
   const columns: ColumnDef<Employee>[] = [
-    {
+    tableTextColumn({
       id: "name",
       accessorFn: employeeDisplayName,
       header: "Worker",
@@ -312,19 +315,19 @@ export default function EmployeesPage() {
           </div>
         );
       },
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "role",
       header: "Role",
       cell: ({ row }) => row.original.role || "Team Member",
-    },
-    {
+    }),
+    tableTextColumn({
       accessorKey: "department",
       header: "Department",
       cell: ({ row }) =>
         row.original.department || <span className="text-muted">—</span>,
-    },
-    {
+    }),
+    tableTextColumn({
       id: "contact",
       accessorFn: (r) => r.email,
       header: "Contact",
@@ -352,50 +355,51 @@ export default function EmployeesPage() {
           </div>
         );
       },
-    },
-    {
+    }),
+    tableTokenColumn({
       // Hidden: keeps the worker code searchable through the table's search box.
       id: "code",
       accessorFn: (r) => r.employee_code,
       header: "Worker code",
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "joining_date",
       header: "Joined",
       cell: ({ row }) => <DateText value={row.original.joining_date} />,
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "salary",
       header: "Salary / Rate",
-      meta: { align: "right" },
       cell: ({ row }) => (
         <SalaryCell row={row.original} fallback={organization.currency} />
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="employee" value={row.original.status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => (
-        <RowActions
-          subject={employeeDisplayName(row.original)}
-          primary={{
-            label: "Overview",
-            icon: <Eye />,
-            onSelect: () => setOverview(row.original),
-          }}
-          items={actions.rowItems(row.original)}
-        />
-      ),
-    },
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <RowActions
+            subject={employeeDisplayName(row.original)}
+            primary={{
+              label: "Overview",
+              icon: <Eye />,
+              onSelect: () => setOverview(row.original),
+            }}
+            items={actions.rowItems(row.original)}
+          />
+        ),
+      },
+      "actions",
+    ),
   ];
 
   const save = (row: Employee) => {

@@ -56,14 +56,29 @@ pub async fn create_project_from_quote(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("{} Project", recipient));
-    let tagline = format!(
-        "Created from Quote {}",
-        if quote_ref.is_empty() {
-            quote_id.to_string()
-        } else {
-            quote_ref.to_string()
-        }
-    );
+    let notes_scope = quote
+        .get("notes")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let line = s.lines().next().unwrap_or(s).trim();
+            if line.chars().count() > 120 {
+                format!("{}…", line.chars().take(119).collect::<String>())
+            } else {
+                line.to_string()
+            }
+        });
+    let tagline = notes_scope.unwrap_or_else(|| {
+        format!(
+            "Scope per Quote {}",
+            if quote_ref.is_empty() {
+                quote_id.to_string()
+            } else {
+                quote_ref.to_string()
+            }
+        )
+    });
     let contract_value = quote.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let start_date = Utc::now().to_rfc3339();
 

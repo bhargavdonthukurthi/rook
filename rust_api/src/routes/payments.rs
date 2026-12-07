@@ -10,9 +10,10 @@ use crate::{
     auth::OrgContext,
     db::documents::DocumentPayload,
     db::payments::{
-        PaymentPayload, add_payment as db_add_payment, delete_payment as db_delete_payment,
-        get_invoice_summary as db_get_summary, list_payments as db_list_payments,
-        release_retention as db_release_retention,
+        AllocatePaymentPayload, PaymentPayload, add_payment as db_add_payment,
+        allocate_multi_invoice_payment, delete_payment as db_delete_payment,
+        get_invoice_summary as db_get_summary, list_payment_allocations,
+        list_payments as db_list_payments, release_retention as db_release_retention,
     },
     error::AppError,
     state::AppState,
@@ -85,4 +86,27 @@ pub async fn invoice_summary(
     ctx.require_module(&conn, "invoices").await?;
     let summary = db_get_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
+}
+
+pub async fn allocate_payment(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<AllocatePaymentPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    ctx.require_edit()?;
+    let res = allocate_multi_invoice_payment(&conn, ctx.org_id, ctx.user_id, payload).await?;
+    Ok(Json(res))
+}
+
+pub async fn get_payment_allocations(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, payment_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    let res = list_payment_allocations(&conn, ctx.org_id, payment_id).await?;
+    Ok(Json(res))
 }

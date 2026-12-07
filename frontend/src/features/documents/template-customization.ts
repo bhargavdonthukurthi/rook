@@ -294,8 +294,9 @@ const TEXT_FALLBACK_KEYS = [
 
 /** Default heading of a document kind: the PDF title and the preview title when none is typed. */
 export function defaultDocumentTitle(
-  kind: "quote" | "invoice" | "receipt" | "letter",
+  kind: "quote" | "invoice" | "credit_note" | "receipt" | "letter",
 ): string {
+  if (kind === "credit_note") return "TAX CREDIT NOTE";
   if (kind === "invoice") return "TAX INVOICE";
   if (kind === "receipt") return "SALES RECEIPT";
   if (kind === "letter") return "OFFICIAL LETTER";
@@ -309,7 +310,7 @@ export function defaultDocumentTitle(
  */
 export function presetConfig(
   presetId: string,
-  kind: "quote" | "invoice" | "receipt" | "letter" = "quote",
+  kind: "quote" | "invoice" | "credit_note" | "receipt" | "letter" = "quote",
 ): DocumentTemplateConfig | null {
   const preset = TEMPLATE_PRESETS.find((p) => p.id === presetId);
   if (!preset) return null;

@@ -10,9 +10,9 @@ import { documentsApi } from "../../api/documents";
 import { useResourceAction } from "../../api/resource-hooks";
 import { safeMessage } from "../../api/errors";
 import { useInvalidateDocuments } from "./hooks";
-import type { DocumentRow } from "./model";
+import type { AnyDocumentRow } from "./model";
 
-type Kind = "invoice" | "quote";
+type Kind = "invoice" | "quote" | "credit_note";
 
 /**
  * Presentation order of the lifecycle `Path` (design-standard 5). It only decides how steps are drawn:
@@ -21,11 +21,13 @@ type Kind = "invoice" | "quote";
 const PATH_STEPS: Record<Kind, readonly string[]> = {
   invoice: ["draft", "pending_approval", "approved", "partially_paid", "paid"],
   quote: ["draft", "pending_approval", "approved"],
+  credit_note: ["draft", "pending_approval", "approved"],
 };
 /** Statuses that sit between two path steps; shown as an extra step only while the document is in them. */
 const PATH_INSERT_AFTER: Record<Kind, Readonly<Record<string, string>>> = {
   invoice: { open: "draft", overdue: "approved", paid_retention: "partially_paid" },
   quote: { open: "draft" },
+  credit_note: { open: "draft" },
 };
 /** Reached only through recorded payments (backend rule), never by a manual transition. */
 const PAYMENT_DRIVEN = new Set(["partially_paid", "paid", "paid_retention"]);
@@ -51,7 +53,7 @@ export function documentPath(
     currentId: status,
     steps: ids.map((id, index) => ({
       id,
-      label: statusLabel(kind, id),
+      label: statusLabel(kind === "credit_note" ? "invoice" : kind, id),
       disabled:
         allowed !== undefined &&
         index > current &&
@@ -84,14 +86,22 @@ const ACTION_LABELS: Record<Kind, Readonly<Record<string, string>>> = {
     open: "Mark open",
     draft: "Return to draft",
   },
+  credit_note: {
+    approved: "Issue credit note",
+    void: "Void credit note",
+    pending_approval: "Submit for approval",
+    open: "Mark open",
+    draft: "Return to draft",
+  },
 };
 
 function actionLabel(kind: Kind, status: string, target: string) {
   // The server allows overdue -> approved to clear the overdue flag; it is not an issue step.
   if (kind === "invoice" && status === "overdue" && target === "approved")
     return "Clear overdue status";
+  const badgeKind = kind === "credit_note" ? "invoice" : kind;
   return (
-    ACTION_LABELS[kind][target] ?? `Move to ${statusLabel(kind, target)}`
+    ACTION_LABELS[kind][target] ?? `Move to ${statusLabel(badgeKind, target)}`
   );
 }
 
@@ -131,7 +141,7 @@ export function StatusTransitionDialog({
   target,
   onClose,
 }: {
-  row: DocumentRow;
+  row: AnyDocumentRow;
   /** Target status, or "" when closed. */
   target: string;
   onClose: () => void;
@@ -144,7 +154,7 @@ export function StatusTransitionDialog({
   });
   const invalidate = useInvalidateDocuments();
   const kind: Kind = row.kind;
-  const label = statusLabel(kind, target);
+  const label = statusLabel(kind === "credit_note" ? "invoice" : kind, target);
   return (
     <ConfirmDialog
       open={!!target}

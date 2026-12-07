@@ -11,11 +11,16 @@ import {
 } from "lucide-react";
 import {
   Button,
+  CurrencyAmount,
   DataTable,
   DateText,
   MoneyText,
   RowActions,
   StatusBadge,
+  tableAmountColumn,
+  tableColumnMeta,
+  tableTextColumn,
+  tableTokenColumn,
   type RowActionItem,
 } from "../../design-system";
 import type { AccountEntry, AccountLine } from "../../api/accounts";
@@ -234,28 +239,31 @@ export function EntryTable({
       !isVoid(entry) &&
       (entry.entry_type === "SALE" || entry.entry_type === "PAYMENT");
     return [
-      {
+      tableTokenColumn({
         id: "date",
         header: "Date",
         enableSorting: false,
         accessorFn: (entry) => entry.entry_date,
         cell: ({ row }) => <DateText value={row.original.entry_date} />,
-      },
-      {
-        id: "reference",
-        header: "Ref",
-        enableSorting: false,
-        accessorFn: (entry) => entry.reference_no,
-        cell: ({ row }) => {
-          const ref = row.original.reference_no;
-          if (!ref) return <Unset />;
-          if (saleHref && row.original.entry_type === "SALE") {
-            return <Link to={saleHref(row.original.id)}>{ref}</Link>;
-          }
-          return ref;
+      }),
+      tableTokenColumn(
+        {
+          id: "reference",
+          header: "Ref",
+          enableSorting: false,
+          accessorFn: (entry) => entry.reference_no,
+          cell: ({ row }) => {
+            const ref = row.original.reference_no;
+            if (!ref) return <Unset />;
+            if (saleHref && row.original.entry_type === "SALE") {
+              return <Link to={saleHref(row.original.id)}>{ref}</Link>;
+            }
+            return ref;
+          },
         },
-      },
-      {
+        "reference",
+      ),
+      tableTextColumn({
         id: "details",
         header: "Details",
         enableSorting: false,
@@ -267,12 +275,11 @@ export function EntryTable({
             currency={currency}
           />
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "debit",
         header: "Bill amount",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.direction === "DEBIT" ? (
             <span
@@ -280,7 +287,7 @@ export function EntryTable({
                 isVoid(row.original) ? "line-through text-secondary" : undefined
               }
             >
-              <MoneyText
+              <CurrencyAmount
                 minor={row.original.amount_minor}
                 currency={currency}
               />
@@ -288,12 +295,11 @@ export function EntryTable({
           ) : (
             <Unset />
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "credit",
         header: "Paid or returned",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.direction === "CREDIT" ? (
             <span
@@ -301,45 +307,42 @@ export function EntryTable({
                 isVoid(row.original) ? "line-through text-secondary" : undefined
               }
             >
-              {/* Money out of what is owed: the phone layout shows it with a minus sign. */}
-              <span className="entry-sign" aria-hidden="true">
-                {"−"}
-              </span>
-              <MoneyText
+              <CurrencyAmount
                 minor={row.original.amount_minor}
                 currency={currency}
+                sign="−"
               />
             </span>
           ) : (
             <Unset />
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "balance",
         header: "Balance owed",
         enableSorting: false,
-        meta: { align: "right", mobileLabel: "Balance owed" },
+        meta: { mobileLabel: "Balance owed" },
         cell: ({ row }) => {
           const balance = row.original.running_balance_minor;
           if (isVoid(row.original)) return <span>Void</span>;
           if (balance === null) return <Unset />;
           // A negative running balance is money the customer has put in ahead of what they owe: credit.
           return balance < 0 ? (
-            <span>
-              <MoneyText minor={-balance} currency={currency} />{" "}
-              <span className="text-secondary">credit</span>
+            <span className="inline-flex flex-col items-end">
+              <CurrencyAmount minor={-balance} currency={currency} />
+              <span className="text-secondary text-xs">credit</span>
             </span>
           ) : (
-            <MoneyText minor={balance} currency={currency} />
+            <CurrencyAmount minor={balance} currency={currency} />
           );
         },
-      },
+      }),
       {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         enableSorting: false,
         enableHiding: false,
-        meta: { align: "right" },
+        meta: tableColumnMeta("actions"),
         cell: ({ row }) => {
           const entry = row.original;
           const receipt = hasReceipt(entry);

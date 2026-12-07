@@ -5,6 +5,7 @@ import { Trash2 } from "lucide-react";
 import {
   Badge,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   FilterField,
@@ -14,6 +15,9 @@ import {
   Select,
   StatCard,
   buttonVariants,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -115,19 +119,22 @@ export function PaymentsTable({
   const filtered = listMode && method !== ALL_METHODS;
   const columns = useMemo<ColumnDef<PaymentRow>[]>(
     () => [
-      {
-        accessorKey: "invoice_ref",
-        header: "Invoice",
-        cell: ({ row }) => (
-          <Link
-            to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
-            className="font-semibold text-brand hover:underline"
-          >
-            {row.original.invoice_ref || `Invoice ${row.original.invoice_id}`}
-          </Link>
-        ),
-      },
-      {
+      tableTokenColumn(
+        {
+          accessorKey: "invoice_ref",
+          header: "Invoice",
+          cell: ({ row }) => (
+            <Link
+              to={`/org/${context.orgId}/invoices/${row.original.invoice_id}`}
+              className="font-semibold text-brand hover:underline"
+            >
+              {row.original.invoice_ref || `Invoice ${row.original.invoice_id}`}
+            </Link>
+          ),
+        },
+        "reference",
+      ),
+      tableTextColumn({
         accessorKey: "client_name",
         header: "Client",
         cell: ({ row }) => (
@@ -135,79 +142,77 @@ export function PaymentsTable({
             {row.original.client_name || "Unknown Client"}
           </span>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "payment_date",
         header: "Payment date",
         cell: ({ row }) => <DateText value={row.original.payment_date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "method",
         header: "Method",
         cell: ({ row }) => <Badge>{row.original.method}</Badge>,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "amount",
         header: "Amount",
-        meta: { align: "right" },
         accessorFn: (r) => r.amount_minor ?? r.amount,
         cell: ({ row }) => {
           const c = normalizeCurrency(
             row.original.currency || currency || organization.currency,
           );
           return c ? (
-            <span className="font-bold tabular-nums text-foreground">
-              <MoneyText
-                currency={c}
-                minor={savedMinor(
-                  row.original.amount_minor,
-                  row.original.amount,
-                  c,
-                )}
-              />
-            </span>
+            <CurrencyAmount
+              bold
+              currency={c}
+              minor={savedMinor(
+                row.original.amount_minor,
+                row.original.amount,
+                c,
+              )}
+            />
           ) : (
             <span className="text-muted-foreground text-xs">
               Review currency
             </span>
           );
         },
-      },
-      {
+      }),
+      tableTextColumn({
         accessorKey: "notes",
         header: "Notes",
         cell: ({ row }) => (
-          // The cell is truncated visually only; the full text stays in the DOM for assistive tech
-          // and in the title for pointer users.
           <span
-            className="text-muted-foreground text-xs truncate max-w-[200px] block"
+            className="text-secondary text-xs"
             title={row.original.notes || undefined}
           >
             {row.original.notes || "-"}
           </span>
         ),
-      },
+      }),
       ...(canManage(role)
         ? [
-            {
-              id: "actions",
-              header: "Actions",
-              enableSorting: false,
-              meta: { align: "right" },
-              cell: ({ row }: { row: { original: PaymentRow } }) => (
-                <RowActions
-                  subject={`${row.original.invoice_ref || `Invoice ${row.original.invoice_id}`} payment dated ${row.original.payment_date}`}
-                  items={[
-                    {
-                      label: "Remove payment",
-                      icon: <Trash2 />,
-                      destructive: true,
-                      onSelect: () => setRemoval(row.original),
-                    },
-                  ]}
-                />
-              ),
-            } satisfies ColumnDef<PaymentRow>,
+            tableTokenColumn<PaymentRow>(
+              {
+                id: "actions",
+                header: "Actions",
+                enableSorting: false,
+                cell: ({ row }) => (
+                  <RowActions
+                    subject={`${row.original.invoice_ref || `Invoice ${row.original.invoice_id}`} payment dated ${row.original.payment_date}`}
+                    items={[
+                      {
+                        label: "Remove payment",
+                        icon: <Trash2 />,
+                        destructive: true,
+                        onSelect: () => setRemoval(row.original),
+                      },
+                    ]}
+                  />
+                ),
+              },
+              "actions",
+            ),
           ]
         : []),
     ],

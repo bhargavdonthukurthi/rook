@@ -20,6 +20,7 @@ pub mod payment_applications;
 pub mod payments;
 pub mod payroll;
 pub mod pii;
+pub mod portal;
 pub mod price_lists;
 pub mod projects;
 pub mod recurring;

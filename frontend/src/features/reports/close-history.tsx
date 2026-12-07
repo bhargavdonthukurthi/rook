@@ -3,11 +3,14 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Badge,
+  CurrencyAmount,
   DataTable,
   DateText,
-  MoneyText,
   RelatedList,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type RelatedListState,
 } from "../../design-system";
@@ -35,7 +38,7 @@ export function CloseHistory() {
   const failed = query.isError ? safeMessage(query.error) : undefined;
   const columns = useMemo<ColumnDef<CloseRecord>[]>(
     () => [
-      {
+      tableTokenColumn({
         id: "date",
         header: "Day",
         enableSorting: false,
@@ -48,8 +51,8 @@ export function CloseHistory() {
             </Link>
           );
         },
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "status",
         header: "Status",
         enableSorting: false,
@@ -59,18 +62,17 @@ export function CloseHistory() {
           ) : (
             <Badge tone="warning">Reopened</Badge>
           ),
-      },
-      {
+      }),
+      tableTextColumn({
         id: "by",
         header: "Closed by",
         enableSorting: false,
         cell: ({ row }) => row.original.closed_by_name || "Unknown",
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "difference",
         header: "Difference",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const variance = varianceOf(row.original.variance_total_minor, currency);
           return (
@@ -78,23 +80,23 @@ export function CloseHistory() {
               {variance.kind === "match" ? (
                 variance.text
               ) : (
-                <>
-                  {variance.kind === "short" ? "Short by " : "Over by "}
-                  <MoneyText minor={Math.abs(variance.minor)} currency={currency} />
-                </>
+                <span className="inline-flex items-baseline justify-end gap-1">
+                  <span>{variance.kind === "short" ? "Short by" : "Over by"}</span>
+                  <CurrencyAmount minor={Math.abs(variance.minor)} currency={currency} />
+                </span>
               )}
             </span>
           );
         },
-      },
-      {
+      }),
+      tableTextColumn({
         id: "note",
         header: "Note",
         enableSorting: false,
         cell: ({ row }) => (
           <span title={row.original.note || undefined}>{row.original.note}</span>
         ),
-      },
+      }),
     ],
     [params, currency],
   );

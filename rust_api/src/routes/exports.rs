@@ -389,3 +389,162 @@ pub async fn export_goods_held(
 
     deliver_export(&conn, &ctx, res).await
 }
+
+#[derive(Debug, Deserialize, Default)]
+pub struct DateRangeExportQuery {
+    pub status: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub supplier_id: Option<i64>,
+}
+
+pub async fn export_invoices(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "invoices").await?;
+    let res = exports::export_documents(
+        &conn,
+        ctx.org_id,
+        "invoice",
+        params.status.as_deref(),
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_quotes(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "quotes").await?;
+    let res = exports::export_documents(
+        &conn,
+        ctx.org_id,
+        "quote",
+        params.status.as_deref(),
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_credit_notes(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "invoices").await?;
+    let res = exports::export_documents(
+        &conn,
+        ctx.org_id,
+        "credit_note",
+        params.status.as_deref(),
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_invoice_payments(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_invoice_payments(&conn).await?;
+    let res = exports::export_invoice_payments(
+        &conn,
+        ctx.org_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_purchases(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "suppliers").await?;
+    let res = exports::export_purchases(
+        &conn,
+        ctx.org_id,
+        params.supplier_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_accounting_xero(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "invoices").await?;
+    let res = exports::export_xero_invoices(
+        &conn,
+        ctx.org_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_accounting_quickbooks(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "invoices").await?;
+    let res = exports::export_quickbooks_invoices(
+        &conn,
+        ctx.org_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_accounting_tally_b2b(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<DateRangeExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "invoices").await?;
+    let res = exports::export_b2b_tally(
+        &conn,
+        ctx.org_id,
+        params.date_from.as_deref(),
+        params.date_to.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}

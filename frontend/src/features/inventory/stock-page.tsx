@@ -15,6 +15,7 @@ import {
   Button,
   ButtonGroup,
   buttonVariants,
+  CurrencyAmount,
   DataTable,
   FilterField,
   ListHeader,
@@ -25,6 +26,9 @@ import {
   SummaryStrip,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type FilterChip,
   type RowActionItem,
 } from "../../design-system";
@@ -97,7 +101,7 @@ export default function StockPage() {
 
   const columns = useMemo<ColumnDef<StockItem>[]>(() => {
     const all: ColumnDef<StockItem>[] = [
-      {
+      tableTextColumn({
         id: "name",
         header: "Item",
         enableSorting: false,
@@ -106,44 +110,42 @@ export default function StockPage() {
             {row.original.name}
           </Link>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "sku",
         header: "SKU",
         enableSorting: false,
         cell: ({ row }) => row.original.sku || <Unset />,
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "unit",
         header: "Unit",
         enableSorting: false,
         cell: ({ row }) => row.original.unit || <Unset />,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "on_hand",
         header: "On hand",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.stock_on_hand_milli == null ? (
             <Unset />
           ) : (
             formatQuantity(row.original.stock_on_hand_milli)
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "reorder",
         header: "Reorder level",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.reorder_level_milli == null ? (
             <Unset />
           ) : (
             formatQuantity(row.original.reorder_level_milli)
           ),
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "status",
         header: "Status",
         enableSorting: false,
@@ -159,12 +161,11 @@ export default function StockPage() {
               )}
             />
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "value",
         header: "Value",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const value =
             row.original.stock_on_hand_milli == null
@@ -176,56 +177,58 @@ export default function StockPage() {
           return value === null ? (
             <Unset />
           ) : (
-            <MoneyText minor={value} currency={organization.currency} />
+            <CurrencyAmount minor={value} currency={organization.currency} />
           );
         },
-      },
-      {
-        id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
-        enableSorting: false,
-        enableHiding: false,
-        meta: { align: "right" },
-        cell: ({ row }) => {
-          const item = row.original;
-          const href = `${base}/inventory/${item.id}`;
-          if (!item.track_stock)
-            return canEdit ? (
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: () => <span className="sr-only">Actions</span>,
+          enableSorting: false,
+          enableHiding: false,
+          cell: ({ row }) => {
+            const item = row.original;
+            const href = `${base}/inventory/${item.id}`;
+            if (!item.track_stock)
+              return canEdit ? (
+                <RowActions
+                  subject={item.name}
+                  primary={{
+                    label: "Track stock",
+                    icon: <PackagePlus />,
+                    onSelect: () => setDialog({ item }),
+                  }}
+                />
+              ) : null;
+            const history: RowActionItem = {
+              label: "View movements",
+              icon: <History />,
+              href,
+            };
+            return (
               <RowActions
                 subject={item.name}
-                primary={{
-                  label: "Track stock",
-                  icon: <PackagePlus />,
-                  onSelect: () => setDialog({ item }),
-                }}
+                primary={
+                  canRecord
+                    ? {
+                        label: "Adjust stock",
+                        icon: <SlidersHorizontal />,
+                        onSelect: () => setDialog({ item }),
+                      }
+                    : {
+                        label: "View movements",
+                        icon: <History />,
+                        href,
+                      }
+                }
+                items={canRecord ? [history] : []}
               />
-            ) : null;
-          const history: RowActionItem = {
-            label: "View movements",
-            icon: <History />,
-            href,
-          };
-          return (
-            <RowActions
-              subject={item.name}
-              primary={
-                canRecord
-                  ? {
-                      label: "Adjust stock",
-                      icon: <SlidersHorizontal />,
-                      onSelect: () => setDialog({ item }),
-                    }
-                  : {
-                      label: "View movements",
-                      icon: <History />,
-                      href,
-                    }
-              }
-              items={canRecord ? [history] : []}
-            />
-          );
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ];
     // Items without tracking have no on-hand, reorder level, status or value yet.
     const shown = seeCost ? all : all.filter((column) => column.id !== "value");

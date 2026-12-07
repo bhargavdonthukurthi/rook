@@ -1,0 +1,667 @@
+import { useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  DateText,
+  DetailPanel,
+  Dialog,
+  FormField,
+  InlineAlert,
+  Input,
+  Select,
+  Textarea,
+  MoneyText,
+} from "../../design-system";
+import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
+import { canManage } from "../../auth/permissions";
+import { communicationsApi } from "../../api/communications";
+import { documentsApi } from "../../api/documents";
+import { safeMessage } from "../../api/errors";
+import { savedMinor, type AnyDocumentRow } from "./model";
+import { useInvalidateDocuments } from "./hooks";
+import { Copy, Link2, Mail, MessageSquarePlus, Send, Trash2 } from "lucide-react";
+
+function deliveryTone(status: string): "success" | "danger" | "warning" | "info" | "neutral" {
+  switch (status) {
+    case "delivered":
+      return "success";
+    case "bounced":
+    case "failed":
+      return "danger";
+    case "sent":
+      return "info";
+    case "queued":
+      return "warning";
+    default:
+      return "neutral";
+  }
+}
+
+export function SendDocumentEmailDialog({
+  open,
+  onOpenChange,
+  documentId,
+  reference,
+  kind,
+  defaultEmail,
+  recipientName,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  documentId: number;
+  reference: string;
+  kind: "quote" | "invoice" | "credit_note";
+  defaultEmail: string;
+  recipientName: string;
+}) {
+  const { store } = useAuth();
+  const { context, organization } = useWorkspace();
+  const queryClient = useQueryClient();
+
+  const label = kind === "quote" ? "Quote" : kind === "credit_note" ? "Credit Note" : "Invoice";
+  const [email, setEmail] = useState(defaultEmail);
+  const [subject, setSubject] = useState(`${label} ${reference} from ${organization.name}`);
+  const [message, setMessage] = useState(
+    `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${reference} from ${organization.name}.`,
+  );
+  const [includePortal, setIncludePortal] = useState(true);
+  const [allowPay, setAllowPay] = useState(kind === "invoice");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [doneUrl, setDoneUrl] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim()) {
+      setError("Enter a recipient email address.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setDoneUrl(null);
+    try {
+      const res = await communicationsApi.sendDocumentEmail(store.api, context, documentId, {
+        recipient_email: email.trim(),
+        subject: subject.trim() || `${label} ${reference}`,
+        message: message.trim(),
+        include_portal_link: includePortal,
+        allow_payment: kind === "invoice" ? allowPay : false,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "doc-timeline", String(documentId)),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links", "document", String(documentId)),
+      });
+      const portalUrl = typeof res.portal_url === "string" ? res.portal_url : "";
+      if (portalUrl) {
+        setDoneUrl(portalUrl);
+      } else {
+        onOpenChange(false);
+      }
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Send ${label} by Email`}
+      description={`Email ${label.toLowerCase()} ${reference} to the customer.`}
+    >
+      <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {doneUrl && (
+          <InlineAlert tone="success">
+            Email queued &amp; sent cleanly. Customer portal link:{" "}
+            <span className="font-mono text-xs break-all">{doneUrl}</span>
+          </InlineAlert>
+        )}
+        <FormField label="Recipient email" required>
+          <Input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="accounts@client.com"
+            disabled={busy}
+          />
+        </FormField>
+        <FormField label="Subject" required>
+          <Input
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <FormField label="Message">
+          <Textarea
+            rows={4}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <div className="space-y-2">
+          <Checkbox
+            checked={includePortal}
+            onCheckedChange={(v) => setIncludePortal(v === true)}
+            label="Include secure Customer Portal link in email"
+            disabled={busy}
+          />
+          {kind === "invoice" && includePortal && (
+            <Checkbox
+              checked={allowPay}
+              onCheckedChange={(v) => setAllowPay(v === true)}
+              label="Allow online payment on Customer Portal"
+              disabled={busy}
+            />
+          )}
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onOpenChange(false)}
+            disabled={busy}
+          >
+            {doneUrl ? "Close" : "Cancel"}
+          </Button>
+          {!doneUrl && (
+            <Button type="submit" pending={busy}>
+              <Send aria-hidden="true" />
+              Send Email
+            </Button>
+          )}
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function SharePortalDialog({
+  open,
+  onOpenChange,
+  entityType,
+  entityId,
+  title,
+  allowPaymentOption = false,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  entityType: "document" | "statement";
+  entityId: number;
+  title: string;
+  allowPaymentOption?: boolean;
+}) {
+  const { store } = useAuth();
+  const { context, role } = useWorkspace();
+  const queryClient = useQueryClient();
+  const manage = canManage(role);
+
+  const [allowPayment, setAllowPayment] = useState(allowPaymentOption);
+  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const linksQuery = useQuery({
+    queryKey: queryKey(context, "share-links", entityType, String(entityId)),
+    queryFn: ({ signal }) =>
+      communicationsApi.listShareLinks(store.api, context, entityType, entityId, signal),
+    enabled: open,
+  });
+
+  async function createLink() {
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const created = await communicationsApi.createShareLink(store.api, context, {
+        entity_type: entityType,
+        entity_id: entityId,
+        allow_payment: allowPaymentOption ? allowPayment : false,
+        expires_in_days: 30,
+      });
+      const localUrl = `${window.location.origin}${created.portal_path}`;
+      setCreatedUrl(localUrl);
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
+      });
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeLink(linkId: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      await communicationsApi.revokeShareLink(store.api, context, linkId);
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
+      });
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyUrl(url: string) {
+    await navigator.clipboard?.writeText(url);
+    setCopied(true);
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Customer Portal Link — ${title}`}
+      description="Create or revoke tokenized customer portal share links."
+    >
+      <div className="space-y-4">
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {createdUrl && (
+          <div className="border border-border p-3 bg-surface-subtle space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              New tokenized share link (save or copy now — raw tokens are only shown once):
+            </p>
+            <div className="flex items-center gap-2">
+              <Input readOnly value={createdUrl} aria-label="Portal URL" />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void copyUrl(createdUrl)}
+              >
+                <Copy aria-hidden="true" />
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+          </div>
+        )}
+        {allowPaymentOption && (
+          <Checkbox
+            checked={allowPayment}
+            onCheckedChange={(v) => setAllowPayment(v === true)}
+            label="Enable Pay Online button on this portal link"
+            disabled={busy}
+          />
+        )}
+        <div className="flex justify-between items-center">
+          <span className="text-sm text-muted-foreground">
+            Links expire automatically after 30 days.
+          </span>
+          <Button type="button" pending={busy} onClick={() => void createLink()}>
+            <Link2 aria-hidden="true" />
+            Generate Share Link
+          </Button>
+        </div>
+
+        {(linksQuery.data?.length ?? 0) > 0 && (
+          <div className="space-y-2 pt-2 border-t border-border">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Issued Portal Links
+            </p>
+            {linksQuery.data!.map((link) => (
+              <div
+                key={link.id}
+                className="flex items-center justify-between gap-3 border border-border p-2.5 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Badge tone={link.revoked_at ? "danger" : "success"}>
+                      {link.revoked_at ? "Revoked" : "Active"}
+                    </Badge>
+                    {link.allow_payment && <Badge tone="info">Pay enabled</Badge>}
+                  </div>
+                  <p className="text-muted-foreground">
+                    Created <DateText value={link.created_at} />
+                    {link.last_viewed_at && (
+                      <>
+                        {" · "}Viewed <DateText value={link.last_viewed_at} />
+                      </>
+                    )}
+                  </p>
+                </div>
+                {manage && !link.revoked_at && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void revokeLink(link.id)}
+                    disabled={busy}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Revoke
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+export function IssueCreditNoteDialog({
+  open,
+  onOpenChange,
+  invoice,
+  currency,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  invoice: AnyDocumentRow;
+  currency: string;
+  onCreated: (creditNoteId: number) => void;
+}) {
+  const { store } = useAuth();
+  const { context, role } = useWorkspace();
+  const invalidate = useInvalidateDocuments();
+  const manage = canManage(role);
+
+  const [mode, setMode] = useState<"full" | "partial">("full");
+  const [partialAmount, setPartialAmount] = useState("");
+  const [partialDesc, setPartialDesc] = useState(`Adjustment credit for ${invoice.reference}`);
+  const [notes, setNotes] = useState(`Credit note against ${invoice.reference}`);
+  const [issueImmediately, setIssueImmediately] = useState(manage);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    let items:
+      | Array<{ description: string; quantity: number; unitPrice: number }>
+      | undefined;
+    if (mode === "partial") {
+      const amt = Number(partialAmount);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError("Enter a positive credit amount.");
+        return;
+      }
+      items = [
+        {
+          description: partialDesc.trim() || `Credit for ${invoice.reference}`,
+          quantity: 1,
+          unitPrice: amt,
+        },
+      ];
+    }
+
+    setBusy(true);
+    try {
+      const created = await documentsApi.createCreditNote(store.api, context, invoice.id, {
+        notes: notes.trim(),
+        status: issueImmediately && manage ? "approved" : "draft",
+        items,
+      });
+      await invalidate(context);
+      onOpenChange(false);
+      onCreated(created.id);
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={`Issue Credit Note for ${invoice.reference}`}
+      description="Create a partial or full credit note against this invoice."
+    >
+      <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
+        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        <p className="text-sm text-muted-foreground">
+          Invoice total:{" "}
+          <MoneyText
+            currency={currency}
+            minor={savedMinor(invoice.total_minor, invoice.total, currency)}
+          />
+          {" · "}Balance due:{" "}
+          <MoneyText
+            currency={currency}
+            minor={savedMinor(invoice.balance_due_minor, invoice.balance_due, currency)}
+          />
+        </p>
+        <FormField label="Credit scope">
+          <Select
+            value={mode}
+            onChange={(e) => setMode(e.target.value as "full" | "partial")}
+            disabled={busy}
+          >
+            <option value="full">Full credit (copy all invoice line items)</option>
+            <option value="partial">Custom / partial credit line</option>
+          </Select>
+        </FormField>
+        {mode === "partial" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField label="Description" required>
+              <Input
+                value={partialDesc}
+                onChange={(e) => setPartialDesc(e.target.value)}
+                disabled={busy}
+              />
+            </FormField>
+            <FormField label={`Amount before tax (${currency})`} required>
+              <Input
+                inputMode="decimal"
+                value={partialAmount}
+                onChange={(e) => setPartialAmount(e.target.value)}
+                placeholder="0.00"
+                disabled={busy}
+              />
+            </FormField>
+          </div>
+        )}
+        <FormField label="Reason / notes">
+          <Textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        {manage && (
+          <Checkbox
+            checked={issueImmediately}
+            onCheckedChange={(v) => setIssueImmediately(v === true)}
+            label="Approve and apply credit note immediately to invoice balance"
+            disabled={busy}
+          />
+        )}
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onOpenChange(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" pending={busy}>
+            Create Credit Note
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function DocumentActivityTimelinePanel({
+  documentId,
+  canEdit,
+}: {
+  documentId: number;
+  canEdit: boolean;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const queryClient = useQueryClient();
+  const [channel, setChannel] = useState("note");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const timeline = useQuery({
+    queryKey: queryKey(context, "doc-timeline", String(documentId)),
+    queryFn: ({ signal }) =>
+      communicationsApi.getDocumentTimeline(store.api, context, documentId, signal),
+  });
+
+  async function addFollowUp(e: FormEvent) {
+    e.preventDefault();
+    if (!note.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await communicationsApi.addFollowUp(store.api, context, documentId, {
+        channel,
+        note: note.trim(),
+      });
+      setNote("");
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "doc-timeline", String(documentId)),
+      });
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const deliveries = timeline.data?.deliveries ?? [];
+  const followUps = timeline.data?.follow_ups ?? [];
+  const responses = timeline.data?.quote_responses ?? [];
+
+  return (
+    <DetailPanel title="Deliveries, customer responses & follow-ups">
+      <div className="space-y-4">
+        {timeline.isError && (
+          <InlineAlert tone="error">{safeMessage(timeline.error)}</InlineAlert>
+        )}
+        {responses.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Customer Portal Responses
+            </p>
+            {responses.map((r, i) => (
+              <div
+                key={`${r.responded_at}-${i}`}
+                className="flex flex-wrap items-center justify-between gap-2 border border-border p-2.5 text-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <Badge tone={r.decision === "accepted" ? "success" : "danger"}>
+                    {r.decision}
+                  </Badge>
+                  <span className="font-medium">{r.responder_name}</span>
+                  {r.reason && <span className="text-muted-foreground">— {r.reason}</span>}
+                </div>
+                <DateText value={r.responded_at} />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {deliveries.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Email Deliveries
+            </p>
+            {deliveries.map((d) => (
+              <div
+                key={d.id}
+                className="flex flex-wrap items-center justify-between gap-2 border border-border p-2.5 text-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  <span className="font-medium">{d.recipient_email}</span>
+                  <span className="text-muted-foreground">{d.subject}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge tone={deliveryTone(d.status)}>{d.status}</Badge>
+                  <DateText value={d.sent_at || d.created_at} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Follow-Up History
+          </p>
+          {followUps.length === 0 && deliveries.length === 0 && responses.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No emails sent or follow-ups recorded yet.
+            </p>
+          ) : (
+            followUps.map((f) => (
+              <div
+                key={f.id}
+                className="flex flex-wrap items-center justify-between gap-2 border border-border p-2.5 text-sm"
+              >
+                <div className="flex items-center gap-2">
+                  <Badge tone="neutral">{f.channel}</Badge>
+                  <span>{f.note}</span>
+                  <span className="text-xs text-muted-foreground">({f.actor_name})</span>
+                </div>
+                <DateText value={f.created_at} />
+              </div>
+            ))
+          )}
+        </div>
+
+        {canEdit && (
+          <form onSubmit={(e) => void addFollowUp(e)} className="pt-2 border-t border-border space-y-2">
+            {error && <InlineAlert tone="error">{error}</InlineAlert>}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="sm:w-36">
+                <Select
+                  aria-label="Follow-up channel"
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value)}
+                  disabled={saving}
+                >
+                  <option value="note">Note</option>
+                  <option value="call">Call</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="email">Email</option>
+                </Select>
+              </div>
+              <div className="flex-1">
+                <Input
+                  aria-label="Follow-up note"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Log a call, reminder, or promise-to-pay date..."
+                  disabled={saving}
+                />
+              </div>
+              <Button type="submit" variant="secondary" pending={saving} disabled={!note.trim()}>
+                <MessageSquarePlus aria-hidden="true" />
+                Log Follow-Up
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+    </DetailPanel>
+  );
+}

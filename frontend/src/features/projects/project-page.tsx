@@ -6,9 +6,12 @@ import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FolderKanban, Trash2 } from "lucide-react";
 import {
+  Badge,
   Breadcrumbs,
   Button,
+  buttonVariants,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateText,
   DetailGrid,
@@ -25,6 +28,9 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useTabParam,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
@@ -38,6 +44,7 @@ import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
+import { formatProjectScope } from "./schemas";
 import { savedMinor } from "../clients/statement";
 import { clientDisplayName } from "../clients/schemas";
 import { ProjectDialog } from "./project-dialog";
@@ -100,19 +107,17 @@ export default function ProjectPage() {
   const invoicesEnabled = modules.includes("invoices");
   const milestoneColumns = useMemo<ColumnDef<Milestone>[]>(
     () => [
-      { accessorKey: "title", header: "Milestone" },
-      {
+      tableTextColumn({ accessorKey: "title", header: "Milestone" }),
+      tableAmountColumn({
         accessorKey: "billing_percentage",
         header: "Billing %",
-        meta: { align: "right" },
         cell: ({ row }) => `${formatNumber(row.original.billing_percentage)}%`,
-      },
-      {
+      }),
+      tableAmountColumn({
         accessorKey: "amount",
         header: "Amount",
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText
+          <CurrencyAmount
             currency={currency!}
             minor={savedMinor(
               row.original.amount_minor,
@@ -121,60 +126,150 @@ export default function ProjectPage() {
             )}
           />
         ),
-      },
-      {
+      }),
+      tableTextColumn({
+        id: "owner",
+        header: "Owner",
+        accessorFn: (m) =>
+          typeof m.meta_json.owner_name === "string"
+            ? m.meta_json.owner_name
+            : "",
+        cell: ({ row }) =>
+          typeof row.original.meta_json.owner_name === "string" &&
+          row.original.meta_json.owner_name.trim()
+            ? row.original.meta_json.owner_name.trim()
+            : "Unassigned",
+      }),
+      tableTokenColumn({
+        id: "due_date",
+        header: "Due date",
+        accessorFn: (m) =>
+          typeof m.meta_json.due_date === "string" ? m.meta_json.due_date : "",
+        cell: ({ row }) => (
+          <DateText
+            value={
+              typeof row.original.meta_json.due_date === "string"
+                ? row.original.meta_json.due_date
+                : ""
+            }
+          />
+        ),
+      }),
+      tableTokenColumn({
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => (
           <StatusBadge domain="milestone" value={row.original.status} />
         ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => {
-          const m = row.original;
-          return (
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const m = row.original;
+            return (
+              <RowActions
+                subject={m.title}
+                primary={
+                  editable
+                    ? {
+                        label: "Edit",
+                        disabled: pending,
+                        onSelect: () => setMilestone(m),
+                      }
+                    : undefined
+                }
+                items={[
+                  ...(editable && m.status === "Pending"
+                    ? [
+                        {
+                          label: "Approve",
+                          disabled: pending,
+                          onSelect: () => setApproving(m),
+                        },
+                      ]
+                    : []),
+                  ...(editable && invoicesEnabled && m.status === "Approved"
+                    ? [
+                        {
+                          label: "Invoice",
+                          href: `/org/${context.orgId}/invoices/linked/milestone/${m.id}?projectId=${id}`,
+                        },
+                      ]
+                    : []),
+                  ...(m.invoice_id && invoicesEnabled
+                    ? [
+                        {
+                          label: "Open invoice",
+                          href: `/org/${context.orgId}/invoices/${m.invoice_id}`,
+                        },
+                      ]
+                    : []),
+                  ...(canManage(role)
+                    ? [
+                        {
+                          label: "Delete",
+                          icon: <Trash2 />,
+                          destructive: true,
+                          onSelect: () =>
+                            setRemoval({
+                              kind: "milestone",
+                              id: m.id,
+                              name: m.title,
+                            }),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            );
+          },
+        },
+        "actions",
+      ),
+    ],
+    [editable, pending, currency, role, context.orgId, id, invoicesEnabled],
+  );
+  const expenseColumns = useMemo<ColumnDef<Expense>[]>(
+    () => [
+      tableTokenColumn({ accessorKey: "type", header: "Category" }),
+      tableTextColumn({ accessorKey: "description", header: "Description" }),
+      tableTokenColumn({
+        accessorKey: "date_logged",
+        header: "Date",
+        cell: ({ row }) => <DateText value={row.original.date_logged} />,
+      }),
+      tableAmountColumn({
+        accessorKey: "amount",
+        header: "Amount",
+        cell: ({ row }) => (
+          <CurrencyAmount
+            currency={currency!}
+            minor={savedMinor(
+              row.original.amount_minor,
+              row.original.amount,
+              currency!,
+            )}
+          />
+        ),
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          cell: ({ row }) => (
             <RowActions
-              subject={m.title}
+              subject={row.original.description}
               primary={
                 editable
-                  ? {
-                      label: "Edit",
-                      disabled: pending,
-                      onSelect: () => setMilestone(m),
-                    }
+                  ? { label: "Edit", onSelect: () => setExpense(row.original) }
                   : undefined
               }
-              items={[
-                ...(editable && m.status === "Pending"
-                  ? [
-                      {
-                        label: "Approve",
-                        disabled: pending,
-                        onSelect: () => setApproving(m),
-                      },
-                    ]
-                  : []),
-                ...(editable && invoicesEnabled && m.status === "Approved"
-                  ? [
-                      {
-                        label: "Invoice",
-                        href: `/org/${context.orgId}/invoices/linked/milestone/${m.id}?projectId=${id}`,
-                      },
-                    ]
-                  : []),
-                ...(m.invoice_id && invoicesEnabled
-                  ? [
-                      {
-                        label: "Open invoice",
-                        href: `/org/${context.orgId}/invoices/${m.invoice_id}`,
-                      },
-                    ]
-                  : []),
-                ...(canManage(role)
+              items={
+                canManage(role)
                   ? [
                       {
                         label: "Delete",
@@ -182,78 +277,19 @@ export default function ProjectPage() {
                         destructive: true,
                         onSelect: () =>
                           setRemoval({
-                            kind: "milestone",
-                            id: m.id,
-                            name: m.title,
+                            kind: "expense",
+                            id: row.original.id,
+                            name: row.original.description,
                           }),
                       },
                     ]
-                  : []),
-              ]}
+                  : []
+              }
             />
-          );
+          ),
         },
-      },
-    ],
-    [editable, pending, currency, role, context.orgId, id, invoicesEnabled],
-  );
-  const expenseColumns = useMemo<ColumnDef<Expense>[]>(
-    () => [
-      { accessorKey: "type", header: "Category" },
-      { accessorKey: "description", header: "Description" },
-      {
-        accessorKey: "date_logged",
-        header: "Date",
-        cell: ({ row }) => <DateText value={row.original.date_logged} />,
-      },
-      {
-        accessorKey: "amount",
-        header: "Amount",
-        meta: { align: "right" },
-        cell: ({ row }) => (
-          <MoneyText
-            currency={currency!}
-            minor={savedMinor(
-              row.original.amount_minor,
-              row.original.amount,
-              currency!,
-            )}
-          />
-        ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        meta: { align: "right" },
-        cell: ({ row }) => (
-          <RowActions
-            subject={row.original.description}
-            primary={
-              editable
-                ? { label: "Edit", onSelect: () => setExpense(row.original) }
-                : undefined
-            }
-            items={
-              canManage(role)
-                ? [
-                    {
-                      label: "Delete",
-                      icon: <Trash2 />,
-                      destructive: true,
-                      onSelect: () =>
-                        setRemoval({
-                          kind: "expense",
-                          id: row.original.id,
-                          name: row.original.description,
-                        }),
-                    },
-                  ]
-                : []
-            }
-          />
-        ),
-      },
+        "actions",
+      ),
     ],
     [editable, role, currency],
   );
@@ -315,6 +351,29 @@ export default function ProjectPage() {
   );
   const priority = String(p.meta_json.priority ?? "Medium");
   const poNumber = p.meta_json.po_number ? String(p.meta_json.po_number) : "";
+  const allMilestones = milestones.data ?? [];
+  const nextMilestone = allMilestones.find(
+    (m) => m.status !== "Invoiced" && m.status !== "Paid",
+  );
+  const nextOwner =
+    nextMilestone &&
+    typeof nextMilestone.meta_json.owner_name === "string" &&
+    nextMilestone.meta_json.owner_name.trim()
+      ? nextMilestone.meta_json.owner_name.trim()
+      : "Unassigned";
+  const nextDue =
+    nextMilestone &&
+    typeof nextMilestone.meta_json.due_date === "string" &&
+    nextMilestone.meta_json.due_date.trim()
+      ? nextMilestone.meta_json.due_date.trim()
+      : p.end_date || "";
+  const hasAnyInvoiced = allMilestones.some((m) => m.status === "Invoiced" || Boolean(m.invoice_id));
+  const activeStage =
+    allMilestones.length === 0
+      ? 0
+      : !hasAnyInvoiced
+        ? 1
+        : 2;
   return (
     <Tabs
       value={tab}
@@ -387,12 +446,79 @@ export default function ProjectPage() {
         }
       >
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        <DetailPanel
+          title="Next step & billing path"
+          actions={
+            editable ? (
+              nextMilestone ? (
+                nextMilestone.status === "Approved" && invoicesEnabled ? (
+                  <Link
+                    className={buttonVariants({ variant: "primary", size: "sm" })}
+                    to={`/org/${context.orgId}/invoices/linked/milestone/${nextMilestone.id}?projectId=${id}`}
+                  >
+                    Prepare invoice for milestone
+                  </Link>
+                ) : (
+                  <Button size="sm" onClick={() => setApproving(nextMilestone)}>
+                    Approve next milestone
+                  </Button>
+                )
+              ) : (
+                <Button size="sm" onClick={() => setTab("contracts")}>
+                  Open Contracts &amp; claims
+                </Button>
+              )
+            ) : undefined
+          }
+        >
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {[
+                "1. Record progress / milestones",
+                "2. Prepare claim or invoice",
+                "3. Track payment",
+                "4. Release retention",
+              ].map((stepLabel, idx) => (
+                <Badge
+                  key={stepLabel}
+                  tone={idx === activeStage ? "info" : idx < activeStage ? "success" : "neutral"}
+                >
+                  {stepLabel}
+                </Badge>
+              ))}
+            </div>
+            {nextMilestone ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div>
+                  <span className="text-muted-foreground">Next milestone: </span>
+                  <strong>{nextMilestone.title}</strong>
+                  {" · "}
+                  <StatusBadge domain="milestone" value={nextMilestone.status} />
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  Owner: <strong className="text-foreground">{nextOwner}</strong>
+                  {" · Due: "}
+                  {nextDue ? <DateText value={nextDue} /> : "Not set"}
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {allMilestones.length === 0
+                  ? "No milestones added yet — add billing stages or manage SOV progress in Contracts to prepare invoices."
+                  : "All milestones are invoiced — review Invoices & Retention in Financials."}
+              </p>
+            )}
+          </div>
+        </DetailPanel>
         <TabsContent value="details" className="project-tab-panel">
           <DetailPanel title="Project details">
             <DetailGrid
               aria-label="Project details"
               items={[
-                { label: "Scope & deliverables", value: p.tagline },
+                {
+                  label: "Scope & deliverables",
+                  value: formatProjectScope(p.tagline),
+                },
                 { label: "Client", value: clientValue },
                 {
                   label: "Status",
@@ -446,7 +572,14 @@ export default function ProjectPage() {
               }
               onRetry={() => void milestones.refetch()}
               emptyTitle="No milestones yet"
-              emptyDescription="Add milestones to bill percentages of the contract value."
+              emptyDescription="Add milestones to schedule billing stages, assign owners, and track contract progress."
+              emptyAction={
+                editable ? (
+                  <Button size="sm" onClick={() => setMilestone("new")}>
+                    Add first milestone
+                  </Button>
+                ) : undefined
+              }
             />
           </RelatedList>
         </TabsContent>
@@ -471,7 +604,14 @@ export default function ProjectPage() {
               error={expenses.isError ? safeMessage(expenses.error) : undefined}
               onRetry={() => void expenses.refetch()}
               emptyTitle="No expenses yet"
-              emptyDescription="Logged site and operational expenses appear here."
+              emptyDescription="Log labour, materials, or site costs to calculate accurate project margins."
+              emptyAction={
+                editable ? (
+                  <Button size="sm" onClick={() => setExpense("new")}>
+                    Log first expense
+                  </Button>
+                ) : undefined
+              }
             />
           </RelatedList>
         </TabsContent>

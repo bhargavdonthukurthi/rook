@@ -33,6 +33,14 @@ export function MilestoneDialog({
       title: current?.title ?? "",
       billing_percentage: String(current?.billing_percentage ?? ""),
       status: current?.status ?? "Pending",
+      owner_name:
+        typeof current?.meta_json.owner_name === "string"
+          ? current.meta_json.owner_name
+          : "",
+      due_date:
+        typeof current?.meta_json.due_date === "string"
+          ? current.meta_json.due_date
+          : "",
     },
   });
   const action = useResourceAction((e) =>
@@ -94,6 +102,18 @@ export function MilestoneDialog({
           value,
           label: value,
         }))}
+      />
+      <RHFField
+        control={form.control}
+        name="owner_name"
+        label="Owner / Assignee"
+        hint="Person responsible for delivering this milestone."
+      />
+      <RHFField
+        control={form.control}
+        name="due_date"
+        label="Target due date"
+        inputProps={{ type: "date" }}
       />
     </FormDialog>
   );

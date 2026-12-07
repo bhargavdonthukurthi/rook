@@ -22,7 +22,11 @@ import {
 } from "lucide-react";
 import type { Role } from "../api/contracts";
 import { can, canReadBackOffice } from "../auth/permissions";
-import { normalizeModuleId } from "../features/organizations/module-rules";
+import {
+  missingRequirements,
+  normalizeModuleId,
+} from "../features/organizations/module-rules";
+import { moduleLabels } from "../features/organizations/presets";
 import type { NavigationItem } from "../layouts/app-shell";
 export interface ModuleRegistryItem {
   id: string;
@@ -105,6 +109,15 @@ export function moduleVisible(
     );
   return normalized.includes(canonical);
 }
+export function missingModuleDependencies(
+  id: string,
+  enabled: readonly string[],
+): string[] {
+  return missingRequirements(id, enabled).map(
+    (req) => moduleLabels[req as keyof typeof moduleLabels] ?? req,
+  );
+}
+
 export function navigation(
   orgId: number,
   enabled: readonly string[],

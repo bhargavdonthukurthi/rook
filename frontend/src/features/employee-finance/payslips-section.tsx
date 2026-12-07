@@ -1,12 +1,14 @@
 import { Link } from "react-router-dom";
 import type { UseQueryResult } from "@tanstack/react-query";
 import {
+  CurrencyAmount,
   DataTable,
   DateText,
   ErrorState,
   LoadingState,
-  MoneyText,
   StatusBadge,
+  tableAmountColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
@@ -62,7 +64,7 @@ export function PayslipsTable({
       />
     );
   return (
-    <DataTable
+    <DataTable<Payslip>
       mode="client"
       label="Employee payslips"
       data={slips.data}
@@ -70,16 +72,19 @@ export function PayslipsTable({
       emptyTitle="No payslips yet"
       emptyDescription="Payslips appear here once a pay run is calculated for this worker."
       columns={[
-        {
-          accessorKey: "payslip_number",
-          header: "Payslip",
-          cell: ({ row }) => (
-            <Link to={payslipPath(row.original)}>
-              {row.original.payslip_number}
-            </Link>
-          ),
-        },
-        {
+        tableTokenColumn(
+          {
+            accessorKey: "payslip_number",
+            header: "Payslip",
+            cell: ({ row }) => (
+              <Link to={payslipPath(row.original)}>
+                {row.original.payslip_number}
+              </Link>
+            ),
+          },
+          "reference",
+        ),
+        tableTokenColumn({
           id: "period",
           header: "Period",
           accessorFn: (row) => `${row.period_start}–${row.period_end}`,
@@ -89,33 +94,32 @@ export function PayslipsTable({
               <DateText value={row.original.period_end} />
             </>
           ),
-        },
-        {
+        }),
+        tableTokenColumn({
           accessorKey: "pay_date",
           header: "Pay date",
           cell: ({ row }) => <DateText value={row.original.pay_date} />,
-        },
-        {
+        }),
+        tableTokenColumn({
           accessorKey: "status",
           header: "Status",
           cell: ({ row }) => (
             <StatusBadge domain="payroll" value={row.original.status} />
           ),
-        },
-        {
+        }),
+        tableAmountColumn({
           id: "net_pay",
           header: "Net pay",
-          meta: { align: "right" },
           accessorFn: (row) => row.net_pay_minor,
           cell: ({ row }) => (
-            <MoneyText
+            <CurrencyAmount
               minor={row.original.net_pay_minor}
               currency={
                 normalizeCurrency(row.original.currency) ?? currency
               }
             />
           ),
-        },
+        }),
       ]}
     />
   );

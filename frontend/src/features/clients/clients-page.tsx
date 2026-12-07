@@ -13,6 +13,8 @@ import {
   StatusBadge,
   readTableState,
   statusLabel,
+  tableTextColumn,
+  tableTokenColumn,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -98,7 +100,7 @@ export default function ClientsPage() {
   const canEdit = canEditRecords(role);
   const columns = useMemo<ColumnDef<Client>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "name",
         accessorFn: clientDisplayName,
         header: "Client",
@@ -111,72 +113,74 @@ export default function ClientsPage() {
           ) : (
             clientDisplayName(row.original)
           ),
-      },
-      {
+      }),
+      tableTextColumn({
         accessorKey: "contact_name",
         header: "Contact",
         cell: ({ getValue }) => getValue<string>() || <Unset />,
-      },
-      {
+      }),
+      tableTextColumn({
         accessorKey: "email",
         header: "Email",
         cell: ({ getValue }) => getValue<string>() || <Unset />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "phone",
         header: "Phone",
         cell: ({ getValue }) => getValue<string>() || <Unset />,
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "status",
         header: "Status",
         cell: ({ row }) => (
           <StatusBadge domain="client" value={row.original.status} />
         ),
-      },
-      {
-        id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
-        enableSorting: false,
-        enableHiding: false,
-        meta: { align: "right" },
-        cell: ({ row }) => {
-          const client = row.original;
-          const items: RowActionItem[] = [];
-          if (canEdit && modules.includes("invoices"))
-            items.push({
-              label: "New invoice",
-              icon: <FilePlus />,
-              href: `${base}/invoices/new?clientId=${client.id}`,
-            });
-          // The walk-in customer is a system customer the server never deletes (409), so it gets no Delete action.
-          if (canManage(role) && client.meta_json.walk_in !== true)
-            items.push({
-              label: "Delete",
-              icon: <Trash2 />,
-              destructive: true,
-              // Open the confirmation after the modal kebab menu has fully closed; opening a
-              // dialog in the same tick leaves `pointer-events: none` on the body (Radix).
-              onSelect: () => window.setTimeout(() => setDeleting(client), 0),
-            });
-          if (!canEdit && items.length === 0) return null;
-          return (
-            <RowActions
-              subject={clientDisplayName(client)}
-              primary={
-                canEdit
-                  ? {
-                      label: "Edit",
-                      icon: <Pencil />,
-                      onSelect: () => setEditing(client),
-                    }
-                  : undefined
-              }
-              items={items}
-            />
-          );
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: () => <span className="sr-only">Actions</span>,
+          enableSorting: false,
+          enableHiding: false,
+          cell: ({ row }) => {
+            const client = row.original;
+            const items: RowActionItem[] = [];
+            if (canEdit && modules.includes("invoices"))
+              items.push({
+                label: "New invoice",
+                icon: <FilePlus />,
+                href: `${base}/invoices/new?clientId=${client.id}`,
+              });
+            // The walk-in customer is a system customer the server never deletes (409), so it gets no Delete action.
+            if (canManage(role) && client.meta_json.walk_in !== true)
+              items.push({
+                label: "Delete",
+                icon: <Trash2 />,
+                destructive: true,
+                // Open the confirmation after the modal kebab menu has fully closed; opening a
+                // dialog in the same tick leaves `pointer-events: none` on the body (Radix).
+                onSelect: () => window.setTimeout(() => setDeleting(client), 0),
+              });
+            if (!canEdit && items.length === 0) return null;
+            return (
+              <RowActions
+                subject={clientDisplayName(client)}
+                primary={
+                  canEdit
+                    ? {
+                        label: "Edit",
+                        icon: <Pencil />,
+                        onSelect: () => setEditing(client),
+                      }
+                    : undefined
+                }
+                items={items}
+              />
+            );
+          },
         },
-      },
+        "actions",
+      ),
     ],
     [base, role, modules, canEdit],
   );

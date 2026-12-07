@@ -1,5 +1,6 @@
 use crate::db::documents::{
-    DocumentPayload, currency_exponent, find_by_id, from_minor, save_document_with_opts, to_minor,
+    DocumentPayload, currency_exponent, derive_invoice_state_with_credit, find_by_id, from_minor,
+    get_credited_minor, save_document_with_opts, to_minor,
 };
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
@@ -24,31 +25,35 @@ pub struct PaymentPayload {
     pub meta_json: Value,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AllocatePaymentTarget {
+    pub invoice_id: i64,
+    pub amount: f64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct AllocatePaymentPayload {
+    #[serde(default)]
+    pub client_id: Option<i64>,
+    pub total_amount: f64,
+    pub payment_date: String,
+    #[serde(default = "default_payment_method")]
+    pub method: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub allocations: Vec<AllocatePaymentTarget>,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
 pub fn derive_invoice_state(
     total_minor: i64,
     retention_minor: i64,
     paid_minor: i64,
     current_status: &str,
 ) -> (i64, String) {
-    let balance = (total_minor - retention_minor - paid_minor).max(0);
-    let status = if paid_minor <= 0
-        && (current_status == "paid"
-            || current_status == "paid_retention"
-            || current_status == "partially_paid")
-    {
-        "approved".to_string()
-    } else if paid_minor > 0 && balance == 0 {
-        if retention_minor > 0 && paid_minor < total_minor {
-            "paid_retention".to_string()
-        } else {
-            "paid".to_string()
-        }
-    } else if paid_minor > 0 {
-        "partially_paid".to_string()
-    } else {
-        current_status.to_string()
-    };
-    (balance, status)
+    derive_invoice_state_with_credit(total_minor, retention_minor, 0, paid_minor, current_status)
 }
 
 pub async fn get_paid_minor(
@@ -115,15 +120,21 @@ pub async fn list_payments(
         }
         Ok(out)
     } else {
-        let sql = r#"
-            SELECT p.id, p.org_id, p.invoice_id, p.amount, p.amount_minor, p.payment_date, p.method, p.notes,
-                d.currency, d.reference AS invoice_ref, d.recipient AS client_name
-            FROM invoice_payments p
-            JOIN documents d ON d.id = p.invoice_id
-            WHERE p.org_id = ?
-            ORDER BY p.payment_date DESC, p.id DESC
-        "#;
-        let stmt = db.prepare(sql).await?;
+        let cols = get_payment_columns(db).await?;
+        let extra_cols = if cols.contains("unapplied_minor") && cols.contains("payment_group_id") {
+            ", p.unapplied_minor, p.payment_group_id"
+        } else {
+            ""
+        };
+        let sql = format!(
+            "SELECT p.id, p.org_id, p.invoice_id, p.amount, p.amount_minor, p.payment_date, p.method, p.notes{extra_cols}, \
+                d.currency, d.reference AS invoice_ref, d.recipient AS client_name \
+            FROM invoice_payments p \
+            JOIN documents d ON d.id = p.invoice_id \
+            WHERE p.org_id = ? \
+            ORDER BY p.payment_date DESC, p.id DESC"
+        );
+        let stmt = db.prepare(&sql).await?;
         let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().await? {
@@ -171,6 +182,7 @@ pub async fn add_payment(
     let amount_minor = to_minor(payload.amount, exp);
 
     let paid = get_paid_minor(&tx, org_id, invoice_id).await?;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
     let total_minor = invoice
         .get("total_minor")
         .and_then(|v| v.as_i64())
@@ -180,7 +192,7 @@ pub async fn add_payment(
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
 
-    let max_allowed = (total_minor - retention_minor - paid).max(0);
+    let max_allowed = (total_minor - retention_minor - credited_minor - paid).max(0);
     if amount_minor > max_allowed {
         return Err(AppError::UnprocessableEntity(
             "Payment amount exceeds the outstanding invoice amount".to_string(),
@@ -191,9 +203,10 @@ pub async fn add_payment(
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
-    let (balance_minor, new_status) = derive_invoice_state(
+    let (balance_minor, new_status) = derive_invoice_state_with_credit(
         total_minor,
         retention_minor,
+        credited_minor,
         paid + amount_minor,
         current_status,
     );
@@ -364,6 +377,7 @@ pub async fn delete_payment(
         .unwrap_or("draft");
 
     let curr_paid = get_paid_minor(&tx, org_id, invoice_id).await?;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
     let payment_amount_minor = payment
         .get("amount_minor")
         .and_then(|v| v.as_i64())
@@ -376,9 +390,24 @@ pub async fn delete_payment(
         });
 
     let paid_after = (curr_paid - payment_amount_minor).max(0);
-    let (balance_minor, new_status) =
-        derive_invoice_state(total_minor, retention_minor, paid_after, current_status);
+    let (balance_minor, new_status) = derive_invoice_state_with_credit(
+        total_minor,
+        retention_minor,
+        credited_minor,
+        paid_after,
+        current_status,
+    );
     let balance_due = from_minor(balance_minor, exp);
+
+    let _ = tx
+        .execute(
+            "DELETE FROM payment_allocations WHERE org_id = ? AND payment_id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(payment_id),
+            ],
+        )
+        .await;
 
     let deleted = tx
         .execute(
@@ -562,4 +591,343 @@ pub async fn get_invoice_summary(db: &Connection, org_id: i64) -> Result<Value, 
             "avg_days_to_pay": 0.0,
         }))
     }
+}
+
+pub async fn allocate_multi_invoice_payment(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: AllocatePaymentPayload,
+) -> Result<Value, AppError> {
+    if payload.total_amount <= 0.0 {
+        return Err(AppError::UnprocessableEntity(
+            "total_amount must be greater than 0".to_string(),
+        ));
+    }
+    if payload.allocations.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Select at least one invoice to allocate this payment".to_string(),
+        ));
+    }
+    if let Some(cid) = payload.client_id
+        && crate::db::clients::find_by_id(db, org_id, cid)
+            .await?
+            .is_none()
+    {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let mut seen_invoices = HashSet::new();
+    for target in &payload.allocations {
+        if target.amount <= 0.0 {
+            return Err(AppError::UnprocessableEntity(
+                "Each invoice allocation amount must be greater than 0".to_string(),
+            ));
+        }
+        if !seen_invoices.insert(target.invoice_id) {
+            return Err(AppError::UnprocessableEntity(
+                "Duplicate invoice_id in payment allocations".to_string(),
+            ));
+        }
+    }
+
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    let columns = get_payment_columns(&tx).await?;
+    let mut common_currency: Option<String> = None;
+    let mut prepared: Vec<(i64, Value, i64, i64, i64, i64, i64)> = Vec::new();
+
+    for target in &payload.allocations {
+        let invoice = match find_by_id(&tx, org_id, target.invoice_id).await? {
+            Some(doc) => doc,
+            None => return Err(AppError::ResourceNotFound),
+        };
+        let kind = invoice.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if kind != "invoice" {
+            return Err(AppError::UnprocessableEntity(
+                "Payments can only be allocated to invoices".to_string(),
+            ));
+        }
+        let status = invoice
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft");
+        if status == "draft" || status == "pending_approval" || status == "void" {
+            return Err(AppError::UnprocessableEntity(
+                "Payments cannot be allocated to draft or void invoices".to_string(),
+            ));
+        }
+        if let Some(cid) = payload.client_id
+            && invoice.get("client_id").and_then(|v| v.as_i64()) != Some(cid)
+        {
+            return Err(AppError::UnprocessableEntity(
+                "All allocated invoices must belong to the selected client".to_string(),
+            ));
+        }
+        let inv_currency = invoice
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .unwrap_or("AED")
+            .to_string();
+        if let Some(ref existing_cur) = common_currency {
+            if existing_cur != &inv_currency {
+                return Err(AppError::UnprocessableEntity(
+                    "All allocated invoices in one payment must share the same currency"
+                        .to_string(),
+                ));
+            }
+        } else {
+            common_currency = Some(inv_currency.clone());
+        }
+
+        let exp = currency_exponent(Some(&inv_currency));
+        let alloc_minor = to_minor(target.amount, exp);
+        let paid = get_paid_minor(&tx, org_id, target.invoice_id).await?;
+        let credited_minor = get_credited_minor(&tx, org_id, target.invoice_id).await;
+        let total_minor = invoice
+            .get("total_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let retention_minor = invoice
+            .get("retention_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let max_allowed = (total_minor - retention_minor - credited_minor - paid).max(0);
+        if alloc_minor > max_allowed {
+            let inv_ref = invoice
+                .get("reference")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            return Err(AppError::UnprocessableEntity(format!(
+                "Allocation for {} exceeds its outstanding balance",
+                inv_ref
+            )));
+        }
+
+        prepared.push((
+            target.invoice_id,
+            invoice,
+            alloc_minor,
+            paid,
+            credited_minor,
+            total_minor,
+            retention_minor,
+        ));
+    }
+
+    let currency = common_currency.unwrap_or_else(|| "AED".to_string());
+    let exp = currency_exponent(Some(&currency));
+    let total_received_minor = to_minor(payload.total_amount, exp);
+    let allocated_total_minor: i64 = prepared.iter().map(|p| p.2).sum();
+    if allocated_total_minor > total_received_minor {
+        return Err(AppError::UnprocessableEntity(
+            "Allocated sum cannot exceed total payment amount".to_string(),
+        ));
+    }
+    let unapplied_minor = total_received_minor - allocated_total_minor;
+    let group_id = format!("PAY-{}", uuid::Uuid::new_v4());
+    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+
+    let mut created_payments = Vec::new();
+    let mut allocation_rows = Vec::new();
+
+    for (
+        idx,
+        (invoice_id, invoice, alloc_minor, paid, credited_minor, total_minor, retention_minor),
+    ) in prepared.into_iter().enumerate()
+    {
+        let current_status = invoice
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft");
+        let (balance_minor, new_status) = derive_invoice_state_with_credit(
+            total_minor,
+            retention_minor,
+            credited_minor,
+            paid + alloc_minor,
+            current_status,
+        );
+        let balance_due = from_minor(balance_minor, exp);
+        let actual_amount = from_minor(alloc_minor, exp);
+        let row_unapplied = if idx == 0 { unapplied_minor } else { 0 };
+
+        if columns.contains("unapplied_minor") && columns.contains("payment_group_id") {
+            tx.execute(
+                "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method, notes, meta_json, unapplied_minor, payment_group_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(invoice_id),
+                    LibsqlValue::Real(actual_amount),
+                    LibsqlValue::Integer(alloc_minor),
+                    LibsqlValue::Text(payload.payment_date.clone()),
+                    LibsqlValue::Text(payload.method.clone()),
+                    LibsqlValue::Text(payload.notes.clone()),
+                    LibsqlValue::Text(meta_str.clone()),
+                    LibsqlValue::Integer(row_unapplied),
+                    LibsqlValue::Text(group_id.clone()),
+                ],
+            )
+            .await?;
+        } else {
+            tx.execute(
+                "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method, notes, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(invoice_id),
+                    LibsqlValue::Real(actual_amount),
+                    LibsqlValue::Integer(alloc_minor),
+                    LibsqlValue::Text(payload.payment_date.clone()),
+                    LibsqlValue::Text(payload.method.clone()),
+                    LibsqlValue::Text(payload.notes.clone()),
+                    LibsqlValue::Text(meta_str.clone()),
+                ],
+            )
+            .await?;
+        }
+        let payment_id = tx.last_insert_rowid();
+
+        let _ = tx
+            .execute(
+                "INSERT INTO payment_allocations (org_id, payment_id, invoice_id, amount_minor) VALUES (?, ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payment_id),
+                    LibsqlValue::Integer(invoice_id),
+                    LibsqlValue::Integer(alloc_minor),
+                ],
+            )
+            .await;
+
+        tx.execute(
+            "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Real(balance_due),
+                LibsqlValue::Integer(balance_minor),
+                LibsqlValue::Text(new_status.clone()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(invoice_id),
+            ],
+        )
+        .await?;
+
+        emit_event(
+            &tx,
+            org_id,
+            "payment.recorded",
+            "documents",
+            invoice_id,
+            Some(&json!({
+                "amount": actual_amount,
+                "amount_minor": alloc_minor,
+                "currency": currency,
+                "method": payload.method,
+                "payment_group_id": group_id,
+            })),
+            Some(user_id),
+        )
+        .await?;
+
+        if new_status != current_status {
+            emit_event(
+                &tx,
+                org_id,
+                "document.status_changed",
+                "documents",
+                invoice_id,
+                Some(&json!({ "from": current_status, "to": new_status })),
+                Some(user_id),
+            )
+            .await?;
+        }
+
+        created_payments.push(json!({
+            "payment_id": payment_id,
+            "invoice_id": invoice_id,
+            "invoice_ref": invoice.get("reference"),
+            "amount": actual_amount,
+            "amount_minor": alloc_minor,
+            "new_status": new_status,
+            "balance_due_minor": balance_minor,
+        }));
+        allocation_rows.push(json!({
+            "payment_id": payment_id,
+            "invoice_id": invoice_id,
+            "amount_minor": alloc_minor,
+        }));
+    }
+
+    tx.commit().await?;
+
+    Ok(json!({
+        "payment_group_id": group_id,
+        "currency": currency,
+        "total_minor": total_received_minor,
+        "allocated_minor": allocated_total_minor,
+        "unapplied_minor": unapplied_minor,
+        "payments": created_payments,
+        "allocations": allocation_rows,
+    }))
+}
+
+pub async fn list_payment_allocations(
+    db: &Connection,
+    org_id: i64,
+    payment_id: i64,
+) -> Result<Value, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT * FROM invoice_payments WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(payment_id),
+            ],
+        )
+        .await?;
+    let payment = match rows.next().await? {
+        Some(r) => row_to_json(&r)?,
+        None => return Err(AppError::ResourceNotFound),
+    };
+    let group_id = payment
+        .get("payment_group_id")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
+    let mut alloc_list = Vec::new();
+    if let Some(ref gid) = group_id {
+        let mut g_rows = db
+            .query(
+                "SELECT p.id AS payment_id, p.invoice_id, p.amount_minor, p.unapplied_minor, \
+                 d.reference AS invoice_ref, d.currency, d.total_minor, d.balance_due_minor \
+                 FROM invoice_payments p JOIN documents d ON d.id = p.invoice_id \
+                 WHERE p.org_id = ? AND p.payment_group_id = ? ORDER BY p.id ASC",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Text(gid.clone())],
+            )
+            .await?;
+        while let Some(r) = g_rows.next().await? {
+            alloc_list.push(row_to_json(&r)?);
+        }
+    } else {
+        let mut a_rows = db
+            .query(
+                "SELECT a.payment_id, a.invoice_id, a.amount_minor, d.reference AS invoice_ref, d.currency \
+                 FROM payment_allocations a JOIN documents d ON d.id = a.invoice_id \
+                 WHERE a.org_id = ? AND a.payment_id = ? ORDER BY a.id ASC",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payment_id),
+                ],
+            )
+            .await?;
+        while let Some(r) = a_rows.next().await? {
+            alloc_list.push(row_to_json(&r)?);
+        }
+    }
+
+    Ok(json!({
+        "payment": payment,
+        "payment_group_id": group_id,
+        "allocations": alloc_list,
+    }))
 }

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Banknote } from "lucide-react";
+import { Banknote, Split } from "lucide-react";
+import { AllocatePaymentDialog } from "./allocate-payment-dialog";
 import {
   Button,
   ButtonGroup,
@@ -26,6 +28,7 @@ const METHOD_PARAM = "method";
 
 export default function PaymentsPage() {
   const [search, setSearch] = useSearchParams();
+  const [allocateOpen, setAllocateOpen] = useState(false);
   const { context, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
   const hasInvoicePayments = capabilities.invoicePayments;
@@ -117,13 +120,25 @@ export default function PaymentsPage() {
           chips={chips}
           onClearChips={() => changeMethod(ALL_METHODS)}
           primaryAction={
-            hasAccounts && role !== "viewer" ? (
-              <Link
-                to={`/org/${context.orgId}/customer_accounts`}
-                className={buttonVariants({ variant: "primary" })}
-              >
-                Record payment
-              </Link>
+            role !== "viewer" && (hasInvoicePayments || hasAccounts) ? (
+              <div className="flex flex-wrap gap-2">
+                {hasInvoicePayments && !mergedSource && (
+                  <Button onClick={() => setAllocateOpen(true)}>
+                    <Split aria-hidden="true" />
+                    Allocate payment
+                  </Button>
+                )}
+                {hasAccounts && (
+                  <Link
+                    to={`/org/${context.orgId}/customer_accounts`}
+                    className={buttonVariants({
+                      variant: hasInvoicePayments && !mergedSource ? "secondary" : "primary",
+                    })}
+                  >
+                    Record payment
+                  </Link>
+                )}
+              </div>
             ) : undefined
           }
           actions={
@@ -153,6 +168,9 @@ export default function PaymentsPage() {
         />
       ) : (
         <PaymentsTable method={method} onMethodChange={changeMethod} />
+      )}
+      {hasInvoicePayments && (
+        <AllocatePaymentDialog open={allocateOpen} onOpenChange={setAllocateOpen} />
       )}
     </ListPage>
   );

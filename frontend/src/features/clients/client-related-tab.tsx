@@ -2,14 +2,19 @@ import { Link } from "react-router-dom";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  CurrencyAmount,
   DataTable,
   DateText,
   InlineAlert,
   MoneyText,
   RelatedList,
   StatusBadge,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type RelatedListState,
 } from "../../design-system";
+import { formatProjectScope } from "../projects/schemas";
 import { safeMessage } from "../../api/errors";
 import type { ClientDocument, Project } from "../../api/resource-schemas";
 import { sumMinor } from "../../domain/money";
@@ -81,34 +86,36 @@ export function ClientRelatedTab({
   invoices: UseQueryResult<ClientDocument[]>;
 }) {
   const documentColumns: ColumnDef<ClientDocument>[] = [
-    {
-      accessorKey: "reference",
-      header: "Reference",
-      cell: ({ row }) => (
-        <Link
-          to={`${base}/${row.original.kind === "quote" ? "quotes" : "invoices"}/${row.original.id}`}
-        >
-          {row.original.reference}
-        </Link>
-      ),
-    },
-    {
+    tableTokenColumn(
+      {
+        accessorKey: "reference",
+        header: "Reference",
+        cell: ({ row }) => (
+          <Link
+            to={`${base}/${row.original.kind === "quote" ? "quotes" : "invoices"}/${row.original.id}`}
+          >
+            {row.original.reference}
+          </Link>
+        ),
+      },
+      "reference",
+    ),
+    tableTokenColumn({
       accessorKey: "issue_date",
       header: "Date",
       cell: ({ row }) => <DateText value={row.original.issue_date} />,
-    },
-    { accessorKey: "project", header: "Project" },
-    {
+    }),
+    tableTextColumn({ accessorKey: "project", header: "Project" }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain={row.original.kind} value={row.original.status} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "total",
       header: "Gross amount",
-      meta: { align: "right" },
       cell: ({ row }) => {
         try {
           const currency = transactionCurrency(
@@ -116,7 +123,7 @@ export function ClientRelatedTab({
             organizationCurrency,
           );
           return (
-            <MoneyText
+            <CurrencyAmount
               currency={currency}
               minor={savedMinor(
                 row.original.total_minor,
@@ -129,10 +136,10 @@ export function ClientRelatedTab({
           return <span>Review saved currency</span>;
         }
       },
-    },
+    }),
   ];
   const projectColumns: ColumnDef<Project>[] = [
-    {
+    tableTextColumn({
       accessorKey: "name",
       header: "Project",
       cell: ({ row }) => (
@@ -140,15 +147,19 @@ export function ClientRelatedTab({
           {row.original.name}
         </Link>
       ),
-    },
-    { accessorKey: "tagline", header: "Scope" },
-    {
+    }),
+    tableTextColumn({
+      accessorKey: "tagline",
+      header: "Scope",
+      cell: ({ row }) => formatProjectScope(row.original.tagline),
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="project" value={row.original.status} />
       ),
-    },
+    }),
   ];
   const quoteTotal = quoteTotals(quotes.data ?? [], organizationCurrency);
   return (

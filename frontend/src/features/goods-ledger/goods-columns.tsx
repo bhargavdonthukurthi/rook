@@ -5,6 +5,9 @@ import {
   DateText,
   RowActions,
   StatusBadge,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type RowActionItem,
 } from "../../design-system";
 import type { GoodsHolding } from "../../api/goods";
@@ -43,129 +46,132 @@ export function goodsColumns({
   actions: GoodsActions;
 }): ColumnDef<GoodsHolding>[] {
   const columns: ColumnDef<GoodsHolding>[] = [
-    {
-      id: "ticket_ref",
-      header: "Ticket",
-      enableSorting: false,
-      cell: ({ row }) => row.original.ticket_ref || <Unset />,
-    },
+    tableTokenColumn(
+      {
+        id: "ticket_ref",
+        header: "Ticket",
+        enableSorting: false,
+        cell: ({ row }) => row.original.ticket_ref || <Unset />,
+      },
+      "reference",
+    ),
   ];
   if (showCustomer)
-    columns.push({
-      id: "customer",
-      header: "Customer",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Link to={customerHref(row.original.client_id)}>
-          {row.original.client_name}
-        </Link>
-      ),
-    });
+    columns.push(
+      tableTextColumn({
+        id: "customer",
+        header: "Customer",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Link to={customerHref(row.original.client_id)}>
+            {row.original.client_name}
+          </Link>
+        ),
+      }),
+    );
   columns.push(
-    {
+    tableTextColumn({
       id: "description",
       header: "Description",
       enableSorting: false,
       cell: ({ row }) => row.original.description,
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "entry_date",
       header: "Received",
       enableSorting: false,
       cell: ({ row }) => <DateText value={row.original.entry_date} />,
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "quantity",
       header: "Qty received",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) =>
         quantityWithUnit(row.original.quantity_milli, row.original.unit),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "released",
       header: "Released",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) =>
         quantityWithUnit(row.original.released_milli, row.original.unit),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "held",
       header: "Still held",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => (
         <strong>
           {quantityWithUnit(row.original.held_milli, row.original.unit)}
         </strong>
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       id: "status",
       header: "Status",
       enableSorting: false,
       cell: ({ row }) => (
         <StatusBadge domain="goods" value={row.original.status} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       id: "days_held",
       header: "Days held",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => {
         const days = isStillHeld(row.original)
           ? daysHeld(row.original.entry_date, today)
           : undefined;
         return days === undefined ? <Unset /> : daysHeldText(days);
       },
-    },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const holding = row.original;
-        const items: RowActionItem[] = [
-          {
-            label: "View releases",
-            icon: <History />,
-            onSelect: () => actions.view(holding),
-          },
-        ];
-        if (canEdit)
-          items.push({
-            label: "Edit",
-            icon: <Pencil />,
-            onSelect: () => actions.edit(holding),
-          });
-        if (canManage)
-          items.push({
-            label: "Delete",
-            icon: <Trash2 />,
-            destructive: true,
-            onSelect: () => actions.remove(holding),
-          });
-        return (
-          <RowActions
-            subject={holding.description}
-            primary={
-              canCounter && isStillHeld(holding)
-                ? {
-                    label: "Release",
-                    icon: <ArrowDownToLine />,
-                    onSelect: () => actions.release(holding),
-                  }
-                : undefined
-            }
-            items={items}
-          />
-        );
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        enableHiding: false,
+        cell: ({ row }) => {
+          const holding = row.original;
+          const items: RowActionItem[] = [
+            {
+              label: "View releases",
+              icon: <History />,
+              onSelect: () => actions.view(holding),
+            },
+          ];
+          if (canEdit)
+            items.push({
+              label: "Edit",
+              icon: <Pencil />,
+              onSelect: () => actions.edit(holding),
+            });
+          if (canManage)
+            items.push({
+              label: "Delete",
+              icon: <Trash2 />,
+              destructive: true,
+              onSelect: () => actions.remove(holding),
+            });
+          return (
+            <RowActions
+              subject={holding.description}
+              primary={
+                canCounter && isStillHeld(holding)
+                  ? {
+                      label: "Release",
+                      icon: <ArrowDownToLine />,
+                      onSelect: () => actions.release(holding),
+                    }
+                  : undefined
+              }
+              items={items}
+            />
+          );
+        },
       },
-    },
+      "actions",
+    ),
   );
   return columns;
 }

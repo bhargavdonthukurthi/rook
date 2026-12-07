@@ -96,6 +96,24 @@ describe("pdf-common utilities", () => {
         isPaid: true,
       }),
     ).toBe("CASH MEMO");
+    // UAE TRN-registered businesses emit TAX INVOICE or SIMPLIFIED TAX INVOICE (never BILL OF SUPPLY)
+    expect(
+      resolveSaleDocumentTitle({
+        hasGstin: true,
+        totalTaxMinor: 0,
+        isPaid: true,
+        isUae: true,
+      }),
+    ).toBe("TAX INVOICE");
+    expect(
+      resolveSaleDocumentTitle({
+        hasGstin: true,
+        totalTaxMinor: 500,
+        isPaid: true,
+        isUae: true,
+        isSimplified: true,
+      }),
+    ).toBe("SIMPLIFIED TAX INVOICE");
     expect(
       resolveSaleDocumentTitle({
         hasGstin: false,

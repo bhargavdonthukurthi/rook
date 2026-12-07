@@ -3,6 +3,8 @@ export * from "./dialogs";
 export * from "./dropdown-menu";
 export * from "./display";
 export * from "./data-table";
+export * from "./table-columns";
+export * from "./currency-amount";
 export * from "./theme";
 export * from "./table-url";
 export * from "./inline-alert";

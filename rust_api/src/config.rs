@@ -122,6 +122,49 @@ impl Config {
             .unwrap_or_else(|| "gemini-2.5-flash".to_string())
     }
 
+    pub fn public_app_url(&self) -> String {
+        env::var("PUBLIC_APP_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "http://localhost:3000".to_string())
+    }
+
+    pub fn resend_api_key(&self) -> Option<String> {
+        env::var("RESEND_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn postmark_server_token(&self) -> Option<String> {
+        env::var("POSTMARK_SERVER_TOKEN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn email_from_address(&self) -> Option<String> {
+        env::var("EMAIL_FROM_ADDRESS")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn stripe_secret_key(&self) -> Option<String> {
+        env::var("STRIPE_SECRET_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    pub fn stripe_webhook_secret(&self) -> Option<String> {
+        env::var("STRIPE_WEBHOOK_SECRET")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     pub fn gemini_api_base_url(&self) -> String {
         env::var("GEMINI_API_BASE_URL")
             .ok()

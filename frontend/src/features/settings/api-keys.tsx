@@ -20,6 +20,8 @@ import {
   RHFSelect,
   RowActions,
   InlineAlert,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -256,7 +258,7 @@ export function ApiKeysSection() {
 
   const columns = useMemo<ColumnDef<ApiKeyInfo>[]>(
     () => [
-      {
+      tableTextColumn({
         accessorKey: "name",
         header: "Name",
         cell: ({ row }) => (
@@ -272,8 +274,8 @@ export function ApiKeysSection() {
             </span>
           </div>
         ),
-      },
-      {
+      }),
+      tableTextColumn({
         accessorKey: "scopes",
         header: "Scopes",
         cell: ({ row }) => {
@@ -291,8 +293,8 @@ export function ApiKeysSection() {
             </div>
           );
         },
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "expires_at",
         header: "Expires",
         cell: ({ row }) => (
@@ -305,8 +307,8 @@ export function ApiKeysSection() {
             />
           </div>
         ),
-      },
-      {
+      }),
+      tableTokenColumn({
         accessorKey: "last_used_at",
         header: "Last Used",
         cell: ({ row }) => (
@@ -316,24 +318,27 @@ export function ApiKeysSection() {
             missing="Never used"
           />
         ),
-      },
-      {
-        id: "actions",
-        header: "Actions",
-        cell: ({ row }) =>
-          row.original.revoked_at ? (
-            <Badge>Revoked</Badge>
-          ) : (
-            <RowActions
-              subject={row.original.name}
-              primary={{
-                label: "Revoke",
-                icon: <Trash2 />,
-                onSelect: () => setRemove(row.original),
-              }}
-            />
-          ),
-      },
+      }),
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: "Actions",
+          cell: ({ row }) =>
+            row.original.revoked_at ? (
+              <Badge>Revoked</Badge>
+            ) : (
+              <RowActions
+                subject={row.original.name}
+                primary={{
+                  label: "Revoke",
+                  icon: <Trash2 />,
+                  onSelect: () => setRemove(row.original),
+                }}
+              />
+            ),
+        },
+        "actions",
+      ),
     ],
     [],
   );

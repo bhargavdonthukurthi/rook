@@ -2,13 +2,17 @@ import { useMemo } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Landmark, Undo2, WalletCards } from "lucide-react";
 import {
+  CurrencyAmount,
   DataTable,
   EmptyState,
   ErrorState,
+  InlineAlert,
   MoneyText,
   RelatedList,
   SummaryStrip,
   SummaryTile,
+  tableAmountColumn,
+  tableTokenColumn,
   type RelatedListState,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
@@ -16,6 +20,7 @@ import { useTaxSummary, type TaxSlot } from "../../api/reports";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatCalendarDate } from "../../domain/dates";
 import { formatNumber } from "../../domain/number-format";
+import { formatMoney } from "../../domain/money";
 import { formatTaxRate } from "../../domain/sales-tax";
 import { ExportButton } from "../exports/public";
 import { SalesRangeBar } from "../sales/public";
@@ -31,13 +36,13 @@ function slotColumns<T extends TaxSlot>(
   currency: string,
   label: string,
 ): ColumnDef<T>[] {
-  const money = (id: string, header: string, pick: (row: T) => number): ColumnDef<T> => ({
-    id,
-    header,
-    enableSorting: false,
-    meta: { align: "right" },
-    cell: ({ row }) => <MoneyText minor={pick(row.original)} currency={currency} />,
-  });
+  const money = (id: string, header: string, pick: (row: T) => number): ColumnDef<T> =>
+    tableAmountColumn({
+      id,
+      header,
+      enableSorting: false,
+      cell: ({ row }) => <CurrencyAmount minor={pick(row.original)} currency={currency} />,
+    });
   return [
     money("sales", "Sales before tax", (row) => row.sales_taxable_minor),
     money("charged", `${label} charged`, (row) => row.sales_tax_minor),
@@ -63,24 +68,24 @@ export function TaxPanel() {
 
   const rateColumns = useMemo<ColumnDef<RateRow>[]>(
     () => [
-      {
+      tableTokenColumn({
         id: "rate",
         header: "Rate",
         enableSorting: false,
         cell: ({ row }) => formatTaxRate(row.original.rate),
-      },
+      }),
       ...slotColumns<RateRow>(reportCurrency, label),
     ],
     [reportCurrency, label],
   );
   const monthColumns = useMemo<ColumnDef<MonthRow>[]>(
     () => [
-      {
+      tableTokenColumn({
         id: "month",
         header: "Month",
         enableSorting: false,
         cell: ({ row }) => monthLabel(row.original.month),
-      },
+      }),
       ...slotColumns<MonthRow>(reportCurrency, label),
     ],
     [reportCurrency, label],
@@ -116,7 +121,9 @@ export function TaxPanel() {
     data !== undefined &&
     !data.tax.enabled &&
     data.by_rate.length === 0 &&
-    data.by_month.length === 0;
+    data.by_month.length === 0 &&
+    (data.b2b_invoices_count ?? 0) === 0 &&
+    (data.input_purchases_count ?? 0) === 0;
   if (none)
     return (
       <>
@@ -134,6 +141,11 @@ export function TaxPanel() {
       {bar}
       {data?.tax.registration_number && (
         <p className="reports-note">{`Registration number: ${data.tax.registration_number}`}</p>
+      )}
+      {data && data.other_currency_count > 0 && (
+        <InlineAlert tone="info">
+          {`${formatNumber(data.other_currency_count)} ${data.other_currency_count === 1 ? "entry" : "entries"} in another currency ${data.other_currency_count === 1 ? "is" : "are"} not included in these figures.`}
+        </InlineAlert>
       )}
       <div className="reports-strip" data-tiles="3" aria-busy={pending || undefined}>
         <SummaryStrip label="Tax totals">
@@ -171,6 +183,44 @@ export function TaxPanel() {
           />
         </SummaryStrip>
       </div>
+      {data?.vat_201 && (
+        <div className="reports-strip" data-tiles="4" aria-busy={pending || undefined}>
+          <SummaryStrip label="VAT 201 Output & Input Summary">
+            <SummaryTile
+              label="Standard supplies (5%)"
+              icon={Landmark}
+              tone="info"
+              pending={pending}
+              value={<MoneyText minor={data.vat_201.standard_rated_supplies_minor} currency={reportCurrency} />}
+              scope={`Output VAT: ${formatMoney(data.vat_201.standard_rated_vat_minor, reportCurrency)} · Zero-rated: ${formatMoney(data.vat_201.zero_rated_supplies_minor, reportCurrency)}`}
+            />
+            <SummaryTile
+              label="Exempt & Reverse Charge"
+              icon={Landmark}
+              tone="neutral"
+              pending={pending}
+              value={<MoneyText minor={data.vat_201.exempt_supplies_minor + data.vat_201.reverse_charge_supplies_minor} currency={reportCurrency} />}
+              scope="Exempt + RCM supplies"
+            />
+            <SummaryTile
+              label="Recoverable Input VAT"
+              icon={Undo2}
+              tone="neutral"
+              pending={pending}
+              value={<MoneyText minor={data.vat_201.recoverable_input_vat_minor} currency={reportCurrency} />}
+              scope={`${formatNumber(data.input_purchases_count ?? 0)} supplier bills`}
+            />
+            <SummaryTile
+              label="Net VAT Payable"
+              icon={WalletCards}
+              tone="success"
+              pending={pending}
+              value={<MoneyText minor={data.vat_201.net_vat_payable_minor} currency={reportCurrency} />}
+              scope="Output VAT less Input VAT"
+            />
+          </SummaryStrip>
+        </div>
+      )}
       <div className="reports-two-cards">
         <RelatedList
           title={`${label} by rate`}

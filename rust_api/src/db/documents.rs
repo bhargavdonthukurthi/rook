@@ -83,6 +83,10 @@ pub struct DocumentPayload {
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default)]
+    pub credited_document_id: Option<i64>,
+    #[serde(default)]
+    pub prices_include_tax: bool,
+    #[serde(default)]
     pub meta_json: Value,
 }
 
@@ -119,6 +123,8 @@ impl Default for DocumentPayload {
             round_off: 0.0,
             expected_updated_at: None,
             currency: None,
+            credited_document_id: None,
+            prices_include_tax: false,
             meta_json: json!({}),
         }
     }
@@ -127,6 +133,8 @@ impl Default for DocumentPayload {
 pub const PRE_ISSUE_STATUSES: &[&str] = &["draft", "open", "pending_approval"];
 pub const PAYMENT_DRIVEN_STATUSES: &[&str] = &["partially_paid", "paid", "paid_retention"];
 pub const PAYABLE_STATUSES: &[&str] = &["approved", "overdue", "partially_paid", "paid_retention"];
+pub const CREDIT_NOTE_STATUSES: &[&str] =
+    &["draft", "open", "pending_approval", "approved", "void"];
 pub const INVOICE_STATUSES: &[&str] = &[
     "draft",
     "open",
@@ -263,7 +271,10 @@ fn parse_table_number(raw: &str) -> f64 {
     }
 }
 
-fn single_custom_table_subtotal_minor(table: &serde_json::Map<String, Value>, exponent: i32) -> i64 {
+fn single_custom_table_subtotal_minor(
+    table: &serde_json::Map<String, Value>,
+    exponent: i32,
+) -> i64 {
     let headers_len = table
         .get("headers")
         .and_then(|v| v.as_array())
@@ -395,6 +406,187 @@ pub fn compute_breakdown(
     }
 }
 
+pub fn normalize_tax_category(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("zero_rated") | Some("zero-rated") | Some("zero") => "zero_rated",
+        Some("exempt") => "exempt",
+        Some("reverse_charge") | Some("reverse-charge") | Some("rcm") => "reverse_charge",
+        _ => "standard",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_tax_aware_breakdown(
+    lines: Option<&[(i64, String, Option<f64>)]>,
+    subtotal_minor: i64,
+    exponent: i32,
+    discount_value: f64,
+    discount_is_percent: bool,
+    doc_tax_percent: f64,
+    prices_include_tax: bool,
+    shipping_charges: f64,
+    adjustment: f64,
+    round_off: f64,
+    retention_percent: f64,
+) -> (Breakdown, Value) {
+    let has_line_overrides = lines
+        .map(|arr| {
+            arr.iter()
+                .any(|(_, cat, rate)| cat != "standard" || rate.is_some())
+        })
+        .unwrap_or(false);
+
+    if !has_line_overrides && !prices_include_tax {
+        let b = compute_breakdown(
+            subtotal_minor,
+            exponent,
+            discount_value,
+            discount_is_percent,
+            doc_tax_percent,
+            shipping_charges,
+            adjustment,
+            round_off,
+            retention_percent,
+        );
+        let categories = if b.net != 0 || b.tax != 0 {
+            vec![json!({
+                "category": "standard",
+                "rate": doc_tax_percent,
+                "taxable_minor": b.net,
+                "tax_minor": b.tax,
+            })]
+        } else {
+            Vec::new()
+        };
+        let summary = json!({
+            "prices_include_tax": false,
+            "categories": categories,
+            "total_taxable_minor": b.net,
+            "total_tax_minor": b.tax,
+        });
+        return (b, summary);
+    }
+
+    let discount_minor = if discount_is_percent {
+        percent_of(subtotal_minor, discount_value)
+    } else {
+        to_minor(discount_value, exponent)
+    };
+
+    let shipping = to_minor(shipping_charges, exponent);
+    let adjust = to_minor(adjustment, exponent);
+    let rounding = to_minor(round_off, exponent);
+
+    let fallback_lines;
+    let line_slice: &[(i64, String, Option<f64>)] = match lines {
+        Some(arr) if !arr.is_empty() && subtotal_minor != 0 => arr,
+        _ => {
+            fallback_lines = vec![(subtotal_minor, "standard".to_string(), None)];
+            &fallback_lines
+        }
+    };
+
+    let total_raw: i64 = line_slice.iter().map(|(amt, _, _)| *amt).sum();
+    let mut alloc_discounts = vec![0i64; line_slice.len()];
+    if discount_minor != 0 && total_raw != 0 {
+        let mut allocated = 0i64;
+        let mut max_idx = 0usize;
+        let mut max_val = -1i64;
+        for (i, (amt, _, _)) in line_slice.iter().enumerate() {
+            if amt.abs() > max_val {
+                max_val = amt.abs();
+                max_idx = i;
+            }
+            let d = (((*amt as i128) * (discount_minor as i128)) / (total_raw as i128)) as i64;
+            alloc_discounts[i] = d;
+            allocated += d;
+        }
+        alloc_discounts[max_idx] += discount_minor - allocated;
+    }
+
+    let mut buckets: std::collections::BTreeMap<(String, i64), (i64, i64, f64)> =
+        std::collections::BTreeMap::new();
+    let mut net_total = 0i64;
+    let mut tax_total = 0i64;
+    let mut ex_tax_subtotal = 0i64;
+
+    for (i, (raw_amt, cat, explicit_rate)) in line_slice.iter().enumerate() {
+        let discounted = *raw_amt - alloc_discounts[i];
+        let eff_rate = match cat.as_str() {
+            "zero_rated" | "exempt" => 0.0,
+            "reverse_charge" => 0.0,
+            _ => explicit_rate.unwrap_or(doc_tax_percent).max(0.0),
+        };
+        let (line_ex_raw, line_taxable, line_tax) = if prices_include_tax && eff_rate > 0.0 {
+            let divisor = 100.0 + eff_rate;
+            let net_after_disc = ((discounted as f64) * 100.0 / divisor).round() as i64;
+            let raw_ex = ((*raw_amt as f64) * 100.0 / divisor).round() as i64;
+            (raw_ex, net_after_disc, discounted - net_after_disc)
+        } else {
+            (*raw_amt, discounted, percent_of(discounted, eff_rate))
+        };
+        ex_tax_subtotal += line_ex_raw;
+        net_total += line_taxable;
+        tax_total += line_tax;
+
+        let display_rate = if cat == "reverse_charge" {
+            explicit_rate.unwrap_or(doc_tax_percent).max(0.0)
+        } else {
+            eff_rate
+        };
+        let rate_key = (display_rate * 1000.0).round() as i64;
+        let entry = buckets
+            .entry((cat.clone(), rate_key))
+            .or_insert((0, 0, display_rate));
+        entry.0 += line_taxable;
+        entry.1 += line_tax;
+    }
+
+    let actual_discount = if prices_include_tax {
+        ex_tax_subtotal - net_total
+    } else {
+        discount_minor
+    };
+    let total = net_total + tax_total + shipping + adjust + rounding;
+    let retention = percent_of(total, retention_percent);
+    let balance = total - retention;
+
+    let categories: Vec<Value> = buckets
+        .into_iter()
+        .map(|((cat, _), (taxable_m, tax_m, rate))| {
+            json!({
+                "category": cat,
+                "rate": rate,
+                "taxable_minor": taxable_m,
+                "tax_minor": tax_m,
+            })
+        })
+        .collect();
+
+    let summary = json!({
+        "prices_include_tax": prices_include_tax,
+        "categories": categories,
+        "total_taxable_minor": net_total,
+        "total_tax_minor": tax_total,
+    });
+
+    (
+        Breakdown {
+            subtotal: ex_tax_subtotal,
+            discount: actual_discount,
+            net: net_total,
+            tax: tax_total,
+            shipping,
+            adjustment: adjust,
+            round_off: rounding,
+            total,
+            retention,
+            balance,
+        },
+        summary,
+    )
+}
+
 pub fn allowed_transitions(
     kind: &str,
     current: &str,
@@ -424,6 +616,15 @@ pub fn allowed_transitions(
         }
         ("quote", "approved") => vec![],
         ("quote", "rejected") => vec!["draft".to_string()],
+        ("credit_note", "draft")
+        | ("credit_note", "open")
+        | ("credit_note", "pending_approval") => {
+            let mut list = vec!["draft", "pending_approval", "approved", "void"];
+            list.retain(|s| *s != current);
+            list.into_iter().map(String::from).collect()
+        }
+        ("credit_note", "approved") => vec!["void".to_string()],
+        ("credit_note", "void") => vec![],
         _ => {
             let mut list = vec!["draft", "open", "pending_approval", "approved"];
             list.retain(|s| *s != current);
@@ -528,31 +729,116 @@ pub async fn get_paid_minor(db: &Connection, org_id: i64, invoice_id: i64) -> i6
     }
 }
 
+pub async fn get_credited_minor(db: &Connection, org_id: i64, invoice_id: i64) -> i64 {
+    let check = db
+        .prepare("SELECT credited_document_id FROM documents LIMIT 1")
+        .await;
+    if check.is_err() {
+        return 0;
+    }
+    let stmt = match db
+        .prepare(
+            "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status = 'approved'",
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(_) => return 0,
+    };
+    match stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(invoice_id),
+        ])
+        .await
+    {
+        Ok(mut rows) => {
+            if let Ok(Some(row)) = rows.next().await {
+                row_to_json(&row)
+                    .ok()
+                    .and_then(|j| j.get("credited").and_then(|v| v.as_i64()))
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        }
+        Err(_) => 0,
+    }
+}
+
+pub async fn get_total_active_credit_minor(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+    exclude_doc_id: Option<i64>,
+) -> i64 {
+    let check = db
+        .prepare("SELECT credited_document_id FROM documents LIMIT 1")
+        .await;
+    if check.is_err() {
+        return 0;
+    }
+    let sql = if exclude_doc_id.is_some() {
+        "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void' AND id != ?"
+    } else {
+        "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void'"
+    };
+    let mut args = vec![
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(invoice_id),
+    ];
+    if let Some(ex) = exclude_doc_id {
+        args.push(LibsqlValue::Integer(ex));
+    }
+    if let Ok(stmt) = db.prepare(sql).await
+        && let Ok(mut rows) = stmt.query(args).await
+        && let Ok(Some(row)) = rows.next().await
+    {
+        return row_to_json(&row)
+            .ok()
+            .and_then(|j| j.get("credited").and_then(|v| v.as_i64()))
+            .unwrap_or(0);
+    }
+    0
+}
+
+pub fn derive_invoice_state_with_credit(
+    total_minor: i64,
+    retention_minor: i64,
+    credited_minor: i64,
+    paid_minor: i64,
+    current_status: &str,
+) -> (i64, String) {
+    let collectible = std::cmp::max(0, total_minor - retention_minor - credited_minor);
+    let balance = std::cmp::max(0, collectible - paid_minor);
+    let effective_settled = paid_minor + credited_minor;
+    let status = if effective_settled <= 0
+        && (current_status == "paid"
+            || current_status == "paid_retention"
+            || current_status == "partially_paid")
+    {
+        "approved".to_string()
+    } else if effective_settled > 0 && balance == 0 {
+        if retention_minor > 0 && (paid_minor + credited_minor) < total_minor {
+            "paid_retention".to_string()
+        } else {
+            "paid".to_string()
+        }
+    } else if paid_minor > 0 || credited_minor > 0 {
+        "partially_paid".to_string()
+    } else {
+        current_status.to_string()
+    };
+    (balance, status)
+}
+
 pub fn derive_invoice_state(
     total_minor: i64,
     retention_minor: i64,
     paid_minor: i64,
     current_status: &str,
 ) -> (i64, String) {
-    let balance = std::cmp::max(0, total_minor - retention_minor - paid_minor);
-    let status = if paid_minor <= 0
-        && (current_status == "paid"
-            || current_status == "paid_retention"
-            || current_status == "partially_paid")
-    {
-        "approved".to_string()
-    } else if paid_minor > 0 && balance == 0 {
-        if retention_minor > 0 && paid_minor < total_minor {
-            "paid_retention".to_string()
-        } else {
-            "paid".to_string()
-        }
-    } else if paid_minor > 0 {
-        "partially_paid".to_string()
-    } else {
-        current_status.to_string()
-    };
-    (balance, status)
+    derive_invoice_state_with_credit(total_minor, retention_minor, 0, paid_minor, current_status)
 }
 
 pub fn issued_invoice_changes(
@@ -727,6 +1013,8 @@ pub async fn claim_reference(
         if rows.next().await?.is_some() {
             let cap_kind = if kind == "invoice" {
                 "Invoice"
+            } else if kind == "credit_note" {
+                "Credit note"
             } else {
                 "Quote"
             };
@@ -736,6 +1024,45 @@ pub async fn claim_reference(
             )));
         }
         return Ok(requested.to_string());
+    }
+
+    if kind == "credit_note" {
+        for offset in 1..51 {
+            let next_num = {
+                let mut rows = db
+                    .query(
+                        "SELECT COUNT(*) + ? AS next_num FROM documents WHERE org_id = ? AND kind = 'credit_note'",
+                        [LibsqlValue::Integer(offset), LibsqlValue::Integer(org_id)],
+                    )
+                    .await?;
+                if let Some(row) = rows.next().await? {
+                    let j = row_to_json(&row)?;
+                    j.get("next_num").and_then(|v| v.as_i64()).unwrap_or(1)
+                } else {
+                    1
+                }
+            };
+            let candidate = format!("CN-{:04}", next_num);
+            let is_available = {
+                let mut check_rows = db
+                    .query(
+                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Text(kind.to_string()),
+                            LibsqlValue::Text(candidate.clone()),
+                        ],
+                    )
+                    .await?;
+                check_rows.next().await?.is_none()
+            };
+            if is_available {
+                return Ok(candidate);
+            }
+        }
+        return Err(AppError::Conflict(
+            "Could not allocate a free credit note number".to_string(),
+        ));
     }
 
     let (prefix_col, counter_col, default_prefix) = if kind == "invoice" {
@@ -874,7 +1201,10 @@ pub async fn list_by_org_and_kind_paginated(
     } else {
         "*"
     };
-    let mut sql = format!("SELECT {} FROM documents WHERE org_id = ? AND kind = ?", cols);
+    let mut sql = format!(
+        "SELECT {} FROM documents WHERE org_id = ? AND kind = ?",
+        cols
+    );
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Text(kind.to_string()),
@@ -972,6 +1302,38 @@ pub async fn find_by_id_with_client(
         doc_obj.insert("client".to_string(), client);
     }
 
+    let doc_kind = doc_obj
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("invoice")
+        .to_string();
+    if doc_kind == "invoice" {
+        if let Ok(mut cn_rows) = db
+            .query(
+                "SELECT id, reference, status, issue_date, total, total_minor, currency, tax_amount_minor \
+                 FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? ORDER BY id DESC",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(document_id),
+                ],
+            )
+            .await
+        {
+            let mut list = Vec::new();
+            while let Ok(Some(row)) = cn_rows.next().await {
+                if let Ok(j) = row_to_json(&row) {
+                    list.push(j);
+                }
+            }
+            doc_obj.insert("credit_notes".to_string(), Value::Array(list));
+        }
+    } else if doc_kind == "credit_note"
+        && let Some(orig_id) = doc_obj.get("credited_document_id").and_then(|v| v.as_i64())
+        && let Ok(Some(orig)) = find_by_id(db, org_id, orig_id).await
+    {
+        doc_obj.insert("credited_invoice".to_string(), orig);
+    }
+
     Ok(Some(Value::Object(doc_obj)))
 }
 
@@ -1024,10 +1386,35 @@ pub async fn save_document_with_modules(
     enabled_modules: Option<&std::collections::HashSet<String>>,
 ) -> Result<Value, AppError> {
     let mut loaded_modules: Option<std::collections::HashSet<String>> = None;
-    if payload.kind != "quote" && payload.kind != "invoice" {
+    if payload.kind != "quote" && payload.kind != "invoice" && payload.kind != "credit_note" {
         return Err(AppError::UnprocessableEntity(
             "kind must be quote or invoice".to_string(),
         ));
+    }
+
+    if payload.kind == "credit_note" {
+        let orig_id = payload.credited_document_id.ok_or_else(|| {
+            AppError::UnprocessableEntity(
+                "credited_document_id is required for a credit note".to_string(),
+            )
+        })?;
+        let orig = match find_by_id(db, org_id, orig_id).await? {
+            Some(d) => d,
+            None => return Err(AppError::ResourceNotFound),
+        };
+        let orig_kind = orig.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let orig_status = orig
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft");
+        if orig_kind != "invoice"
+            || PRE_ISSUE_STATUSES.contains(&orig_status)
+            || orig_status == "void"
+        {
+            return Err(AppError::UnprocessableEntity(
+                "Credit notes can only be issued against approved or paid invoices".to_string(),
+            ));
+        }
     }
 
     let meta_obj = payload.meta_json.as_object();
@@ -1174,6 +1561,8 @@ pub async fn save_document_with_modules(
     let status = normalize_status(&payload.status);
     let valid_statuses = if payload.kind == "invoice" {
         INVOICE_STATUSES
+    } else if payload.kind == "credit_note" {
+        CREDIT_NOTE_STATUSES
     } else {
         QUOTE_STATUSES
     };
@@ -1256,7 +1645,7 @@ pub async fn save_document_with_modules(
             .unwrap_or(0.0)
     };
 
-    let (items_json_val, subtotal_minor) = {
+    let (items_json_val, subtotal_minor, parsed_lines) = {
         let items_array: Option<Vec<Value>> = if let Some(arr) = payload.items_json.as_array() {
             Some(arr.clone())
         } else if let Some(s) = payload.items_json.as_str() {
@@ -1268,6 +1657,7 @@ pub async fn save_document_with_modules(
         if let Some(arr) = items_array {
             let mut subtotal = 0i64;
             let mut list = Vec::new();
+            let mut tax_lines: Vec<(i64, String, Option<f64>)> = Vec::new();
             for item in arr {
                 let itype = item
                     .get("type")
@@ -1289,13 +1679,33 @@ pub async fn save_document_with_modules(
                     .or_else(|| item.get("rate"))
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                subtotal += line_total_minor(itype, qty, price, exponent);
+                let line_minor = line_total_minor(itype, qty, price, exponent);
+                subtotal += line_minor;
+
+                let raw_cat = item
+                    .get("taxCategory")
+                    .or_else(|| item.get("tax_category"))
+                    .and_then(|v| v.as_str());
+                let tax_cat = normalize_tax_category(raw_cat).to_string();
+                let line_rate = item
+                    .get("taxRate")
+                    .or_else(|| item.get("tax_rate"))
+                    .and_then(|v| v.as_f64());
+
+                tax_lines.push((line_minor, tax_cat.clone(), line_rate));
+
                 let mut obj = json!({
                     "description": desc,
                     "quantity": qty,
                     "unitPrice": price,
                     "type": itype,
                 });
+                if raw_cat.is_some() {
+                    obj["taxCategory"] = json!(tax_cat);
+                }
+                if let Some(rate) = line_rate {
+                    obj["taxRate"] = json!(rate);
+                }
                 if let Some(iid) = item
                     .get("itemId")
                     .or_else(|| item.get("item_id"))
@@ -1308,7 +1718,7 @@ pub async fn save_document_with_modules(
             if subtotal == 0 && payload.total > 0.0 {
                 subtotal = to_minor(payload.total, exponent);
             }
-            (json!(list), subtotal)
+            (json!(list), subtotal, Some(tax_lines))
         } else if let Some(s) = payload.items_json.as_str() {
             let val = serde_json::from_str::<Value>(s).unwrap_or(json!([]));
             let computed = custom_table_subtotal_minor(&val, exponent);
@@ -1319,7 +1729,7 @@ pub async fn save_document_with_modules(
             } else {
                 0i64
             };
-            (val, subtotal)
+            (val, subtotal, None)
         } else {
             let computed = custom_table_subtotal_minor(&payload.items_json, exponent);
             let subtotal = if computed != 0 {
@@ -1329,21 +1739,52 @@ pub async fn save_document_with_modules(
             } else {
                 0i64
             };
-            (payload.items_json.clone(), subtotal)
+            (payload.items_json.clone(), subtotal, None)
         }
     };
 
-    let b = compute_breakdown(
+    let (b, tax_summary_val) = compute_tax_aware_breakdown(
+        parsed_lines.as_deref(),
         subtotal_minor,
         exponent,
         discount_value,
         discount_is_percent,
         payload.tax_percent,
+        payload.prices_include_tax,
         shipping_charges,
         adjustment,
         round_off,
         retention_percent,
     );
+
+    if payload.kind == "credit_note" {
+        if b.total <= 0 {
+            return Err(AppError::UnprocessableEntity(
+                "Credit note total must be greater than 0".to_string(),
+            ));
+        }
+        if let Some(orig_id) = payload.credited_document_id
+            && let Some(orig) = find_by_id(db, org_id, orig_id).await?
+        {
+            let orig_total_minor = orig
+                .get("total_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or_else(|| {
+                    to_minor(
+                        orig.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        exponent,
+                    )
+                });
+            let active_credits =
+                get_total_active_credit_minor(db, org_id, orig_id, document_id).await;
+            if status != "void" && active_credits + b.total > orig_total_minor {
+                return Err(AppError::UnprocessableEntity(
+                    "Credit note total exceeds remaining creditable balance on the invoice"
+                        .to_string(),
+                ));
+            }
+        }
+    }
 
     let parse_items_value = |v: &Value| -> Value {
         if let Some(s) = v.as_str() {
@@ -1422,8 +1863,7 @@ pub async fn save_document_with_modules(
     let construction_layout_added = next_pdf_layout == "construction_subcontractor"
         && prev_pdf_layout != "construction_subcontractor";
     if retention_added_or_changed || boq_added || construction_layout_added {
-        if !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await?
-        {
+        if !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await? {
             return Err(AppError::ModuleNotEnabled("projects".to_string()));
         }
         if !crate::capabilities::org_has_feature(db, org_id, "milestone_billing").await? {
@@ -1441,6 +1881,15 @@ pub async fn save_document_with_modules(
     let paid_minor = if let Some(id) = document_id {
         if payload.kind == "invoice" {
             get_paid_minor(db, org_id, id).await
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let credited_minor = if let Some(id) = document_id {
+        if payload.kind == "invoice" {
+            get_credited_minor(db, org_id, id).await
         } else {
             0
         }
@@ -1481,7 +1930,13 @@ pub async fn save_document_with_modules(
                     )));
                 }
             }
-            derive_invoice_state(b.total, b.retention, paid_minor, &requested)
+            derive_invoice_state_with_credit(
+                b.total,
+                b.retention,
+                credited_minor,
+                paid_minor,
+                &requested,
+            )
         } else {
             (b.balance, requested)
         }
@@ -1537,6 +1992,8 @@ pub async fn save_document_with_modules(
         serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
     let items_json_str =
         serde_json::to_string(&items_json_val).unwrap_or_else(|_| "[]".to_string());
+    let tax_summary_str =
+        serde_json::to_string(&tax_summary_val).unwrap_or_else(|_| "{}".to_string());
 
     let final_id;
 
@@ -1697,6 +2154,27 @@ pub async fn save_document_with_modules(
         if existing_columns.contains("balance_due_minor") {
             set_clauses.push("balance_due_minor=?".to_string());
             args.push(LibsqlValue::Integer(balance_minor));
+        }
+        if existing_columns.contains("credited_document_id") {
+            set_clauses.push("credited_document_id=?".to_string());
+            args.push(
+                payload
+                    .credited_document_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
+        if existing_columns.contains("prices_include_tax") {
+            set_clauses.push("prices_include_tax=?".to_string());
+            args.push(LibsqlValue::Integer(if payload.prices_include_tax {
+                1
+            } else {
+                0
+            }));
+        }
+        if existing_columns.contains("tax_summary_json") {
+            set_clauses.push("tax_summary_json=?".to_string());
+            args.push(LibsqlValue::Text(tax_summary_str.clone()));
         }
 
         let mut where_clause = "org_id=? AND id=?".to_string();
@@ -1883,6 +2361,27 @@ pub async fn save_document_with_modules(
             cols.push("balance_due_minor".to_string());
             args.push(LibsqlValue::Integer(balance_minor));
         }
+        if existing_columns.contains("credited_document_id") {
+            cols.push("credited_document_id".to_string());
+            args.push(
+                payload
+                    .credited_document_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
+        if existing_columns.contains("prices_include_tax") {
+            cols.push("prices_include_tax".to_string());
+            args.push(LibsqlValue::Integer(if payload.prices_include_tax {
+                1
+            } else {
+                0
+            }));
+        }
+        if existing_columns.contains("tax_summary_json") {
+            cols.push("tax_summary_json".to_string());
+            args.push(LibsqlValue::Text(tax_summary_str.clone()));
+        }
 
         let placeholders = vec!["?"; cols.len()].join(", ");
         let sql = format!(
@@ -1938,12 +2437,282 @@ pub async fn save_document_with_modules(
         }
     }
 
+    if payload.kind == "credit_note"
+        && let Some(orig_id) = payload.credited_document_id
+    {
+        let prev_status = previous
+            .as_ref()
+            .and_then(|p| p.get("status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("draft");
+        if final_status == "approved" || prev_status == "approved" {
+            sync_credited_invoice_balance(db, org_id, orig_id, user_id).await?;
+        }
+    }
+
     match find_by_id_with_client(db, org_id, final_id).await? {
         Some(doc) => Ok(doc),
         None => Err(AppError::Internal(
             "Failed to read back saved document".to_string(),
         )),
     }
+}
+
+pub async fn sync_credited_invoice_balance(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+    user_id: i64,
+) -> Result<(), AppError> {
+    let Some(inv) = find_by_id(db, org_id, invoice_id).await? else {
+        return Ok(());
+    };
+    if inv.get("kind").and_then(|v| v.as_str()) != Some("invoice") {
+        return Ok(());
+    }
+    let current_status = inv
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("draft");
+    if current_status == "void" {
+        return Ok(());
+    }
+    let currency = inv
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .unwrap_or("AED");
+    let exp = currency_exponent(Some(currency));
+    let total_minor = inv
+        .get("total_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| {
+            to_minor(
+                inv.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                exp,
+            )
+        });
+    let retention_minor = inv
+        .get("retention_amount_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let paid_minor = get_paid_minor(db, org_id, invoice_id).await;
+    let credited_minor = get_credited_minor(db, org_id, invoice_id).await;
+    let (balance_minor, new_status) = derive_invoice_state_with_credit(
+        total_minor,
+        retention_minor,
+        credited_minor,
+        paid_minor,
+        current_status,
+    );
+    let balance_due = from_minor(balance_minor, exp);
+    let existing_cols = get_document_columns(db).await?;
+    if existing_cols.contains("balance_due_minor") {
+        db.execute(
+            "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Real(balance_due),
+                LibsqlValue::Integer(balance_minor),
+                LibsqlValue::Text(new_status.clone()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(invoice_id),
+            ],
+        )
+        .await?;
+    } else {
+        db.execute(
+            "UPDATE documents SET balance_due = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Real(balance_due),
+                LibsqlValue::Text(new_status.clone()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(invoice_id),
+            ],
+        )
+        .await?;
+    }
+    if new_status != current_status {
+        emit_event(
+            db,
+            org_id,
+            "document.status_changed",
+            "documents",
+            invoice_id,
+            Some(&json!({ "from": current_status, "to": new_status })),
+            Some(user_id),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn create_credit_note_for_invoice(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    may_manage: bool,
+    enabled_modules: Option<&HashSet<String>>,
+    invoice_id: i64,
+    mut override_val: Value,
+) -> Result<Value, AppError> {
+    let orig = match find_by_id(db, org_id, invoice_id).await? {
+        Some(doc) => doc,
+        None => return Err(AppError::ResourceNotFound),
+    };
+    let orig_kind = orig.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let orig_status = orig
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("draft");
+    if orig_kind != "invoice" || PRE_ISSUE_STATUSES.contains(&orig_status) || orig_status == "void"
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Credit notes can only be issued against approved or paid invoices".to_string(),
+        ));
+    }
+
+    let orig_items = match orig.get("items_json") {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!([])),
+        Some(v) => v.clone(),
+        None => json!([]),
+    };
+    let obj = override_val.as_object_mut();
+    let get_str = |key: &str| -> Option<String> {
+        obj.as_ref()
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_str())
+            .map(String::from)
+    };
+
+    let items_json = obj
+        .as_ref()
+        .and_then(|m| {
+            m.get("items_json")
+                .or_else(|| m.get("items"))
+                .or_else(|| m.get("lines"))
+        })
+        .cloned()
+        .filter(|v| !v.is_null())
+        .unwrap_or(orig_items);
+
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let status = get_str("status").unwrap_or_else(|| {
+        if may_manage {
+            "approved".to_string()
+        } else {
+            "draft".to_string()
+        }
+    });
+
+    let payload = DocumentPayload {
+        kind: "credit_note".to_string(),
+        client_id: orig.get("client_id").and_then(|v| v.as_i64()),
+        project_id: orig.get("project_id").and_then(|v| v.as_i64()),
+        reference: get_str("reference"),
+        recipient: get_str("recipient").or_else(|| {
+            orig.get("recipient")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        }),
+        client_email: get_str("client_email").unwrap_or_else(|| {
+            orig.get("client_email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        }),
+        client_address: get_str("client_address").unwrap_or_else(|| {
+            orig.get("client_address")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        }),
+        status,
+        issue_date: Some(get_str("issue_date").unwrap_or(today)),
+        due_date: None,
+        notes: get_str("notes").unwrap_or_else(|| {
+            format!(
+                "Credit note for invoice {}",
+                orig.get("reference").and_then(|v| v.as_str()).unwrap_or("")
+            )
+        }),
+        tax_percent: obj
+            .as_ref()
+            .and_then(|m| m.get("tax_percent"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or_else(|| {
+                orig.get("tax_percent")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            }),
+        items_json,
+        currency: orig
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .map(String::from),
+        credited_document_id: Some(invoice_id),
+        prices_include_tax: obj
+            .as_ref()
+            .and_then(|m| m.get("prices_include_tax"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| {
+                orig.get("prices_include_tax")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0)
+                    != 0
+            }),
+        discount_value: obj
+            .as_ref()
+            .and_then(|m| m.get("discount_value"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or_else(|| {
+                orig.get("discount_value")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            }),
+        discount_is_percent: obj
+            .as_ref()
+            .and_then(|m| m.get("discount_is_percent"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| {
+                orig.get("discount_is_percent")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(1)
+                    != 0
+            }),
+        meta_json: json!({
+            "credited_invoice_reference": orig.get("reference"),
+        }),
+        ..Default::default()
+    };
+
+    let created = save_document_with_modules(
+        db,
+        org_id,
+        payload,
+        None,
+        user_id,
+        may_manage,
+        enabled_modules,
+    )
+    .await?;
+
+    if let Some(cid) = created.get("id").and_then(|v| v.as_i64()) {
+        emit_event(
+            db,
+            org_id,
+            "credit_note.created",
+            "documents",
+            cid,
+            Some(&json!({
+                "credited_document_id": invoice_id,
+                "reference": created.get("reference"),
+                "total": created.get("total"),
+            })),
+            Some(user_id),
+        )
+        .await?;
+    }
+
+    Ok(created)
 }
 
 pub async fn set_document_status(
@@ -1971,6 +2740,8 @@ pub async fn set_document_status(
 
     let valid_statuses = if kind == "invoice" {
         INVOICE_STATUSES
+    } else if kind == "credit_note" {
+        CREDIT_NOTE_STATUSES
     } else {
         QUOTE_STATUSES
     };
@@ -2059,6 +2830,14 @@ pub async fn set_document_status(
             )
             .await?;
         }
+    }
+
+    if kind == "credit_note"
+        && let Some(orig_id) = document
+            .get("credited_document_id")
+            .and_then(|v| v.as_i64())
+    {
+        sync_credited_invoice_balance(db, org_id, orig_id, user_id).await?;
     }
 
     match find_by_id_with_client(db, org_id, document_id).await? {

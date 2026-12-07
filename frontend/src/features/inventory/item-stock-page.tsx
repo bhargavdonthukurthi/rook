@@ -19,6 +19,9 @@ import {
   StatusBadge,
   readTableState,
   statusLabel,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type HighlightField,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
@@ -92,58 +95,60 @@ function ItemStock({ id }: { id: number }) {
 
   const columns = useMemo<ColumnDef<StockMovement>[]>(
     () => [
-      {
+      tableTokenColumn({
         id: "date",
         header: "Date",
         enableSorting: false,
         cell: ({ row }) => <DateText value={row.original.movement_date} />,
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "reason",
         header: "Reason",
         enableSorting: false,
         cell: ({ row }) => (
           <StatusBadge domain="stock_reason" value={row.original.reason} />
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "quantity",
         header: "Quantity",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const milli = row.original.quantity_milli;
           return `${milli > 0 ? "+" : ""}${formatQuantity(milli, unit)}`;
         },
-      },
-      {
-        id: "reference",
-        header: "Reference",
-        enableSorting: false,
-        cell: ({ row }) => {
-          const text = movementReference(
-            row.original.reference_type,
-            row.original.reference_id,
-          );
-          if (!text)
-            return (
-              <>
-                <span aria-hidden="true">{"—"}</span>
-                <span className="sr-only">No reference</span>
-              </>
+      }),
+      tableTokenColumn(
+        {
+          id: "reference",
+          header: "Reference",
+          enableSorting: false,
+          cell: ({ row }) => {
+            const text = movementReference(
+              row.original.reference_type,
+              row.original.reference_id,
             );
-          // A sale made through customer accounts points at its account entry (the movement carries no customer id, so
-          // the customer's statement cannot be reached from here); the Sales page opens that entry when it is on.
-          return salesPage &&
-            row.original.reason === "sale" &&
-            row.original.reference_type === "account_entry" ? (
-            <Link to={`${base}/sales/${row.original.reference_id}`}>{text}</Link>
-          ) : (
-            text
-          );
+            if (!text)
+              return (
+                <>
+                  <span aria-hidden="true">{"—"}</span>
+                  <span className="sr-only">No reference</span>
+                </>
+              );
+            // A sale made through customer accounts points at its account entry (the movement carries no customer id, so
+            // the customer's statement cannot be reached from here); the Sales page opens that entry when it is on.
+            return salesPage &&
+              row.original.reason === "sale" &&
+              row.original.reference_type === "account_entry" ? (
+              <Link to={`${base}/sales/${row.original.reference_id}`}>{text}</Link>
+            ) : (
+              text
+            );
+          },
         },
-      },
-      {
+        "reference",
+      ),
+      tableTextColumn({
         id: "note",
         header: "Note",
         enableSorting: false,
@@ -154,7 +159,7 @@ function ItemStock({ id }: { id: number }) {
               <span className="sr-only">No note</span>
             </>
           ),
-      },
+      }),
     ],
     [unit, salesPage, base],
   );

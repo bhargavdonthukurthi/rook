@@ -433,6 +433,48 @@ export function RHFCheckbox<T extends FieldValues>({
   );
 }
 
+export function Checkbox({
+  checked,
+  onCheckedChange,
+  label,
+  disabled,
+  hint,
+}: {
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+  hint?: string;
+}) {
+  const id = useId();
+  return (
+    <div className="form-field checkbox-field">
+      <label
+        htmlFor={id}
+        className={cn(
+          "field-label inline-flex items-center gap-2.5 text-sm font-medium text-foreground cursor-pointer select-none",
+          disabled && "opacity-60 cursor-not-allowed",
+        )}
+      >
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onCheckedChange(e.target.checked)}
+          disabled={disabled}
+          className="h-4 w-4 rounded border-border text-primary accent-primary focus:ring-2 focus:ring-ring focus:ring-offset-1 transition-all cursor-pointer disabled:cursor-not-allowed"
+        />
+        <span>{label}</span>
+      </label>
+      {hint && (
+        <p id={`${id}-hint`} className="field-hint pl-6.5">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Multiline business text: profile addresses, client notes and stored bank details. */
 export function RHFTextarea<T extends FieldValues>({
   control,

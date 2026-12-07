@@ -4,7 +4,10 @@ import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { documentsApi, paymentsApi } from "../../api/documents";
 import type { RequestContext } from "../../api/client";
-export function useDocuments(kind: "invoice" | "quote", enabled = true) {
+export function useDocuments(
+  kind: "invoice" | "quote",
+  enabled = true,
+) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
@@ -15,12 +18,36 @@ export function useDocuments(kind: "invoice" | "quote", enabled = true) {
     retry: false,
   });
 }
+export function useAnyDocuments(
+  kind: "invoice" | "quote" | "credit_note",
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "documents", kind),
+    queryFn: ({ signal }) =>
+      documentsApi.listAny(store.api, context, kind, signal),
+    enabled,
+    retry: false,
+  });
+}
 export function useDocument(id: number | null) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "document", id),
     queryFn: ({ signal }) => documentsApi.get(store.api, context, id!, signal),
+    enabled: id !== null,
+    retry: false,
+  });
+}
+export function useAnyDocument(id: number | null) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "document", id),
+    queryFn: ({ signal }) => documentsApi.getAny(store.api, context, id!, signal),
     enabled: id !== null,
     retry: false,
   });

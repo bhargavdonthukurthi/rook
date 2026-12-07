@@ -162,6 +162,97 @@ export function AccountingSection() {
           </div>
         </div>
       </SettingsSection>
+
+      <SettingsSection
+        title="B2B Accounting Software & Ledger CSVs"
+        description={
+          isUae
+            ? "Download invoices, credit notes, payments, purchases, and Xero, QuickBooks, or ERP XML imports for the selected period."
+            : "Download invoices, credit notes, payments, purchases, and Xero/QuickBooks/Tally imports for the selected period."
+        }
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[
+            {
+              title: "Xero Invoices CSV",
+              desc: isUae
+                ? "Exact Xero import headers with UAE VAT 5% / Zero-rated / Exempt TaxTypes."
+                : "Exact Xero import headers with mapped invoice lines and tax types.",
+              route: "exports/accounting/xero",
+              name: "xero-invoices",
+              ext: "csv" as const,
+            },
+            {
+              title: "QuickBooks Online CSV",
+              desc: "QuickBooks Online invoice and credit memo import format.",
+              route: "exports/accounting/quickbooks",
+              name: "quickbooks-invoices",
+              ext: "csv" as const,
+            },
+            {
+              title: isUae ? "B2B Accounting Voucher XML" : "B2B Tally Sales XML",
+              desc: isUae
+                ? "B2B Invoices & Credit Notes mapped for standard ERP voucher XML import."
+                : "B2B Invoices & Credit Notes mapped for Tally Prime XML import.",
+              route: "exports/accounting/tally",
+              name: isUae ? "accounting-b2b-vouchers" : "tally-b2b",
+              ext: "xml" as const,
+            },
+            {
+              title: "Invoices Register CSV",
+              desc: "All issued & open B2B invoices with TRN, subtotal, VAT, retention & balance due.",
+              route: "invoices/export",
+              name: "invoices",
+              ext: "csv" as const,
+            },
+            {
+              title: "Credit Notes CSV",
+              desc: "Issued credit notes and VAT adjustments for the period.",
+              route: "credit-notes/export",
+              name: "credit-notes",
+              ext: "csv" as const,
+            },
+            {
+              title: "Invoice Payments CSV",
+              desc: "Multi-invoice allocations, payment groups, and unapplied customer credits.",
+              route: "payments/export",
+              name: "invoice-payments",
+              ext: "csv" as const,
+            },
+            {
+              title: "Supplier Purchases CSV",
+              desc: "Supplier bills and recoverable Input VAT for UAE VAT 201 preparation.",
+              route: "purchases/export",
+              name: "purchases",
+              ext: "csv" as const,
+            },
+          ].map((card) => (
+            <div key={card.route} className="p-4 border bg-card flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <p className="font-semibold text-sm text-foreground">{card.title}</p>
+                <p className="text-xs text-muted">{card.desc}</p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                pending={exporting.pending}
+                disabled={!manage}
+                onClick={() =>
+                  void exporting.start({
+                    route: card.route,
+                    name: card.name,
+                    extension: card.ext,
+                    query: queryParams,
+                  })
+                }
+              >
+                <Download aria-hidden="true" />
+                Download {card.ext.toUpperCase()}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </SettingsSection>
     </div>
   );
 }

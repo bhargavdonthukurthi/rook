@@ -21,6 +21,7 @@ export const STRICT_FEATURE_DIRS = [
   "organizations",
   "payment-applications",
   "payroll",
+  "portal",
   "price-book",
   "projects",
   "reports",

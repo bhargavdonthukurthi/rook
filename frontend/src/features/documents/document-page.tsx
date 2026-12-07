@@ -6,7 +6,7 @@ import { extraFields } from "./model";
 import { parseBankDetails } from "./bank-details";
 import { maskSecret } from "../employees/model";
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { Link, useParams, useLocation } from "react-router-dom";
+import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   Breadcrumbs,
   Button,
@@ -36,7 +36,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
-import { useDocument, useTransitions } from "./hooks";
+import { useAnyDocument, useTransitions } from "./hooks";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -58,7 +58,21 @@ import {
   transitionActions,
   StatusTransitionDialog,
 } from "./document-status";
-import { Copy, FileText, Pencil, Plus, Receipt } from "lucide-react";
+import {
+  DocumentActivityTimelinePanel,
+  IssueCreditNoteDialog,
+  SendDocumentEmailDialog,
+  SharePortalDialog,
+} from "./document-communications";
+import { Copy, FileText, Link2, Mail, Pencil, Plus, Receipt, ReceiptText } from "lucide-react";
+
+type DocKind = "invoice" | "quote" | "credit_note";
+const kindSegment = (k: DocKind) =>
+  k === "quote" ? "quotes" : k === "credit_note" ? "credit-notes" : "invoices";
+const kindPlural = (k: DocKind) =>
+  k === "quote" ? "Quotes" : k === "credit_note" ? "Credit notes" : "Invoices";
+const kindNoun = (k: DocKind) =>
+  k === "quote" ? "Quote" : k === "credit_note" ? "Credit note" : "Invoice";
 
 const DOCUMENT_TABS = ["details", "related"] as const;
 type DocumentTab = (typeof DOCUMENT_TABS)[number];
@@ -66,7 +80,11 @@ type DocumentTab = (typeof DOCUMENT_TABS)[number];
 export default function DocumentPage() {
   const { documentId } = useParams();
   const location = useLocation();
-  const kind = location.pathname.includes("/quotes") ? "quote" : "invoice";
+  const kind: DocKind = location.pathname.includes("/credit-notes")
+    ? "credit_note"
+    : location.pathname.includes("/quotes")
+      ? "quote"
+      : "invoice";
   const { context } = useWorkspace();
   return (
     <DocumentDetail
@@ -90,12 +108,12 @@ function DocumentStateShell({
   title,
   children,
 }: {
-  kind: "invoice" | "quote";
+  kind: DocKind;
   title: string;
   children: ReactNode;
 }) {
   const { context } = useWorkspace();
-  const base = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const base = `/org/${context.orgId}/${kindSegment(kind)}`;
   return (
     <DetailPage
       title={title}
@@ -103,8 +121,8 @@ function DocumentStateShell({
         <Breadcrumbs
           bare
           items={[
-            { label: kind === "quote" ? "Quotes" : "Invoices", href: base },
-            { label: kind === "quote" ? "Quote" : "Invoice" },
+            { label: kindPlural(kind), href: base },
+            { label: kindNoun(kind) },
           ]}
         />
       }
@@ -120,10 +138,11 @@ function DocumentDetail({
   kind,
 }: {
   id: number;
-  kind: "invoice" | "quote";
+  kind: DocKind;
 }) {
+  const navigate = useNavigate();
   const valid = Number.isSafeInteger(id) && id > 0;
-  const query = useDocument(valid ? id : null);
+  const query = useAnyDocument(valid ? id : null);
   const transitions = useTransitions(valid ? id : null);
   const { context, organization, role, modules } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
@@ -131,6 +150,9 @@ function DocumentDetail({
   const action = useResourceAction();
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
   const [payment, setPayment] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
   const [bankRevealed, setBankRevealed] = useState(false);
@@ -145,13 +167,13 @@ function DocumentDetail({
       urlRef.current = null;
     };
   }, []);
-  const base = `/org/${context.orgId}/${kind === "quote" ? "quotes" : "invoices"}`;
+  const base = `/org/${context.orgId}/${kindSegment(kind)}`;
   const listLink = (
     <Link to={base} className={buttonVariants({ variant: "secondary" })}>
-      Back to {kind === "quote" ? "Quotes" : "Invoices"}
+      Back to {kindPlural(kind)}
     </Link>
   );
-  const noun = kind === "quote" ? "Quote" : "Invoice";
+  const noun = kindNoun(kind);
   if (!valid)
     return (
       <DocumentStateShell kind={kind} title={noun}>
@@ -210,6 +232,11 @@ function DocumentDetail({
       : undefined;
   const path = documentPath(kind, row.status, transitions.data?.allowed);
 
+  const pdfRow: import("./model").DocumentRow =
+    row.kind === "credit_note"
+      ? { ...row, kind: "invoice" }
+      : { ...row, kind: row.kind };
+
   async function viewPdf() {
     const owner = abort.current;
     const blob =
@@ -221,7 +248,7 @@ function DocumentDetail({
             context,
             (c) => store.isCurrent(c),
             owner.signal,
-            row,
+            pdfRow,
           );
     if (!store.isCurrent(context) || owner.signal.aborted) return;
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
@@ -296,7 +323,7 @@ function DocumentDetail({
   ];
 
   const overflow: RowActionItem[] = [];
-  if (canEdit)
+  if (canEdit && kind !== "credit_note")
     overflow.push({
       label: "Duplicate as draft",
       icon: <Copy />,
@@ -367,7 +394,7 @@ function DocumentDetail({
   const tables = documentPdfSpec(
     organization,
     toDraft(row, organization.currency),
-    row,
+    pdfRow,
   ).blocks.filter((b) => b.type === "table");
   // The only stored cross-document link: a rates-only source quote on an invoice.
   const sourceQuote = row.meta_json.source_rates_quote_id;
@@ -418,6 +445,20 @@ function DocumentDetail({
           },
         ]
       : []),
+    ...(kind === "credit_note" && row.credited_document_id
+      ? [
+          {
+            label: `Original invoice #${row.credited_document_id}`,
+            to: `/org/${context.orgId}/invoices/${row.credited_document_id}`,
+          },
+        ]
+      : []),
+    ...((row.credit_notes ?? [])
+      .filter((cn) => typeof cn.id === "number")
+      .map((cn) => ({
+        label: `Credit note ${typeof cn.reference === "string" ? cn.reference : `#${cn.id}`}`,
+        to: `/org/${context.orgId}/credit-notes/${cn.id}`,
+      }))),
   ];
 
   return (
@@ -432,7 +473,7 @@ function DocumentDetail({
           <Breadcrumbs
             bare
             items={[
-              { label: kind === "quote" ? "Quotes" : "Invoices", href: base },
+              { label: kindPlural(kind), href: base },
               { label: row.reference },
             ]}
           />
@@ -442,7 +483,7 @@ function DocumentDetail({
             icon={<Receipt />}
             objectLabel={noun}
             title={row.reference}
-            status={<StatusBadge domain={kind} value={row.status} />}
+            status={<StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />}
             fields={fields}
             actions={
               <>
@@ -461,6 +502,25 @@ function DocumentDetail({
                   </Button>
                 )}
                 {canEdit && (
+                  <>
+                    <Button variant="secondary" onClick={() => setEmailOpen(true)}>
+                      <Mail aria-hidden="true" />
+                      Send email
+                    </Button>
+                    <Button variant="secondary" onClick={() => setShareOpen(true)}>
+                      <Link2 aria-hidden="true" />
+                      Portal link
+                    </Button>
+                    {kind === "invoice" &&
+                      !["draft", "open", "pending_approval", "void"].includes(row.status) && (
+                        <Button variant="secondary" onClick={() => setCreditOpen(true)}>
+                          <ReceiptText aria-hidden="true" />
+                          Issue credit note
+                        </Button>
+                      )}
+                  </>
+                )}
+                {canEdit && kind !== "credit_note" && (
                   <Link
                     className={buttonVariants({ variant: "secondary" })}
                     to={`${base}/${id}/edit`}
@@ -506,9 +566,17 @@ function DocumentDetail({
           </InlineAlert>
         )}
         {ratesOnly && (
-          <InlineAlert tone="info">
-            Schedule of rates: final value depends on measured quantities. Unit
-            rates are in {currency}; quantities shown are for reference.
+          <InlineAlert
+            tone={
+              ["draft", "open", "pending_approval"].includes(row.status)
+                ? "warning"
+                : "info"
+            }
+          >
+            Schedule of rates (rates-only): final value depends on measured
+            quantities in {currency}. Automatic project creation requires a
+            fixed-budget priced quote — once approved, invoice measured items or
+            create a project manually with an agreed budget.
           </InlineAlert>
         )}
         {Boolean(payAppId) && (
@@ -555,9 +623,11 @@ function DocumentDetail({
           </InlineAlert>
         )}
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-        <div className="document-workflow-actions">
-          <DocumentBillingActions row={row} presentation="detail" />
-        </div>
+        {row.kind !== "credit_note" && (
+          <div className="document-workflow-actions">
+            <DocumentBillingActions row={pdfRow} presentation="detail" />
+          </div>
+        )}
         <TabsContent value="details" className="page-content document-record">
           <DetailPanel title="Document details">
             {detailItems.length > 0 && <DetailGrid items={detailItems} />}
@@ -608,6 +678,7 @@ function DocumentDetail({
               <DetailGrid items={additionalItems} />
             </DetailPanel>
           )}
+          <DocumentActivityTimelinePanel documentId={id} canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="related" className="page-content">
           <RelatedList
@@ -651,14 +722,43 @@ function DocumentDetail({
           )}
         </TabsContent>
       </RecordPage>
-      {payment && (
-        <PaymentDialog invoice={row} close={() => setPayment(false)} />
+      {payment && row.kind === "invoice" && (
+        <PaymentDialog
+          invoice={row as import("./model").DocumentRow}
+          close={() => setPayment(false)}
+        />
       )}
       <StatusTransitionDialog
         row={row}
         target={target}
         onClose={() => setTarget("")}
       />
+      <SendDocumentEmailDialog
+        open={emailOpen}
+        onOpenChange={setEmailOpen}
+        documentId={id}
+        reference={row.reference}
+        kind={kind}
+        defaultEmail={row.client_email}
+        recipientName={row.recipient}
+      />
+      <SharePortalDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        entityType="document"
+        entityId={id}
+        title={row.reference}
+        allowPaymentOption={kind === "invoice"}
+      />
+      {kind === "invoice" && (
+        <IssueCreditNoteDialog
+          open={creditOpen}
+          onOpenChange={setCreditOpen}
+          invoice={row}
+          currency={currency}
+          onCreated={(cnId) => navigate(`/org/${context.orgId}/credit-notes/${cnId}`)}
+        />
+      )}
       <Dialog
         open={!!preview}
         title="Saved PDF"

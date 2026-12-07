@@ -1,5 +1,12 @@
 import type { ColumnDef } from "@tanstack/react-table";
-import { DataTable, DateText, MoneyText } from "../../design-system";
+import {
+  CurrencyAmount,
+  DataTable,
+  DateText,
+  MoneyText,
+  tableAmountColumn,
+  tableTokenColumn,
+} from "../../design-system";
 import type { SalesSummary } from "../../api/sales";
 import { formatMoney } from "../../domain/money";
 import { barRects } from "./model";
@@ -25,27 +32,25 @@ type Day = SalesSummary["by_day"][number];
 
 function columnsFor(currency: string): ColumnDef<Day>[] {
   return [
-    {
+    tableTokenColumn({
       accessorKey: "date",
       header: "Date",
       enableSorting: false,
       cell: ({ row }) => <DateText value={row.original.date} />,
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "count",
       header: "Sales",
       enableSorting: false,
-      meta: { align: "right" },
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "total_minor",
       header: "Total",
       enableSorting: false,
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText currency={currency} minor={row.original.total_minor} />
+        <CurrencyAmount currency={currency} minor={row.original.total_minor} />
       ),
-    },
+    }),
   ];
 }
 

@@ -1,8 +1,18 @@
 import { z } from "zod";
 import { ApiClient, type RequestContext } from "./client";
 import { orgPath } from "./organizations";
-import type { DocumentPayload, PaymentPayload } from "./generated";
+import type { DocumentPayload, LineItemPayload, PaymentPayload } from "./generated";
+
+export type SaveDocumentBody<
+  K extends "quote" | "invoice" | "credit_note" = "quote" | "invoice",
+> = Omit<DocumentPayload, "kind" | "items"> & {
+  kind: K;
+  prices_include_tax?: boolean;
+  credited_document_id?: number | null;
+  items?: Array<LineItemPayload & { taxCategory?: string; taxRate?: number }>;
+};
 import {
+  anyDocumentRowSchema,
   documentRowSchema,
   transitionsSchema,
   paymentRowSchema,
@@ -20,6 +30,29 @@ export const documentsApi = {
       signal,
       schema: z.array(documentRowSchema),
     }),
+  listAny: (
+    api: ApiClient,
+    context: RequestContext,
+    kind: "quote" | "invoice" | "credit_note",
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/documents`, {
+      context,
+      query: { kind, summary: true },
+      signal,
+      schema: z.array(anyDocumentRowSchema),
+    }),
+  getAny: (
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/documents/${id}`, {
+      context,
+      signal,
+      schema: anyDocumentRowSchema,
+    }),
   get: (
     api: ApiClient,
     context: RequestContext,
@@ -34,7 +67,7 @@ export const documentsApi = {
   save: (
     api: ApiClient,
     context: RequestContext,
-    body: DocumentPayload,
+    body: SaveDocumentBody<"quote" | "invoice" | "credit_note">,
     id?: number,
   ) =>
     api.request(
@@ -100,6 +133,31 @@ export const documentsApi = {
       signal,
       response: "blob",
     }),
+  createCreditNote: (
+    api: ApiClient,
+    context: RequestContext,
+    invoiceId: number,
+    body: {
+      notes?: string;
+      issue_date?: string;
+      status?: "draft" | "approved";
+      items?: Array<{
+        description: string;
+        quantity: number;
+        unitPrice: number;
+        taxCategory?: string;
+        taxRate?: number;
+      }>;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/invoices/${invoiceId}/credit-notes`, {
+      context,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: anyDocumentRowSchema,
+      refresh: false,
+    }),
 };
 export const paymentsApi = {
   list: (
@@ -132,5 +190,36 @@ export const paymentsApi = {
       method: "DELETE",
       response: "void",
       refresh: false,
+    }),
+  allocate: (
+    api: ApiClient,
+    context: RequestContext,
+    body: {
+      client_id?: number;
+      total_amount: number;
+      payment_date: string;
+      method: string;
+      notes?: string;
+      allocations: Array<{ invoice_id: number; amount: number }>;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/payments/allocate`, {
+      context,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: z.record(z.string(), z.unknown()),
+      refresh: false,
+    }),
+  listAllocations: (
+    api: ApiClient,
+    context: RequestContext,
+    paymentId: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/payments/${paymentId}/allocations`, {
+      context,
+      signal,
+      schema: z.record(z.string(), z.unknown()),
     }),
 };

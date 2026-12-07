@@ -165,8 +165,7 @@ pub async fn create_import_job(
     let file_name = source_name.unwrap_or_else(|| "upload".to_string());
     if !is_supported_import_file(&file_name, &mime_type) {
         return Err(AppError::UnprocessableEntity(
-            "Unsupported file type. Upload a PDF, XLSX, CSV, PNG, JPEG, or WEBP file."
-                .to_string(),
+            "Unsupported file type. Upload a PDF, XLSX, CSV, PNG, JPEG, or WEBP file.".to_string(),
         ));
     }
 
@@ -204,13 +203,7 @@ pub async fn create_import_job(
     let org_id = ctx.org_id;
     tokio::spawn(async move {
         process_job_bytes(
-            &bg_state,
-            org_id,
-            &bg_job_id,
-            &bg_name,
-            &bg_mime,
-            &bg_kind,
-            bytes,
+            &bg_state, org_id, &bg_job_id, &bg_name, &bg_mime, &bg_kind, bytes,
         )
         .await;
     });

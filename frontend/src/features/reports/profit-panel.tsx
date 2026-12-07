@@ -2,12 +2,15 @@ import { useMemo } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Percent, ReceiptText, TrendingUp } from "lucide-react";
 import {
+  CurrencyAmount,
   DataTable,
   ErrorState,
   InlineAlert,
   MoneyText,
   SummaryStrip,
   SummaryTile,
+  tableAmountColumn,
+  tableTextColumn,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
 import { useProfitMarginReport, type SalesByRow } from "../../api/reports";
@@ -49,71 +52,66 @@ export function ProfitPanel() {
 
   const columns = useMemo<ColumnDef<SalesByRow>[]>(
     () => [
-      {
+      tableTextColumn({
         id: "label",
         header: "Item",
         enableSorting: false,
         cell: ({ row }) => (
           <span title={row.original.label}>{row.original.label}</span>
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "quantity",
         header: "Qty sold",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.quantity == null
             ? "—"
             : quantityLabel(row.original.quantity),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "sales",
         header: "Net sales",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText
+          <CurrencyAmount
             minor={row.original.revenue_minor}
             currency={reportCurrency}
           />
         ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "cost",
         header: "Cost of goods",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.cost_minor == null ? (
             "—"
           ) : (
-            <MoneyText
+            <CurrencyAmount
               minor={row.original.cost_minor}
               currency={reportCurrency}
             />
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "profit",
         header: "Gross profit",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
           row.original.margin_minor == null ? (
             "—"
           ) : (
-            <MoneyText
+            <CurrencyAmount
               minor={row.original.margin_minor}
               currency={reportCurrency}
             />
           ),
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "margin",
         header: "Margin",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => {
           const pct = marginPercent(row.original);
           return pct == null
@@ -123,7 +121,7 @@ export function ProfitPanel() {
                 maximumFractionDigits: 1,
               })}%`;
         },
-      },
+      }),
     ],
     [reportCurrency],
   );
@@ -157,6 +155,11 @@ export function ProfitPanel() {
         />
       ) : (
         <>
+          {data && data.other_currency_count > 0 && (
+            <InlineAlert tone="info">
+              {`${formatNumber(data.other_currency_count)} ${data.other_currency_count === 1 ? "sale" : "sales"} in another currency ${data.other_currency_count === 1 ? "is" : "are"} not included in these figures.`}
+            </InlineAlert>
+          )}
           <SummaryStrip label="Profit summary">
             <SummaryTile
               label="Net sales"

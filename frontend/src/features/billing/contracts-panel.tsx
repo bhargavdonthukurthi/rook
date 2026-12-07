@@ -3,6 +3,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Trash2 } from "lucide-react";
 import {
   Button,
+  CurrencyAmount,
   DataTable,
   DetailGrid,
   InlineAlert,
@@ -12,6 +13,9 @@ import {
   ConfirmDialog,
   RelatedList,
   RowActions,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
@@ -29,7 +33,7 @@ import {
   billingResources,
 } from "./hooks";
 import {
-  contractTotals,
+  contractBillingTotals,
   changeOrderTransitions,
   type Contract,
   type ContractItem,
@@ -73,18 +77,27 @@ function ContractsContent({
               Schedule of Values, variations, retention and progress billing.
             </p>
             {query.data.length === 0 && (
-              <p>
-                No contracts. Create a contract to manage SOV and progress
-                claims.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p>
+                  No contracts yet. Create a contract to track original value,
+                  variations, Schedule of Values, and remaining to bill.
+                </p>
+                {editable && (
+                  <Button size="sm" onClick={() => setEditing("new")}>
+                    Add first contract
+                  </Button>
+                )}
+              </div>
             )}
-            {contractTotals(query.data).map((g) => (
+            {contractBillingTotals(query.data).map((g) => (
               <p key={g.currency}>
                 Original ({g.currency}):{" "}
                 <MoneyText currency={g.currency} minor={g.original} /> ·
                 Approved variations:{" "}
                 <MoneyText currency={g.currency} minor={g.changes} /> · Revised:{" "}
-                <MoneyText currency={g.currency} minor={g.revised} />
+                <MoneyText currency={g.currency} minor={g.revised} /> · Billed:{" "}
+                <MoneyText currency={g.currency} minor={g.billed} /> · Remaining
+                to bill: <MoneyText currency={g.currency} minor={g.remaining} />
               </p>
             ))}
           </>
@@ -132,137 +145,136 @@ function ContractSection({
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const editable = role !== "viewer";
   const itemColumns: ColumnDef<ContractItem>[] = [
-    { accessorKey: "item_number", header: "Item" },
-    { accessorKey: "description", header: "Description" },
-    { accessorKey: "quantity", header: "Quantity", meta: { align: "right" } },
-    { accessorKey: "unit_of_measure", header: "Unit" },
-    {
+    tableTokenColumn({ accessorKey: "item_number", header: "Item" }, "reference"),
+    tableTextColumn({ accessorKey: "description", header: "Description" }),
+    tableAmountColumn({ accessorKey: "quantity", header: "Quantity" }),
+    tableTokenColumn({ accessorKey: "unit_of_measure", header: "Unit" }),
+    tableAmountColumn({
       accessorKey: "unit_rate_minor",
       header: "Unit rate",
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText currency={c.currency} minor={row.original.unit_rate_minor} />
+        <CurrencyAmount currency={c.currency} minor={row.original.unit_rate_minor} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "total_amount_minor",
       header: "SOV total",
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText
+        <CurrencyAmount
           currency={c.currency}
           minor={row.original.total_amount_minor}
         />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "progress_percent",
       header: "Progress %",
-      meta: { align: "right" },
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "billed_amount_minor",
       header: "Billed",
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText
+        <CurrencyAmount
           currency={c.currency}
           minor={row.original.billed_amount_minor}
         />
       ),
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="contract_item" value={row.original.status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => (
-        <RowActions
-          subject={`SOV item ${row.original.item_number || row.original.description}`}
-          primary={
-            editable
-              ? {
-                  label: "Edit",
-                  disabled: action.pending,
-                  onSelect: () => setItem(row.original),
-                }
-              : undefined
-          }
-          items={
-            canManage(role)
-              ? [
-                  {
-                    label: "Delete",
-                    icon: <Trash2 />,
-                    destructive: true,
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <RowActions
+            subject={`SOV item ${row.original.item_number || row.original.description}`}
+            primary={
+              editable
+                ? {
+                    label: "Edit",
                     disabled: action.pending,
-                    onSelect: () =>
-                      setConfirm({
-                        title: "Delete SOV item",
-                        description: `Delete ${row.original.description}? The server rejects deletion of billed items.`,
-                        perform: () =>
-                          billingApi.deleteItem(
-                            store.api,
-                            context,
-                            c.id,
-                            row.original.id,
-                          ),
-                      }),
-                  },
-                ]
-              : []
-          }
-        />
-      ),
-    },
+                    onSelect: () => setItem(row.original),
+                  }
+                : undefined
+            }
+            items={
+              canManage(role)
+                ? [
+                    {
+                      label: "Delete",
+                      icon: <Trash2 />,
+                      destructive: true,
+                      disabled: action.pending,
+                      onSelect: () =>
+                        setConfirm({
+                          title: "Delete SOV item",
+                          description: `Delete ${row.original.description}? The server rejects deletion of billed items.`,
+                          perform: () =>
+                            billingApi.deleteItem(
+                              store.api,
+                              context,
+                              c.id,
+                              row.original.id,
+                            ),
+                        }),
+                    },
+                  ]
+                : []
+            }
+          />
+        ),
+      },
+      "actions",
+    ),
   ];
   const changeColumns: ColumnDef<ChangeOrder>[] = [
-    { accessorKey: "change_order_number", header: "Number" },
-    { accessorKey: "title", header: "Title" },
-    { accessorKey: "description", header: "Description" },
-    {
+    tableTokenColumn(
+      { accessorKey: "change_order_number", header: "Number" },
+      "reference",
+    ),
+    tableTextColumn({ accessorKey: "title", header: "Title" }),
+    tableTextColumn({ accessorKey: "description", header: "Description" }),
+    tableAmountColumn({
       accessorKey: "amount_minor",
       header: "Amount",
-      meta: { align: "right" },
       cell: ({ row }) => (
-        <MoneyText currency={c.currency} minor={row.original.amount_minor} />
+        <CurrencyAmount currency={c.currency} minor={row.original.amount_minor} />
       ),
-    },
-    {
+    }),
+    tableAmountColumn({
       accessorKey: "time_extension_days",
       header: "Extension days",
-      meta: { align: "right" },
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "requested_date",
       header: "Requested",
       cell: ({ row }) => <DateText value={row.original.requested_date} />,
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "approved_date",
       header: "Approved",
       cell: ({ row }) => <DateText value={row.original.approved_date} />,
-    },
-    {
+    }),
+    tableTokenColumn({
       accessorKey: "status",
       header: "Status",
       cell: ({ row }) => (
         <StatusBadge domain="change_order" value={row.original.status} />
       ),
-    },
-    {
-      id: "actions",
-      header: "Actions",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
+    }),
+    tableTokenColumn(
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
         const order = row.original;
         const transitions: RowActionItem[] = canManage(role)
           ? changeOrderTransitions(order.status).map((status) => ({
@@ -318,7 +330,9 @@ function ContractSection({
           />
         );
       },
-    },
+      },
+      "actions",
+    ),
   ];
   return (
     <>
@@ -387,6 +401,24 @@ function ContractSection({
                 <MoneyText
                   currency={c.currency}
                   minor={c.revised_value_minor}
+                />
+              ),
+            },
+            {
+              label: "Billed to date",
+              value: (
+                <MoneyText currency={c.currency} minor={c.billed_minor ?? 0} />
+              ),
+            },
+            {
+              label: "Remaining to bill",
+              value: (
+                <MoneyText
+                  currency={c.currency}
+                  minor={
+                    c.remaining_minor ??
+                    Math.max(0, c.revised_value_minor - (c.billed_minor ?? 0))
+                  }
                 />
               ),
             },

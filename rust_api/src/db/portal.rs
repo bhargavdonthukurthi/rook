@@ -1,0 +1,880 @@
+use base64::{Engine as _, engine::general_purpose};
+use libsql::{Connection, Value as LibsqlValue};
+use rand::RngCore;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value as JsonValue, json};
+use sha2::{Digest, Sha256};
+
+use crate::config::Config;
+use crate::db::documents::{currency_exponent, find_by_id, from_minor, get_credited_minor};
+use crate::db::events::emit_event_full;
+use crate::db::payments::get_paid_minor;
+use crate::db::row::row_to_json;
+use crate::error::AppError;
+
+#[derive(Debug, Deserialize)]
+pub struct CreateShareLinkPayload {
+    pub entity_type: String, // "document" | "statement"
+    pub entity_id: i64,
+    #[serde(default)]
+    pub allow_payment: bool,
+    pub expires_in_days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct QuoteRespondPayload {
+    pub decision: String, // "accepted" | "rejected"
+    pub responder_name: String,
+    #[serde(default)]
+    pub responder_email: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreatedShareLink {
+    pub id: i64,
+    pub entity_type: String,
+    pub entity_id: i64,
+    pub allow_payment: bool,
+    pub expires_at: Option<String>,
+    pub token: String,
+    pub portal_path: String,
+}
+
+pub fn hash_share_token(token: &str) -> String {
+    let digest = Sha256::digest(token.trim().as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+pub async fn create_share_link(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+) -> Result<CreatedShareLink, AppError> {
+    let et = payload.entity_type.trim();
+    if et != "document" && et != "statement" {
+        return Err(AppError::UnprocessableEntity(
+            "entity_type must be 'document' or 'statement'".to_string(),
+        ));
+    }
+    if payload.entity_id <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Valid entity_id is required".to_string(),
+        ));
+    }
+
+    if et == "document" {
+        if find_by_id(conn, org_id, payload.entity_id).await?.is_none() {
+            return Err(AppError::ResourceNotFound);
+        }
+    } else {
+        let mut c_rows = conn
+            .query(
+                "SELECT id FROM clients WHERE org_id = ? AND id = ?",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payload.entity_id),
+                ],
+            )
+            .await?;
+        if c_rows.next().await?.is_none() {
+            return Err(AppError::ResourceNotFound);
+        }
+    }
+
+    let mut raw = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut raw);
+    let token = general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    let token_hash = hash_share_token(&token);
+
+    let days = payload.expires_in_days.unwrap_or(30).clamp(1, 365);
+    let expires_at = (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO document_share_links (org_id, token_hash, entity_type, entity_id, allow_payment, expires_at, created_by_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(token_hash),
+            LibsqlValue::Text(et.to_string()),
+            LibsqlValue::Integer(payload.entity_id),
+            LibsqlValue::Integer(if payload.allow_payment { 1 } else { 0 }),
+            LibsqlValue::Text(expires_at.clone()),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+
+    let id = conn.last_insert_rowid();
+    let _ = emit_event_full(
+        conn,
+        Some(org_id),
+        "portal.link_created",
+        Some(et),
+        Some(payload.entity_id),
+        Some(&json!({ "link_id": id, "allow_payment": payload.allow_payment })),
+        Some(user_id),
+    )
+    .await;
+
+    Ok(CreatedShareLink {
+        id,
+        entity_type: et.to_string(),
+        entity_id: payload.entity_id,
+        allow_payment: payload.allow_payment,
+        expires_at: Some(expires_at),
+        portal_path: format!("/portal/{}", token),
+        token,
+    })
+}
+
+pub async fn list_share_links(
+    conn: &Connection,
+    org_id: i64,
+    entity_type: &str,
+    entity_id: i64,
+) -> Result<Vec<JsonValue>, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at \
+             FROM document_share_links WHERE org_id = ? AND entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT 50",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(entity_type.to_string()),
+                LibsqlValue::Integer(entity_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+pub async fn list_quote_responses(
+    conn: &Connection,
+    org_id: i64,
+    document_id: i64,
+) -> Result<Vec<JsonValue>, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, decision, responder_name, responder_email, reason, responded_at \
+             FROM quote_responses WHERE org_id = ? AND document_id = ? ORDER BY id DESC LIMIT 20",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(document_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+pub async fn revoke_share_link(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    link_id: i64,
+) -> Result<(), AppError> {
+    let changed = conn
+        .execute(
+            "UPDATE document_share_links SET revoked_at = datetime('now') WHERE org_id = ? AND id = ? AND revoked_at IS NULL",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(link_id)],
+        )
+        .await?;
+    if changed == 0 {
+        return Err(AppError::ResourceNotFound);
+    }
+    let _ = emit_event_full(
+        conn,
+        Some(org_id),
+        "portal.link_revoked",
+        Some("document_share_links"),
+        Some(link_id),
+        None,
+        Some(user_id),
+    )
+    .await;
+    Ok(())
+}
+
+struct ShareTarget {
+    link_id: i64,
+    org_id: i64,
+    entity_type: String,
+    entity_id: i64,
+    allow_payment: bool,
+}
+
+async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<ShareTarget, AppError> {
+    let token = raw_token.trim();
+    if token.len() < 16 {
+        return Err(AppError::CustomNotFound(
+            "Share link is invalid or expired".to_string(),
+        ));
+    }
+    let token_hash = hash_share_token(token);
+    let mut rows = conn
+        .query(
+            "SELECT l.id, l.org_id, l.entity_type, l.entity_id, l.allow_payment, l.expires_at, l.revoked_at \
+             FROM document_share_links l \
+             JOIN orgs o ON o.id = l.org_id AND o.status = 'active' \
+             WHERE l.token_hash = ? LIMIT 1",
+            [LibsqlValue::Text(token_hash)],
+        )
+        .await?;
+    let r = rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::CustomNotFound("Share link is invalid or expired".to_string()))?;
+
+    let revoked = r.get_value(6)?.as_text().is_some_and(|s| !s.is_empty());
+    if revoked {
+        return Err(AppError::CustomNotFound(
+            "Share link has been revoked".to_string(),
+        ));
+    }
+    if let Some(exp) = r.get_value(5)?.as_text()
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
+        && dt < chrono::Utc::now()
+    {
+        return Err(AppError::CustomNotFound(
+            "Share link has expired".to_string(),
+        ));
+    }
+
+    Ok(ShareTarget {
+        link_id: r.get_value(0)?.as_integer().copied().unwrap_or(0),
+        org_id: r.get_value(1)?.as_integer().copied().unwrap_or(0),
+        entity_type: r
+            .get_value(2)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_default(),
+        entity_id: r.get_value(3)?.as_integer().copied().unwrap_or(0),
+        allow_payment: r.get_value(4)?.as_integer().copied().unwrap_or(0) != 0,
+    })
+}
+
+async fn public_org_profile(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT name, name_arabic, logo_url, brand_color, tax_id, address, phone, email, bank_details, currency \
+             FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    row_to_json(&r)
+}
+
+pub async fn get_public_portal(
+    conn: &Connection,
+    config: &Config,
+    raw_token: &str,
+) -> Result<JsonValue, AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    let _ = conn
+        .execute(
+            "UPDATE document_share_links SET last_viewed_at = datetime('now') WHERE id = ?",
+            [LibsqlValue::Integer(target.link_id)],
+        )
+        .await;
+
+    let organization = public_org_profile(conn, target.org_id).await?;
+    let stripe_enabled = config.stripe_secret_key().is_some();
+
+    if target.entity_type == "document" {
+        let mut doc_rows = conn
+            .query(
+                "SELECT id, kind, credited_document_id, reference, recipient, client_email, client_address, status, \
+                 issue_date, due_date, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
+                 items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
+                 adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
+                 retention_amount_minor, retention_status, payment_terms, bank_details, meta_json \
+                 FROM documents WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+            )
+            .await?;
+        let row = doc_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        let doc = row_to_json(&row)?;
+
+        let mut resp_rows = conn
+            .query(
+                "SELECT decision, responder_name, responder_email, reason, responded_at \
+                 FROM quote_responses WHERE org_id = ? AND document_id = ? ORDER BY id DESC LIMIT 10",
+                [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+            )
+            .await?;
+        let mut responses = Vec::new();
+        while let Some(rr) = resp_rows.next().await? {
+            responses.push(row_to_json(&rr)?);
+        }
+
+        return Ok(json!({
+            "entity_type": "document",
+            "allow_payment": target.allow_payment,
+            "stripe_enabled": stripe_enabled,
+            "organization": organization,
+            "document": doc,
+            "quote_responses": responses
+        }));
+    }
+
+    // Statement portal view
+    let mut c_rows = conn
+        .query(
+            "SELECT id, name, contact_name, email, phone, address, tax_id FROM clients WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+        )
+        .await?;
+    let client_row = c_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let client = row_to_json(&client_row)?;
+
+    let mut inv_rows = conn
+        .query(
+            "SELECT id, kind, reference, status, issue_date, due_date, currency, total_minor, balance_due_minor, retention_amount_minor, retention_status \
+             FROM documents WHERE org_id = ? AND client_id = ? AND kind IN ('invoice', 'credit_note') AND status NOT IN ('draft', 'void') \
+             ORDER BY issue_date DESC, id DESC LIMIT 200",
+            [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+        )
+        .await?;
+    let mut documents = Vec::new();
+    while let Some(ir) = inv_rows.next().await? {
+        documents.push(row_to_json(&ir)?);
+    }
+
+    Ok(json!({
+        "entity_type": "statement",
+        "allow_payment": target.allow_payment,
+        "stripe_enabled": stripe_enabled,
+        "organization": organization,
+        "client": client,
+        "documents": documents
+    }))
+}
+
+pub async fn respond_to_public_quote(
+    conn: &Connection,
+    raw_token: &str,
+    payload: QuoteRespondPayload,
+    responder_ip: Option<&str>,
+) -> Result<JsonValue, AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    if target.entity_type != "document" {
+        return Err(AppError::UnprocessableEntity(
+            "Quote response is only supported for shared quote documents".to_string(),
+        ));
+    }
+
+    let decision = payload.decision.trim().to_ascii_lowercase();
+    if decision != "accepted" && decision != "rejected" {
+        return Err(AppError::UnprocessableEntity(
+            "decision must be 'accepted' or 'rejected'".to_string(),
+        ));
+    }
+    let name = payload.responder_name.trim();
+    if name.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Responder name is required".to_string(),
+        ));
+    }
+
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut doc_rows = tx
+        .query(
+            "SELECT id, kind, status, reference FROM documents WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(target.org_id),
+                LibsqlValue::Integer(target.entity_id),
+            ],
+        )
+        .await?;
+    let r = doc_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let kind = r
+        .get_value(1)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let status = r
+        .get_value(2)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let reference = r
+        .get_value(3)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+
+    if kind != "quote" {
+        return Err(AppError::UnprocessableEntity(
+            "Customer accept/reject is only available for quotes".to_string(),
+        ));
+    }
+    if !matches!(status.as_str(), "draft" | "open" | "pending_approval") {
+        return Err(AppError::Conflict(format!(
+            "Quote has already been marked as '{}'",
+            status
+        )));
+    }
+
+    let new_doc_status = if decision == "accepted" {
+        "approved"
+    } else {
+        "rejected"
+    };
+
+    tx.execute(
+        "INSERT INTO quote_responses (org_id, document_id, decision, responder_name, responder_email, reason, responder_ip) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.entity_id),
+            LibsqlValue::Text(decision.clone()),
+            LibsqlValue::Text(name.to_string()),
+            LibsqlValue::Text(payload.responder_email.trim().to_string()),
+            LibsqlValue::Text(payload.reason.trim().to_string()),
+            responder_ip
+                .map(|s| LibsqlValue::Text(s.to_string()))
+                .unwrap_or(LibsqlValue::Null),
+        ],
+    )
+    .await?;
+
+    tx.execute(
+        "UPDATE documents SET status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Text(new_doc_status.to_string()),
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.entity_id),
+        ],
+    )
+    .await?;
+
+    let follow_note = if payload.reason.trim().is_empty() {
+        format!(
+            "Customer {} quote {} via portal ({})",
+            decision, reference, name
+        )
+    } else {
+        format!(
+            "Customer {} quote {} via portal ({}): {}",
+            decision,
+            reference,
+            name,
+            payload.reason.trim()
+        )
+    };
+    tx.execute(
+        "INSERT INTO document_follow_ups (org_id, document_id, channel, note) VALUES (?, ?, 'portal', ?)",
+        [
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.entity_id),
+            LibsqlValue::Text(follow_note),
+        ],
+    )
+    .await?;
+
+    emit_event_full(
+        &tx,
+        Some(target.org_id),
+        "quote.customer_responded",
+        Some("documents"),
+        Some(target.entity_id),
+        Some(&json!({
+            "decision": decision,
+            "new_status": new_doc_status,
+            "responder_name": name,
+            "responder_email": payload.responder_email.trim(),
+            "reason": payload.reason.trim()
+        })),
+        None,
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(json!({
+        "decision": decision,
+        "status": new_doc_status,
+        "responder_name": name
+    }))
+}
+
+pub async fn create_stripe_checkout_session(
+    conn: &Connection,
+    config: &Config,
+    raw_token: &str,
+) -> Result<JsonValue, AppError> {
+    let secret = config.stripe_secret_key().ok_or_else(|| {
+        AppError::ServiceUnavailable("Online Stripe card payments are not configured".to_string())
+    })?;
+
+    let target = resolve_active_link(conn, raw_token).await?;
+    if target.entity_type != "document" || !target.allow_payment {
+        return Err(AppError::Forbidden);
+    }
+
+    let doc = find_by_id(conn, target.org_id, target.entity_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    let status = doc.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let balance_minor = doc
+        .get("balance_due_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let currency = doc
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("AED")
+        .to_ascii_lowercase();
+    let reference = doc
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Invoice");
+
+    if kind != "invoice" || matches!(status, "draft" | "void" | "paid") || balance_minor <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "This invoice does not have an open payable balance".to_string(),
+        ));
+    }
+
+    let unit_amount = balance_minor;
+
+    let portal_url = format!("{}/portal/{}", config.public_app_url(), raw_token);
+    let params = [
+        ("mode", "payment".to_string()),
+        ("success_url", format!("{}?paid=1", portal_url)),
+        ("cancel_url", format!("{}?cancelled=1", portal_url)),
+        ("line_items[0][price_data][currency]", currency.clone()),
+        (
+            "line_items[0][price_data][unit_amount]",
+            unit_amount.to_string(),
+        ),
+        (
+            "line_items[0][price_data][product_data][name]",
+            format!("Invoice {}", reference),
+        ),
+        ("line_items[0][quantity]", "1".to_string()),
+        ("metadata[org_id]", target.org_id.to_string()),
+        ("metadata[invoice_id]", target.entity_id.to_string()),
+        ("metadata[amount_minor]", balance_minor.to_string()),
+    ];
+
+    let client = Client::new();
+    let resp = client
+        .post("https://api.stripe.com/v1/checkout/sessions")
+        .bearer_auth(&secret)
+        .form(&params)
+        .send()
+        .await
+        .map_err(|e| AppError::ServiceUnavailable(format!("Stripe request failed: {}", e)))?;
+
+    let st = resp.status();
+    let txt = resp.text().await.unwrap_or_default();
+    if !st.is_success() {
+        return Err(AppError::ServiceUnavailable(format!(
+            "Stripe rejected checkout creation ({}): {}",
+            st, txt
+        )));
+    }
+    let parsed: JsonValue = serde_json::from_str(&txt)
+        .map_err(|_| AppError::Internal("Invalid Stripe JSON response".to_string()))?;
+    let session_id = parsed
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::Internal("Stripe checkout session id missing".to_string()))?
+        .to_string();
+    let checkout_url = parsed
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::Internal("Stripe checkout url missing".to_string()))?
+        .to_string();
+
+    conn.execute(
+        "INSERT INTO online_payment_sessions (org_id, invoice_id, provider, external_session_id, checkout_url, status, amount_minor, currency)
+         VALUES (?, ?, 'stripe', ?, ?, 'pending', ?, ?)",
+        [
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.entity_id),
+            LibsqlValue::Text(session_id.clone()),
+            LibsqlValue::Text(checkout_url.clone()),
+            LibsqlValue::Integer(balance_minor),
+            LibsqlValue::Text(currency.to_ascii_uppercase()),
+        ],
+    )
+    .await?;
+
+    Ok(json!({
+        "session_id": session_id,
+        "checkout_url": checkout_url,
+        "amount_minor": balance_minor,
+        "currency": currency.to_ascii_uppercase()
+    }))
+}
+
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k_pad = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        k_pad[..32].copy_from_slice(&hashed);
+    } else {
+        k_pad[..key.len()].copy_from_slice(key);
+    }
+    let mut i_pad = [0x36u8; 64];
+    let mut o_pad = [0x5cu8; 64];
+    for i in 0..64 {
+        i_pad[i] ^= k_pad[i];
+        o_pad[i] ^= k_pad[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(i_pad);
+    inner.update(msg);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(o_pad);
+    outer.update(inner_digest);
+    let outer_digest = outer.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer_digest);
+    out
+}
+
+pub fn compute_stripe_hmac_hex(secret: &str, ts: &str, raw_body: &[u8]) -> String {
+    let mut signed = Vec::with_capacity(ts.len() + 1 + raw_body.len());
+    signed.extend_from_slice(ts.as_bytes());
+    signed.push(b'.');
+    signed.extend_from_slice(raw_body);
+    let mac = hmac_sha256(secret.as_bytes(), &signed);
+    mac.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+pub fn verify_stripe_signature(secret: &str, sig_header: &str, raw_body: &[u8]) -> bool {
+    let mut timestamp = None;
+    let mut sigs: Vec<&str> = Vec::new();
+    for part in sig_header.split(',') {
+        let mut kv = part.trim().splitn(2, '=');
+        if let (Some(k), Some(v)) = (kv.next(), kv.next()) {
+            if k == "t" {
+                timestamp = Some(v);
+            } else if k == "v1" {
+                sigs.push(v);
+            }
+        }
+    }
+    let Some(ts) = timestamp else {
+        return false;
+    };
+    let mut signed_payload = Vec::with_capacity(ts.len() + 1 + raw_body.len());
+    signed_payload.extend_from_slice(ts.as_bytes());
+    signed_payload.push(b'.');
+    signed_payload.extend_from_slice(raw_body);
+
+    let expected = hmac_sha256(secret.as_bytes(), &signed_payload);
+    let expected_hex: String = expected.iter().map(|b| format!("{:02x}", b)).collect();
+
+    sigs.iter().any(|s| {
+        s.len() == expected_hex.len()
+            && s.bytes()
+                .zip(expected_hex.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0
+    })
+}
+
+pub async fn handle_stripe_webhook(
+    conn: &Connection,
+    config: &Config,
+    sig_header: Option<&str>,
+    raw_body: &[u8],
+) -> Result<JsonValue, AppError> {
+    if let Some(secret) = config.stripe_webhook_secret() {
+        let sig = sig_header.unwrap_or("");
+        if !verify_stripe_signature(&secret, sig, raw_body) {
+            return Err(AppError::Unauthorized(
+                "Invalid Stripe signature".to_string(),
+            ));
+        }
+    }
+
+    let event: JsonValue = serde_json::from_slice(raw_body)
+        .map_err(|_| AppError::UnprocessableEntity("Invalid JSON webhook body".to_string()))?;
+    let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if event_type != "checkout.session.completed" {
+        return Ok(json!({ "ignored": true, "event_type": event_type }));
+    }
+
+    let obj = event.pointer("/data/object").ok_or_else(|| {
+        AppError::UnprocessableEntity("Missing checkout session object".to_string())
+    })?;
+    let session_id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    if session_id.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Missing session id".to_string(),
+        ));
+    }
+
+    let mut s_rows = conn
+        .query(
+            "SELECT id, org_id, invoice_id, status, amount_minor, currency FROM online_payment_sessions WHERE external_session_id = ? LIMIT 1",
+            [LibsqlValue::Text(session_id.to_string())],
+        )
+        .await?;
+    let sr = match s_rows.next().await? {
+        Some(r) => r,
+        None => return Ok(json!({ "ignored": true, "reason": "unknown_session" })),
+    };
+
+    let sess_id = sr.get_value(0)?.as_integer().copied().unwrap_or(0);
+    let org_id = sr.get_value(1)?.as_integer().copied().unwrap_or(0);
+    let invoice_id = sr.get_value(2)?.as_integer().copied().unwrap_or(0);
+    let sess_status = sr
+        .get_value(3)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let amount_minor = sr.get_value(4)?.as_integer().copied().unwrap_or(0);
+    let currency = sr
+        .get_value(5)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "AED".to_string());
+
+    if sess_status == "completed" {
+        return Ok(json!({ "idempotent": true, "session_id": session_id }));
+    }
+
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let inv = find_by_id(&tx, org_id, invoice_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let total_minor = inv.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+    let retention_minor = inv
+        .get("retention_amount_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let cur_status = inv
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("approved");
+    let paid_before = get_paid_minor(&tx, org_id, invoice_id).await?;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
+    let exp = currency_exponent(Some(&currency));
+    let applied_minor =
+        amount_minor.min((total_minor - retention_minor - credited_minor - paid_before).max(0));
+    let actual_amount = from_minor(applied_minor, exp);
+    let payment_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+
+    if applied_minor > 0 {
+        tx.execute(
+            "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method, notes, meta_json) \
+             VALUES (?, ?, ?, ?, ?, 'Stripe Card', ?, ?)",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(invoice_id),
+                LibsqlValue::Real(actual_amount),
+                LibsqlValue::Integer(applied_minor),
+                LibsqlValue::Text(payment_date.clone()),
+                LibsqlValue::Text(format!("Stripe Checkout {}", session_id)),
+                LibsqlValue::Text(json!({ "stripe_session_id": session_id }).to_string()),
+            ],
+        )
+        .await?;
+
+        let (bal_m, new_status) = crate::db::documents::derive_invoice_state_with_credit(
+            total_minor,
+            retention_minor,
+            credited_minor,
+            paid_before + applied_minor,
+            cur_status,
+        );
+        let bal_real = from_minor(bal_m, exp);
+        tx.execute(
+            "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Real(bal_real),
+                LibsqlValue::Integer(bal_m),
+                LibsqlValue::Text(new_status),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(invoice_id),
+            ],
+        )
+        .await?;
+
+        emit_event_full(
+            &tx,
+            Some(org_id),
+            "payment.recorded",
+            Some("invoice_payments"),
+            Some(invoice_id),
+            Some(&json!({
+                "invoice_id": invoice_id,
+                "amount_minor": applied_minor,
+                "method": "Stripe Card",
+                "stripe_session_id": session_id
+            })),
+            None,
+        )
+        .await?;
+    }
+
+    tx.execute(
+        "UPDATE online_payment_sessions SET status = 'completed', completed_at = datetime('now') WHERE id = ?",
+        [LibsqlValue::Integer(sess_id)],
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(json!({
+        "processed": true,
+        "invoice_id": invoice_id,
+        "applied_minor": applied_minor
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stripe_signature_hmac_sha256_verifies_and_rejects_tamper() {
+        let secret = "whsec_test_123";
+        let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+        let ts = "1700000000";
+        let mut msg = Vec::new();
+        msg.extend_from_slice(ts.as_bytes());
+        msg.push(b'.');
+        msg.extend_from_slice(payload);
+        let mac = hmac_sha256(secret.as_bytes(), &msg);
+        let hex: String = mac.iter().map(|b| format!("{:02x}", b)).collect();
+        let header = format!("t={},v1={}", ts, hex);
+
+        assert!(verify_stripe_signature(secret, &header, payload));
+        assert!(!verify_stripe_signature(
+            secret,
+            &header,
+            br#"{"tampered":true}"#
+        ));
+        assert!(!verify_stripe_signature("wrong_secret", &header, payload));
+    }
+}

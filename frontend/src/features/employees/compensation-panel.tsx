@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   DateField,
   DateText,
@@ -23,6 +24,9 @@ import {
   InlineAlert,
   DetailPanel,
   RowActions,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
 } from "../../design-system";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { FormSection } from "../../layouts";
@@ -705,7 +709,7 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
             </FilterField>
           </div>
 
-          <DataTable
+          <DataTable<(typeof rows)[number]>
             mode="client"
             variant="embedded"
             label="Compensation revisions"
@@ -720,23 +724,22 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
               <Button onClick={() => setEditing(null)}>Add revision</Button>
             }
             columns={[
-              {
+              tableTokenColumn({
                 accessorKey: "pay_type",
                 header: "Pay type",
                 cell: ({ row }) => payTypeLabel(row.original.pay_type),
-              },
-              {
+              }),
+              tableAmountColumn({
                 id: "rate",
                 header: "Rate",
-                meta: { align: "right" },
                 cell: ({ row }) => (
-                  <MoneyText
+                  <CurrencyAmount
                     minor={row.original.rate_minor}
                     currency={row.original.currency}
                   />
                 ),
-              },
-              {
+              }),
+              tableTokenColumn({
                 id: "window",
                 header: "Effective period",
                 cell: ({ row }) => (
@@ -750,8 +753,8 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                     )}
                   </span>
                 ),
-              },
-              {
+              }),
+              tableTokenColumn({
                 accessorKey: "status",
                 header: "Status",
                 cell: ({ row }) => (
@@ -760,8 +763,8 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                     value={row.original.status}
                   />
                 ),
-              },
-              {
+              }),
+              tableTextColumn({
                 id: "components",
                 header: "Components",
                 cell: ({ row }) => {
@@ -786,36 +789,38 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                     </div>
                   );
                 },
-              },
-              {
+              }),
+              tableTextColumn({
                 accessorKey: "notes",
                 header: "Notes",
                 cell: ({ row }) => row.original.notes || "—",
-              },
-              {
-                id: "actions",
-                header: "Actions",
-                enableSorting: false,
-                meta: { align: "right" },
-                cell: ({ row }) => (
-                  <RowActions
-                    subject={`${row.original.pay_type.replaceAll("_", " ")} revision from ${row.original.effective_from}`}
-                    primary={{
-                      label: "Edit",
-                      icon: <Pencil />,
-                      onSelect: () => setEditing(row.original),
-                    }}
-                    items={[
-                      {
-                        label: "Delete",
-                        icon: <Trash2 />,
-                        destructive: true,
-                        onSelect: () => setRemoving(row.original),
-                      },
-                    ]}
-                  />
-                ),
-              },
+              }),
+              tableTokenColumn(
+                {
+                  id: "actions",
+                  header: "Actions",
+                  enableSorting: false,
+                  cell: ({ row }) => (
+                    <RowActions
+                      subject={`${row.original.pay_type.replaceAll("_", " ")} revision from ${row.original.effective_from}`}
+                      primary={{
+                        label: "Edit",
+                        icon: <Pencil />,
+                        onSelect: () => setEditing(row.original),
+                      }}
+                      items={[
+                        {
+                          label: "Delete",
+                          icon: <Trash2 />,
+                          destructive: true,
+                          onSelect: () => setRemoving(row.original),
+                        },
+                      ]}
+                    />
+                  ),
+                },
+                "actions",
+              ),
             ]}
           />
         </div>

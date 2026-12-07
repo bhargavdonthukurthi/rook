@@ -18,16 +18,19 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  CurrencyAmount,
   DataTable,
   FilterField,
   ListHeader,
-  MoneyText,
   RowActions,
   Select,
   StatusBadge,
   SummaryStrip,
   SummaryTile,
   readTableState,
+  tableAmountColumn,
+  tableTextColumn,
+  tableTokenColumn,
   useOptionalToast,
   writeTableState,
   type FilterChip,
@@ -234,7 +237,7 @@ export default function ItemsPage() {
   // Not memoized: the row actions close over `action.run`, whose identity follows the pending state.
   const columns = ((): ColumnDef<Item>[] => {
     const list: ColumnDef<Item>[] = [
-      {
+      tableTextColumn({
         id: "name",
         header: "Item",
         enableSorting: false,
@@ -263,66 +266,66 @@ export default function ItemsPage() {
             </div>
           );
         },
-      },
-      {
+      }),
+      tableTextColumn({
         id: "category",
         header: "Category",
         enableSorting: false,
         cell: ({ row }) => row.original.category || <Unset />,
-      },
-      {
+      }),
+      tableTokenColumn({
         id: "unit",
         header: "Unit",
         enableSorting: false,
         cell: ({ row }) => row.original.unit,
-      },
-      {
+      }),
+      tableAmountColumn({
         id: "price",
         header: "Price",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) => (
-          <MoneyText minor={row.original.price_minor} currency={currency} />
+          <CurrencyAmount minor={row.original.price_minor} currency={currency} />
         ),
-      },
+      }),
     ];
     if (seeCost)
-      list.push({
-        id: "cost",
-        header: "Cost",
+      list.push(
+        tableAmountColumn({
+          id: "cost",
+          header: "Cost",
+          enableSorting: false,
+          cell: ({ row }) =>
+            row.original.cost_price_minor === null ? (
+              <Unset />
+            ) : (
+              <CurrencyAmount
+                minor={row.original.cost_price_minor}
+                currency={currency}
+              />
+            ),
+        }),
+      );
+    list.push(
+      tableAmountColumn({
+        id: "tax",
+        header: "Tax rate",
         enableSorting: false,
-        meta: { align: "right" },
         cell: ({ row }) =>
-          row.original.cost_price_minor === null ? (
+          row.original.tax_rate === null ? (
             <Unset />
           ) : (
-            <MoneyText
-              minor={row.original.cost_price_minor}
-              currency={currency}
-            />
+            `${formatNumber(row.original.tax_rate, { maximumFractionDigits: 4 })}%`
           ),
-      });
-    list.push({
-      id: "tax",
-      header: "Tax rate",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) =>
-        row.original.tax_rate === null ? (
-          <Unset />
-        ) : (
-          `${formatNumber(row.original.tax_rate, { maximumFractionDigits: 4 })}%`
-        ),
-    });
+      }),
+    );
     // One stock column. With Inventory it shows the quantity (and a badge when low); without it, only whether the item
     // is tracked.
     list.push(
       showStock
-        ? {
+        ? tableAmountColumn({
             id: "on_hand",
             header: "On hand",
             enableSorting: false,
-            meta: { align: "right" },
             cell: ({ row }) => {
               const item = row.original;
               if (!item.track_stock || item.stock_on_hand_milli === null)
@@ -340,8 +343,8 @@ export default function ItemsPage() {
                 </span>
               );
             },
-          }
-        : {
+          })
+        : tableTokenColumn({
             id: "stock",
             header: "Stock",
             enableSorting: false,
@@ -351,27 +354,30 @@ export default function ItemsPage() {
               ) : (
                 <span className="text-muted">Not tracked</span>
               ),
-          },
+          }),
     );
     if (archived)
-      list.push({
-        id: "status",
-        header: "Status",
-        enableSorting: false,
-        cell: ({ row }) => (
-          <StatusBadge
-            domain="item"
-            value={row.original.archived_at ? "archived" : "active"}
-          />
-        ),
-      });
-    list.push({
-      id: "actions",
-      header: () => <span className="sr-only">Actions</span>,
-      enableSorting: false,
-      enableHiding: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
+      list.push(
+        tableTokenColumn({
+          id: "status",
+          header: "Status",
+          enableSorting: false,
+          cell: ({ row }) => (
+            <StatusBadge
+              domain="item"
+              value={row.original.archived_at ? "archived" : "active"}
+            />
+          ),
+        }),
+      );
+    list.push(
+      tableTokenColumn(
+        {
+          id: "actions",
+          header: () => <span className="sr-only">Actions</span>,
+          enableSorting: false,
+          enableHiding: false,
+          cell: ({ row }) => {
         const item = row.original;
         const items: RowActionItem[] = [];
         if (showStock && item.track_stock)
@@ -430,8 +436,11 @@ export default function ItemsPage() {
           />
         );
       },
-    });
-    return list;
+    },
+    "actions",
+    ),
+  );
+  return list;
   })();
 
   const addItem = canEdit ? (

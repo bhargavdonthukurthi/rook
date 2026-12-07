@@ -7,6 +7,72 @@
 .data-table.data-table-sticky .table-scroll {
   max-height: var(--table-body-max-height);
 }
+.data-table .table-scroll {
+  overflow-x: auto;
+  overflow-y: auto;
+}
+/* Column wrapping tiers (table-columns.ts): higher specificity than base `.data-table th/td` rules in tokens.css. */
+.data-table th.data-table-col-token,
+.data-table td.data-table-col-token,
+.data-table th.data-table-col-reference,
+.data-table td.data-table-col-reference,
+.data-table th.data-table-col-actions,
+.data-table td.data-table-col-actions,
+.data-table th.data-table-col-text-header,
+.data-table th.data-table-col-amount-header {
+  white-space: nowrap;
+}
+.data-table th.data-table-col-reference,
+.data-table td.data-table-col-reference {
+  min-width: 105px;
+}
+.data-table th.data-table-col-actions,
+.data-table td.data-table-col-actions {
+  min-width: 116px;
+}
+.data-table td.data-table-col-text {
+  min-width: 140px;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.375;
+}
+.data-table td.data-table-col-amount {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+/* Protect row action links & buttons from `.button:where(a)` character-wrapping (e.g., Vi / e / w). */
+.row-actions .button,
+.row-actions .button:where(a),
+.data-table-actions-cell .button,
+.data-table-actions-cell .button:where(a) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  flex-wrap: nowrap;
+}
+@media (min-width: 600px) {
+  .data-table th.data-table-sticky-right,
+  .data-table td.data-table-sticky-right {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+    box-shadow: inset 1px 0 0 var(--border);
+  }
+  .data-table th.data-table-sticky-right {
+    z-index: calc(var(--z-sticky) + 1);
+    background: var(--surface-subtle);
+  }
+  .table-surface .data-table th.data-table-sticky-right {
+    background: var(--surface);
+  }
+  .data-table td.data-table-sticky-right {
+    z-index: 1;
+  }
+  .data-table tbody tr:hover td.data-table-sticky-right,
+  .data-table tbody tr:focus-within td.data-table-sticky-right {
+    background: var(--surface-subtle);
+  }
+}
 /* border-collapse drops borders from a sticky cell, so the divider is drawn as an inset shadow. */
 .data-table.data-table-sticky th {
   position: sticky;
@@ -287,6 +353,16 @@
   }
   .data-table.data-table-cards td.align-right {
     font-variant-numeric: tabular-nums;
+  }
+  .data-table.data-table-cards td.data-table-col-text,
+  .data-table.data-table-cards td.data-table-col-reference,
+  .data-table.data-table-cards td.data-table-col-actions {
+    min-width: 0;
+    max-width: none;
+  }
+  .data-table.data-table-cards td.data-table-sticky-right {
+    position: static;
+    box-shadow: none;
   }
 }
 
