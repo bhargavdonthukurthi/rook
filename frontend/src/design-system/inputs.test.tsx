@@ -250,6 +250,27 @@ test("combobox clear button resets the selection and disabled/invalid states are
   expect(screen.getByRole("combobox")).toHaveAttribute("aria-invalid", "true");
 });
 
+test("combobox prevents pointer text selection on mousedown while idle and activates editing mode on typing", async () => {
+  const user = userEvent.setup();
+  render(<ComboboxHarness initial="a" />);
+  const input = screen.getByRole("combobox", { name: "Client" }) as HTMLInputElement;
+  const wrapper = input.closest(".combobox");
+
+  expect(wrapper).not.toHaveAttribute("data-combobox-editing");
+  // Mousedown while idle calls preventDefault() so Firefox/desktop browsers do not highlight or drag-select the label.
+  expect(fireEvent.mouseDown(input)).toBe(false);
+
+  await user.click(input);
+  expect(input).toHaveAttribute("aria-expanded", "true");
+  expect(input.selectionStart).toBe(input.selectionEnd);
+  expect(wrapper).not.toHaveAttribute("data-combobox-editing");
+
+  await user.keyboard("bet");
+  expect(wrapper).toHaveAttribute("data-combobox-editing", "true");
+  expect(input).toHaveValue("bet");
+  expect(input).toHaveAttribute("aria-expanded", "true");
+});
+
 test("RHFCombobox is labelled, writes the option value and shows form errors", async () => {
   const user = userEvent.setup();
   function Form() {

@@ -120,12 +120,7 @@ export function Select({
       title={title}
       required={required}
       onBlur={onBlur as unknown as FocusEventHandler<HTMLInputElement> | undefined}
-      // Select the shown label on focus and click, so the first keystroke starts a search instead of appending to it.
-      onFocus={(event) => {
-        event.currentTarget.select();
-        (onFocus as unknown as FocusEventHandler<HTMLInputElement> | undefined)?.(event);
-      }}
-      onClick={(event) => event.currentTarget.select()}
+      onFocus={onFocus as unknown as FocusEventHandler<HTMLInputElement> | undefined}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-describedby={ariaDescribedBy}

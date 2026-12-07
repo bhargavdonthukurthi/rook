@@ -162,4 +162,25 @@ describe("Select (searchable dropdown)", () => {
     await searchAndChoose(user, control, "lar", "Large");
     expect(screen.getByLabelText("size")).toHaveTextContent("l");
   });
+
+  it("does not select text on focus or click, and still replaces label on typing", async () => {
+    const user = userEvent.setup();
+    render(<Controlled />);
+    const control = screen.getByLabelText("Person") as HTMLInputElement;
+
+    await user.click(control);
+    expect(control).toHaveAttribute("aria-expanded", "true");
+    expect(control.selectionStart).toBe(control.selectionEnd);
+    expect(control.closest(".combobox")).not.toHaveAttribute("data-combobox-editing");
+
+    // Clicking again keeps the list open without selecting text or resetting the option list.
+    await user.click(control);
+    expect(control).toHaveAttribute("aria-expanded", "true");
+    expect(control.selectionStart).toBe(control.selectionEnd);
+
+    // First typed letter starts a fresh query cleanly.
+    await user.keyboard("0731");
+    expect(control.closest(".combobox")).toHaveAttribute("data-combobox-editing", "true");
+    expect(control).toHaveValue("0731");
+  });
 });

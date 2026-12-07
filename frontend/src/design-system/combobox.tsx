@@ -141,6 +141,7 @@ export function Combobox({
   className,
   onBlur,
   onClick,
+  onMouseDown,
   onKeyDown,
   "aria-describedby": describedBy,
   "aria-invalid": ariaInvalid,
@@ -317,6 +318,7 @@ export function Combobox({
       ref={wrapperRef}
       className={cn("combobox", className)}
       data-combobox-open={open ? "true" : undefined}
+      data-combobox-editing={query !== null ? "true" : undefined}
       data-invalid={isInvalid || undefined}
       data-disabled={disabled || undefined}
     >
@@ -356,6 +358,16 @@ export function Combobox({
               filter: filterOptions,
             }).items.findIndex((item) => isSelectable(item)),
           );
+        }}
+        onMouseDown={(event) => {
+          onMouseDown?.(event);
+          if (event.defaultPrevented || disabled) return;
+          // While displaying the selected label (before typing starts), keep pointer clicks from creating
+          // a text selection or caret inside the trigger (especially drag/double-click selection in Firefox).
+          if (query === null) {
+            event.preventDefault();
+            event.currentTarget.focus();
+          }
         }}
         onClick={(event) => {
           onClick?.(event);

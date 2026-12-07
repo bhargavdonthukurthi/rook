@@ -9,6 +9,18 @@
   padding-inline-end: var(--space-32);
   text-overflow: ellipsis;
 }
+.combobox:not([data-combobox-editing="true"]) .combobox-input {
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
+}
+.combobox:not([data-combobox-editing="true"]) .combobox-input::selection {
+  background: transparent;
+  color: inherit;
+}
+.combobox[data-disabled="true"] .combobox-input {
+  cursor: not-allowed;
+}
 .combobox[data-invalid] .combobox-input {
   border-color: var(--danger-fg);
 }
