@@ -67,6 +67,17 @@ import {
   type LetterForm,
   type LetterRecord,
 } from "./model";
+import { useDocumentTemplates } from "../../api/document-templates";
+import { defaultIdFor } from "../documents/templates/template-model";
+import {
+  letterCategoryForType,
+  letterTemplateDraftAndContext,
+  savedTemplateIdFromChoice,
+  schemaHasRosterTable,
+  TEMPLATE_PREFIX,
+  templateLetterSpec,
+  templateNeedsWorkerPii,
+} from "./template-bridge";
 import { LetterWorkflow, describeLetterError } from "./workflow";
 import { LetterPreviewDialog } from "./letter-preview";
 const VIEWS = ["generator", "history"] as const;
@@ -319,6 +330,7 @@ function Generator() {
     { context, organization, role, modules } = useWorkspace(),
     cache = useQueryClient(),
     employees = useEmployees(modules.includes("employees")),
+    templates = useDocumentTemplates(),
     recovery = useWriteRecovery("letters:archive");
   const form = useForm<LetterForm>({
       resolver: zodResolver(letterFormSchema),
@@ -332,11 +344,63 @@ function Generator() {
       },
     }),
     v = form.watch();
+  const savedUndertakingTemplates = useMemo(
+    () =>
+      templates.library.items.filter(
+        (item) =>
+          item.kind === "letter" &&
+          (item.category === "undertaking" ||
+            schemaHasRosterTable(item.layoutSchemaV2)),
+      ),
+    [templates.library.items],
+  );
+  const defaultUndertakingId = defaultIdFor(
+    templates.library,
+    "letter",
+    "undertaking",
+  );
+  const currentLetterCategory = letterCategoryForType(v.type);
+  const savedTypeTemplates = useMemo(
+    () =>
+      templates.library.items.filter(
+        (item) =>
+          item.kind === "letter" &&
+          (!item.category || item.category === currentLetterCategory),
+      ),
+    [templates.library.items, currentLetterCategory],
+  );
+  const resolveSelectedTemplate = (values: LetterForm) => {
+    const choice =
+      values.type === "undertaking"
+        ? values.undertaking_template
+        : values.letter_template_id;
+    const id = savedTemplateIdFromChoice(choice);
+    if (!id) return undefined;
+    return templates.library.items.find(
+      (item) => item.id === id && item.kind === "letter",
+    );
+  };
+  const selectedTemplate = resolveSelectedTemplate(v);
+  useEffect(() => {
+    if (!defaultUndertakingId) return;
+    if (form.getFieldState("undertaking_template").isDirty) return;
+    const exists = savedUndertakingTemplates.some(
+      (item) => item.id === defaultUndertakingId,
+    );
+    if (exists && form.getValues("undertaking_template") === "inline_table") {
+      form.setValue(
+        "undertaking_template",
+        `${TEMPLATE_PREFIX}${defaultUndertakingId}`,
+        { shouldDirty: false },
+      );
+    }
+  }, [defaultUndertakingId, savedUndertakingTemplates, form]);
   const selectedWorkers = (employees.data ?? []).filter((e) =>
     v.worker_ids.includes(e.id),
   );
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [brandingWarning, setBrandingWarning] = useState(""),
     [hidden, setHidden] = useState(0),
     [stage, setStage] = useState("editing"),
     [receipt, setReceipt] = useState<number>(),
@@ -394,8 +458,33 @@ function Generator() {
     const f = new LetterWorkflow({
       current: fresh,
       render: async () => {
-        const { renderBrandedPdf } = await import("../../api/render-branded");
+        const chosenTemplate = resolveSelectedTemplate(values);
+        setBrandingWarning("");
         try {
+          if (chosenTemplate) {
+            const { createDocumentPdf } = await import("../documents/pdf");
+            const { draft, extraContext, runtimeData } =
+              letterTemplateDraftAndContext(
+                organization,
+                values,
+                chosenTemplate,
+                printable.current,
+              );
+            return await createDocumentPdf(
+              organization,
+              draft,
+              context,
+              () => fresh(),
+              request.signal,
+              undefined,
+              extraContext,
+              (message) => {
+                if (fresh()) setBrandingWarning(message);
+              },
+              runtimeData,
+            );
+          }
+          const { renderBrandedPdf } = await import("../../api/render-branded");
           return await renderBrandedPdf(
             organization,
             // The header look and footer line of the organization's default invoice template fill what the letter
@@ -410,18 +499,29 @@ function Generator() {
             context,
             () => fresh(),
             request.signal,
+            (message) => {
+              if (fresh()) setBrandingWarning(message);
+            },
           );
         } finally {
           printable.current = [];
         }
       },
       archive: async (pdf) => {
+        const chosenTemplate = resolveSelectedTemplate(values);
+        const templateMeta = chosenTemplate
+          ? {
+              id: chosenTemplate.id,
+              name: chosenTemplate.name,
+              version: templates.versions.get(chosenTemplate.id) ?? null,
+            }
+          : undefined;
         recovery.recovery.begin();
         try {
           const row = await lettersApi.archive(
             store.api,
             context,
-            letterMetadata(values),
+            letterMetadata(values, templateMeta),
             pdf,
             `${values.type}.pdf`,
           );
@@ -479,10 +579,12 @@ function Generator() {
       const selected = (employees.data ?? []).filter((e) =>
         values.worker_ids.includes(e.id),
       );
+      const chosenTemplate = resolveSelectedTemplate(values);
       setError("");
       setPreview({
-        spec:
-          values.type === "undertaking"
+        spec: chosenTemplate
+          ? templateLetterSpec(organization, values, chosenTemplate, selected)
+          : values.type === "undertaking"
             ? undertakingSpec(organization, values, selected)
             : letterSpec(organization, values),
         values: structuredClone(values),
@@ -500,7 +602,13 @@ function Generator() {
     controller.current = new AbortController();
     submitted.current = structuredClone(values);
     try {
-      if (values.type === "undertaking") {
+      const chosenTemplate = resolveSelectedTemplate(values);
+      const needsWorkerRoster =
+        values.type === "undertaking" ||
+        (chosenTemplate ? schemaHasRosterTable(chosenTemplate.layoutSchemaV2) : false);
+      const needsPiiReveal =
+        values.type === "undertaking" || templateNeedsWorkerPii(chosenTemplate);
+      if (needsWorkerRoster) {
         const selected = (employees.data ?? []).filter((e) =>
           values.worker_ids.includes(e.id),
         );
@@ -509,7 +617,7 @@ function Generator() {
         const rows: Employee[] = [];
         for (const e of selected) {
           let row = e;
-          if (canManage(role) && piiHidden(e)) {
+          if (needsPiiReveal && canManage(role) && piiHidden(e)) {
             try {
               row = await employeesApi.reveal(
                 store.api,
@@ -526,11 +634,38 @@ function Generator() {
           rows.push(row);
         }
         printable.current = rows;
-        const count = rows.filter(piiHidden).length;
+        const count = needsPiiReveal ? rows.filter(piiHidden).length : 0;
         if (count) {
           setHidden(count);
           setBusy(false);
           return;
+        }
+      } else if (needsPiiReveal && values.employee_id) {
+        const emp = (employees.data ?? []).find(
+          (e) => String(e.id) === String(values.employee_id),
+        );
+        if (emp) {
+          let row = emp;
+          if (canManage(role) && piiHidden(emp)) {
+            try {
+              row = await employeesApi.reveal(
+                store.api,
+                context,
+                emp.id,
+                controller.current.signal,
+              );
+            } catch (ex) {
+              if (!(ex instanceof ApiError && ex.status === 403)) throw ex;
+              row = { ...emp, pii_unavailable: true };
+            }
+          }
+          if (!current()) return;
+          printable.current = [row];
+          if (piiHidden(row)) {
+            setHidden(1);
+            setBusy(false);
+            return;
+          }
         }
       }
       await finish(values);
@@ -769,6 +904,9 @@ function Generator() {
                 value,
                 label: subjects[value],
               }))}
+              onValueChange={() => {
+                form.setValue("letter_template_id", "", { shouldDirty: false });
+              }}
             />
             <RHFSelect
               control={form.control}
@@ -798,21 +936,70 @@ function Generator() {
               ]}
             />
             {v.type === "undertaking" && (
-              <RHFSelect
-                control={form.control}
-                name="undertaking_template"
-                label="Undertaking template"
-                options={[
-                  {
-                    value: "inline_table",
-                    label: "Site Undertaking (Table in Body — HSE Format)",
-                  },
-                  {
-                    value: "standard",
-                    label: "Standard 2-Page Undertaking (Workers on Page 2)",
-                  },
-                ]}
-              />
+              <>
+                <RHFSelect
+                  control={form.control}
+                  name="undertaking_template"
+                  label="Undertaking template"
+                  options={[
+                    ...savedUndertakingTemplates.map((item) => ({
+                      value: `${TEMPLATE_PREFIX}${item.id}`,
+                      label:
+                        item.id === defaultUndertakingId
+                          ? `${item.name} (saved default)`
+                          : `${item.name} (saved template)`,
+                    })),
+                    {
+                      value: "inline_table",
+                      label: "Site Undertaking (Table in Body — HSE Format)",
+                    },
+                    {
+                      value: "standard",
+                      label: "Standard 2-Page Undertaking (Workers on Page 2)",
+                    },
+                  ]}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to={
+                      selectedTemplate
+                        ? `/org/${context.orgId}/documents/templates/${selectedTemplate.id}`
+                        : `/org/${context.orgId}/documents/templates?kind=letter&letterType=undertaking`
+                    }
+                    className={buttonVariants({ variant: "ghost", size: "sm" })}
+                  >
+                    {selectedTemplate
+                      ? `Edit "${selectedTemplate.name}" in Templates`
+                      : "Customize undertaking templates"}
+                  </Link>
+                </div>
+              </>
+            )}
+            {v.type !== "undertaking" && savedTypeTemplates.length > 0 && (
+              <>
+                <RHFSelect
+                  control={form.control}
+                  name="letter_template_id"
+                  label="Saved template (optional)"
+                  options={[
+                    { value: "", label: "Built-in layout" },
+                    ...savedTypeTemplates.map((item) => ({
+                      value: `${TEMPLATE_PREFIX}${item.id}`,
+                      label: item.name,
+                    })),
+                  ]}
+                />
+                {selectedTemplate && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      to={`/org/${context.orgId}/documents/templates/${selectedTemplate.id}`}
+                      className={buttonVariants({ variant: "ghost", size: "sm" })}
+                    >
+                      {`Edit "${selectedTemplate.name}" in Templates`}
+                    </Link>
+                  </div>
+                )}
+              </>
             )}
           </FormSection>
           {v.type === "undertaking" ? (
@@ -1420,6 +1607,11 @@ function Generator() {
             The archive outcome is uncertain. Review History before taking
             another action; this letter will not be archived again
             automatically.
+          </InlineAlert>
+        )}
+        {brandingWarning && (
+          <InlineAlert tone="warning" title="Company logo skipped">
+            {brandingWarning}
           </InlineAlert>
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}

@@ -1,4 +1,4 @@
-import { useId, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, type CSSProperties, type ReactNode } from "react";
 import { Badge, Skeleton } from "../../../design-system";
 import { useWorkspace } from "../../../app/workspace-context";
 import { swatchColour } from "./template-labels";
@@ -35,6 +35,7 @@ interface CardProps {
   /** "Used by 3 documents", shown only when the server told the count. */
   usage?: string;
   actions: ReactNode;
+  onBrandingWarning?: (message: string) => void;
 }
 
 /**
@@ -59,6 +60,7 @@ export function TemplateCard({
 
 function ThumbnailCard({
   thumbnail,
+  onBrandingWarning,
   ...props
 }: CardProps & { thumbnail: CardThumbnail }) {
   const { organization } = useWorkspace();
@@ -81,6 +83,9 @@ function ThumbnailCard({
     version,
     enabled: true,
   });
+  useEffect(() => {
+    if (shot.warning) onBrandingWarning?.(shot.warning);
+  }, [shot.warning, onBrandingWarning]);
   return <CardLayout {...props} shot={shot} />;
 }
 

@@ -5,6 +5,7 @@ import { base, server } from "../../test/identity-fixtures";
 import { lettersApi } from "../../api/letters";
 import { ApiError } from "../../api/errors";
 import { letterSchema } from "./model";
+import { letterStarterById } from "../documents/templates/letter-starters";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOrganization } from "../../test/org-switcher";
 import { chooseOption } from "../../test/select";
@@ -14,6 +15,13 @@ vi.mock("../../api/render-branded", () => ({
   renderBrandedPdf: async () => new Blob(["pdf"], { type: "application/pdf" }),
   saveLocalPdf: async () => {},
 }));
+vi.mock("../documents/pdf", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../documents/pdf")>();
+  return {
+    ...actual,
+    createDocumentPdf: async () => new Blob(["pdf"], { type: "application/pdf" }),
+  };
+});
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   server.resetHandlers();
@@ -519,4 +527,94 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
   expect(
     screen.queryByLabelText("Worker Siva Ramesh designation"),
   ).not.toBeInTheDocument();
+});
+
+test("undertaking uses saved organization template when available and archives with template metadata", async () => {
+  const schema = letterStarterById("starter-letter-undertaking-hse")!.build();
+  let archivedMeta: Record<string, unknown> | null = null;
+  const archive = vi
+    .spyOn(lettersApi, "archive")
+    .mockImplementation(async (_api, _context, metadata) => {
+      archivedMeta = metadata as unknown as Record<string, unknown>;
+      return letterSchema.parse({
+        ...metadata,
+        id: 99,
+        org_id: 21,
+        storage_key: "letters/99.pdf",
+      });
+    });
+  server.use(
+    http.get(`${base}/organizations/:org/document-templates`, () =>
+      HttpResponse.json({
+        data: [
+          {
+            id: "tpl-custom-undertaking",
+            kind: "letter",
+            name: "HSE Undertaking v2",
+            category: "undertaking",
+            is_default: true,
+            version: 3,
+            schema,
+            updated_at: "2026-12-07T00:00:00Z",
+          },
+        ],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      }),
+    ),
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        {
+          id: 101,
+          org_id: 21,
+          name: "Udai Kiran",
+          role: "Electrician",
+          nationality: "Indian",
+          national_id: "784200095962096",
+          pii_masked: false,
+        },
+      ]),
+    ),
+    http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
+  );
+
+  const { user } = await coreSetup("/org/21/letters", "owner", [
+    "letters",
+    "employees",
+  ]);
+
+  await chooseOption(
+    user,
+    await screen.findByLabelText("Letter type"),
+    "Undertaking Letter",
+  );
+
+  const tmplSelect = await screen.findByLabelText("Undertaking template");
+  await screen.findByRole("link", {
+    name: 'Edit "HSE Undertaking v2" in Templates',
+  });
+  expect(tmplSelect).toHaveValue("HSE Undertaking v2 (saved default)");
+
+  await user.type(
+    screen.getByLabelText(/^Contractor \/ Client name/),
+    "AG Engineering",
+  );
+  await user.type(screen.getByLabelText("Project name"), "Azizi DCP");
+
+  await user.click(screen.getByRole("button", { name: "Preview letter" }));
+  const dialog = await screen.findByRole("dialog", { name: "Preview letter" });
+  expect(within(dialog).getByText("UDAI KIRAN")).toBeVisible();
+  expect(within(dialog).getByText("784200095962096")).toBeVisible();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Generate and archive PDF" }),
+  );
+
+  await screen.findByText(/Letter 99 archived successfully/);
+  expect(archive).toHaveBeenCalledTimes(1);
+  expect(archivedMeta).toMatchObject({
+    template_id: "tpl-custom-undertaking",
+    template_version: 3,
+    template_name: "HSE Undertaking v2",
+  });
 });

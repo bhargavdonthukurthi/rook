@@ -391,6 +391,7 @@ export function BlockTextStyles({
 }) {
   switch (block.type) {
     case "rich_text_section":
+    case "callout_box":
       return (
         <>
           <TextStyleSection
@@ -410,6 +411,7 @@ export function BlockTextStyles({
       );
     case "dynamic_table":
     case "custom_table":
+    case "roster_table":
       return (
         <>
           <TextStyleSection

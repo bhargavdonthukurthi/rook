@@ -1,3 +1,4 @@
+import { DEFAULT_CALLOUT_BG, DEFAULT_CALLOUT_BORDER } from "./page-settings";
 import type {
   GridColumn,
   LayoutGridRow,
@@ -391,9 +392,11 @@ export const BLOCK_CATALOG: readonly BlockCatalogEntry[] = [
   { type: "key_value_grid", label: "Key-value grid", description: "Labelled facts such as dates, project and reference", group: "Details" },
   { type: "text", label: "Text", description: "A heading or paragraph with variables", group: "Content" },
   { type: "rich_text_section", label: "Rich text section", description: "A titled section of formatted notes or terms", group: "Content" },
+  { type: "callout_box", label: "Callout box", description: "Framed, tinted box for declarations or warnings", group: "Content" },
   { type: "image", label: "Image", description: "Your logo, letterhead, stamp or signature", group: "Content" },
   { type: "dynamic_table", label: "Item table", description: "The document's line items with chosen columns", group: "Tables and totals" },
   { type: "custom_table", label: "Custom table", description: "Any table with custom columns, rows and subtotal", group: "Tables and totals" },
+  { type: "roster_table", label: "Worker roster table", description: "Repeating table filled from selected workers", group: "Tables and totals" },
   { type: "waterfall_totals", label: "Totals", description: "Subtotal, discount, tax and grand total", group: "Tables and totals" },
   { type: "payment_terms", label: "Payment terms", description: "A list of payment conditions", group: "Payment and sign-off" },
   { type: "bank_details", label: "Bank details", description: "Account name, number, IBAN and SWIFT", group: "Payment and sign-off" },
@@ -417,6 +420,35 @@ export function newBlock(type: TemplateBlock["type"]): TemplateBlock {
       return { type, id, pairs: [{ label: "Date", value: "{{doc.issue_date}}" }] };
     case "rich_text_section":
       return { type, id, title: "Notes", contentHtml: "<p>Add your notes here.</p>" };
+    case "callout_box":
+      return {
+        type,
+        id,
+        title: "Declaration / notice",
+        contentHtml: "<p>Add important declaration or safety terms here.</p>",
+        borderColor: DEFAULT_CALLOUT_BORDER,
+        backgroundColor: DEFAULT_CALLOUT_BG,
+        borderWidthPt: 1,
+        paddingPt: 10,
+        keepTogether: true,
+      };
+    case "roster_table":
+      return {
+        type,
+        id,
+        dataSource: "workers",
+        columns: [
+          { id: "w1", key: "row_number", label: "S/N", widthPct: 8, align: "center", numberFormat: "plain", visible: true },
+          { id: "w2", key: "name", label: "Employee Name", widthPct: 32, align: "left", uppercase: true, visible: true },
+          { id: "w3", key: "designation", label: "Designation", widthPct: 20, align: "left", visible: true },
+          { id: "w4", key: "document_id", label: "Passport / Emirates ID", widthPct: 26, align: "left", visible: true },
+          { id: "w5", key: "eid_expiry", label: "EID Expiry", widthPct: 14, align: "center", visible: true },
+        ],
+        emptyMessage: "No workers selected.",
+        density: "compact",
+        gridStyle: "bordered",
+        headerStyle: "subtle",
+      };
     case "dynamic_table":
       return {
         type,

@@ -190,3 +190,8 @@ export function resolveMarginsMm(
 
 /** A margin shown to the user: one decimal, so 30 pt reads 10.6 mm. */
 export const marginLabelMm = (mm: number): number => Math.round(mm * 10) / 10;
+
+/** Default document-data colours for callout boxes and classic grids. */
+export const DEFAULT_CALLOUT_BORDER = "#cbd5e1";
+export const DEFAULT_CALLOUT_BG = "#f8fafc";
+export const DEFAULT_CLASSIC_GRID_COLOR = "#000000";

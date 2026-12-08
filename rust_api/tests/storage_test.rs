@@ -632,3 +632,77 @@ async fn test_letters_crud() {
     assert_eq!(arr[0]["has_body"], true);
     assert!(arr[0].get("body_html").is_none());
 }
+
+#[tokio::test]
+async fn test_branding_upload_rejects_pdf_for_logo_stamp_signature_and_invalid_formats() {
+    let (state, org_id, _, token) = setup_storage_test_db(Some(
+        "https://objectstorage.example.com/p/token/n/ns/b/bucket/o/".to_string(),
+    ))
+    .await;
+
+    for asset in ["logo", "stamp", "signature"] {
+        let (ct, body) = build_multipart_file(
+            "file",
+            &format!("{asset}.pdf"),
+            "application/pdf",
+            b"%PDF-1.7\n...",
+        );
+        let resp = create_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/organizations/{org_id}/branding/{asset}"))
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", ct)
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let (status, json) = read_json(resp).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            json["detail"]
+                .as_str()
+                .unwrap_or("")
+                .contains("PDF files are only supported for letterhead"),
+            "unexpected detail for {asset}: {json}"
+        );
+    }
+
+    let (ct_svg, body_svg) =
+        build_multipart_file("file", "logo.svg", "image/svg+xml", b"<svg></svg>");
+    let resp_svg = create_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/organizations/{org_id}/branding/logo"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", ct_svg)
+                .body(Body::from(body_svg))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status_svg, _) = read_json(resp_svg).await;
+    assert_eq!(status_svg, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (ct_lh_bad, body_lh_bad) =
+        build_multipart_file("file", "bad.txt", "text/plain", b"not an image or pdf");
+    let resp_lh_bad = create_router(state)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/organizations/{org_id}/branding/letterhead"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", ct_lh_bad)
+                .body(Body::from(body_lh_bad))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status_lh_bad, _) = read_json(resp_lh_bad).await;
+    assert_eq!(status_lh_bad, StatusCode::UNPROCESSABLE_ENTITY);
+}

@@ -19,7 +19,7 @@ import type {
   WaterfallItem,
   WaterfallItemKind,
 } from "./types/template-schema";
-import { LETTER_STARTERS } from "./letter-starters";
+import { ALL_LETTER_STARTERS } from "./letter-starters";
 
 /**
  * The built-in designs. Each one is a complete canvas (`TemplateLayoutSchema`) made only of merge variables from
@@ -1968,7 +1968,7 @@ export const DESIGN_DEFS: readonly DesignDef[] = [
  * view, thumbnails, "Use this starter"). They are not part of `DESIGN_DEFS`: the document design picker and the "New
  * template" list keep offering only the canvas designs above.
  */
-export const LETTER_STARTER_DEFS: readonly DesignDef[] = LETTER_STARTERS.map((starter) => ({
+export const LETTER_STARTER_DEFS: readonly DesignDef[] = ALL_LETTER_STARTERS.map((starter) => ({
   id: starter.id,
   name: starter.name,
   description: starter.description,

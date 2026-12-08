@@ -24,8 +24,12 @@ import {
   type TemplateItem,
   type TemplateLibrary,
 } from "../../documents/templates/template-model";
-import type { TemplateLayoutSchema } from "../../documents/templates/types/template-schema";
+import type { CustomTableRow, TemplateLayoutSchema } from "../../documents/templates/types/template-schema";
+import type { TemplateRuntimeData } from "../../documents/templates/schema-to-pdf";
+import { introspectTemplateInputs } from "../../documents/templates/template-introspection";
 import { resolveVariables } from "../../documents/templates/variables";
+import type { Employee } from "../../employees/model";
+import { workersToRosterData } from "../template-bridge";
 import {
   applyLetterOverrides,
   bodyBlockOf,
@@ -64,6 +68,13 @@ export interface ComposeForm {
   salaryNewAmountMinor: number | null;
   salaryEffectiveDate: string;
   custom: [string, string, string];
+  customValues: Record<string, string>;
+  customTables: Record<string, CustomTableRow[]>;
+  projectName: string;
+  projectSite: string;
+  clientPoBox: string;
+  clientAttn: string;
+  workerIds: number[];
   salutationHtml: string;
   bodyHtml: string;
 }
@@ -277,17 +288,36 @@ const VARIABLE = /\{\{\s*([\w.]+)\s*\}\}/g;
 export function unfilledFields(
   schema: TemplateLayoutSchema,
   values: LetterValues,
+  customValues: Readonly<Record<string, string>> = {},
 ): { key: string; label: string }[] {
-  const map = resolveLetterVariables(values);
+  const map: Record<string, string> = { ...resolveLetterVariables(values) };
+  for (const field of schema.customFields ?? []) {
+    map[`custom.${field.key}`] = (customValues[field.key] ?? "").trim();
+  }
+  for (const [slug, val] of Object.entries(customValues)) {
+    const k = `custom.${slug}`;
+    if (!Object.prototype.hasOwnProperty.call(map, k)) map[k] = val.trim();
+  }
+  const introspected = introspectTemplateInputs(schema);
+  for (const field of introspected.customFields) {
+    const k = `custom.${field.key}`;
+    if (!Object.prototype.hasOwnProperty.call(map, k)) map[k] = "";
+  }
   const found: { key: string; label: string }[] = [];
   for (const match of JSON.stringify(schema).matchAll(VARIABLE)) {
     const key = match[1]!;
     if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
     if (map[key]!.trim() !== "" || found.some((f) => f.key === key)) continue;
     const labelKey = key.replace(/^company\./, "org.");
+    const declared = introspected.customFields.find(
+      (f) => `custom.${f.key}` === key,
+    );
     found.push({
       key,
-      label: LETTER_VARIABLES.find((v) => v.key === labelKey)?.label ?? key,
+      label:
+        declared?.label ??
+        LETTER_VARIABLES.find((v) => v.key === labelKey)?.label ??
+        key,
     });
   }
   return found;
@@ -333,6 +363,32 @@ export function customLabels(type: string | null): [string, string, string] {
     : ["Custom field 1", "Custom field 2", "Custom field 3"];
 }
 
+function initialCustomValues(
+  schema: TemplateLayoutSchema,
+  prev: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  const { customFields } = introspectTemplateInputs(schema);
+  const out: Record<string, string> = {};
+  for (const field of customFields) {
+    out[field.key] = prev[field.key] ?? field.defaultValue ?? "";
+  }
+  return out;
+}
+
+function initialCustomTables(
+  schema: TemplateLayoutSchema,
+  prev: Readonly<Record<string, CustomTableRow[]>> = {},
+): Record<string, CustomTableRow[]> {
+  const { fillableTables } = introspectTemplateInputs(schema);
+  const out: Record<string, CustomTableRow[]> = {};
+  for (const table of fillableTables) {
+    out[table.id] = prev[table.id]
+      ? structuredClone(prev[table.id]!)
+      : structuredClone(table.rows);
+  }
+  return out;
+}
+
 export function emptyForm(
   templateKey: string,
   template: ResolvedTemplate,
@@ -366,6 +422,13 @@ export function emptyForm(
     salaryNewAmountMinor: null,
     salaryEffectiveDate: "",
     custom: ["", "", ""],
+    customValues: initialCustomValues(template.schema),
+    customTables: initialCustomTables(template.schema),
+    projectName: "",
+    projectSite: "",
+    clientPoBox: "",
+    clientAttn: "",
+    workerIds: [],
     salutationHtml: texts.salutationHtml,
     bodyHtml: texts.bodyHtml,
   };
@@ -388,7 +451,13 @@ export function withTemplate(
   template: ResolvedTemplate,
 ): ComposeForm {
   const texts = templateTexts(template.schema);
-  return { ...form, templateKey, ...texts };
+  return {
+    ...form,
+    templateKey,
+    ...texts,
+    customValues: initialCustomValues(template.schema, form.customValues),
+    customTables: initialCustomTables(template.schema, form.customTables),
+  };
 }
 
 /** What the page keeps for a snapshot comparison (the unsaved-changes guard). */
@@ -400,6 +469,13 @@ interface SavedCompose {
   recipient: { kind: RecipientKind; employee_id?: number; client_id?: number; name: string };
   salutation_html: string;
   template_key: string;
+  custom_values?: Record<string, string>;
+  custom_tables?: Record<string, CustomTableRow[]>;
+  project_name?: string;
+  project_site?: string;
+  client_po_box?: string;
+  client_attn?: string;
+  worker_ids?: number[];
 }
 
 /** The size a body or the metadata may take, the backend's own limits (ARCHITECTURE.md 10.9). */
@@ -438,6 +514,17 @@ export function buildPayload(
     },
     salutation_html: form.salutationHtml,
     template_key: form.templateKey,
+    ...(Object.keys(form.customValues).length > 0
+      ? { custom_values: form.customValues }
+      : {}),
+    ...(Object.keys(form.customTables).length > 0
+      ? { custom_tables: form.customTables }
+      : {}),
+    ...(form.projectName.trim() ? { project_name: form.projectName.trim() } : {}),
+    ...(form.projectSite.trim() ? { project_site: form.projectSite.trim() } : {}),
+    ...(form.clientPoBox.trim() ? { client_po_box: form.clientPoBox.trim() } : {}),
+    ...(form.clientAttn.trim() ? { client_attn: form.clientAttn.trim() } : {}),
+    ...(form.workerIds.length > 0 ? { worker_ids: form.workerIds } : {}),
   };
   const meta_json = { composer: saved } as unknown as Record<string, unknown>;
   if (bytes(form.bodyHtml) > BODY_LIMIT_BYTES)
@@ -519,6 +606,13 @@ export function formFromSaved(
     salaryNewAmountMinor: minor(values.salaryNewAmount),
     salaryEffectiveDate: values.salaryEffectiveDate ?? "",
     custom: [custom[0] ?? "", custom[1] ?? "", custom[2] ?? ""],
+    customValues: initialCustomValues(template.schema, saved?.custom_values),
+    customTables: initialCustomTables(template.schema, saved?.custom_tables),
+    projectName: saved?.project_name ?? "",
+    projectSite: saved?.project_site ?? "",
+    clientPoBox: saved?.client_po_box ?? "",
+    clientAttn: saved?.client_attn ?? "",
+    workerIds: saved?.worker_ids ?? [],
     salutationHtml: saved?.salutation_html ?? base.salutationHtml,
     bodyHtml: row.body_html ?? base.bodyHtml,
   };
@@ -576,6 +670,7 @@ export function letterDraft(
     reference: form.reference.trim(),
     clientName: form.recipientName,
     clientAddress: form.recipientAddress,
+    project: form.projectName.trim(),
     subject: form.subject,
     notes: "",
     // The organization's invoice defaults (terms, bank details, due and retention dates) are not part of a letter.
@@ -591,6 +686,52 @@ export function letterDraft(
       (schema.pageConfig.isPreprintedLetterhead ? "letterhead" : null) ??
       orgDefaultLayout(org) ??
       base.pdfLayout,
-    metaJson: { ...base.metaJson, [LAYOUT_SNAPSHOT_KEY]: schema },
+    metaJson: {
+      ...base.metaJson,
+      [LAYOUT_SNAPSHOT_KEY]: schema,
+      ...(form.projectSite.trim() ? { site_address: form.projectSite.trim() } : {}),
+      ...(form.clientPoBox.trim() ? { client_po_box: form.clientPoBox.trim() } : {}),
+      ...(form.clientAttn.trim() ? { client_attn: form.clientAttn.trim() } : {}),
+      ...(Object.keys(form.customValues).length > 0
+        ? { custom_values: form.customValues }
+        : {}),
+      ...(Object.keys(form.customTables).length > 0
+        ? { custom_table_rows: form.customTables }
+        : {}),
+    },
   });
+}
+
+export function composeExtraContext(
+  form: ComposeForm,
+  org: Organization,
+): Record<string, string> {
+  const base = resolveLetterVariables(toLetterValues(form, org));
+  for (const [slug, value] of Object.entries(form.customValues)) {
+    base[`custom.${slug}`] = value;
+  }
+  if (form.projectName.trim()) base["project.name"] = form.projectName.trim();
+  if (form.projectSite.trim()) base["project.site_address"] = form.projectSite.trim();
+  if (form.clientPoBox.trim()) base["client.po_box"] = form.clientPoBox.trim();
+  if (form.clientAttn.trim()) base["client.attn"] = form.clientAttn.trim();
+  return base;
+}
+
+export function composeRuntimeData(
+  form: ComposeForm,
+  employees: readonly Employee[],
+  orgName: string,
+): TemplateRuntimeData | undefined {
+  const selectedWorkers =
+    form.workerIds.length > 0
+      ? employees.filter((e) => form.workerIds.includes(e.id))
+      : [];
+  const hasTables = Object.keys(form.customTables).length > 0;
+  if (selectedWorkers.length === 0 && !hasTables) return undefined;
+  return {
+    ...(selectedWorkers.length > 0
+      ? { workers: workersToRosterData(orgName, selectedWorkers, undefined) }
+      : {}),
+    ...(hasTables ? { customTables: form.customTables } : {}),
+  };
 }

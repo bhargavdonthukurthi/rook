@@ -75,17 +75,26 @@ function AssetPreview({
       )}
       {preview &&
         (preview.pdf ? (
-          <object
-            data={preview.url}
-            type="application/pdf"
-            className="document-preview"
-          >
-            <iframe
-              title={`${asset} preview`}
-              src={preview.url}
+          <>
+            <object
+              data={preview.url}
+              type="application/pdf"
               className="document-preview"
-            />
-          </object>
+            >
+              <iframe
+                title={`${asset} preview`}
+                src={preview.url}
+                className="document-preview"
+              />
+            </object>
+            {asset !== "letterhead" && (
+              <InlineAlert tone="warning">
+                {asset === "logo"
+                  ? "This logo is a PDF and will be skipped in document previews and non-letterhead headers. Upload a PNG, JPEG, WebP, or GIF image instead."
+                  : `This ${asset} is a PDF and cannot be embedded onto documents. Replace it with a PNG, JPEG, WebP, or GIF image.`}
+              </InlineAlert>
+            )}
+          </>
         ) : (
           <img
             src={preview.url}

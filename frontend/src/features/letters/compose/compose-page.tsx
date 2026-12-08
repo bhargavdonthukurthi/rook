@@ -38,12 +38,14 @@ import { documentId } from "../model";
 import { downloadBlob, sharePdf, type ShareOutcome } from "../../customer-accounts/share";
 import { whatsappLink } from "../../customer-accounts/model";
 import { headerLeftOutOnCanvas } from "../../documents/templates/canvas/letterhead-in-effect";
-import { resolveLetterVariables } from "../../documents/templates/letter-variables";
+import { introspectTemplateInputs } from "../../documents/templates/template-introspection";
 import type { TemplateLibrary } from "../../documents/templates/template-model";
 import { useMediaQuery } from "../../documents/templates/use-media-query";
 import {
   BLANK_STARTER_KEY,
   buildPayload,
+  composeExtraContext,
+  composeRuntimeData,
   defaultTemplateKey,
   effectiveSchema,
   emptyForm,
@@ -327,18 +329,32 @@ function Composer({
     [form.templateKey, library, versions],
   );
   const schema = useMemo(() => effectiveSchema(template, form), [template, form]);
+  const introspection = useMemo(
+    () => introspectTemplateInputs(schema),
+    [schema],
+  );
   const values = useMemo(
     () => toLetterValues(form, organization),
     [form, organization],
   );
-  const extraContext = useMemo(() => resolveLetterVariables(values), [values]);
+  const extraContext = useMemo(
+    () => composeExtraContext(form, organization),
+    [form, organization],
+  );
+  const runtimeData = useMemo(
+    () => composeRuntimeData(form, employees.data ?? [], organization.name),
+    [form, employees.data, organization.name],
+  );
   const draft = useMemo(
     () => letterDraft(organization, form, template, schema),
     [organization, form, template, schema],
   );
-  const unfilled = useMemo(() => unfilledFields(schema, values), [schema, values]);
+  const unfilled = useMemo(
+    () => unfilledFields(schema, values, form.customValues),
+    [schema, values, form.customValues],
+  );
   const preview = useLetterPreview(
-    { org: organization, draft, extraContext },
+    { org: organization, draft, extraContext, runtimeData },
     !narrow || pane === "preview",
   );
   const choices = useMemo(
@@ -416,8 +432,10 @@ function Composer({
     form.recipientName ? `_${slug(form.recipientName)}` : ""
   }.pdf`;
   const draw = () =>
-    renderLetterPdf({ org: organization, draft, extraContext }, context, (c) =>
-      store.isCurrent(c),
+    renderLetterPdf(
+      { org: organization, draft, extraContext, runtimeData },
+      context,
+      (c) => store.isCurrent(c),
     );
 
   async function download() {
@@ -678,6 +696,7 @@ function Composer({
             form={form}
             patch={patch}
             template={template}
+            introspection={introspection}
             choices={choices}
             hasOwnTemplates={ownLetterTemplates(library).length > 0}
             writtenOn={writtenOn}

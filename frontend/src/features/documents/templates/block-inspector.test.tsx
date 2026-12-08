@@ -412,4 +412,62 @@ describe("merge fields", () => {
       expect(nextBlock.amountColumnId).toBeUndefined();
     }
   });
+
+  it("edits Title firstPageOnly, CustomTable fillMode, RosterTable columns, and CalloutBox properties", async () => {
+    const user = userEvent.setup();
+    const schema = schemaWith(
+      {
+        type: "document_title",
+        id: "t1",
+        title: "UNDERTAKING",
+      },
+      {
+        type: "custom_table",
+        id: "ct1",
+        columns: [{ id: "c1", label: "Item", widthPct: 100, align: "left" }],
+        rows: [{ id: "r1", cells: { c1: "Static" } }],
+        density: "standard",
+        gridStyle: "bordered",
+        headerStyle: "solid",
+      },
+      {
+        type: "roster_table",
+        id: "rt1",
+        dataSource: "workers",
+        columns: [
+          { id: "w1", key: "row_number", label: "S/N", widthPct: 15, align: "center", numberFormat: "plain", visible: true },
+          { id: "w2", key: "name", label: "Name", widthPct: 85, align: "left", visible: true },
+        ],
+        density: "compact",
+        gridStyle: "bordered",
+        headerStyle: "subtle",
+      },
+      {
+        type: "callout_box",
+        id: "cb1",
+        title: "Notice",
+        contentHtml: "<p>Safety first</p>",
+      },
+    );
+
+    const view = render(<Harness selected="t1" initial={schema} />);
+    await user.click(screen.getByLabelText("First page only"));
+    expect(findBlock(current(), "t1")).toMatchObject({ firstPageOnly: true });
+
+    view.rerender(<Harness selected="ct1" initial={current()} />);
+    await chooseOption(user, screen.getByLabelText("Row source"), "Fill rows per document");
+    expect(findBlock(current(), "ct1")).toMatchObject({ fillMode: "per_document" });
+
+    view.rerender(<Harness selected="rt1" initial={current()} />);
+    await user.click(screen.getByRole("button", { name: "Add column" }));
+    const roster = findBlock(current(), "rt1");
+    expect(roster?.type).toBe("roster_table");
+    if (roster?.type === "roster_table") {
+      expect(roster.columns).toHaveLength(3);
+    }
+
+    view.rerender(<Harness selected="cb1" initial={current()} />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "HSE Clause" } });
+    expect(findBlock(current(), "cb1")).toMatchObject({ title: "HSE Clause" });
+  });
 });

@@ -17,13 +17,14 @@ import {
 import { readLayoutSnapshot } from "./templates/document-design";
 import { CLASSIC_MARGIN_PT, DEFAULT_MARGIN_MM } from "./templates/page-settings";
 import { wantsLetterhead } from "./templates/letterhead-rules";
-import { schemaToPdfBlocks } from "./templates/schema-to-pdf";
+import { schemaToPdfBlocks, type TemplateRuntimeData } from "./templates/schema-to-pdf";
 import { buildVariableContext } from "./templates/variables";
 import {
   getTemplateConfig,
   type DocumentTemplateConfig,
   type TemplateBlockId,
 } from "./template-customization";
+import { isAbort } from "../../api/errors";
 import { pdfImageBytesOnce } from "../../api/pdf-image";
 import {
   letterheadFromBlobOnce,
@@ -44,6 +45,8 @@ export function documentPdfSpec(
   saved?: Partial<DocumentRow>,
   /** Extra `{{key}}` values merged over the document's own (a composed letter's fields). Absent: nothing changes. */
   extraContext?: Record<string, string>,
+  /** Transient runtime data (worker roster rows, per-document custom tables) kept out of saved templates. */
+  runtimeData?: TemplateRuntimeData,
 ): PdfDocumentSpec {
   const ratesOnly = isRatesOnly(d.kind, d.metaJson);
   const b = breakdownWithSaved(d, saved),
@@ -56,7 +59,7 @@ export function documentPdfSpec(
   // A document created from a template with a canvas design prints that design; any other document, or one whose
   // stored design is not valid, prints the fixed sections below exactly as before.
   const schema = readLayoutSnapshot(d.metaJson);
-  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext);
+  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext, runtimeData);
   const tables = documentTables(d, ratesOnly);
   const layout = d.pdfLayout || "letterhead";
   const isCorporate = layout === "classic_corporate";
@@ -300,6 +303,7 @@ function schemaPdfSpec(
   tmpl: DocumentTemplateConfig,
   schema: TemplateLayoutSchema,
   extraContext?: Record<string, string>,
+  runtimeData?: TemplateRuntimeData,
 ): PdfDocumentSpec {
   const baseContext = buildVariableContext(org, d, saved);
   const printed = schemaToPdfBlocks({
@@ -309,6 +313,7 @@ function schemaPdfSpec(
     tmpl,
     ctx: extraContext ? { ...baseContext, ...extraContext } : baseContext,
     saved,
+    runtimeData,
   });
   return {
     orgId: org.id,
@@ -325,6 +330,7 @@ function schemaPdfSpec(
     },
     blocks: printed.blocks,
     ...(printed.titleStrip ? { titleStrip: printed.titleStrip } : {}),
+    ...(printed.titleFirstPageOnly ? { titleFirstPageOnly: true } : {}),
     // The design's own footer line wins; otherwise the template's footer note, as before.
     ...(printed.footerText
       ? { footerNote: printed.footerText }
@@ -435,6 +441,8 @@ type DocumentPdfArgs = [
   signal?: AbortSignal,
   saved?: DocumentRow,
   extraContext?: Record<string, string>,
+  onBrandingWarning?: (message: string) => void,
+  runtimeData?: TemplateRuntimeData,
 ];
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */
 export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob> {
@@ -461,6 +469,8 @@ async function prepareDocumentPdf(
   signal?: AbortSignal,
   saved?: DocumentRow,
   extraContext?: Record<string, string>,
+  onBrandingWarning?: (message: string) => void,
+  runtimeData?: TemplateRuntimeData,
 ) {
   const orgSnapshot = structuredClone(org),
     d = structuredClone(draft);
@@ -470,7 +480,7 @@ async function prepareDocumentPdf(
     !current(context)
   )
     throw Error("Document workspace changed.");
-  const spec = documentPdfSpec(orgSnapshot, d, saved, extraContext);
+  const spec = documentPdfSpec(orgSnapshot, d, saved, extraContext, runtimeData);
   const asset = async (url: unknown) => {
     if (typeof url !== "string" || !url) return null;
     try {
@@ -502,8 +512,40 @@ async function prepareDocumentPdf(
       : await asset(orgSnapshot.logo_url);
   for (const source of ["stamp", "signature"] as const) {
     if (!imageSources.includes(source)) continue;
-    const blob = await asset(orgSnapshot[`${source}_url`]);
-    if (blob) spec.branding[source] = await pdfImageBytesOnce(blob);
+    const rawUrl = orgSnapshot[`${source}_url`];
+    if (typeof rawUrl !== "string" || !rawUrl) continue;
+    const label =
+      source === "stamp" ? "Official Seal / Stamp" : "Authorized Signature";
+    const actionVerb = source === "stamp" ? "stamped" : "signed";
+    let blob: Blob;
+    try {
+      blob = await readBrandingAssetOnce({
+        url: rawUrl,
+        context,
+        current,
+        signal,
+      });
+    } catch (error) {
+      if (isAbort(error) || signal?.aborted || !current(context)) throw error;
+      throw new Error(
+        `Your organization's ${label} could not be loaded (documents cannot be ${actionVerb}). Check Branding settings and upload a PNG, JPEG, WebP, or GIF image.`,
+        { cause: error },
+      );
+    }
+    if (blob.type === "application/pdf") {
+      throw new Error(
+        `Your organization's ${label} is a PDF and cannot be ${actionVerb} onto documents. Upload a PNG, JPEG, WebP, or GIF image in Branding settings.`,
+      );
+    }
+    try {
+      spec.branding[source] = await pdfImageBytesOnce(blob);
+    } catch (error) {
+      if (isAbort(error) || signal?.aborted || !current(context)) throw error;
+      throw new Error(
+        `Your organization's ${label} could not be decoded as an image. Upload a PNG, JPEG, WebP, or GIF image in Branding settings.`,
+        { cause: error },
+      );
+    }
   }
 
   if (letterhead) {
@@ -511,7 +553,24 @@ async function prepareDocumentPdf(
     // A letterhead reserves its own space; page margins can only widen it.
     spec.page = reserveLetterheadSpace(spec.page);
   }
-  if (logo) spec.branding.logo = await pdfImageBytesOnce(logo);
+  if (logo) {
+    if (logo.type === "application/pdf") {
+      const warning =
+        "Your organization's company logo is a PDF and was skipped (only PNG, JPEG, WebP, or GIF logos can be drawn in document headers). Upload an image logo in Branding settings.";
+      console.warn(`[document-pdf] ${warning}`);
+      onBrandingWarning?.(warning);
+    } else {
+      try {
+        spec.branding.logo = await pdfImageBytesOnce(logo);
+      } catch (error) {
+        if (isAbort(error) || signal?.aborted || !current(context)) throw error;
+        const warning =
+          "Your organization's company logo could not be decoded and was skipped. Upload a PNG, JPEG, WebP, or GIF image in Branding settings.";
+        console.warn(`[document-pdf] ${warning}`, error);
+        onBrandingWarning?.(warning);
+      }
+    }
+  }
   if (!current(context) || signal?.aborted)
     throw Error("Document workspace changed.");
   return { spec, isCurrent: () => current(context), signal };

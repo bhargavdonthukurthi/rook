@@ -270,3 +270,40 @@ describe("receipt designs keep the standard page", () => {
     }
   }, 60_000);
 });
+
+describe("per-document custom_table and roster_table runtime overrides", () => {
+  it("uses runtimeData.customTables or metaJson.custom_table_rows when fillMode is per_document", () => {
+    const ct = customTable("ct-dyn");
+    ct.fillMode = "per_document";
+    ct.showSubtotal = true;
+    ct.amountColumnId = "c3";
+    const schema = schemaOf([row("r-ct", ct)]);
+    const d = draft(schema);
+    d.metaJson = {
+      ...d.metaJson,
+      custom_table_rows: {
+        "ct-dyn": [{ id: "m1", cells: { c1: "1", c2: "Meta Row", c3: "250.00" } }],
+      },
+    };
+    const fromMeta = documentPdfSpec(org, d);
+    const metaTbl = fromMeta.blocks.find((b) => b.type === "table");
+    expect(metaTbl?.type).toBe("table");
+    if (metaTbl?.type === "table") {
+      expect(metaTbl.table.rows[0]).toEqual(["1", "Meta Row", "250.00"]);
+      expect(
+        metaTbl.table.rows[1]!.map((cell) => cell.replaceAll("\u00a0", " ")),
+      ).toEqual(["Subtotal", "", "AED 250.00"]);
+    }
+
+    const fromRuntime = documentPdfSpec(org, d, undefined, undefined, {
+      customTables: {
+        "ct-dyn": [{ id: "rt1", cells: { c1: "9", c2: "Runtime Row", c3: "400.00" } }],
+      },
+    });
+    const rtTbl = fromRuntime.blocks.find((b) => b.type === "table");
+    expect(rtTbl?.type).toBe("table");
+    if (rtTbl?.type === "table") {
+      expect(rtTbl.table.rows[0]).toEqual(["9", "Runtime Row", "400.00"]);
+    }
+  });
+});

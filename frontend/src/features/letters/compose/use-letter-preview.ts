@@ -4,6 +4,7 @@ import type { RequestContext } from "../../../api/client";
 import { isAbort } from "../../../api/errors";
 import { DocumentEngineError } from "../../../document-engine/types";
 import type { DocumentDraft } from "../../../domain/document";
+import type { TemplateRuntimeData } from "../../documents/templates/schema-to-pdf";
 import { useAuth } from "../../../auth/provider";
 import { useWorkspace } from "../../../app/workspace-context";
 
@@ -44,6 +45,8 @@ export interface LetterPdfInput {
   draft: DocumentDraft;
   /** The letter variables (`resolveLetterVariables`), merged over the document's own. */
   extraContext: Record<string, string>;
+  /** Transient runtime data (worker rows, per-document custom tables). */
+  runtimeData?: TemplateRuntimeData;
 }
 
 /** Draws the letter with the real pipeline (`createDocumentPdf`: canvas design, letterhead, logo, branding). */
@@ -63,6 +66,8 @@ export async function renderLetterPdf(
     signal,
     undefined,
     input.extraContext,
+    undefined,
+    input.runtimeData,
   );
 }
 
@@ -124,8 +129,14 @@ export function useLetterPreview(
     latest.current = input;
   });
   const key = useMemo(
-    () => JSON.stringify([input.org.id, input.draft, input.extraContext]),
-    [input.org.id, input.draft, input.extraContext],
+    () =>
+      JSON.stringify([
+        input.org.id,
+        input.draft,
+        input.extraContext,
+        input.runtimeData ?? null,
+      ]),
+    [input.org.id, input.draft, input.extraContext, input.runtimeData],
   );
   const token = `${key}#${attempt}`;
 

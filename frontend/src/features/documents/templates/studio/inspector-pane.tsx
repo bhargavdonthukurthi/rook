@@ -4,6 +4,7 @@ import type { Organization } from "../../../../api/contracts";
 import { BlockInspector } from "../block-inspector";
 import type {
   BrandConfig,
+  CustomFieldDef,
   PageConfig,
   TemplateLayoutSchema,
 } from "../types/template-schema";
@@ -28,6 +29,7 @@ export function InspectorPane({
   hasLogo,
   onPageConfig,
   onBrandConfig,
+  onCustomFields,
   onBlockChange,
   onSelect,
   commands,
@@ -40,6 +42,7 @@ export function InspectorPane({
   hasLogo?: boolean;
   onPageConfig?: (patch: Partial<PageConfig>, source?: string) => void;
   onBrandConfig?: (patch: Partial<BrandConfig>, source?: string) => void;
+  onCustomFields?: (fields: CustomFieldDef[]) => void;
   onBlockChange: (next: TemplateLayoutSchema) => void;
   onSelect: (selection: StudioSelection) => void;
   /** The shared row and block commands; without them the actions group is left out. */
@@ -65,6 +68,7 @@ export function InspectorPane({
             hasLogo={hasLogo ?? false}
             onPageConfig={onPageConfig}
             onBrandConfig={onBrandConfig}
+            onCustomFields={onCustomFields}
           />
         </div>
       );

@@ -320,4 +320,21 @@ describe("PdfPreviewFrame", () => {
     expect(screen.queryByTitle(PREVIEW_FRAME_TITLE)).toBeNull();
     expect(screen.getByText("Preparing the preview")).toBeInTheDocument();
   });
+
+  test("surfaces skipped-logo branding warning alongside the drawn preview", () => {
+    render(
+      <PdfPreviewFrame
+        preview={{
+          url: "blob:x",
+          rendering: false,
+          error: "",
+          warning: "Your organization's company logo is a PDF and was skipped.",
+          retry: vi.fn(),
+        }}
+      />,
+    );
+    expect(screen.getByText("Company logo skipped")).toBeVisible();
+    expect(screen.getByText(/company logo is a PDF/)).toBeVisible();
+    expect(screen.getByTitle(PREVIEW_FRAME_TITLE)).toBeVisible();
+  });
 });

@@ -950,30 +950,42 @@ const ASSET_META = {
     title: "Company Logo",
     description:
       "Header emblem displayed on quotes, invoices, and client portal.",
-    specs: "PNG, SVG or JPG (min 400px wide, transparent bg recommended)",
+    specs: "PNG, JPEG, WebP, or GIF image (min 400px wide, max 5 MB)",
     icon: ImageIcon,
   },
   stamp: {
     title: "Official Seal / Stamp",
     description:
       "Applied to signed letters, approved estimates, and milestone receipts.",
-    specs: "Transparent PNG circular or rectangular seal",
+    specs: "Transparent PNG, JPEG, WebP, or GIF seal (max 5 MB)",
     icon: Stamp,
   },
   signature: {
     title: "Authorized Signature",
     description:
       "Digital sign-off on formal invoices and commercial proposals.",
-    specs: "Transparent PNG signature stroke (min 300px wide)",
+    specs: "Transparent PNG, JPEG, WebP, or GIF signature (max 5 MB)",
     icon: PenTool,
   },
   letterhead: {
     title: "A4 Letterhead Template",
     description: "Background graphic for formal correspondence and reports.",
-    specs: "A4 proportions (210×297mm), PNG or PDF format",
+    specs: "A4 proportions (210×297mm), PNG, JPEG, WebP, GIF, or PDF (max 5 MB)",
     icon: FileText,
   },
 } as const;
+
+const RASTER_BRANDING_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+
+const LETTERHEAD_BRANDING_TYPES = [
+  ...RASTER_BRANDING_TYPES,
+  "application/pdf",
+] as const;
 
 export function BrandingSection() {
   const { store } = useAuth();
@@ -1189,7 +1201,7 @@ export function BrandingSection() {
                     </div>
 
                     <div className="settings-toolbar">
-                      <span className="settings-muted">Max 5 MB</span>
+                      <span className="settings-muted">{meta.specs}</span>
                       {canManage(role) && (
                         <label
                           className={buttonVariants({
@@ -1202,30 +1214,40 @@ export function BrandingSection() {
                           <Input
                             type="file"
                             aria-label={`Upload ${asset}`}
-                            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                            accept={
+                              asset === "letterhead"
+                                ? LETTERHEAD_BRANDING_TYPES.join(",")
+                                : RASTER_BRANDING_TYPES.join(",")
+                            }
                             disabled={action.pending}
                             className="settings-sr-only"
                             onChange={(event) => {
                               const file = event.target.files?.[0];
                               event.target.value = "";
                               if (!file) return;
+                              const allowed: readonly string[] =
+                                asset === "letterhead"
+                                  ? LETTERHEAD_BRANDING_TYPES
+                                  : RASTER_BRANDING_TYPES;
                               void action.run(
                                 async () => {
-                                  if (
-                                    !file.size ||
-                                    file.size > 5 * 1024 * 1024 ||
-                                    ![
-                                      "image/png",
-                                      "image/jpeg",
-                                      "image/webp",
-                                      "image/gif",
-                                      "application/pdf",
-                                    ].includes(file.type)
-                                  )
+                                  if (!file.size || file.size > 5 * 1024 * 1024)
                                     throw new ApiError(
                                       422,
-                                      "Choose a nonempty image or PDF file up to 5 MB.",
+                                      asset === "letterhead"
+                                        ? "Choose a nonempty image or PDF file up to 5 MB."
+                                        : "Choose a nonempty PNG, JPEG, WebP, or GIF image up to 5 MB.",
                                     );
+                                  if (!allowed.includes(file.type)) {
+                                    throw new ApiError(
+                                      422,
+                                      asset === "letterhead"
+                                        ? "Choose a nonempty PNG, JPEG, WebP, GIF, or PDF file up to 5 MB."
+                                        : file.type === "application/pdf"
+                                          ? "PDF files are only supported for Letterhead. Upload a PNG, JPEG, WebP, or GIF image up to 5 MB."
+                                          : "Choose a nonempty PNG, JPEG, WebP, or GIF image up to 5 MB.",
+                                    );
+                                  }
                                   await settingsApi.uploadBranding(
                                     store.api,
                                     context,

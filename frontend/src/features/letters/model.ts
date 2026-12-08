@@ -80,7 +80,8 @@ export const letterFormSchema = z
     details: z.string(),
     issue_date: dateOnlySchema,
     pdf_layout: z.enum(letterLayouts),
-    undertaking_template: z.enum(undertakingTemplates).default("standard"),
+    undertaking_template: z.string().default("standard"),
+    letter_template_id: z.string().default(""),
     joining_date: z.string(),
     last_working_day: z.string(),
     new_role: z.string(),
@@ -155,6 +156,7 @@ export function letterDefaults(
     issue_date: today,
     pdf_layout: "letterhead",
     undertaking_template: "standard",
+    letter_template_id: "",
     joining_date: joining.toISOString().slice(0, 10),
     last_working_day: today,
     new_role: "",
@@ -688,7 +690,10 @@ export function offerParagraphs(org: string, currency: string, o: Offer) {
     "We are excited about the value you will bring to our team and look forward to a long and successful association. Please sign and return a copy of this letter to confirm your acceptance.",
   ];
 }
-export function letterMetadata(v: LetterForm) {
+export function letterMetadata(
+  v: LetterForm,
+  template?: { id: string; name: string; version?: number | null },
+) {
   const undertaking = v.type === "undertaking";
   return {
     employee_id: undertaking ? undefined : Number(v.employee_id) || undefined,
@@ -701,6 +706,13 @@ export function letterMetadata(v: LetterForm) {
     details: undertaking
       ? `Undertaking for ${v.worker_ids.length} workers - Project: ${v.project}`
       : v.details,
+    ...(template
+      ? {
+          template_id: template.id,
+          template_name: template.name,
+          ...(template.version != null ? { template_version: template.version } : {}),
+        }
+      : {}),
     meta_json: undertaking
       ? {
           client_name: v.client_name,
@@ -714,7 +726,11 @@ export function letterMetadata(v: LetterForm) {
           worker_overrides: v.worker_overrides,
           pdf_layout: v.pdf_layout,
           undertaking_template: v.undertaking_template ?? "standard",
+          ...(template ? { template_id: template.id, template_name: template.name } : {}),
         }
-      : letterData(v),
+      : {
+          ...letterData(v),
+          ...(template ? { template_id: template.id, template_name: template.name } : {}),
+        },
   };
 }

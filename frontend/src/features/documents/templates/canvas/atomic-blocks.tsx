@@ -13,6 +13,7 @@ import type { Organization } from "../../../../api/contracts";
 import type {
   BankDetailsBlock,
   BrandConfig,
+  CalloutBoxBlock,
   CompanyHeaderBlock,
   DocumentTitleBlock,
   BlockColor,
@@ -26,6 +27,7 @@ import type {
   PartyCardBlock,
   PaymentTermsBlock,
   RichTextSectionBlock,
+  RosterTableBlock,
   SignatureColumn,
   SignatureMatrixBlock,
   SpacerBlock,
@@ -61,6 +63,7 @@ import {
   SAMPLE_BANK_TEXT,
   SAMPLE_BANNER,
   SAMPLE_RETENTION_PERCENT,
+  SAMPLE_ROSTER_WORKERS,
   SAMPLE_TAX_PERCENT,
   sampleBreakdown,
   sampleCellMoney,
@@ -125,10 +128,14 @@ export const AtomicBlockRenderer: FC<{
       return <KeyValueGridBlockView block={block} context={context} />;
     case "rich_text_section":
       return <RichTextSectionBlockView block={block} context={context} />;
+    case "callout_box":
+      return <CalloutBoxBlockView block={block} context={context} />;
     case "dynamic_table":
       return <DynamicTableBlockView block={block} context={context} />;
     case "custom_table":
       return <CustomTableBlockView block={block} context={context} />;
+    case "roster_table":
+      return <RosterTableBlockView block={block} context={context} />;
     case "waterfall_totals":
       return <WaterfallTotalsBlockView block={block} context={context} />;
     case "signature_matrix":
@@ -1100,6 +1107,113 @@ export const DynamicTableBlockView: FC<{
           )}
         </tbody>
       </table>
+    </div>
+  );
+};
+
+/* 16. RosterTableBlockView */
+export const RosterTableBlockView: FC<{
+  block: RosterTableBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const resolveText = useResolver(context);
+  const densityClass = `density-${block.density ?? "compact"}`;
+  const gridClass = `grid-${block.gridStyle ?? "bordered"}`;
+  const headerClass = `header-${block.headerStyle ?? "subtle"}`;
+  const gridColor =
+    block.gridStyle === "classic" && /^#[0-9a-f]{6}$/i.test(block.gridColor ?? "")
+      ? block.gridColor
+      : undefined;
+  const centredHeading =
+    block.headerStyle === "black" || block.headerStyle === "plain";
+  const cols = block.columns.filter((c) => c.visible !== false);
+  const totalWeight = cols.reduce((sum, c) => sum + (c.widthPct || 1), 0) || 1;
+  const formatRowNo = (idx: number, fmt?: "plain" | "dot" | "padded") => {
+    const n = idx + 1;
+    if (fmt === "dot") return `${n}.`;
+    if (fmt === "padded") return String(n).padStart(2, "0");
+    return String(n);
+  };
+  return (
+    <div className="doc-custom-table-block" data-testid={`roster-table-${block.id}`}>
+      {block.title && (
+        <div
+          className="doc-section-title"
+          style={{ marginBottom: "4pt", fontWeight: 600 }}
+        >
+          {resolveText(block.title)}
+        </div>
+      )}
+      <table
+        className={`doc-table ${densityClass} ${gridClass}`}
+        style={gridColor ? ({ "--doc-grid-color": gridColor } as CSSProperties) : undefined}
+      >
+        <thead>
+          <tr>
+            {cols.map((col) => (
+              <th
+                key={col.id}
+                className={headerClass}
+                style={{
+                  width: `${((col.widthPct || 1) / totalWeight) * 100}%`,
+                  textAlign: centredHeading ? "center" : (col.align ?? "left"),
+                }}
+              >
+                {resolveText(col.label)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {SAMPLE_ROSTER_WORKERS.map((worker, rowIdx) => (
+            <tr key={rowIdx}>
+              {cols.map((col) => {
+                const raw =
+                  col.key === "row_number"
+                    ? formatRowNo(rowIdx, col.numberFormat)
+                    : String(worker[col.key] ?? "");
+                return (
+                  <td key={col.id} style={{ textAlign: col.align ?? "left" }}>
+                    {col.uppercase ? raw.toUpperCase() : raw}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+/* 17. CalloutBoxBlockView */
+export const CalloutBoxBlockView: FC<{
+  block: CalloutBoxBlock;
+  context: BlockRenderContext;
+}> = ({ block, context }) => {
+  const resolveText = useResolver(context);
+  const html = sanitizeHtml(block.contentHtml).replace(/\{\{\s*[\w.]+\s*\}\}/g, (whole) => {
+    const filled = resolveText(whole);
+    return filled === whole ? whole : escapeHtml(filled);
+  });
+  return (
+    <div
+      className="rich-text-container"
+      data-testid={`callout-box-${block.id}`}
+      style={{
+        borderStyle: "solid",
+        borderColor: block.borderColor ?? "#cbd5e1",
+        borderWidth: `${block.borderWidthPt ?? 1}pt`,
+        backgroundColor: block.backgroundColor ?? "#f8fafc",
+        padding: `${block.paddingPt ?? 10}pt`,
+      }}
+    >
+      {block.title && (
+        <div className="rich-text-title" style={{ marginBottom: "4pt", fontWeight: 600 }}>
+          {resolveText(block.title)}
+        </div>
+      )}
+      <div dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 };

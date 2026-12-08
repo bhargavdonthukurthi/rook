@@ -28,6 +28,7 @@ import {
   DocumentEngineError,
   type PdfDocumentSpec,
   type PdfBlock,
+  type PdfCalloutBlock,
   type PdfCellBlock,
   type PdfBulletList,
   type PdfImage,
@@ -920,15 +921,18 @@ async function renderPass(
   const compactTitleSize = 10,
     compactLines = () =>
       wrapText(titleText, available, compactTitleSize, measure, true);
-  const compactHeight = () => compactLines().length * 14 + 6 + 10;
+  const compactHeight = () =>
+    spec.titleFirstPageOnly ? 0 : compactLines().length * 14 + 6 + 10;
   /** The company header may print over a letterhead background (first page only; later pages keep the title line). */
   const headerOverBackground = !!spec.page?.headerOverBackground;
   /** Height of the title line(s) under the header, for sizing a page that has no company header. */
   const titleBlockHeight = () =>
-    wrapText(titleText, available, 12 * scale, measure, true).length *
-      16 *
-      scale +
-    10;
+    spec.titleFirstPageOnly
+      ? 0
+      : wrapText(titleText, available, 12 * scale, measure, true).length *
+          16 *
+          scale +
+        10;
   // Classic chrome: the header is planned once (every page prints the same one); `classicAfterHeader` is where the body
   // starts on every page below it (the first page's title strip comes after it).
   const classicHeader =
@@ -1008,25 +1012,27 @@ async function renderPass(
       });
     y = height - top;
     if (continuation) {
-      for (const line of compactLines()) {
-        draw(
-          line,
-          margin,
-          y - compactTitleSize,
-          compactTitleSize,
-          "bold",
-          color,
-        );
-        y -= 14;
+      if (!spec.titleFirstPageOnly) {
+        for (const line of compactLines()) {
+          draw(
+            line,
+            margin,
+            y - compactTitleSize,
+            compactTitleSize,
+            "bold",
+            color,
+          );
+          y -= 14;
+        }
+        y -= 6;
+        page.drawLine({
+          start: { x: margin, y },
+          end: { x: rightEdge, y },
+          thickness: 0.5,
+          color: border,
+        });
+        y -= 10;
       }
-      y -= 6;
-      page.drawLine({
-        start: { x: margin, y },
-        end: { x: rightEdge, y },
-        thickness: 0.5,
-        color: border,
-      });
-      y -= 10;
       bodyTop = y;
       if (bodyTop - floor < 30)
         throw new DocumentEngineError(
@@ -1164,7 +1170,9 @@ async function renderPass(
     // The standard page prints the strip on its first page too when the title block asks for one (the other pages keep
     // the title line, as the compact header of a continuation page or, over a letterhead, the 12 pt line).
     const stripHere = pages.length === 1 && !!spec.titleStrip;
-    const plainTitle = classic ? pages.length === 1 && !spec.titleStrip : !stripHere;
+    const plainTitle = classic
+      ? pages.length === 1 && !spec.titleStrip
+      : !stripHere && !(pages.length > 1 && spec.titleFirstPageOnly);
     const titleTop = y;
     for (const line of plainTitle
       ? wrapText(titleText, available, 12 * scale, measure, true)
@@ -1977,7 +1985,9 @@ async function renderPass(
             ? (normalizeStyle(next.style)?.size ?? next.size ?? 10 * scale) * 1.3
             : next.type === "box"
               ? Math.min(planBox(next)?.whole ?? 0, capacity())
-              : next.type === "money"
+              : next.type === "callout"
+                ? Math.min(planCallout(next)?.whole ?? 40, capacity())
+                : next.type === "money"
           ? 32
           : 60;
   /** Space a money summary row takes below its top (the box is 24 high, 8 below it). */
@@ -2600,6 +2610,135 @@ async function renderPass(
     }
     y -= plan.after;
   };
+  const planCallout = (block: PdfCalloutBlock) => {
+    const pad = finite(block.padding ?? 10, "callout padding", 2, 36) * scale;
+    const borderWidth = finite(block.borderWidth ?? 1, "callout border width", 0, 6);
+    const innerWidth = available - 2 * pad;
+    if (innerWidth < 40)
+      throw new DocumentEngineError(
+        "invalid-layout",
+        "Callout box leaves insufficient printable width.",
+      );
+    const st = normalizeStyle(block.style);
+    const titleText = block.title?.trim() ? text(block.title.trim()) : "";
+    const titleSize = (st?.size ?? 10 * scale) * 1.05;
+    const titleLeading = titleSize * 1.3;
+    const titleLines = titleText
+      ? wrapText(titleText, innerWidth, titleSize, measureFor(st?.look), true)
+      : [];
+    const titleHeight = titleLines.length ? titleLines.length * titleLeading + 4 : 0;
+    const plannedRaw: { block: PdfRichText; plan: RichPlan }[] = [];
+    for (const rich of block.rich) {
+      const p = planRich(
+        block.style && !rich.style ? { ...rich, style: block.style } : rich,
+        innerWidth,
+        true,
+      );
+      if (p) plannedRaw.push({ block: rich, plan: p });
+    }
+    if (!titleLines.length && plannedRaw.length === 0) return null;
+    const items = plannedRaw.map((entry, idx) => {
+      const gap =
+        idx < plannedRaw.length - 1
+          ? richGapAfter(entry.block, plannedRaw[idx + 1]!.block)
+          : 0;
+      const height = entry.plan.lines.length * entry.plan.lineHeight + gap;
+      return { ...entry, gap, height };
+    });
+    const whole =
+      2 * pad + titleHeight + items.reduce((sum, item) => sum + item.height, 0);
+    return {
+      pad,
+      borderWidth,
+      innerWidth,
+      titleSize,
+      titleLeading,
+      titleLines,
+      titleHeight,
+      titleInk: st?.ink ?? color,
+      look: st?.look,
+      items,
+      whole,
+      before: st?.before ?? 0,
+      after: st?.after ?? 8,
+      borderInk: block.borderColor
+        ? layoutColor(block.borderColor, "callout border color")
+        : border,
+      fillInk: block.backgroundColor
+        ? layoutColor(block.backgroundColor, "callout background color")
+        : null,
+    };
+  };
+  const renderCallout = (block: PdfCalloutBlock) => {
+    const plan = planCallout(block);
+    if (!plan) return;
+    if (plan.before && y < bodyTop - 0.5) y -= plan.before;
+    const { pad, borderWidth, titleHeight, items } = plan;
+    const innerLeft = margin + pad;
+    const innerRight = margin + available - pad;
+    if (block.keepTogether !== false && plan.whole <= capacity())
+      ensure(plan.whole);
+    let at = 0;
+    let first = true;
+    while (first || at < items.length) {
+      const head = first ? titleHeight : 0;
+      const nextHeight = items[at]?.height ?? 0;
+      ensure(Math.min(2 * pad + head + nextHeight, capacity()));
+      let end = at;
+      let used = 2 * pad + head;
+      while (
+        end < items.length &&
+        (end === at || y - (used + items[end]!.height) >= floor)
+      ) {
+        used += items[end]!.height;
+        end++;
+      }
+      const boxTop = y;
+      touch(boxTop, boxTop - used, margin, margin + available);
+      page.drawRectangle({
+        x: margin,
+        y: boxTop - used,
+        width: available,
+        height: used,
+        ...(plan.fillInk ? { color: plan.fillInk } : {}),
+        ...(borderWidth > 0 ? { borderWidth, borderColor: plan.borderInk } : {}),
+      });
+      let cursor = boxTop - pad;
+      if (first && plan.titleLines.length > 0) {
+        plan.titleLines.forEach((line, i) =>
+          draw(
+            line,
+            innerLeft,
+            cursor - plan.titleSize - i * plan.titleLeading,
+            plan.titleSize,
+            "bold",
+            plan.titleInk,
+            false,
+            plan.look,
+          ),
+        );
+        cursor -= titleHeight;
+      }
+      for (const item of items.slice(at, end)) {
+        item.plan.lines.forEach((line, i) => {
+          drawRichLine(
+            item.plan,
+            line,
+            i,
+            innerLeft,
+            innerRight,
+            cursor - item.plan.size,
+          );
+          cursor -= item.plan.lineHeight;
+        });
+        cursor -= item.gap;
+      }
+      y -= used;
+      at = end;
+      first = false;
+    }
+    y -= plan.after;
+  };
   /** Bullet lists: the marker at the margin, the text 12 pt (scaled) in, 2 pt between items, the usual 8 pt after. */
   const BULLET_INDENT = 12,
     BULLET_GAP = 2;
@@ -2717,6 +2856,7 @@ async function renderPass(
       );
     else if (block.type === "columns") renderColumns(block);
     else if (block.type === "box") renderBox(block);
+    else if (block.type === "callout") renderCallout(block);
     else if (block.type === "bullets") renderBullets(block);
     else if (block.type === "image") renderImage(block);
     else if (block.type === "spacer") {

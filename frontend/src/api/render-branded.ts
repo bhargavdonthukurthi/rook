@@ -13,6 +13,7 @@ export async function renderBrandedPdf(
   context: RequestContext,
   current: (c: RequestContext) => boolean,
   signal?: AbortSignal,
+  onBrandingWarning?: (message: string) => void,
 ) {
   const snapshot = structuredClone(org),
     spec = structuredClone(input);
@@ -46,9 +47,10 @@ export async function renderBrandedPdf(
     } else if (asset.type !== "application/pdf") {
       spec.branding.logo = await pdfImageBytes(asset);
     } else {
-      console.warn(
-        "[render-branded] Skipping PDF logo asset for non-letterhead layout.",
-      );
+      const warning =
+        "Your organization's company logo is a PDF and was skipped (only PNG, JPEG, WebP, or GIF logos can be drawn in non-letterhead headers). Upload an image logo in Branding settings.";
+      console.warn(`[render-branded] ${warning}`);
+      onBrandingWarning?.(warning);
     }
   }
   check();

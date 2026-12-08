@@ -394,6 +394,8 @@ export interface DocumentTitleBlock {
   dateLabel?: string;
   /** Absent is `iso`. */
   dateFormat?: TitleDateFormat;
+  /** When true, continuation pages omit repeating the document title header/line. Absent keeps default behavior. */
+  firstPageOnly?: boolean;
   /** Typography of the subtitle and date lines under the title (the title itself keeps the page's title look). */
   textStyle?: TextStyle;
 }
@@ -417,6 +419,7 @@ const documentTitleBlockSchema = z.object({
   showDate: z.boolean().optional(),
   dateLabel: z.string().optional(),
   dateFormat: z.enum(TITLE_DATE_FORMATS).optional(),
+  firstPageOnly: z.boolean().optional(),
   textStyle: textStyleSchema.optional(),
 });
 
@@ -895,11 +898,16 @@ export interface CustomTableRow {
   cells: Record<string, string>;
 }
 
+export const CUSTOM_TABLE_FILL_MODES = ["static", "per_document"] as const;
+export type CustomTableFillMode = (typeof CUSTOM_TABLE_FILL_MODES)[number];
+
 export interface CustomTableBlock {
   type: "custom_table";
   id: string;
   title?: string;
   showHeader?: boolean;
+  /** `"static"` uses fixed template cells; `"per_document"` prompts the composer to fill rows per document. */
+  fillMode?: CustomTableFillMode;
   columns: CustomTableColumn[];
   rows: CustomTableRow[];
   showSubtotal?: boolean;
@@ -919,6 +927,7 @@ const customTableBlockSchema = z.object({
   id: z.string(),
   title: z.string().optional(),
   showHeader: z.boolean().optional(),
+  fillMode: z.enum(CUSTOM_TABLE_FILL_MODES).optional(),
   columns: z
     .array(
       z.object({
@@ -962,6 +971,110 @@ const pageBreakBlockSchema = z.object({
   minRemainingMm: z.number().min(0).max(PAGE_BREAK_ROOM_MAX_MM).optional(),
 });
 
+// 17. RosterTableBlock: repeating table fed from a structured runtime roster (workers first, extensible to future sources).
+export const ROSTER_DATA_SOURCES = ["workers"] as const;
+export type RosterDataSource = (typeof ROSTER_DATA_SOURCES)[number];
+
+export const ROSTER_WORKER_COLUMN_KEYS = [
+  "row_number",
+  "name",
+  "designation",
+  "department",
+  "document_id",
+  "eid_expiry",
+  "joining_date",
+  "nationality",
+  "company_code",
+  "notes",
+] as const;
+export type RosterWorkerColumnKey = (typeof ROSTER_WORKER_COLUMN_KEYS)[number];
+
+export const ROSTER_ROW_NUMBER_FORMATS = ["plain", "dot", "padded"] as const;
+export type RosterRowNumberFormat = (typeof ROSTER_ROW_NUMBER_FORMATS)[number];
+
+export interface RosterTableColumn {
+  id: string;
+  key: RosterWorkerColumnKey;
+  label: string;
+  widthPct: number;
+  align: "left" | "center" | "right";
+  uppercase?: boolean;
+  numberFormat?: RosterRowNumberFormat;
+  visible?: boolean;
+}
+
+export interface RosterTableBlock {
+  type: "roster_table";
+  id: string;
+  dataSource: RosterDataSource;
+  title?: string;
+  columns: RosterTableColumn[];
+  emptyMessage?: string;
+  density: "compact" | "standard" | "relaxed";
+  gridStyle: "bordered" | "horizontal" | "minimal" | "classic";
+  headerStyle: "solid" | "charcoal" | "subtle" | "clean" | "black" | "plain";
+  gridColor?: string;
+  headerTextStyle?: TextStyle;
+  bodyTextStyle?: TextStyle;
+}
+
+const rosterTableBlockSchema = z.object({
+  type: z.literal("roster_table"),
+  id: z.string(),
+  dataSource: z.enum(ROSTER_DATA_SOURCES).default("workers"),
+  title: z.string().optional(),
+  columns: z
+    .array(
+      z.object({
+        id: z.string(),
+        key: z.enum(ROSTER_WORKER_COLUMN_KEYS),
+        label: z.string(),
+        widthPct: z.number().min(5).max(100),
+        align: z.enum(["left", "center", "right"]).default("left"),
+        uppercase: z.boolean().optional(),
+        numberFormat: z.enum(ROSTER_ROW_NUMBER_FORMATS).optional(),
+        visible: z.boolean().optional(),
+      }),
+    )
+    .min(1),
+  emptyMessage: z.string().optional(),
+  density: z.enum(["compact", "standard", "relaxed"]).default("standard"),
+  gridStyle: z.enum(["bordered", "horizontal", "minimal", "classic"]).default("bordered"),
+  headerStyle: z.enum(["solid", "charcoal", "subtle", "clean", "black", "plain"]).default("solid"),
+  gridColor: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  headerTextStyle: textStyleSchema.optional(),
+  bodyTextStyle: textStyleSchema.optional(),
+});
+
+// 18. CalloutBoxBlock: bordered & optionally tinted framed box with sanitized rich text and merge fields.
+export interface CalloutBoxBlock {
+  type: "callout_box";
+  id: string;
+  title?: string;
+  contentHtml: string;
+  borderColor?: string;
+  backgroundColor?: string;
+  borderWidthPt?: number;
+  paddingPt?: number;
+  keepTogether?: boolean;
+  headingStyle?: TextStyle;
+  bodyStyle?: TextStyle;
+}
+
+const calloutBoxBlockSchema = z.object({
+  type: z.literal("callout_box"),
+  id: z.string(),
+  title: z.string().optional(),
+  contentHtml: z.string(),
+  borderColor: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  backgroundColor: z.string().regex(TEXT_STYLE_COLOR).optional(),
+  borderWidthPt: z.number().min(0).max(6).optional(),
+  paddingPt: z.number().min(2).max(36).optional(),
+  keepTogether: z.boolean().optional(),
+  headingStyle: textStyleSchema.optional(),
+  bodyStyle: textStyleSchema.optional(),
+});
+
 /* ------------------------------------------------------------- TemplateBlock */
 
 export type TemplateBlock =
@@ -972,6 +1085,8 @@ export type TemplateBlock =
   | RichTextSectionBlock
   | DynamicTableBlock
   | CustomTableBlock
+  | RosterTableBlock
+  | CalloutBoxBlock
   | WaterfallTotalsBlock
   | SignatureMatrixBlock
   | BankDetailsBlock
@@ -990,6 +1105,8 @@ export const templateBlockSchema = z.discriminatedUnion("type", [
   richTextSectionBlockSchema,
   dynamicTableBlockSchema,
   customTableBlockSchema,
+  rosterTableBlockSchema,
+  calloutBoxBlockSchema,
   waterfallTotalsBlockSchema,
   signatureMatrixBlockSchema,
   bankDetailsBlockSchema,
@@ -1051,6 +1168,40 @@ export interface TemplateField {
   required: boolean;
 }
 
+/** A typed custom variable (`{{custom.<key>}}`) declared by the template for interactive document composition. */
+export const CUSTOM_FIELD_TYPES = [
+  "text",
+  "textarea",
+  "date",
+  "number",
+  "select",
+] as const;
+export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
+
+export interface CustomFieldDef {
+  key: string;
+  label: string;
+  type: CustomFieldType;
+  required?: boolean;
+  defaultValue?: string;
+  placeholder?: string;
+  maxLength?: number;
+  pattern?: string;
+  options?: string[];
+}
+
+export const customFieldDefSchema = z.object({
+  key: z.string().regex(/^[a-z0-9_]+$/),
+  label: z.string().min(1),
+  type: z.enum(CUSTOM_FIELD_TYPES).default("text"),
+  required: z.boolean().optional(),
+  defaultValue: z.string().optional(),
+  placeholder: z.string().optional(),
+  maxLength: z.number().int().min(1).max(4000).optional(),
+  pattern: z.string().max(256).optional(),
+  options: z.array(z.string()).optional(),
+});
+
 export interface TemplateLayoutSchema {
   version: 2;
   kind: DocumentKind;
@@ -1059,6 +1210,7 @@ export interface TemplateLayoutSchema {
   rows: LayoutGridRow[];
   signers?: TemplateSigner[];
   fields?: TemplateField[];
+  customFields?: CustomFieldDef[];
 }
 
 export const templateLayoutSchemaValidator = z.object({
@@ -1088,6 +1240,7 @@ export const templateLayoutSchemaValidator = z.object({
       }),
     )
     .optional(),
+  customFields: z.array(customFieldDefSchema).optional(),
 });
 
 /* ---------------------------------------------------- Default Factory Helper */

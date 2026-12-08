@@ -1,10 +1,13 @@
 import { useState, type ReactNode } from "react";
 import {
+  Button,
   ColorField,
   FormField,
+  IconButton,
   Input,
   Select,
 } from "../../../../design-system";
+import { Plus, Trash2 } from "lucide-react";
 import type { Organization } from "../../../../api/contracts";
 import type { LabelLanguage } from "../label-dictionary";
 import { Revealed, SettingsLink, Toggle } from "../template-controls";
@@ -19,8 +22,11 @@ import {
   resolvePaper,
 } from "../page-settings";
 import {
+  CUSTOM_FIELD_TYPES,
   FOOTER_TEXT_LIMIT,
   type BrandConfig,
+  type CustomFieldDef,
+  type CustomFieldType,
   type HeaderOnLetterhead,
   type PageChrome,
   type PageConfig,
@@ -29,6 +35,7 @@ import {
   type PaperSize,
   type TemplateLayoutSchema,
 } from "../types/template-schema";
+import { customFieldSlug } from "../variables";
 import { VariableField } from "../variable-field";
 import { NumberField } from "./number-field";
 
@@ -119,6 +126,7 @@ export function DocumentPanel({
   hasLogo,
   onPageConfig,
   onBrandConfig,
+  onCustomFields,
 }: {
   schema: TemplateLayoutSchema;
   readOnly: boolean;
@@ -126,6 +134,7 @@ export function DocumentPanel({
   hasLogo: boolean;
   onPageConfig: (patch: Partial<PageConfig>, source?: string) => void;
   onBrandConfig: (patch: Partial<BrandConfig>, source?: string) => void;
+  onCustomFields?: (fields: CustomFieldDef[]) => void;
 }) {
   const { pageConfig: page, brandConfig: brand } = schema;
   const [watermarkProblem, setWatermarkProblem] = useState<string>();
@@ -630,6 +639,119 @@ export function DocumentPanel({
           </Revealed>
         )}
       </Group>
+
+      {onCustomFields && (
+        <Group title="Custom form fields">
+          <p className="field-hint">
+            Define custom inputs (`{"{{custom.key}}"}`) prompted whenever a document is issued from this template.
+          </p>
+          {(schema.customFields ?? []).map((field, index) => {
+            const fields = schema.customFields ?? [];
+            const updateField = (patch: Partial<CustomFieldDef>) =>
+              onCustomFields(
+                fields.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+              );
+            return (
+              <div key={`${field.key}-${index}`} className="tpl-inspector-item">
+                <FormField label={`Field ${index + 1} label`}>
+                  <Input
+                    type="text"
+                    value={field.label}
+                    onChange={(event) => {
+                      const label = event.target.value;
+                      const slug = customFieldSlug(label);
+                      const prevSlug = customFieldSlug(field.label);
+                      updateField({
+                        label,
+                        ...(slug &&
+                        (field.key === prevSlug ||
+                          !field.key ||
+                          /^field_\d+$/.test(field.key))
+                          ? { key: slug }
+                          : {}),
+                      });
+                    }}
+                  />
+                </FormField>
+                <FormField
+                  label={`Field ${index + 1} variable key`}
+                  hint={`Use {{custom.${field.key || "field_key"}}} in text blocks.`}
+                >
+                  <Input
+                    type="text"
+                    value={field.key}
+                    onChange={(event) => {
+                      const clean = event.target.value
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_]/g, "");
+                      if (clean) updateField({ key: clean });
+                    }}
+                  />
+                </FormField>
+                <FormField label={`Field ${index + 1} type`}>
+                  <Select
+                    value={field.type}
+                    onChange={(event) =>
+                      updateField({ type: event.target.value as CustomFieldType })
+                    }
+                  >
+                    {CUSTOM_FIELD_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                {field.type === "select" && (
+                  <FormField label={`Field ${index + 1} options (comma-separated)`}>
+                    <Input
+                      type="text"
+                      value={(field.options ?? []).join(", ")}
+                      onChange={(event) =>
+                        updateField({
+                          options: event.target.value
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                  </FormField>
+                )}
+                <Toggle
+                  label={`Require field ${index + 1}`}
+                  checked={field.required === true}
+                  onChange={(required) => updateField({ required })}
+                />
+                <IconButton
+                  label={`Remove custom field ${index + 1}`}
+                  onClick={() =>
+                    onCustomFields(fields.filter((_, i) => i !== index))
+                  }
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                </IconButton>
+              </div>
+            );
+          })}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              const fields = schema.customFields ?? [];
+              let n = fields.length + 1;
+              while (fields.some((f) => f.key === `field_${n}`)) n += 1;
+              onCustomFields([
+                ...fields,
+                { key: `field_${n}`, label: `Custom field ${n}`, type: "text" },
+              ]);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add custom field
+          </Button>
+        </Group>
+      )}
     </fieldset>
   );
 }

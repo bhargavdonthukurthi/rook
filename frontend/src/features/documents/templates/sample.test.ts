@@ -3,7 +3,12 @@ import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
 import { documentPdfSpec } from "../pdf";
 import { brandingSchema } from "../../settings/schemas";
 import { PDF_LAYOUT_IDS, pdfLayoutLabel, pdfLayoutLabels } from "./pdf-layouts";
-import { previewDraft, sampleDraft, SAMPLE_REFERENCE } from "./sample";
+import {
+  effectivePreviewLayout,
+  previewDraft,
+  sampleDraft,
+  SAMPLE_REFERENCE,
+} from "./sample";
 import {
   STARTERS,
   applyTemplateToDocument,
@@ -359,5 +364,7 @@ describe("the preview's page layout follows the template's own letterhead settin
   test("a layout the template names itself wins, and another organization default still applies to a plain page", () => {
     expect(previewDraft(letterheadOrg, "quote", designValue(false, "compact_clean"), TODAY).pdfLayout).toBe("compact_clean");
     expect(previewDraft({ ...blank("AED"), default_pdf_template: "compact_clean" }, "quote", designValue(false), TODAY).pdfLayout).toBe("compact_clean");
+    expect(effectivePreviewLayout(letterheadOrg, designValue(false))).toBe("modern");
+    expect(effectivePreviewLayout(letterheadOrg, designValue(true))).toBe("letterhead");
   });
 });

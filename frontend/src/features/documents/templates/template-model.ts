@@ -9,7 +9,10 @@ import {
 } from "../template-customization";
 import { withoutSampleRows } from "./design-compact";
 import { deriveLegacyConfig } from "./derive-legacy-config";
-import { LETTER_STARTERS, LETTER_TYPE_CAPABILITIES } from "./letter-starters";
+import {
+  ALL_LETTER_STARTERS,
+  LETTER_TYPE_CAPABILITIES,
+} from "./letter-starters";
 import type { LetterTypeId } from "./letter-types";
 import { isPdfLayoutId } from "./pdf-layouts";
 import {
@@ -177,7 +180,7 @@ export const DESIGNS: readonly Design[] = DESIGN_DEFS.map((def) => ({
  * The built-in letter starters, one per letter type (`letter-starters.ts`), as designs with a `category`. Kept apart from
  * `DESIGNS` so the document design picker and `designsForKind` are unchanged; `designById` still finds them.
  */
-export const LETTER_STARTER_DESIGNS: readonly Design[] = LETTER_STARTERS.map(
+export const LETTER_STARTER_DESIGNS: readonly Design[] = ALL_LETTER_STARTERS.map(
   (starter) => ({
     id: starter.id,
     name: starter.name,

@@ -34,6 +34,7 @@ import {
 } from "./pdf-preview-frame";
 import { LETTER_TYPE_OPTIONS, letterTypeLabel } from "./letter-types";
 import { KIND_LABEL } from "./template-labels";
+import { effectivePreviewLayout } from "./sample";
 import { TemplateProblemAlert } from "./template-problem-alert";
 import { TemplateSizeMeter } from "./template-size-meter";
 import { VersionHistoryButton } from "./version-history-panel";
@@ -277,6 +278,10 @@ function TemplateEditor({
       : null;
 
   const schema = value.layoutSchemaV2;
+  const effectivePdfLayout = useMemo(
+    () => effectivePreviewLayout(organization, value),
+    [organization, value],
+  );
   // A row or block that was deleted (or undone away) is no longer selected.
   const live = liveSelection(schema, selection);
 
@@ -1182,7 +1187,7 @@ function TemplateEditor({
                       }}
                       scale={scale}
                       organization={organization}
-                      pdfLayout={value.pdfLayout}
+                      pdfLayout={effectivePdfLayout}
                     />
                   ) : (
                     <DndCanvasContainer
@@ -1197,7 +1202,7 @@ function TemplateEditor({
                       rowCommands={commands}
                       scale={scale}
                       organization={organization}
-                      pdfLayout={value.pdfLayout}
+                      pdfLayout={effectivePdfLayout}
                     />
                   )}
                 </div>
@@ -1243,6 +1248,17 @@ function TemplateEditor({
                     hasLogo={hasLogo}
                     onPageConfig={editPageConfig}
                     onBrandConfig={editBrandConfig}
+                    onCustomFields={(customFields) =>
+                      editSchema(
+                        (current) => ({
+                          ...current,
+                          customFields: customFields.length
+                            ? customFields
+                            : undefined,
+                        }),
+                        { source: "custom-fields" },
+                      )
+                    }
                     onBlockChange={(next: TemplateLayoutSchema) =>
                       editSchema(() => next, {
                         source: `block:${live.blockId ?? ""}`,

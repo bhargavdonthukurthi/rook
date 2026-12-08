@@ -13,6 +13,7 @@ import type {
   PdfColumnAlign,
   PdfMoney,
   PdfFontFamily,
+  PdfRichText,
   PdfTable,
   PdfTableStyle,
   PdfText,
@@ -53,8 +54,10 @@ import { sectionOfBlock } from "./section-order";
 import { pageBorderSpec, pageNumbersSpec, paperSizePt } from "./page-settings";
 import { bankRowsOf, bulletItems } from "./list-lines";
 import { DEFAULT_BANK_INTRO } from "./types/template-schema";
+import { SAMPLE_ROSTER_WORKERS, type RosterWorkerData } from "./sample-data";
 import type {
   CompanyHeaderBlock,
+  CustomTableRow,
   DocumentTitleBlock,
   DynamicTableBlock,
   ImageBlockSource,
@@ -91,7 +94,7 @@ import {
 
 /** Shown by the editor next to a multi-column row that prints one column under the other. */
 export const COLUMN_PRINT_NOTE =
-  "Columns print side by side for text, details, totals and signatures. A row with a table, picture, divider or spacer prints its columns one under the other.";
+  "Columns print side by side for text, images, custom tables, details, totals and signatures. A row with an item table, roster table, callout box, divider or spacer prints its columns one under the other.";
 
 /** Block types whose print is text and money lines only, so they can sit in a side-by-side cell. */
 const CELL_TYPES = new Set<TemplateBlock["type"]>([
@@ -232,6 +235,11 @@ function blockTextStyle(block: TemplateBlock): TextStyle | undefined {
   }
 }
 
+export interface TemplateRuntimeData {
+  workers?: readonly RosterWorkerData[];
+  customTables?: Record<string, readonly CustomTableRow[]>;
+}
+
 export interface SchemaPdfInput {
   schema: TemplateLayoutSchema;
   draft: DocumentDraft;
@@ -239,6 +247,7 @@ export interface SchemaPdfInput {
   tmpl: DocumentTemplateConfig;
   ctx: VariableContext;
   saved?: Partial<DocumentRow>;
+  runtimeData?: TemplateRuntimeData;
 }
 
 export interface SchemaPdf {
@@ -289,6 +298,7 @@ export interface SchemaPdf {
    * standard chrome for the two centred title layouts (any other title block: the single title line).
    */
   titleStrip?: PdfTitleStrip;
+  titleFirstPageOnly?: boolean;
 }
 
 const MM_TO_PT = 72 / 25.4;
@@ -433,7 +443,7 @@ function heading(title: string | undefined, ctx: VariableContext) {
 }
 
 export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
-  const { schema, draft: d, org, tmpl, ctx, saved } = input;
+  const { schema, draft: d, org, tmpl, ctx, saved, runtimeData } = input;
   const ratesOnly = isRatesOnly(d.kind, d.metaJson);
   const currency = d.currencyCode;
   const exponent = exponentForCurrency(currency);
@@ -877,13 +887,109 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             : printed,
         );
       }
+      case "callout_box": {
+        const titleText = block.title ? resolveVariables(block.title, ctx).trim() : "";
+        const richBlocks = htmlToRichBlocks(block.contentHtml, ctx).filter(
+          (item): item is PdfRichText => item.type === "rich",
+        );
+        if (!titleText && richBlocks.length === 0) return [];
+        const styledRich =
+          block.bodyStyle
+            ? (styled(richBlocks, block.bodyStyle) as PdfRichText[])
+            : richBlocks;
+        return [
+          {
+            type: "callout",
+            ...(titleText ? { title: titleText } : {}),
+            rich: styledRich,
+            ...(block.borderColor ? { borderColor: block.borderColor } : {}),
+            ...(block.backgroundColor ? { backgroundColor: block.backgroundColor } : {}),
+            ...(block.borderWidthPt !== undefined ? { borderWidth: block.borderWidthPt } : {}),
+            ...(block.paddingPt !== undefined ? { padding: block.paddingPt } : {}),
+            ...(block.keepTogether !== undefined ? { keepTogether: block.keepTogether } : {}),
+            ...(engineStyle(block.bodyStyle) ? { style: engineStyle(block.bodyStyle) } : {}),
+          },
+        ];
+      }
+      case "roster_table": {
+        const visibleCols = block.columns.filter((c) => c.visible !== false);
+        if (visibleCols.length === 0) return [];
+        tableStyle ??= {
+          header: block.headerStyle,
+          grid: block.gridStyle,
+          ...(block.gridColor ? { gridColor: block.gridColor } : {}),
+          density: block.density,
+        };
+        const sourceWorkers: readonly RosterWorkerData[] =
+          runtimeData?.workers ??
+          (d.metaJson.roster_is_sample === true ? SAMPLE_ROSTER_WORKERS : []);
+        if (sourceWorkers.length === 0) {
+          const empty = block.emptyMessage
+            ? resolveVariables(block.emptyMessage, ctx).trim()
+            : "";
+          return empty ? [text(empty)] : [];
+        }
+        const headers = visibleCols.map((c) => resolveVariables(c.label, ctx));
+        const formatRowNumber = (index: number, fmt: "plain" | "dot" | "padded" | undefined) => {
+          const n = index + 1;
+          if (fmt === "dot") return `${n}.`;
+          if (fmt === "padded") return String(n).padStart(2, "0");
+          return String(n);
+        };
+        const cellValue = (worker: RosterWorkerData, col: (typeof visibleCols)[number], index: number) => {
+          const raw =
+            col.key === "row_number"
+              ? formatRowNumber(index, col.numberFormat)
+              : String(worker[col.key] ?? "");
+          const trimmed = raw.trim();
+          return col.uppercase ? capitals(trimmed) : trimmed;
+        };
+        const rows = sourceWorkers.map((worker, rowIndex) =>
+          visibleCols.map((col) => cellValue(worker, col, rowIndex)),
+        );
+        const totalW = visibleCols.reduce((s, c) => s + (c.widthPct || 1), 0) || 1;
+        const columnWidths = visibleCols.map((c) => (c.widthPct || 1) / totalW);
+        const columnAlign = visibleCols.map((c) => c.align ?? "left") as PdfColumnAlign[];
+        return [
+          ...heading(block.title, ctx),
+          withTableStyles(
+            {
+              type: "table",
+              table: customTable({
+                headers,
+                rows,
+                columnWidths,
+                showSubtotal: false,
+                showTotal: false,
+              }),
+              currency,
+              columnAlign,
+              standalone: true,
+            },
+            block.headerTextStyle,
+            block.bodyTextStyle,
+          ),
+        ];
+      }
       case "custom_table": {
         const cols = block.columns;
         if (cols.length === 0) return [];
         const curr = block.currency || currency;
         const exponent = exponentForCurrency(curr);
         const headers = cols.map((c) => resolveVariables(c.label, ctx));
-        const rows = block.rows.map((r) =>
+        const metaTableMap =
+          d.metaJson.custom_table_rows &&
+          typeof d.metaJson.custom_table_rows === "object" &&
+          !Array.isArray(d.metaJson.custom_table_rows)
+            ? (d.metaJson.custom_table_rows as Record<string, CustomTableRow[] | undefined>)
+            : undefined;
+        const effectiveRows =
+          block.fillMode === "per_document"
+            ? (runtimeData?.customTables?.[block.id] ??
+              metaTableMap?.[block.id] ??
+              block.rows)
+            : block.rows;
+        const rows = effectiveRows.map((r) =>
           cols.map((c) => resolveVariables(r.cells[c.id] ?? "", ctx)),
         );
         const amountCol = block.amountColumnId
@@ -891,7 +997,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           : undefined;
         if (block.showSubtotal && amountCol) {
           const { totalMinor } = computeCustomTableSubtotalMinor(
-            block.rows,
+            effectiveRows,
             amountCol.id,
             exponent,
             (raw) => resolveVariables(raw, ctx),
@@ -1349,6 +1455,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           }),
         }
       : {}),
+    ...(titleBlock?.firstPageOnly ? { titleFirstPageOnly: true } : {}),
     ...(brand.fontFamily && brand.fontFamily !== "inter" ? { fontFamily: brand.fontFamily } : {}),
     ...(page.headerOnLetterhead === "print" ? { headerOverBackground: true } : {}),
     imageSources,

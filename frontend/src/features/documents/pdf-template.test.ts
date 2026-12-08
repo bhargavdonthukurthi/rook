@@ -23,10 +23,16 @@ vi.mock("../../api/render-document-pdf", () => ({
   },
 }));
 const assetReads: string[] = [];
+const assetTypes = new Map<string, string>();
 vi.mock("../../api/branding-assets", () => ({
   readBrandingAsset: async ({ url }: { url: string }) => {
     assetReads.push(url);
-    return new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
+    const type = assetTypes.get(url) ?? "image/png";
+    const bytes =
+      type === "application/pdf"
+        ? new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])
+        : new Uint8Array([137, 80, 78, 71]);
+    return new Blob([bytes], { type });
   },
 }));
 
@@ -369,5 +375,72 @@ describe("pictures of a canvas design reach the export", () => {
       d.metaJson[LAYOUT_SNAPSHOT_KEY] = designSchema("quotation");
       return d;
     })()).page?.preprinted).toBe(false);
+  });
+});
+
+describe("branding asset format safety (PDF logo vs required stamp/signature)", () => {
+  const context = { sessionKey: "s", generation: 1, userId: 7, orgId: 21 };
+
+  test("PDF logo_url is skipped with an owner warning rather than breaking preview/thumbnail generation", async () => {
+    assetTypes.set("https://files.example.test/logo.pdf", "application/pdf");
+    rendered.length = 0;
+    assetReads.length = 0;
+    const warnings: string[] = [];
+    const orgWithPdfLogo = {
+      ...org,
+      logo_url: "https://files.example.test/logo.pdf",
+    } as unknown as Organization;
+    const d = draft("invoice");
+    d.pdfLayout = "modern";
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await createDocumentPdf(
+        orgWithPdfLogo,
+        d,
+        context,
+        () => true,
+        undefined,
+        undefined,
+        undefined,
+        (msg) => warnings.push(msg),
+      );
+      expect(rendered[0]!.branding.logo).toBeUndefined();
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("company logo is a PDF");
+    } finally {
+      consoleWarn.mockRestore();
+      assetTypes.clear();
+    }
+  });
+
+  test("PDF stamp_url or signature_url blocks generation instead of silently omitting required marks", async () => {
+    assetTypes.set("https://files.example.test/stamp.pdf", "application/pdf");
+    assetTypes.set("https://files.example.test/signature.pdf", "application/pdf");
+    try {
+      for (const source of ["stamp", "signature"] as const) {
+        const schema = designSchema("quotation");
+        schema.brandConfig.showLogo = false;
+        schema.rows.push({
+          id: `row_${source}`,
+          visible: true,
+          columns: [
+            { id: `col_${source}`, widthPct: 100, block: { type: "image", id: `img_${source}`, source } },
+          ],
+        });
+        const d = draft("quote");
+        d.metaJson[LAYOUT_SNAPSHOT_KEY] = schema;
+        const orgWithBadMark = {
+          ...org,
+          [`${source}_url`]: `https://files.example.test/${source}.pdf`,
+        } as unknown as Organization;
+        await expect(
+          createDocumentPdf(orgWithBadMark, d, context, () => true),
+        ).rejects.toThrow(
+          source === "stamp" ? /Official Seal \/ Stamp/ : /Authorized Signature/,
+        );
+      }
+    } finally {
+      assetTypes.clear();
+    }
   });
 });

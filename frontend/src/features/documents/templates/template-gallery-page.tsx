@@ -203,6 +203,7 @@ export default function TemplateGalleryPage() {
   const [deleting, setDeleting] = useState<TemplateItem | null>(null);
   const [deletingBroken, setDeletingBroken] = useState<BrokenTemplate | null>(null);
   const [problem, setProblem] = useState("");
+  const [brandingWarning, setBrandingWarning] = useState("");
   const failure = useRef("");
   const onError = useCallback((error: unknown) => {
     failure.current = safeMessage(error);
@@ -384,6 +385,7 @@ export default function TemplateGalleryPage() {
         accent={schema.brandConfig.accentColor}
         thumbnail={{ source: { type: "starter", design }, version: "starter" }}
         builtIn
+        onBrandingWarning={setBrandingWarning}
         actions={
           <>
             {canEdit && (
@@ -504,6 +506,22 @@ export default function TemplateGalleryPage() {
         </InlineAlert>
       )}
       {shownProblem && <InlineAlert tone="error">{shownProblem}</InlineAlert>}
+      {brandingWarning && (
+        <InlineAlert
+          tone="warning"
+          title="Company logo skipped"
+          action={
+            <Link
+              to={`/org/${context.orgId}/settings/branding`}
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
+            >
+              Branding settings
+            </Link>
+          }
+        >
+          {brandingWarning}
+        </InlineAlert>
+      )}
       {!!loadError && (
         <InlineAlert tone="error">{safeMessage(loadError)}</InlineAlert>
       )}
@@ -569,6 +587,7 @@ export default function TemplateGalleryPage() {
                     source: { type: "template", item },
                     version: versions.get(item.id) ?? item.updatedAt,
                   }}
+                  onBrandingWarning={setBrandingWarning}
                   actions={
                     canEdit ? (
                       <>

@@ -160,6 +160,7 @@ export function DocumentEditor({
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
+  const [brandingWarning, setBrandingWarning] = useState("");
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -221,6 +222,7 @@ export function DocumentEditor({
         status: (row, target) =>
           documentsApi.status(store.api, context, row.id, target),
         pdf: async (row) => {
+          setBrandingWarning("");
           const pdf = await createDocumentPdf(
             organization,
             toDraft(row, organization.currency),
@@ -228,6 +230,10 @@ export function DocumentEditor({
             (c) => store.isCurrent(c),
             abort.current.signal,
             row,
+            undefined,
+            (message) => {
+              if (active()) setBrandingWarning(message);
+            },
           );
           return documentsApi.uploadPdf(store.api, context, row.id, pdf);
         },
@@ -358,6 +364,7 @@ export function DocumentEditor({
     if (pending) return;
     setPending(true);
     const owner = abort.current;
+    setBrandingWarning("");
     try {
       const d = composed(form.getValues());
       const pdf = await createDocumentPdf(
@@ -366,6 +373,11 @@ export function DocumentEditor({
         context,
         (c) => store.isCurrent(c),
         owner.signal,
+        undefined,
+        undefined,
+        (message) => {
+          if (active()) setBrandingWarning(message);
+        },
       );
       if (!active() || owner.signal.aborted) return;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
@@ -721,6 +733,11 @@ export function DocumentEditor({
         {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
         {draftWarning && (
           <InlineAlert tone="warning">{draftWarning}</InlineAlert>
+        )}
+        {brandingWarning && (
+          <InlineAlert tone="warning" title="Company logo skipped">
+            {brandingWarning}
+          </InlineAlert>
         )}
         {failure && (
           <InlineAlert tone="error">

@@ -6,7 +6,7 @@ import {
   expect,
   test,
 } from "vitest";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
@@ -268,4 +268,50 @@ test("Email & SMTP settings tab is discoverable and renders expanded email setti
   expect(
     screen.getByRole("button", { name: "Save email settings" }),
   ).toBeVisible();
+});
+
+test("branding settings warns on stored PDF logo and blocks uploading PDF to logo, stamp, or signature", async () => {
+  let uploaded = false;
+  await coreSetup("/org/21/settings/branding");
+  server.use(
+    http.get(`${base}/organizations/21`, () =>
+      HttpResponse.json({
+        ...coreOrg,
+        logo_url: "https://storage.test/logo.pdf",
+      }),
+    ),
+    http.get("https://storage.test/logo.pdf", () =>
+      new HttpResponse(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), {
+        headers: { "Content-Type": "application/pdf" },
+      }),
+    ),
+    http.post(`${base}/organizations/21/branding/:asset`, () => {
+      uploaded = true;
+      return HttpResponse.json(coreOrg);
+    }),
+  );
+
+  expect(
+    await screen.findByText(/This logo is a PDF and will be skipped/i),
+  ).toBeVisible();
+
+  const logoInput = screen.getByLabelText("Upload logo");
+  expect(logoInput).toHaveAttribute(
+    "accept",
+    "image/png,image/jpeg,image/webp,image/gif",
+  );
+  expect(screen.getByLabelText("Upload letterhead")).toHaveAttribute(
+    "accept",
+    "image/png,image/jpeg,image/webp,image/gif,application/pdf",
+  );
+
+  fireEvent.change(logoInput, {
+    target: {
+      files: [new File(["%PDF-1.7"], "logo.pdf", { type: "application/pdf" })],
+    },
+  });
+  expect(
+    await screen.findByText(/PDF files are only supported for Letterhead/i),
+  ).toBeVisible();
+  expect(uploaded).toBe(false);
 });

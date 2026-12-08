@@ -221,4 +221,26 @@ describe("full render with the real fonts", () => {
     });
     expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThanOrEqual(1);
   });
+
+  it("renders callout_box with framing, background tint and merge variables", async () => {
+    const callout = newBlock("callout_box");
+    if (callout.type !== "callout_box") throw new Error("expected callout_box");
+    callout.title = "HSE Notice for {{client.name}}";
+    callout.contentHtml = "<p>All workers must wear PPE on site.</p>";
+    const printed = run(make([row("c", callout)]));
+    expect(printed.blocks[0]).toMatchObject({
+      type: "callout",
+      title: "HSE Notice for Client Co",
+    });
+    const bytes = await renderPdfBytes({
+      orgId: org.id,
+      title: printed.title,
+      reference: printed.reference,
+      branding: { orgId: org.id, name: org.name, details: printed.brandDetails },
+      blocks: printed.blocks,
+      fonts,
+      page: { orientation: printed.orientation },
+    });
+    expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
 });

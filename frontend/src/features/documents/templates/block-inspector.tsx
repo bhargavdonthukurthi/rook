@@ -2,6 +2,7 @@ import { useContext, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
   Button,
+  ColorField,
   Dialog,
   DialogClose,
   FormField,
@@ -29,7 +30,13 @@ import {
 } from "./header-model";
 import { sectionOfBlock } from "./section-order";
 import { NumberField } from "./studio/number-field";
-import { marginLabelMm, resolveMarginsMm } from "./page-settings";
+import {
+  DEFAULT_CALLOUT_BG,
+  DEFAULT_CALLOUT_BORDER,
+  DEFAULT_CLASSIC_GRID_COLOR,
+  marginLabelMm,
+  resolveMarginsMm,
+} from "./page-settings";
 import { BlockTextStyles, TextStyleSection } from "./text-style-section";
 import {
   Revealed,
@@ -38,9 +45,14 @@ import {
   type SettingsSection,
 } from "./template-controls";
 import { VariableField } from "./variable-field";
-import { knownVariablesForSchemaKind, variablesForSchemaKind } from "./variables";
+import {
+  knownVariablesForTemplate,
+  variablesForTemplateStudio,
+  type TemplateVariable,
+} from "./variables";
 import {
   BLOCK_COLORS,
+  CUSTOM_TABLE_FILL_MODES,
   DEFAULT_BANK_INTRO,
   HEADER_ALIGNS,
   HEADER_COLORS,
@@ -49,13 +61,17 @@ import {
   HEADER_SIZE_NAMES,
   HEADER_SLOT_KINDS,
   IMAGE_BLOCK_SOURCES,
+  ROSTER_ROW_NUMBER_FORMATS,
+  ROSTER_WORKER_COLUMN_KEYS,
   type BankDetailsBlock,
   type BankDetailsStyle,
   type BlockColor,
+  type CalloutBoxBlock,
   type ListStyle,
   type CompanyHeaderBlock,
   type CustomTableBlock,
   type CustomTableColumn,
+  type CustomTableFillMode,
   type CustomTableRow,
   type DividerBlock,
   type DocumentTitleBlock,
@@ -68,6 +84,10 @@ import {
   type PartyCardBlock,
   type PaymentTermsBlock,
   type RichTextSectionBlock,
+  type RosterRowNumberFormat,
+  type RosterTableBlock,
+  type RosterTableColumn,
+  type RosterWorkerColumnKey,
   type SignatureColumn,
   type SignatureMatrixBlock,
   type SpacerBlock,
@@ -122,8 +142,10 @@ const BLOCK_LABELS: Record<TemplateBlock["type"], string> = {
   party_card: "Party card",
   key_value_grid: "Key-value grid",
   rich_text_section: "Rich text section",
+  callout_box: "Callout box",
   dynamic_table: "Table",
   custom_table: "Custom table",
+  roster_table: "Worker roster table",
   waterfall_totals: "Totals",
   signature_matrix: "Signatures",
   bank_details: "Bank details",
@@ -284,9 +306,11 @@ const DATE_FORMAT_OPTIONS: { value: TitleDateFormat; label: string }[] = [
 function TitleInspector({
   block,
   set,
+  variables,
 }: {
   block: DocumentTitleBlock;
   set: Patch<DocumentTitleBlock>;
+  variables: readonly TemplateVariable[];
 }) {
   const layout = block.layoutStyle ?? "left_title_badge_right";
   // The three-part layout underlines the title unless told not to; every other layout only when asked.
@@ -296,10 +320,11 @@ function TitleInspector({
       : block.underline === true;
   return (
     <>
-      <VariableField label="Title" value={block.title} onChange={(title) => set({ title })} />
+      <VariableField label="Title" value={block.title} variables={variables} onChange={(title) => set({ title })} />
       <VariableField
         label="Subtitle"
         value={block.subtitle ?? ""}
+        variables={variables}
         onChange={(subtitle) => set({ subtitle: subtitle || undefined })}
       />
       <TextField
@@ -347,14 +372,28 @@ function TitleInspector({
         onChange={(underline) => set({ underline })}
         hint="A short rule under the centred title. It also applies to the left title on the classic page style."
       />
+      <Toggle
+        label="First page only"
+        checked={block.firstPageOnly === true}
+        onChange={(firstPageOnly) => set({ firstPageOnly: firstPageOnly || undefined })}
+        hint="Omit repeating the title header on continuation pages (Page 2+)."
+      />
     </>
   );
 }
 
-function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<PartyCardBlock> }) {
+function PartyInspector({
+  block,
+  set,
+  variables,
+}: {
+  block: PartyCardBlock;
+  set: Patch<PartyCardBlock>;
+  variables: readonly TemplateVariable[];
+}) {
   return (
     <>
-      <VariableField label="Title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <VariableField label="Title" value={block.title ?? ""} variables={variables} onChange={(title) => set({ title })} />
       <FormField label="Party type">
         <Select
           value={block.partyType}
@@ -370,6 +409,7 @@ function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<Part
       <VariableField
         label="Custom party name"
         value={block.customPartyName ?? ""}
+        variables={variables}
         onChange={(customPartyName) => set({ customPartyName })}
       />
       <Toggle label="Show address" checked={block.showAddress !== false} onChange={(showAddress) => set({ showAddress })} />
@@ -383,7 +423,15 @@ function PartyInspector({ block, set }: { block: PartyCardBlock; set: Patch<Part
   );
 }
 
-function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patch<KeyValueGridBlock> }) {
+function KeyValueInspector({
+  block,
+  set,
+  variables,
+}: {
+  block: KeyValueGridBlock;
+  set: Patch<KeyValueGridBlock>;
+  variables: readonly TemplateVariable[];
+}) {
   const pairs = block.pairs;
   const update = (i: number, patch: Partial<KeyValueGridBlock["pairs"][number]>) =>
     set({ pairs: pairs.map((p, idx) => (idx === i ? { ...p, ...patch } : p)) });
@@ -392,7 +440,7 @@ function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patc
       {pairs.map((pair, i) => (
         <Group key={i} title={`Pair ${i + 1}`}>
           <TextField label={`Label ${i + 1}`} value={pair.label} onChange={(label) => update(i, { label })} />
-          <VariableField label={`Value ${i + 1}`} value={pair.value} onChange={(value) => update(i, { value })} />
+          <VariableField label={`Value ${i + 1}`} value={pair.value} variables={variables} onChange={(value) => update(i, { value })} />
           <RowTools
             noun={`pair ${i + 1}`}
             index={i}
@@ -413,24 +461,17 @@ function KeyValueInspector({ block, set }: { block: KeyValueGridBlock; set: Patc
 function RichTextInspector({
   block,
   set,
-  kind,
+  schema,
+  variables,
 }: {
   block: RichTextSectionBlock;
   set: Patch<RichTextSectionBlock>;
-  /** The canvas kind: letters also offer the letter variables. */
-  kind: string;
+  schema: TemplateLayoutSchema;
+  variables: readonly TemplateVariable[];
 }) {
-  const workspace = useContext(WorkspaceContext);
-  const capabilityContext = workspace
-    ? {
-        modules: workspace.modules,
-        organization: workspace.organization,
-        role: workspace.role,
-      }
-    : undefined;
   return (
     <>
-      <VariableField label="Section title" value={block.title ?? ""} onChange={(title) => set({ title })} />
+      <VariableField label="Section title" value={block.title ?? ""} variables={variables} onChange={(title) => set({ title })} />
       {(sectionOfBlock(block) === "notes" || sectionOfBlock(block) === "terms") && (
         <ChoiceSelect
           label="List style"
@@ -448,8 +489,8 @@ function RichTextInspector({
           ariaLabel="Content"
           value={block.contentHtml}
           onChange={(contentHtml) => set({ contentHtml })}
-          variables={variablesForSchemaKind(kind, capabilityContext)}
-          knownVariables={knownVariablesForSchemaKind(kind)}
+          variables={variables}
+          knownVariables={knownVariablesForTemplate(schema)}
           minHeight="10rem"
         />
         <p className="field-hint">
@@ -461,6 +502,73 @@ function RichTextInspector({
         className="rich-text-container"
         data-testid="rich-text-preview"
         dangerouslySetInnerHTML={{ __html: sanitizeHtml(block.contentHtml) }}
+      />
+    </>
+  );
+}
+
+function CalloutBoxInspector({
+  block,
+  set,
+  schema,
+  variables,
+}: {
+  block: CalloutBoxBlock;
+  set: Patch<CalloutBoxBlock>;
+  schema: TemplateLayoutSchema;
+  variables: readonly TemplateVariable[];
+}) {
+  return (
+    <>
+      <VariableField
+        label="Title"
+        value={block.title ?? ""}
+        variables={variables}
+        onChange={(title) => set({ title: title || undefined })}
+      />
+      <div className="form-field">
+        <p className="field-label">Content</p>
+        <RichTextEditor
+          key={block.id}
+          ariaLabel="Callout content"
+          value={block.contentHtml}
+          onChange={(contentHtml) => set({ contentHtml })}
+          variables={variables}
+          knownVariables={knownVariablesForTemplate(schema)}
+          minHeight="8rem"
+        />
+      </div>
+      <ColorField
+        label="Border colour"
+        value={block.borderColor ?? DEFAULT_CALLOUT_BORDER}
+        onChange={(borderColor) => set({ borderColor })}
+      />
+      <ColorField
+        label="Background fill"
+        value={block.backgroundColor ?? DEFAULT_CALLOUT_BG}
+        onChange={(backgroundColor) => set({ backgroundColor })}
+      />
+      <NumberField
+        label="Border thickness"
+        unit="pt"
+        min={0}
+        max={6}
+        step={0.5}
+        value={block.borderWidthPt ?? 1}
+        onChange={(borderWidthPt) => set({ borderWidthPt })}
+      />
+      <NumberField
+        label="Inner padding"
+        unit="pt"
+        min={2}
+        max={36}
+        value={block.paddingPt ?? 10}
+        onChange={(paddingPt) => set({ paddingPt })}
+      />
+      <Toggle
+        label="Keep box on one page"
+        checked={block.keepTogether !== false}
+        onChange={(keepTogether) => set({ keepTogether })}
       />
     </>
   );
@@ -561,6 +669,223 @@ function TableInspector({ block, set }: { block: DynamicTableBlock; set: Patch<D
   );
 }
 
+const CUSTOM_TABLE_FILL_LABELS: Record<CustomTableFillMode, string> = {
+  static: "Fixed rows in template",
+  per_document: "Fill rows per document",
+};
+
+const ROSTER_COLUMN_KEY_LABELS: Record<RosterWorkerColumnKey, string> = {
+  row_number: "Row number (S/N)",
+  name: "Worker name",
+  designation: "Designation / role",
+  department: "Department",
+  document_id: "Passport / Emirates ID",
+  eid_expiry: "ID / EID expiry",
+  joining_date: "Joining date",
+  nationality: "Nationality",
+  company_code: "Company code / name",
+  notes: "Notes",
+};
+
+const ROSTER_NUMBER_FORMAT_LABELS: Record<RosterRowNumberFormat, string> = {
+  plain: "1, 2, 3",
+  dot: "1., 2., 3.",
+  padded: "01, 02, 03",
+};
+
+function RosterTableInspector({
+  block,
+  set,
+  variables,
+}: {
+  block: RosterTableBlock;
+  set: Patch<RosterTableBlock>;
+  variables: readonly TemplateVariable[];
+}) {
+  const cols = block.columns;
+  const updateCol = (i: number, patch: Partial<RosterTableColumn>) =>
+    set({ columns: cols.map((c, idx) => (idx === i ? { ...c, ...patch } : c)) });
+  const addCol = () => {
+    const nextId = `w${Date.now().toString(36)}_${cols.length + 1}`;
+    const newCol: RosterTableColumn = {
+      id: nextId,
+      key: "notes",
+      label: "Notes",
+      widthPct: 15,
+      align: "left",
+      visible: true,
+    };
+    set({ columns: [...cols, newCol] });
+  };
+  const removeCol = (i: number) => {
+    if (cols.length <= 1) return;
+    set({ columns: cols.filter((_, idx) => idx !== i) });
+  };
+
+  return (
+    <>
+      <VariableField
+        label="Table title"
+        value={block.title ?? ""}
+        variables={variables}
+        onChange={(title) => set({ title: title || undefined })}
+      />
+      <FormField label="Row density">
+        <Select
+          value={block.density ?? "compact"}
+          onChange={(e) =>
+            set({ density: e.target.value as RosterTableBlock["density"] })
+          }
+        >
+          {DENSITY_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField label="Grid style">
+        <Select
+          value={block.gridStyle ?? "bordered"}
+          onChange={(e) =>
+            set({ gridStyle: e.target.value as RosterTableBlock["gridStyle"] })
+          }
+        >
+          {GRID_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      {block.gridStyle === "classic" && (
+        <ColorField
+          label="Grid line colour"
+          value={block.gridColor ?? DEFAULT_CLASSIC_GRID_COLOR}
+          onChange={(gridColor) => set({ gridColor })}
+        />
+      )}
+      <FormField
+        label="Header style"
+        hint={
+          HEADER_STYLE_OPTIONS.find((o) => o.value === block.headerStyle)?.hint
+        }
+      >
+        <Select
+          value={block.headerStyle ?? "subtle"}
+          onChange={(e) =>
+            set({
+              headerStyle: e.target.value as RosterTableBlock["headerStyle"],
+            })
+          }
+        >
+          {HEADER_STYLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <TextField
+        label="Empty roster message"
+        value={block.emptyMessage ?? ""}
+        onChange={(emptyMessage) => set({ emptyMessage: emptyMessage || undefined })}
+      />
+      <Group title="Worker columns">
+        {cols.map((col, i) => (
+          <div key={col.id} className="tpl-col-row">
+            <FormField label={`Column ${i + 1} field`}>
+              <Select
+                value={col.key}
+                onChange={(e) =>
+                  updateCol(i, {
+                    key: e.target.value as RosterWorkerColumnKey,
+                  })
+                }
+              >
+                {ROSTER_WORKER_COLUMN_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    {ROSTER_COLUMN_KEY_LABELS[k]}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <VariableField
+              label={`Column ${i + 1} label`}
+              value={col.label}
+              variables={variables}
+              onChange={(label) => updateCol(i, { label })}
+            />
+            <FormField label={`Column ${i + 1} align`}>
+              <Select
+                value={col.align}
+                onChange={(e) =>
+                  updateCol(i, {
+                    align: e.target.value as RosterTableColumn["align"],
+                  })
+                }
+              >
+                {ALIGNMENTS.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <NumberField
+              label={`Column ${i + 1} width`}
+              unit="%"
+              min={5}
+              max={100}
+              value={col.widthPct}
+              onChange={(widthPct) => updateCol(i, { widthPct })}
+            />
+            {col.key === "row_number" && (
+              <FormField label={`Column ${i + 1} numbering`}>
+                <Select
+                  value={col.numberFormat ?? "plain"}
+                  onChange={(e) =>
+                    updateCol(i, {
+                      numberFormat: e.target.value as RosterRowNumberFormat,
+                    })
+                  }
+                >
+                  {ROSTER_ROW_NUMBER_FORMATS.map((fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {ROSTER_NUMBER_FORMAT_LABELS[fmt]}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            )}
+            <Toggle
+              label={`Show column ${i + 1}`}
+              checked={col.visible !== false}
+              onChange={(visible) => updateCol(i, { visible })}
+            />
+            <Toggle
+              label={`Uppercase column ${i + 1}`}
+              checked={col.uppercase === true}
+              onChange={(uppercase) => updateCol(i, { uppercase })}
+            />
+            <RowTools
+              noun={`column ${i + 1}`}
+              index={i}
+              count={cols.length}
+              canRemove={cols.length > 1}
+              onMove={(to) => set({ columns: move(cols, i, to) })}
+              onRemove={() => removeCol(i)}
+            />
+          </div>
+        ))}
+        <Button variant="outline" size="sm" onClick={addCol}>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add column
+        </Button>
+      </Group>
+    </>
+  );
+}
+
 function CustomTableInspector({
   block,
   set,
@@ -629,6 +954,23 @@ function CustomTableInspector({
         value={block.title ?? ""}
         onChange={(title) => set({ title })}
       />
+      <FormField
+        label="Row source"
+        hint="Per-document tables prompt the composer to fill rows when issuing a document."
+      >
+        <Select
+          value={block.fillMode ?? "static"}
+          onChange={(e) =>
+            set({ fillMode: e.target.value as CustomTableFillMode })
+          }
+        >
+          {CUSTOM_TABLE_FILL_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {CUSTOM_TABLE_FILL_LABELS[mode]}
+            </option>
+          ))}
+        </Select>
+      </FormField>
       <FormField label="Density">
         <Select
           value={block.density ?? "standard"}
@@ -1086,7 +1428,15 @@ function BankInspector({ block, set }: { block: BankDetailsBlock; set: Patch<Ban
   );
 }
 
-function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<PaymentTermsBlock> }) {
+function TermsInspector({
+  block,
+  set,
+  variables,
+}: {
+  block: PaymentTermsBlock;
+  set: Patch<PaymentTermsBlock>;
+  variables: readonly TemplateVariable[];
+}) {
   const terms = block.terms;
   return (
     <>
@@ -1103,6 +1453,7 @@ function TermsInspector({ block, set }: { block: PaymentTermsBlock; set: Patch<P
           <VariableField
             label={`Term ${i + 1}`}
             value={term}
+            variables={variables}
             onChange={(next) => set({ terms: terms.map((t, idx) => (idx === i ? next : t)) })}
           />
           <RowTools
@@ -1170,7 +1521,15 @@ function AlignSelect({
   );
 }
 
-function FreeTextInspector({ block, set }: { block: TextBlock; set: Patch<TextBlock> }) {
+function FreeTextInspector({
+  block,
+  set,
+  variables,
+}: {
+  block: TextBlock;
+  set: Patch<TextBlock>;
+  variables: readonly TemplateVariable[];
+}) {
   const level = block.level ?? "paragraph";
   const heading = level !== "paragraph";
   return (
@@ -1180,6 +1539,7 @@ function FreeTextInspector({ block, set }: { block: TextBlock; set: Patch<TextBl
         multiline
         rows={4}
         value={block.text}
+        variables={variables}
         onChange={(text) => set({ text })}
       />
       <FormField label="Style">
@@ -1784,6 +2144,7 @@ export function BlockInspector({
   organization?: Organization;
   onChange: (next: TemplateLayoutSchema) => void;
 }) {
+  const workspace = useContext(WorkspaceContext);
   const block = findBlock(schema, selectedBlockId);
   if (!schema || !block)
     return (
@@ -1791,27 +2152,41 @@ export function BlockInspector({
         Select a block on the canvas to edit it here.
       </p>
     );
+  const capabilityContext = workspace
+    ? {
+        modules: workspace.modules,
+        organization: workspace.organization,
+        role: workspace.role,
+      }
+    : undefined;
+  const studioVariables = variablesForTemplateStudio(schema, capabilityContext);
   const set = (patch: Partial<TemplateBlock>) => onChange(patchBlock(schema, block.id, patch));
   const classic = schema.pageConfig.chrome === "classic";
   let body: ReactNode;
   switch (block.type) {
     case "document_title":
-      body = <TitleInspector block={block} set={set} />;
+      body = <TitleInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "party_card":
-      body = <PartyInspector block={block} set={set} />;
+      body = <PartyInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "key_value_grid":
-      body = <KeyValueInspector block={block} set={set} />;
+      body = <KeyValueInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "rich_text_section":
-      body = <RichTextInspector block={block} set={set} kind={schema.kind} />;
+      body = <RichTextInspector block={block} set={set} schema={schema} variables={studioVariables} />;
+      break;
+    case "callout_box":
+      body = <CalloutBoxInspector block={block} set={set} schema={schema} variables={studioVariables} />;
       break;
     case "dynamic_table":
       body = <TableInspector block={block} set={set} />;
       break;
     case "custom_table":
       body = <CustomTableInspector block={block} set={set} />;
+      break;
+    case "roster_table":
+      body = <RosterTableInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "waterfall_totals":
       body = <WaterfallInspector block={block} set={set} />;
@@ -1823,10 +2198,10 @@ export function BlockInspector({
       body = <BankInspector block={block} set={set} />;
       break;
     case "payment_terms":
-      body = <TermsInspector block={block} set={set} />;
+      body = <TermsInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "text":
-      body = <FreeTextInspector block={block} set={set} />;
+      body = <FreeTextInspector block={block} set={set} variables={studioVariables} />;
       break;
     case "image":
       body = <ImageInspector block={block} set={set} />;

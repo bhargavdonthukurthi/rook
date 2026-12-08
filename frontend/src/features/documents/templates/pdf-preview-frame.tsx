@@ -30,6 +30,8 @@ export interface TemplatePreview {
   rendering: boolean;
   /** Why the newest design could not be drawn; empty when it could. */
   error: string;
+  /** Non-fatal notice when an unsupported branding asset (such as a PDF logo) was skipped. */
+  warning?: string;
   /** True when the error indicates a stale worker or chunk mismatch from a fresh deploy. */
   needsReload?: boolean;
   retry: () => void;
@@ -44,7 +46,12 @@ export interface UseTemplatePreviewOptions {
   debounceMs?: number;
 }
 
-type Outcome = { token: string; error: string; needsReload?: boolean };
+type Outcome = {
+  token: string;
+  error: string;
+  warning?: string;
+  needsReload?: boolean;
+};
 
 const STALE_WORKER_OR_CHUNK_RE =
   /older than the page|dynamically imported module|importing a module script failed|failed to fetch/i;
@@ -117,6 +124,7 @@ export function useTemplatePreview({
           try {
             retried.current = false;
             const { org, kind, value } = latest.current;
+            let warning = "";
             // Lazy: the PDF builder and engine load only when a preview is first needed (AGENTS rule 16).
             const { createDocumentPdf } = await import("../pdf");
             const blob = await createDocumentPdf(
@@ -125,12 +133,17 @@ export function useTemplatePreview({
               context,
               (current) => store.isCurrent(current),
               owner.signal,
+              undefined,
+              undefined,
+              (message) => {
+                warning = message;
+              },
             );
             if (owner.signal.aborted) return;
             finished.current = token;
             drawn.current = true;
             setUrl(URL.createObjectURL(blob));
-            setOutcome({ token, error: "" });
+            setOutcome({ token, error: "", warning });
           } catch (error) {
             if (owner.signal.aborted || isAbort(error)) return;
             finished.current = token;
@@ -163,6 +176,7 @@ export function useTemplatePreview({
     url,
     rendering: active && outcome?.token !== token,
     error: outcome?.token === token ? outcome.error : "",
+    warning: outcome?.token === token ? (outcome.warning ?? "") : "",
     needsReload: outcome?.token === token ? outcome.needsReload : false,
     retry: () => {
       // Restart any wedged or stale worker before attempting a fresh draw.
@@ -209,6 +223,11 @@ export function PdfPreviewFrame({
           }
         >
           {preview.error}
+        </InlineAlert>
+      )}
+      {preview.warning && !preview.error && (
+        <InlineAlert tone="warning" title="Company logo skipped">
+          {preview.warning}
         </InlineAlert>
       )}
       {preview.url ? (

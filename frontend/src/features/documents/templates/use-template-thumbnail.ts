@@ -96,10 +96,11 @@ export function thumbnailQueueState() {
 
 /* ------------------------------------------------------------------ cache */
 
-/** Finished pictures. Only the bytes are kept: every card makes and revokes its own object URL. */
-const cache = new Map<string, Blob>();
+/** Finished pictures and optional skipped-logo notice. Every card makes and revokes its own object URL. */
+type CachedThumbnail = { picture: Blob; warning: string };
+const cache = new Map<string, CachedThumbnail>();
 
-function cacheGet(key: string): Blob | undefined {
+function cacheGet(key: string): CachedThumbnail | undefined {
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -108,9 +109,9 @@ function cacheGet(key: string): Blob | undefined {
   return hit;
 }
 
-function cacheSet(key: string, picture: Blob) {
+function cacheSet(key: string, value: CachedThumbnail) {
   cache.delete(key);
-  cache.set(key, picture);
+  cache.set(key, value);
   while (cache.size > THUMBNAIL_CACHE_LIMIT) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
@@ -302,9 +303,15 @@ export interface TemplateThumbnail {
   watch: (node: Element | null) => void;
   url: string | null;
   status: ThumbnailStatus;
+  warning?: string;
 }
 
-type Outcome = { key: string; status: "ready" | "failed"; url: string | null };
+type Outcome = {
+  key: string;
+  status: "ready" | "failed";
+  url: string | null;
+  warning?: string;
+};
 
 export function useTemplateThumbnail({
   org,
@@ -364,33 +371,45 @@ export function useTemplateThumbnail({
     let job: { cancel: () => void } | null = null;
     void (async () => {
       try {
-        let picture = cacheGet(key);
-        if (!picture) {
+        let entry = cacheGet(key);
+        if (!entry) {
           const started = runThumbnailJob(async (signal) => {
             const { createDocumentPdf } = await loadEngine();
             check(signal);
             const now = latest.current;
+            let warning = "";
             const pdf = await createDocumentPdf(
               now.org,
               previewDraft(now.org, now.kind, now.value),
               now.context,
               (current) => now.store.isCurrent(current),
               signal,
+              undefined,
+              undefined,
+              (message) => {
+                warning = message;
+              },
             );
             check(signal);
-            return pdfFirstPageImage(pdf, signal);
+            const picture = await pdfFirstPageImage(pdf, signal);
+            return { picture, warning };
           });
           job = started;
-          picture = await started.promise;
-          cacheSet(key, picture);
+          entry = await started.promise;
+          cacheSet(key, entry);
         }
         if (stopped) return;
-        made = URL.createObjectURL(picture);
-        setOutcome({ key, status: "ready", url: made });
+        made = URL.createObjectURL(entry.picture);
+        setOutcome({
+          key,
+          status: "ready",
+          url: made,
+          warning: entry.warning,
+        });
       } catch (error) {
         if (stopped || isAbort(error)) return;
         console.warn("[template-thumbnail]", latest.current.id, error);
-        setOutcome({ key, status: "failed", url: null });
+        setOutcome({ key, status: "failed", url: null, warning: "" });
       }
     })();
     return () => {
@@ -402,9 +421,14 @@ export function useTemplateThumbnail({
     };
   }, [active, key, sessionKey, generation, orgId]);
 
-  if (!enabled) return { watch: setNode, url: null, status: "idle" };
-  if (!supported) return { watch: setNode, url: null, status: "failed" };
-  if (!active) return { watch: setNode, url: null, status: "idle" };
-  if (outcome?.key !== key) return { watch: setNode, url: null, status: "loading" };
-  return { watch: setNode, url: outcome.url, status: outcome.status };
+  if (!enabled) return { watch: setNode, url: null, status: "idle", warning: "" };
+  if (!supported) return { watch: setNode, url: null, status: "failed", warning: "" };
+  if (!active) return { watch: setNode, url: null, status: "idle", warning: "" };
+  if (outcome?.key !== key) return { watch: setNode, url: null, status: "loading", warning: "" };
+  return {
+    watch: setNode,
+    url: outcome.url,
+    status: outcome.status,
+    warning: outcome.warning ?? "",
+  };
 }

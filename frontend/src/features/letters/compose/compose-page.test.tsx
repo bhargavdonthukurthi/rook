@@ -14,6 +14,7 @@ import {
 } from "../../../test/template-fixtures";
 import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import { lettersApi } from "../../../api/letters";
+import { letterStarterById } from "../../documents/templates/letter-starters";
 import type { Role } from "../../../api/contracts";
 
 vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));
@@ -291,4 +292,73 @@ test("Insert variable offers only letter fields with no label twice, and a saved
   await waitFor(() => expect(screen.getByText(/Unknown variable: \{\{nonsense\.key\}\}/)).toBeVisible());
   expect(screen.queryByText(/Unknown variable: \{\{doc\.due_date\}\}/)).toBeNull();
   expect(screen.queryByText(/Unknown variable: \{\{totals\.total\}\}/)).toBeNull();
+});
+
+test("custom template generates custom field inputs and per-document fillable table rows into rendered PDF", async () => {
+  const baseSchema = letterStarterById("starter-letter-other")!.build();
+  const customSchema = {
+    ...baseSchema,
+    customFields: [
+      { key: "vehicle_no", label: "Vehicle number", type: "text" as const, required: true },
+    ],
+    rows: [
+      ...baseSchema.rows.slice(0, 2),
+      {
+        id: "r3",
+        visible: true,
+        columns: [
+          {
+            id: "c3",
+            widthPct: 100,
+            block: {
+              type: "rich_text_section" as const,
+              id: "rich_text_body",
+              contentHtml: "<p>Vehicle {{custom.vehicle_no}} cleared for {{employee.name}}.</p>",
+            },
+          },
+        ],
+      },
+      {
+        id: "r4",
+        visible: true,
+        columns: [
+          {
+            id: "c4",
+            widthPct: 100,
+            block: {
+              type: "custom_table" as const,
+              id: "gate_items",
+              title: "Equipment list",
+              fillMode: "per_document" as const,
+              columns: [{ id: "col_item", label: "Equipment", widthPct: 100, align: "left" as const }],
+              rows: [{ id: "row_1", cells: { col_item: "Default item" } }],
+              density: "standard" as const,
+              gridStyle: "bordered" as const,
+              headerStyle: "solid" as const,
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const gatePassItem = {
+    ...templateItem("gate-pass-1", "Gate Pass", "letter"),
+    category: "other",
+    layoutSchemaV2: customSchema,
+  };
+  const world = templateWorld(libraryWith([gatePassItem]));
+  const { user } = await open("/org/21/letters/compose?template=gate-pass-1", { world });
+
+  const vehicleInput = await screen.findByLabelText(/Vehicle number/);
+  await user.type(vehicleInput, "DXB-4421");
+  const eqInput = screen.getByLabelText("Equipment (row 1)");
+  await user.clear(eqInput);
+  await user.type(eqInput, "Safety Harness");
+
+  await waitFor(() => {
+    const specText = lastSpec();
+    expect(specText).toContain("DXB-4421");
+    expect(specText).toContain("Safety Harness");
+  });
 });

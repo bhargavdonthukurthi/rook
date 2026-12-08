@@ -889,4 +889,43 @@ describe("Row inspector", () => {
     );
     expect(ids(view.latest())).toEqual(ids(view.original));
   });
+
+  it("adds, edits and removes custom form fields on DocumentPanel", async () => {
+    const user = userEvent.setup();
+    function CustomFieldsHarness() {
+      const [schema, setSchema] = useState(quote);
+      return (
+        <div>
+          <DocumentPanel
+            schema={schema}
+            readOnly={false}
+            organization={organization}
+            hasLogo={false}
+            onPageConfig={() => {}}
+            onBrandConfig={() => {}}
+            onCustomFields={(customFields) =>
+              setSchema((current) => ({ ...current, customFields }))
+            }
+          />
+          <output data-testid="cf-json">
+            {JSON.stringify(schema.customFields ?? [])}
+          </output>
+        </div>
+      );
+    }
+    render(<CustomFieldsHarness />);
+    await user.click(screen.getByRole("button", { name: "Add custom field" }));
+    const labelInput = screen.getByLabelText("Field 1 label");
+    fireEvent.change(labelInput, { target: { value: "Vehicle Plate" } });
+    const parsed = JSON.parse(screen.getByTestId("cf-json").textContent ?? "[]");
+    expect(parsed).toMatchObject([
+      { key: "vehicle_plate", label: "Vehicle Plate", type: "text" },
+    ]);
+    await user.click(
+      screen.getByRole("button", { name: "Remove custom field 1" }),
+    );
+    expect(
+      JSON.parse(screen.getByTestId("cf-json").textContent ?? "[]"),
+    ).toEqual([]);
+  });
 });

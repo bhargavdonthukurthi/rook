@@ -85,3 +85,42 @@ export function sampleCellMoney(amount: number, currency: string): string {
   const exponent = exponentForCurrency(currency);
   return decimalMoney(toMinor(amount, exponent), exponent);
 }
+
+/** Transient worker row shaped for `roster_table` (never persisted inside templates or sample thumbnails). */
+export interface RosterWorkerData {
+  name?: string;
+  designation?: string;
+  department?: string;
+  document_id?: string;
+  eid_expiry?: string;
+  joining_date?: string;
+  nationality?: string;
+  company_code?: string;
+  notes?: string;
+}
+
+/** Synthetic non-PII worker rows shown in Studio canvas & thumbnails when no live worker list is supplied. */
+export const SAMPLE_ROSTER_WORKERS: readonly RosterWorkerData[] = [
+  {
+    name: "Sample Worker One",
+    designation: "Electrical Technician",
+    department: "MEP",
+    document_id: "X0000000 / 000-0000-0000000-0",
+    eid_expiry: "2027-06-30",
+    joining_date: "2024-01-15",
+    nationality: "Sample",
+    company_code: "SAMPLE",
+    notes: "Certified",
+  },
+  {
+    name: "Sample Worker Two",
+    designation: "Site Fitter",
+    department: "Civil",
+    document_id: "X0000001 / 000-0000-0000000-1",
+    eid_expiry: "2027-09-15",
+    joining_date: "2024-05-01",
+    nationality: "Sample",
+    company_code: "SAMPLE",
+    notes: "HSE inducted",
+  },
+];

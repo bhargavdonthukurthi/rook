@@ -18,9 +18,12 @@ import {
 import { safeMessage } from "../../../api/errors";
 import type { Client } from "../../../api/resource-schemas";
 import {
-  knownVariablesForSchemaKind,
+  knownVariablesForTemplate,
   variablesForSchemaKind,
+  type TemplateVariable,
 } from "../../documents/templates/variables";
+import type { TemplateInputRequirements } from "../../documents/templates/template-introspection";
+import type { CustomTableRow } from "../../documents/templates/types/template-schema";
 import type { Employee } from "../../employees/model";
 import {
   customLabels,
@@ -35,6 +38,7 @@ export interface ComposeFormProps {
   form: ComposeForm;
   patch: (change: Partial<ComposeForm>) => void;
   template: ResolvedTemplate;
+  introspection: TemplateInputRequirements;
   choices: TemplateChoice[];
   hasOwnTemplates: boolean;
   /** The template a saved letter was written on, shown under the select. */
@@ -59,10 +63,17 @@ const KINDS: { kind: RecipientKind; label: string }[] = [
 
 /** The "Letter" pane: template, recipient, letter fields, type-specific fields and the wording. */
 export function ComposeFormPane(props: ComposeFormProps) {
-  const { form, patch, template } = props;
+  const { form, patch, template, introspection } = props;
   const groups = fieldGroups(template.type, template.schema);
-  const variables = variablesForSchemaKind(template.schema.kind);
-  const knownVariables = knownVariablesForSchemaKind(template.schema.kind);
+  const variables: readonly TemplateVariable[] = [
+    ...variablesForSchemaKind(template.schema.kind),
+    ...(template.schema.customFields ?? []).map((f) => ({
+      key: `custom.${f.key}`,
+      label: f.label,
+      group: "Custom fields" as const,
+    })),
+  ];
+  const knownVariables = knownVariablesForTemplate(template.schema);
   const labels = customLabels(template.type);
   const employeeOptions: ComboboxOption[] = (props.employees.data ?? []).map(
     (e) => ({
@@ -339,7 +350,214 @@ export function ComposeFormPane(props: ComposeFormProps) {
             ))}
           </div>
         )}
+        {introspection.needsProject && (
+          <div className="compose-row">
+            <FormField label="Project name">
+              <Input
+                value={form.projectName}
+                onChange={(e) => patch({ projectName: e.target.value })}
+              />
+            </FormField>
+            <FormField label="Work site address">
+              <Input
+                value={form.projectSite}
+                onChange={(e) => patch({ projectSite: e.target.value })}
+              />
+            </FormField>
+          </div>
+        )}
+        {introspection.needsClient && form.recipientKind === "customer" && (
+          <div className="compose-row">
+            <FormField label="Client P.O. Box">
+              <Input
+                value={form.clientPoBox}
+                onChange={(e) => patch({ clientPoBox: e.target.value })}
+              />
+            </FormField>
+            <FormField label="Attention / contact">
+              <Input
+                value={form.clientAttn}
+                onChange={(e) => patch({ clientAttn: e.target.value })}
+              />
+            </FormField>
+          </div>
+        )}
       </section>
+
+      {introspection.customFields.length > 0 && (
+        <section
+          className="compose-section"
+          aria-labelledby="compose-custom-fields-title"
+        >
+          <h2 id="compose-custom-fields-title">Template custom fields</h2>
+          <div className="compose-row">
+            {introspection.customFields.map((field) => {
+              const val = form.customValues[field.key] ?? "";
+              const setVal = (next: string) =>
+                patch({
+                  customValues: { ...form.customValues, [field.key]: next },
+                });
+              return (
+                <FormField
+                  key={field.key}
+                  label={field.label}
+                  required={field.required}
+                >
+                  {field.type === "textarea" ? (
+                    <Textarea
+                      rows={3}
+                      value={val}
+                      placeholder={field.placeholder}
+                      onChange={(e) => setVal(e.target.value)}
+                    />
+                  ) : field.type === "date" ? (
+                    <DateField value={val} onValueChange={setVal} />
+                  ) : field.type === "select" ? (
+                    <Select
+                      value={val}
+                      onChange={(e) => setVal(e.target.value)}
+                    >
+                      <option value="">Select…</option>
+                      {(field.options ?? []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <Input
+                      type={field.type === "number" ? "number" : "text"}
+                      value={val}
+                      placeholder={field.placeholder}
+                      maxLength={field.maxLength}
+                      onChange={(e) => setVal(e.target.value)}
+                    />
+                  )}
+                </FormField>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {introspection.hasRosterTable && (
+        <section
+          className="compose-section"
+          aria-labelledby="compose-roster-title"
+        >
+          <h2 id="compose-roster-title">Workers for roster table</h2>
+          {props.employees.isError && (
+            <InlineAlert tone="error">
+              Unable to load employees for the roster table.
+            </InlineAlert>
+          )}
+          <div className="compose-row" role="group" aria-label="Roster workers">
+            {(props.employees.data ?? []).map((emp) => {
+              const checked = form.workerIds.includes(emp.id);
+              return (
+                <label
+                  key={emp.id}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <Input
+                    type="checkbox"
+                    className="h-4 w-4"
+                    checked={checked}
+                    onChange={(e) =>
+                      patch({
+                        workerIds: e.target.checked
+                          ? [...form.workerIds, emp.id]
+                          : form.workerIds.filter((id) => id !== emp.id),
+                      })
+                    }
+                  />
+                  <span>{emp.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {introspection.fillableTables.length > 0 && (
+        <section
+          className="compose-section"
+          aria-labelledby="compose-tables-title"
+        >
+          <h2 id="compose-tables-title">Fillable tables</h2>
+          {introspection.fillableTables.map((table) => {
+            const rows: CustomTableRow[] =
+              form.customTables[table.id] ?? table.rows;
+            const setRows = (nextRows: CustomTableRow[]) =>
+              patch({
+                customTables: { ...form.customTables, [table.id]: nextRows },
+              });
+            return (
+              <div key={table.id} className="space-y-2">
+                <p className="field-label">
+                  {table.title?.trim() || "Table rows"}
+                </p>
+                {rows.map((r, rIdx) => (
+                  <div
+                    key={r.id}
+                    className="compose-row items-end"
+                    data-testid={`fillable-table-${table.id}-row-${rIdx}`}
+                  >
+                    {table.columns.map((col) => (
+                      <FormField
+                        key={col.id}
+                        label={`${col.label} (row ${rIdx + 1})`}
+                      >
+                        <Input
+                          value={r.cells[col.id] ?? ""}
+                          onChange={(e) =>
+                            setRows(
+                              rows.map((rowItem, i) =>
+                                i === rIdx
+                                  ? {
+                                      ...rowItem,
+                                      cells: {
+                                        ...rowItem.cells,
+                                        [col.id]: e.target.value,
+                                      },
+                                    }
+                                  : rowItem,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                    ))}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setRows(rows.filter((_, i) => i !== rIdx))
+                      }
+                    >
+                      Remove row {rIdx + 1}
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const cells: Record<string, string> = {};
+                    for (const col of table.columns) cells[col.id] = "";
+                    setRows([
+                      ...rows,
+                      { id: `row_${Date.now().toString(36)}_${rows.length + 1}`, cells },
+                    ]);
+                  }}
+                >
+                  Add row to {table.title?.trim() || "table"}
+                </Button>
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       <section className="compose-section" aria-labelledby="compose-body-title">
         <h2 id="compose-body-title">Wording</h2>

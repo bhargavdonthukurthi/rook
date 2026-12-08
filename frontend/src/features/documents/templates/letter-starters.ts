@@ -241,6 +241,34 @@ function build(type: LetterTypeId): TemplateLayoutSchema {
         contentHtml: SALUTATIONS[type],
       }),
       full("body", { type: "rich_text_section", id: "rich_text_body", contentHtml: BODIES[type] }),
+      ...(type === "undertaking"
+        ? [
+            {
+              id: "row_workers",
+              visible: true,
+              pageBreakBefore: true,
+              columns: [
+                col("col_workers", {
+                  type: "roster_table",
+                  id: "roster_workers_1",
+                  dataSource: "workers",
+                  density: "compact",
+                  gridStyle: "bordered",
+                  headerStyle: "subtle",
+                  columns: [
+                    { id: "u1", key: "row_number", label: "S.No", widthPct: 7, align: "center", numberFormat: "plain", visible: true },
+                    { id: "u2", key: "name", label: "Name", widthPct: 21, align: "left", uppercase: true, visible: true },
+                    { id: "u3", key: "designation", label: "Designation", widthPct: 14, align: "left", uppercase: true, visible: true },
+                    { id: "u4", key: "nationality", label: "Nationality", widthPct: 12, align: "left", uppercase: true, visible: true },
+                    { id: "u5", key: "document_id", label: "Emirates ID. No (EID)", widthPct: 22, align: "left", uppercase: true, visible: true },
+                    { id: "u6", key: "eid_expiry", label: "EID (Expiry Date)", widthPct: 13, align: "center", uppercase: true, visible: true },
+                    { id: "u7", key: "company_code", label: "Company Name", widthPct: 11, align: "center", uppercase: true, visible: true },
+                  ],
+                }),
+              ],
+            } satisfies LayoutGridRow,
+          ]
+        : []),
       full("signature", {
         type: "signature_matrix",
         id: "signature_matrix_1",
@@ -307,12 +335,155 @@ const ORDER: readonly LetterTypeId[] = [
 /** One starter per letter type, in the order of `LETTER_TYPES`. */
 export const LETTER_STARTERS: readonly LetterStarter[] = ORDER.map(starter);
 
+function buildHseUndertakingSchema(): TemplateLayoutSchema {
+  return {
+    version: 2,
+    kind: "noc_letter",
+    pageConfig: {
+      size: "A4",
+      orientation: "portrait",
+      isPreprintedLetterhead: false,
+      marginsMm: { top: 15, right: 15, bottom: 15, left: 15 },
+      fontFamilyEn: "Inter",
+      fontFamilyAr: "Cairo",
+      baseFontSizePt: 10,
+      footerText: "{{company.name}}",
+      labelLanguage: "en",
+    },
+    brandConfig: {
+      accentColor: "#334155",
+      secondaryTintColor: "#F8FAFC",
+      headerLayout: "minimal_left",
+      showLogo: true,
+      showArabicName: false,
+      showTagline: false,
+      showContactDetails: true,
+      showTrn: true,
+      trnLabel: "Tax no.:",
+      showCrn: false,
+      crnLabel: "Reg. no.:",
+    },
+    rows: [
+      full("header", { type: "company_header", id: "company_header_1" }),
+      full("title", {
+        type: "document_title",
+        id: "doc_title_1",
+        title: "UNDERTAKING LETTER",
+        layoutStyle: "center_title_only",
+        underline: false,
+        firstPageOnly: true,
+        showReferenceBadge: false,
+        showDate: false,
+      }),
+      {
+        id: "row_recipient_date",
+        visible: true,
+        columns: [
+          {
+            id: "col_recipient",
+            widthPct: 62,
+            block: {
+              type: "text",
+              id: "text_attention",
+              text: "Attention: {{client.name}} ({{client.attn}})\n{{client.address}}\nPO.BOX.NO. {{client.po_box}}",
+              bold: true,
+            },
+          },
+          {
+            id: "col_date",
+            widthPct: 38,
+            block: {
+              type: "text",
+              id: "text_date_dot",
+              text: "DATE: {{letter.date_dot}}",
+              align: "right",
+              bold: true,
+            },
+          },
+        ],
+      },
+      full("intro", {
+        type: "rich_text_section",
+        id: "rich_text_intro",
+        contentHtml: paragraphs(
+          bold("Project : {{project.name}}"),
+          bold("Subject : Undertaking letter for {{client.short_name}}."),
+          "Dear Sir,",
+          "We, hereby confirm that our company (M/s {{company.name}}) has mobilized the following employees with valid Visa, Labor Card, Emirates ID, and insurance card to work at the above-mentioned project as part of our team, complying with all applicable rules and regulations.",
+          "{{letter.details}}",
+        ),
+      }),
+      full("workers", {
+        type: "roster_table",
+        id: "roster_workers_hse",
+        dataSource: "workers",
+        density: "compact",
+        gridStyle: "classic",
+        headerStyle: "plain",
+        columns: [
+          { id: "h1", key: "row_number", label: "Sr. No.", widthPct: 8, align: "center", numberFormat: "dot", visible: true },
+          { id: "h2", key: "name", label: "Name", widthPct: 24, align: "left", uppercase: true, visible: true },
+          { id: "h3", key: "nationality", label: "Nationality", widthPct: 15, align: "left", uppercase: true, visible: true },
+          { id: "h4", key: "designation", label: "Designation", widthPct: 17, align: "left", uppercase: true, visible: true },
+          { id: "h5", key: "document_id", label: "Passport No. / EID", widthPct: 22, align: "left", uppercase: true, visible: true },
+          { id: "h6", key: "company_code", label: "Company Name", widthPct: 14, align: "center", uppercase: true, visible: true },
+        ],
+      }),
+      full("closing", {
+        type: "rich_text_section",
+        id: "rich_text_closing",
+        contentHtml: paragraphs(
+          "We will undertake all the responsibilities with regards to their legal requirements, Health, Safety, Environment and any damage caused in the above project by the individuals.",
+          "In case of any injury, property damage, HSE Violation, any violations from authorities due to non-compliance of applicable laws and untoward incident caused due to them at {{project.site_address}} site, M/s. {{client.short_name}} will be relieved of all liabilities and all such penalties will be borne by M/s. {{company.name}}.",
+          "We request you to kindly arrange for safety induction for the above employees.",
+        ),
+      }),
+      full("signature", {
+        type: "signature_matrix",
+        id: "signature_matrix_1",
+        columns: [
+          {
+            label: "For M/s {{company.name}}",
+            name: "{{letter.signatory_name}}",
+            designation: "Authorised Signatory",
+          },
+        ],
+      }),
+    ],
+  };
+}
+
+/** Additional purpose-built letter starters (share a letter type category with `LETTER_STARTERS`). */
+export const EXTRA_LETTER_STARTERS: readonly LetterStarter[] = [
+  {
+    id: "starter-letter-undertaking-hse",
+    type: "undertaking",
+    name: "Site Undertaking (HSE Format)",
+    description:
+      "Single-flow HSE undertaking with inline worker table, dot-formatted date, and site liability clauses.",
+    icon: "ClipboardCheck",
+    category: "undertaking",
+    schemaKind: "noc_letter",
+    requiredCapabilities: LETTER_TYPE_CAPABILITIES.undertaking,
+    build: buildHseUndertakingSchema,
+    get schema() {
+      return buildHseUndertakingSchema();
+    },
+  },
+];
+
+/** All built-in letter starters (`LETTER_STARTERS` plus `EXTRA_LETTER_STARTERS`). */
+export const ALL_LETTER_STARTERS: readonly LetterStarter[] = [
+  ...LETTER_STARTERS,
+  ...EXTRA_LETTER_STARTERS,
+];
+
 /** The built-in starter of a letter type; `undefined` for a type this app does not know. */
 export function letterStarterFor(type: string): LetterStarter | undefined {
-  return LETTER_STARTERS.find((candidate) => candidate.type === type);
+  return ALL_LETTER_STARTERS.find((candidate) => candidate.type === type);
 }
 
 /** The starter with this id (`starter-letter-<type>`), if any. */
 export function letterStarterById(id: string): LetterStarter | undefined {
-  return LETTER_STARTERS.find((candidate) => candidate.id === id);
+  return ALL_LETTER_STARTERS.find((candidate) => candidate.id === id);
 }

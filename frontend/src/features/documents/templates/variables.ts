@@ -1,6 +1,7 @@
 import { matchesCapability, type CapabilitySpec } from "../../../app/capabilities";
 import type { DocumentDraft } from "../../../domain/document";
 import type { TemplateCapabilityContext } from "./template-model";
+import type { TemplateBlock, TemplateLayoutSchema } from "./types/template-schema";
 import { documentBreakdown } from "../../../domain/document";
 import { decimalMoney, exponentForCurrency } from "../../../domain/money";
 import { extraFields, savedMinor, type DocumentRow } from "../model";
@@ -39,6 +40,10 @@ export interface TemplateVariable {
   generic?: boolean;
   /** Capability required to offer this variable in picker lists; known variables stay valid in saved templates. */
   requiredCapabilities?: CapabilitySpec;
+  /** Semantic type used by the template-driven composer when generating inputs. */
+  dataType?: "text" | "date" | "money" | "email" | "number";
+  /** True for sensitive personal identity variables that require explicit reveal before printing. */
+  pii?: boolean;
 }
 
 export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
@@ -114,7 +119,10 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
     requiredCapabilities: { anyOf: ["sales", "customer_accounts", "payments"] },
   },
   { key: "client.name", label: "Client name", group: "Client" },
+  { key: "client.short_name", label: "Client short name / initials", group: "Client" },
   { key: "client.address", label: "Client address", group: "Client" },
+  { key: "client.po_box", label: "Client P.O. Box", group: "Client" },
+  { key: "client.attn", label: "Client attention / contact", group: "Client" },
   { key: "client.email", label: "Client email", group: "Client" },
   { key: "client.tax_id", label: "Client tax number", group: "Client" },
   { key: "project.name", label: "Project name", group: "Project", requiredCapabilities: { allOf: ["projects"] } },
@@ -128,6 +136,8 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "project.plot_number", label: "Plot number", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
   { key: "project.consultant", label: "Consultant", group: "Project", hidden: true, requiredCapabilities: { allOf: ["projects"] } },
   { key: "company.name", label: "Company name", group: "Company" },
+  { key: "company.short_name", label: "Company short name / initials", group: "Company" },
+  { key: "company.arabic_name", label: "Company Arabic name", group: "Company" },
   { key: "company.address", label: "Company address", group: "Company" },
   { key: "company.email", label: "Company email", group: "Company" },
   { key: "company.phone", label: "Company phone", group: "Company" },
@@ -218,9 +228,19 @@ export function customFieldSlug(label: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
-/** `custom.<slug>` for each additional detail of the document (the first of two equal labels wins). */
+/** `custom.<slug>` for each additional detail of the document and structured custom field map (first equal label wins). */
 function customFieldContext(meta: Record<string, unknown>): VariableContext {
   const out: VariableContext = { [CUSTOM_FIELDS_KNOWN]: "1" };
+  const typedValues =
+    meta.custom_values && typeof meta.custom_values === "object"
+      ? (meta.custom_values as Record<string, unknown>)
+      : null;
+  if (typedValues) {
+    for (const [rawKey, rawVal] of Object.entries(typedValues)) {
+      const slug = customFieldSlug(rawKey);
+      if (slug && typeof rawVal === "string") out[`custom.${slug}`] = rawVal;
+    }
+  }
   for (const field of extraFields(meta)) {
     const slug = customFieldSlug(field.label);
     const key = `custom.${slug}`;
@@ -234,9 +254,37 @@ type OrgLike = { name?: unknown; [key: string]: unknown };
 const str = (value: unknown): string =>
   typeof value === "string" ? value.trim() : "";
 
+function deriveShortName(name: string): string {
+  const cleaned = name
+    .replace(/\b(llc|l\.l\.c\.?|ltd|limited|inc|corp|co\.?)\b/gi, "")
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2 && words.length <= 5)
+    return words.map((w) => w.charAt(0).toUpperCase()).join("");
+  return words[0] ?? name;
+}
+
+function extractPoBox(address: string): string {
+  const match = address.match(/P\.?\s*O\.?\s*Box\s*[:#]?\s*([A-Za-z0-9-]+)/i);
+  return match ? `P.O. Box ${match[1]}` : "";
+}
+
 function companyContext(org: OrgLike): VariableContext {
+  const meta =
+    org.meta_json && typeof org.meta_json === "object"
+      ? (org.meta_json as Record<string, unknown>)
+      : null;
+  const name = str(org.name);
+  const shortName = str(org.short_name) || str(meta?.short_name) || (name ? deriveShortName(name) : "");
+  const arabicName =
+    str(org.name_arabic) ||
+    str(org.arabic_name) ||
+    str(meta?.name_arabic) ||
+    str(meta?.arabic_name);
   return {
-    "company.name": str(org.name),
+    "company.name": name,
+    "company.short_name": shortName,
+    "company.arabic_name": arabicName,
     "company.address": str(org.address),
     "company.email": str(org.email),
     "company.phone": str(org.phone),
@@ -303,7 +351,10 @@ export function buildVariableContext(
     "doc.bank_details": draft.bankDetails,
     "doc.salutation": draft.salutation,
     "client.name": draft.clientName,
+    "client.short_name": str(meta.client_short_name) || deriveShortName(draft.clientName),
     "client.address": draft.clientAddress,
+    "client.po_box": str(meta.client_po_box) || extractPoBox(draft.clientAddress),
+    "client.attn": str(meta.client_attn) || str(meta.attn) || str(meta.attention),
     "client.email": draft.clientEmail,
     "client.tax_id": draft.clientTaxId,
     "project.name": draft.project,
@@ -324,10 +375,195 @@ export function buildVariableContext(
   };
 }
 
+/** The worker roster columns that carry protected personal identity data. */
+export const WORKER_PII_COLUMN_KEYS = ["document_id", "eid_expiry"] as const;
+export const WORKER_PII_VARIABLE_KEYS = new Set([
+  "employee.id",
+  "employee.eid_expiry",
+]);
+
+function collectTexts(block: TemplateBlock): string[] {
+  switch (block.type) {
+    case "document_title":
+      return [block.title, block.subtitle ?? "", block.referenceLabel ?? "", block.dateLabel ?? ""];
+    case "party_card":
+      return [block.title ?? "", block.customPartyName ?? ""];
+    case "key_value_grid":
+      return block.pairs.flatMap((p) => [p.label, p.value]);
+    case "text":
+      return [block.text];
+    case "rich_text_section":
+    case "callout_box":
+      return [block.title ?? "", block.contentHtml];
+    case "custom_table":
+      return [
+        block.title ?? "",
+        ...block.columns.map((c) => c.label),
+        ...block.rows.flatMap((r) => Object.values(r.cells)),
+      ];
+    case "roster_table":
+      return [block.title ?? "", block.emptyMessage ?? "", ...block.columns.map((c) => c.label)];
+    case "signature_matrix":
+      return block.columns.flatMap((c) => [c.label, c.name ?? "", c.designation ?? ""]);
+    case "payment_terms":
+      return [block.title ?? "", ...block.terms];
+    case "bank_details":
+      return [block.title ?? "", block.intro ?? "", block.accountName, block.accountNumber, block.iban, block.bankName];
+    case "waterfall_totals":
+      return block.items.map((i) => i.label);
+    default:
+      return [];
+  }
+}
+
+/** Unique variable keys (`{{key}}`) referenced anywhere in a template schema. */
+export function extractTemplateVariableKeys(
+  schema: TemplateLayoutSchema | null | undefined,
+): string[] {
+  if (!schema) return [];
+  const seen = new Set<string>();
+  for (const row of schema.rows) {
+    if (row.visible === false) continue;
+    for (const col of row.columns) {
+      for (const snippet of collectTexts(col.block)) {
+        for (const m of snippet.matchAll(VARIABLE)) {
+          if (m[1]) seen.add(m[1]);
+        }
+      }
+    }
+  }
+  if (schema.pageConfig.footerText) {
+    for (const m of schema.pageConfig.footerText.matchAll(VARIABLE)) {
+      if (m[1]) seen.add(m[1]);
+    }
+  }
+  return [...seen];
+}
+
+/**
+ * True if printing/previewing a real document with this template requires revealing employee PII
+ * (explicit PII roster columns or `employee.id` / `employee.eid_expiry` merge tags).
+ */
+export function templateRequiresWorkerPii(
+  schema: TemplateLayoutSchema | null | undefined,
+): boolean {
+  if (!schema) return false;
+  for (const row of schema.rows) {
+    if (row.visible === false) continue;
+    for (const col of row.columns) {
+      if (col.block.type === "roster_table") {
+        const hasPiiCol = col.block.columns.some(
+          (c) =>
+            c.visible !== false &&
+            (WORKER_PII_COLUMN_KEYS as readonly string[]).includes(c.key),
+        );
+        if (hasPiiCol) return true;
+      }
+    }
+  }
+  return extractTemplateVariableKeys(schema).some((key) =>
+    WORKER_PII_VARIABLE_KEYS.has(key),
+  );
+}
+
+/**
+ * Unified picker catalogue for Template Studio & Composers: exposes `company.*`, `client.*`, `project.*`,
+ * `employee.*` / `letter.*` (when applicable), `doc.*` / `totals.*`, plus declared `custom.<key>` fields.
+ */
+export function variablesForTemplateStudio(
+  schemaOrKind: TemplateLayoutSchema | string | null | undefined,
+  capabilityContext?: TemplateCapabilityContext,
+): readonly TemplateVariable[] {
+  const schema =
+    schemaOrKind && typeof schemaOrKind === "object" ? schemaOrKind : null;
+  const kind: string | null | undefined = schema
+    ? schema.kind
+    : (schemaOrKind as string | null | undefined);
+  const letterLike = isLetterSchemaKind(kind);
+
+  const byKey = new Map<string, TemplateVariable>();
+  const add = (v: TemplateVariable) => {
+    if (!v.hidden && !byKey.has(v.key)) byKey.set(v.key, v);
+  };
+
+  if (letterLike) {
+    for (const v of LETTER_VARIABLES) add(v);
+    for (const v of filterVariablesByCapabilities(PICKER_VARIABLES, capabilityContext)) {
+      if (v.group === "Company" || v.group === "Client" || v.group === "Project" || v.generic) {
+        add(v);
+      }
+    }
+  } else {
+    for (const v of filterVariablesByCapabilities(PICKER_VARIABLES, capabilityContext)) {
+      add(v);
+    }
+  }
+
+  for (const field of schema?.customFields ?? []) {
+    const slug = customFieldSlug(field.key || field.label);
+    if (!slug) continue;
+    const key = `custom.${slug}`;
+    byKey.set(key, {
+      key,
+      label: field.label,
+      group: "Custom fields",
+      dataType: field.type === "number" ? "number" : field.type === "date" ? "date" : "text",
+    });
+  }
+
+  return [...byKey.values()];
+}
+
+/**
+ * Every variable known to the template validator (picker + compatibility keys + declared custom fields + static custom.1..3).
+ */
+export function knownVariablesForTemplate(
+  schemaOrKind: TemplateLayoutSchema | string | null | undefined,
+): readonly TemplateVariable[] {
+  const schema =
+    schemaOrKind && typeof schemaOrKind === "object" ? schemaOrKind : null;
+  const kind: string | null | undefined = schema
+    ? schema.kind
+    : (schemaOrKind as string | null | undefined);
+  const byKey = new Map<string, TemplateVariable>();
+  for (const v of knownVariablesForSchemaKind(kind)) byKey.set(v.key, v);
+  for (const field of schema?.customFields ?? []) {
+    const slug = customFieldSlug(field.key || field.label);
+    if (!slug) continue;
+    const key = `custom.${slug}`;
+    byKey.set(key, {
+      key,
+      label: field.label,
+      group: "Custom fields",
+    });
+  }
+  return [...byKey.values()];
+}
+
+/** Sample values for `schema.customFields` when previewing a template in Studio / thumbnails (no real PII). */
+export function customFieldSampleContext(
+  schema: TemplateLayoutSchema | null | undefined,
+): VariableContext {
+  const out: VariableContext = {};
+  for (const field of schema?.customFields ?? []) {
+    const slug = customFieldSlug(field.key || field.label);
+    if (!slug) continue;
+    out[`custom.${slug}`] =
+      field.defaultValue?.trim() ||
+      (field.type === "date"
+        ? "2026-12-01"
+        : field.type === "number"
+          ? "10"
+          : `Sample ${field.label}`);
+  }
+  return out;
+}
+
 /** Sample values for the canvas and the preview; the company side is real where the organization has set it. */
 export function sampleVariableContext(
   kind: string,
   org?: OrgLike,
+  schema?: TemplateLayoutSchema | null,
 ): VariableContext {
   const today = new Date().toISOString().slice(0, 10);
   const real = org
@@ -336,6 +572,7 @@ export function sampleVariableContext(
       )
     : {};
   return {
+    ...customFieldSampleContext(schema),
     "doc.reference":
       kind === "letter" ? "LTR-2026-001" : kind === "receipt" ? "RCP-2026-001" : "SAMPLE-001",
     "doc.kind": KIND_LABEL[kind] ?? "Document",
@@ -358,7 +595,10 @@ export function sampleVariableContext(
     "doc.bank_details": "Sample Bank, Account 0000000000",
     "doc.salutation": "Dear Sir/Madam,",
     "client.name": "Sample Client",
+    "client.short_name": "SC",
     "client.address": "Sample address, Sample city",
+    "client.po_box": "P.O. Box 00000",
+    "client.attn": "Project / Safety Manager",
     "client.email": "sample.client@example.com",
     "client.tax_id": "100000000000003",
     "project.name": "Sample project",
@@ -367,6 +607,8 @@ export function sampleVariableContext(
     "project.plot_number": "Plot 421-B, Downtown",
     "project.consultant": "Consultant Engineer LLC",
     "company.name": "Sample Company LLC",
+    "company.short_name": "SC",
+    "company.arabic_name": "شركة نموذجية ذ.م.م",
     "company.address": "Sample company address",
     "company.email": "info@example.com",
     "company.phone": "+000 000 0000",

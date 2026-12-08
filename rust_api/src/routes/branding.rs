@@ -13,6 +13,24 @@ use crate::{
     storage::{delete_replaced_object, object_key},
 };
 
+const MAX_BRANDING_BYTES: usize = 5 * 1024 * 1024;
+
+fn detect_branding_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("image/png", "png"))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(("image/jpeg", "jpg"))
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(("image/gif", "gif"))
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(("image/webp", "webp"))
+    } else if bytes.starts_with(b"%PDF-") {
+        Some(("application/pdf", "pdf"))
+    } else {
+        None
+    }
+}
+
 pub async fn upload_branding_asset(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -38,8 +56,7 @@ pub async fn upload_branding_asset(
     };
 
     let mut file_data: Option<Vec<u8>> = None;
-    let mut file_suffix = "png".to_string();
-    let mut content_type = "image/png".to_string();
+    let mut declared_content_type: Option<String> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -47,14 +64,7 @@ pub async fn upload_branding_asset(
         .map_err(|e| AppError::BadRequest(e.to_string()))?
     {
         if let Some(ct) = field.content_type() {
-            content_type = ct.to_string();
-        }
-        if let Some(fname) = field.file_name() {
-            if let Some(ext) = fname.rsplit('.').next() {
-                if !ext.is_empty() {
-                    file_suffix = ext.to_string();
-                }
-            }
+            declared_content_type = Some(ct.to_string());
         }
         let bytes = field
             .bytes()
@@ -75,9 +85,45 @@ pub async fn upload_branding_asset(
         }
     };
 
+    if content.len() > MAX_BRANDING_BYTES {
+        return Err(AppError::UnprocessableEntity(
+            "Branding asset must be at most 5 MB".to_string(),
+        ));
+    }
+
     if !state.storage.configured() {
         return Err(AppError::ServiceUnavailable(
             "Object storage is not configured".to_string(),
+        ));
+    }
+
+    let (verified_content_type, verified_suffix) = match detect_branding_format(&content) {
+        Some(detected) => detected,
+        None => {
+            return Err(AppError::UnprocessableEntity(
+                if asset_type == "letterhead" {
+                    "Unsupported file format for letterhead. Upload a PNG, JPEG, WebP, GIF, or PDF file."
+                } else {
+                    "Unsupported file format. Upload a PNG, JPEG, WebP, or GIF image."
+                }
+                .to_string(),
+            ));
+        }
+    };
+
+    let declared_is_pdf = declared_content_type.as_deref().is_some_and(|ct| {
+        ct.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("application/pdf")
+    });
+
+    if asset_type != "letterhead" && (verified_content_type == "application/pdf" || declared_is_pdf)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "PDF files are only supported for letterhead. Upload a PNG, JPEG, WebP, or GIF image."
+                .to_string(),
         ));
     }
 
@@ -85,9 +131,12 @@ pub async fn upload_branding_asset(
         ctx.org_id,
         &format!("branding-{}", asset_type),
         &asset_type,
-        &file_suffix,
+        verified_suffix,
     );
-    state.storage.upload(&key, content, &content_type).await?;
+    state
+        .storage
+        .upload(&key, content, verified_content_type)
+        .await?;
 
     let storage_url = state.storage.url_for(&key);
 

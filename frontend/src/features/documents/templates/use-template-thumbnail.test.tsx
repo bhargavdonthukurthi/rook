@@ -510,4 +510,21 @@ describe("useTemplateThumbnail", () => {
     expect(result.current.status).toBe("failed");
     expect(render_).not.toHaveBeenCalled();
   });
+
+  it("retains skipped-logo branding warnings across initial render and cache hits", async () => {
+    render_.mockImplementationOnce(async (_org, _draft, _ctx, _cur, _sig, _saved, _extra, onWarning) => {
+      onWarning?.("Your organization's company logo is a PDF and was skipped.");
+      return pdf();
+    });
+    const first = mount();
+    scrollTo(true);
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+    expect(first.result.current.warning).toContain("company logo is a PDF");
+
+    const second = mount();
+    scrollTo(true);
+    await waitFor(() => expect(second.result.current.status).toBe("ready"));
+    expect(second.result.current.warning).toContain("company logo is a PDF");
+    expect(render_).toHaveBeenCalledTimes(1);
+  });
 });

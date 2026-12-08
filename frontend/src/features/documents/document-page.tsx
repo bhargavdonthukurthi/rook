@@ -155,6 +155,7 @@ function DocumentDetail({
   const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [brandingWarning, setBrandingWarning] = useState("");
   const [bankRevealed, setBankRevealed] = useState(false);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
@@ -239,6 +240,7 @@ function DocumentDetail({
 
   async function viewPdf() {
     const owner = abort.current;
+    setBrandingWarning("");
     const blob =
       row.storage_key && !ratesOnly
         ? await documentsApi.downloadPdf(store.api, context, id, owner.signal)
@@ -249,6 +251,10 @@ function DocumentDetail({
             (c) => store.isCurrent(c),
             owner.signal,
             pdfRow,
+            undefined,
+            (message) => {
+              if (store.isCurrent(context)) setBrandingWarning(message);
+            },
           );
     if (!store.isCurrent(context) || owner.signal.aborted) return;
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
@@ -563,6 +569,22 @@ function DocumentDetail({
           <InlineAlert tone="warning">
             Stored document currency is used. Metadata contains a different
             currency; no conversion has been made.
+          </InlineAlert>
+        )}
+        {brandingWarning && (
+          <InlineAlert
+            tone="warning"
+            title="Company logo skipped"
+            action={
+              <Link
+                to={`/org/${context.orgId}/settings/branding`}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                Branding settings
+              </Link>
+            }
+          >
+            {brandingWarning}
           </InlineAlert>
         )}
         {ratesOnly && (

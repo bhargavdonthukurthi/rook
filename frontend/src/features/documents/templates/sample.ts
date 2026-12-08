@@ -25,7 +25,10 @@ import type {
   TemplateBlock,
   TemplateLayoutSchema,
 } from "./types/template-schema";
-import { sampleVariableContext } from "./variables";
+import {
+  customFieldSampleContext,
+  sampleVariableContext,
+} from "./variables";
 import {
   orgDefaultLayout,
   type TemplateKind,
@@ -175,6 +178,35 @@ function bannerSampleTable(
   });
 }
 
+/**
+ * The effective PDF page layout used across gallery card thumbnails, the editor canvas, and Live Preview.
+ * With a canvas design, the template's own page setting decides the letterhead: a design whose "Print on my letterhead"
+ * is off and names no layout prints a plain page (`modern` when the org default is `letterhead`).
+ */
+export function effectivePreviewLayout(
+  org: SampleOrg,
+  template: {
+    pdfLayout: string | null;
+    layoutSchemaV2?: TemplateLayoutSchema;
+  },
+  baseLayout = "letterhead",
+): string {
+  const layout = minimalLayout(template.layoutSchemaV2);
+  const fallback = orgDefaultLayout(org) ?? baseLayout;
+  if (!layout) return template.pdfLayout ?? fallback;
+  return (
+    template.pdfLayout ??
+    (wantsLetterhead({
+      pageConfig: layout.pageConfig,
+      pdfLayout: template.pdfLayout,
+    })
+      ? "letterhead"
+      : fallback === "letterhead"
+        ? "modern"
+        : fallback)
+  );
+}
+
 /** The sample draft carrying a template's design and page layout, ready for `documentPdfSpec(org, draft)`. */
 export function previewDraft(
   org: SampleOrg,
@@ -189,7 +221,13 @@ export function previewDraft(
 ): DocumentDraft {
   const base = sampleDraft(org, kind, today);
   const layout = minimalLayout(template.layoutSchemaV2);
-  const samples = sampleVariableContext(kind);
+  const samples = sampleVariableContext(kind, org, layout);
+  const sampleCustomValues = Object.fromEntries(
+    Object.entries(customFieldSampleContext(layout)).map(([k, v]) => [
+      k.replace(/^custom\./, ""),
+      v,
+    ]),
+  );
   const config = structuredClone(template.config);
   const blocks = layout ? printedBlocks(layout) : [];
   // A document prints its notes, terms and bank text only where the design has the block (see `schema-to-pdf`), so the
@@ -213,20 +251,9 @@ export function previewDraft(
     tableBlock?.bannerRows === true
       ? bannerSampleTable(tableBlock, base.currencyCode, config.hideTableHeaders)
       : null;
-  // With a design, the template's own page setting decides the letterhead: a design that does not ask for one (its
-  // "Print on my letterhead" off, no layout of its own) prints a plain page, whatever the organization's default is.
-  const designLayout = (page: TemplateLayoutSchema["pageConfig"]) => {
-    const fallback = orgDefaultLayout(org) ?? base.pdfLayout;
-    return wantsLetterhead({ pageConfig: page, pdfLayout: template.pdfLayout })
-      ? "letterhead"
-      : fallback === "letterhead"
-        ? "modern"
-        : fallback;
-  };
   return {
     ...base,
-    // A design decides its own page layout (above); a preview with no design takes the organization's default layout.
-    pdfLayout: template.pdfLayout ?? (layout ? designLayout(layout.pageConfig) : (orgDefaultLayout(org) ?? base.pdfLayout)),
+    pdfLayout: effectivePreviewLayout(org, template, base.pdfLayout),
     hideTableHeaders: config.hideTableHeaders,
     // A preview of a canvas design prints ONLY that design's own blocks: the sample note, the terms (the organization's,
     // else the sample's) and the bank text (the organization's, else the sample's) go to the blocks the design has, and a
@@ -251,6 +278,10 @@ export function previewDraft(
         ? {
             [LAYOUT_SNAPSHOT_KEY]: layout,
             // Sample values for the canvas fields a plain sample document does not hold.
+            roster_is_sample: true,
+            ...(Object.keys(sampleCustomValues).length > 0
+              ? { custom_values: sampleCustomValues }
+              : {}),
             valuation_period: samples["doc.valuation_period"],
             contract_ref: samples["doc.contract_ref"],
             plot_number: samples["project.plot_number"],

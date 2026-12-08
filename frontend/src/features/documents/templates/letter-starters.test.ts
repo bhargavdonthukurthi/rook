@@ -16,7 +16,12 @@ import {
 import { schemaBytes } from "./design-compact";
 import { LAYOUT_SNAPSHOT_MAX_BYTES, layoutSnapshot, snapshotBytes } from "./document-design";
 import { htmlToLines } from "./html-text";
-import { LETTER_STARTERS, letterStarterById, letterStarterFor } from "./letter-starters";
+import {
+  ALL_LETTER_STARTERS,
+  LETTER_STARTERS,
+  letterStarterById,
+  letterStarterFor,
+} from "./letter-starters";
 import { LETTER_TYPES, type LetterTypeId } from "./letter-types";
 import {
   LETTER_VARIABLES,
@@ -151,7 +156,7 @@ describe("the letter starters", () => {
       expect(designSchema(starter.id)).toEqual(starter.build());
     }
     expect(letterStarterFor("nope")).toBeUndefined();
-    expect(LETTER_STARTER_DESIGNS).toHaveLength(11);
+    expect(LETTER_STARTER_DESIGNS).toHaveLength(ALL_LETTER_STARTERS.length);
     // The document design picker and the canvas design list are unchanged.
     expect(DESIGNS.some((d) => d.id.startsWith("starter-letter-"))).toBe(false);
     expect(designsForKind("letter").map((d) => d.id)).toEqual([
@@ -282,6 +287,98 @@ describe("the letter starters", () => {
       }, 30_000);
     });
   }
+
+  it("starter-letter-undertaking-hse renders HSE inline undertaking with worker roster and firstPageOnly centered strip", async () => {
+    const hse = letterStarterById("starter-letter-undertaking-hse")!;
+    expect(hse).toBeDefined();
+    expect(hse.category).toBe("undertaking");
+    const schema = hse.build();
+    expect(templateLayoutSchemaValidator.safeParse(schema).success).toBe(true);
+    expect(snapshotBytes(schema)).toBeLessThanOrEqual(LAYOUT_SNAPSHOT_MAX_BYTES);
+    expect(layoutSnapshot(schema)).not.toBeNull();
+
+    const draft = newDocument(org, "quote", "2026-12-07");
+    draft.clientName = "AG Engineering & Power";
+    draft.clientAddress = "Dubai South";
+    draft.project = "Azizi DCP";
+    draft.metaJson = {
+      ...draft.metaJson,
+      client_short_name: "AGEPC",
+      client_po_box: "12345",
+      client_attn: "Mr. Kumar",
+      site_address: "AZIZI DCP DUBAI SOUTH",
+    };
+    const ctx = {
+      ...buildVariableContext(org, draft),
+      ...resolveLetterVariables({
+        ...values,
+        letterDate: "2026-12-07",
+        details: "",
+      }),
+    };
+    const printed = schemaToPdfBlocks({
+      schema,
+      draft,
+      org,
+      tmpl: getTemplateConfig(draft.metaJson, org as never, "letter"),
+      ctx,
+      runtimeData: {
+        workers: [
+          {
+            name: "Udai Kiran",
+            nationality: "Indian",
+            designation: "Foreman",
+            document_id: "784200095962096",
+            company_code: "AS",
+          },
+        ],
+      },
+    });
+    expect(printed.titleFirstPageOnly).toBe(true);
+    expect(printed.titleStrip).toMatchObject({
+      title: "UNDERTAKING LETTER",
+      align: "center",
+      underline: false,
+    });
+    expect(printed.tableStyle).toMatchObject({
+      header: "plain",
+      grid: "classic",
+      density: "compact",
+    });
+    const tableBlock = printed.blocks.find((b) => b.type === "table");
+    expect(tableBlock).toBeDefined();
+    if (tableBlock?.type === "table") {
+      expect(tableBlock.table.headers).toEqual([
+        "Sr. No.",
+        "Name",
+        "Nationality",
+        "Designation",
+        "Passport No. / EID",
+        "Company Name",
+      ]);
+      expect(tableBlock.table.rows[0]).toEqual([
+        "1.",
+        "UDAI KIRAN",
+        "INDIAN",
+        "FOREMAN",
+        "784200095962096",
+        "AS",
+      ]);
+    }
+    const bytes = await renderPdfBytes({
+      orgId: org.id,
+      title: printed.title,
+      reference: printed.reference,
+      branding: { orgId: org.id, name: org.name, details: printed.brandDetails },
+      blocks: printed.blocks,
+      titleStrip: printed.titleStrip,
+      titleFirstPageOnly: printed.titleFirstPageOnly,
+      tableStyle: printed.tableStyle,
+      fonts,
+      page: { orientation: "portrait" },
+    });
+    expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  }, 30_000);
 });
 
 describe("parity with the letters page wording", () => {

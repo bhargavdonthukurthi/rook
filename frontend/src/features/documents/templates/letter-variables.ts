@@ -16,14 +16,18 @@ export const LETTER_VARIABLES: readonly TemplateVariable[] = [
   { key: "employee.first_name", label: "Employee first name", group: "Person" },
   { key: "employee.designation", label: "Designation", group: "Person" },
   { key: "employee.department", label: "Department", group: "Person" },
-  { key: "employee.id", label: "Document ID (passport or national ID)", group: "Person" },
+  { key: "employee.id", label: "Document ID (passport or national ID)", group: "Person", pii: true },
+  { key: "employee.eid_expiry", label: "Document / Emirates ID expiry", group: "Person", pii: true },
   { key: "employee.joining_date", label: "Joining date", group: "Person" },
   { key: "employee.exit_date", label: "Last working day", group: "Person" },
   { key: "letter.date", label: "Letter date", group: "Letter" },
+  { key: "letter.date_dot", label: "Letter date (DD.MM.YYYY)", group: "Letter" },
+  { key: "letter.date_slash", label: "Letter date (DD/MM/YYYY)", group: "Letter" },
   { key: "letter.subject", label: "Letter subject", group: "Letter" },
   { key: "letter.signatory_name", label: "Signatory name", group: "Letter" },
   { key: "letter.signatory_title", label: "Signatory title", group: "Letter" },
   { key: "letter.reference", label: "Letter reference", group: "Letter" },
+  { key: "letter.details", label: "Additional notes / scope", group: "Letter" },
   { key: "org.name", label: "Organization name", group: "Organization" },
   { key: "org.address", label: "Organization address", group: "Organization" },
   { key: "org.email", label: "Organization email", group: "Organization" },
@@ -62,6 +66,7 @@ export interface LetterValues {
   department?: string;
   /** The person's passport or national ID; empty when it is hidden. */
   documentId?: string;
+  eidExpiry?: string;
   joiningDate?: string;
   /** The last working day. */
   exitDate?: string;
@@ -70,6 +75,7 @@ export interface LetterValues {
   signatoryName?: string;
   signatoryTitle?: string;
   reference?: string;
+  details?: string;
   orgName?: string;
   orgAddress?: string;
   orgEmail?: string;
@@ -95,6 +101,26 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   timeZone: "UTC",
 });
+
+function dateDot(value: string | undefined): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "";
+  if (ISO_DATE.test(raw)) {
+    const [yyyy, mm, dd] = raw.slice(0, 10).split("-");
+    return `${dd}.${mm}.${yyyy}`;
+  }
+  return raw;
+}
+
+function dateSlash(value: string | undefined): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "";
+  if (ISO_DATE.test(raw)) {
+    const [yyyy, mm, dd] = raw.slice(0, 10).split("-");
+    return `${dd}/${mm}/${yyyy}`;
+  }
+  return raw;
+}
 
 /** "Jan 5, 2026" for an ISO date (the way the letters page writes dates); any other text as it is; nothing for nothing. */
 function dateText(value: string | undefined): string {
@@ -136,13 +162,17 @@ export function resolveLetterVariables(
     "employee.designation": text(values.designation),
     "employee.department": text(values.department),
     "employee.id": text(values.documentId),
+    "employee.eid_expiry": dateText(values.eidExpiry),
     "employee.joining_date": dateText(values.joiningDate),
     "employee.exit_date": dateText(values.exitDate),
     "letter.date": dateText(values.letterDate),
+    "letter.date_dot": dateDot(values.letterDate),
+    "letter.date_slash": dateSlash(values.letterDate),
     "letter.subject": text(values.subject),
     "letter.signatory_name": text(values.signatoryName),
     "letter.signatory_title": text(values.signatoryTitle),
     "letter.reference": text(values.reference),
+    "letter.details": text(values.details),
     "org.name": org.name,
     "org.address": org.address,
     "org.email": org.email,
@@ -209,6 +239,7 @@ export function letterSampleValues(
     designation: "Sample role",
     department: "Sample department",
     documentId: "000000000000000",
+    eidExpiry: "2027-06-30",
     joiningDate: "2024-01-15",
     exitDate: "2026-11-30",
     letterDate: "2026-11-30",
@@ -216,6 +247,7 @@ export function letterSampleValues(
     signatoryName: "Sample Signatory",
     signatoryTitle: "Human Resources",
     reference: "LTR-2026-001",
+    details: "Sample additional details",
     orgName: company["company.name"] || "Sample Company LLC",
     orgAddress: company["company.address"] || "Sample company address",
     orgEmail: company["company.email"] || "info@example.com",

@@ -244,6 +244,17 @@ export type PdfBulletList = PdfSource & {
   /** Optional typography: `fontFamily`, `fontSize`, `bold`, `italic`, `underline`, `color`, `lineHeight`, `letterSpacingPt`, `spaceBeforePt`, `spaceAfterPt`. */
   style?: PdfTextStyle;
 };
+export type PdfCalloutBlock = PdfSource & {
+  type: "callout";
+  title?: string;
+  rich: PdfRichText[];
+  borderColor?: string;
+  backgroundColor?: string;
+  borderWidth?: number;
+  padding?: number;
+  keepTogether?: boolean;
+  style?: PdfTextStyle;
+};
 export type PdfBlock =
   | PdfText
   | PdfRichText
@@ -254,6 +265,7 @@ export type PdfBlock =
   | PdfSpacer
   | PdfColumns
   | PdfLabelledBox
+  | PdfCalloutBlock
   | PdfBulletList
   | PdfPageBreak;
 /**
@@ -370,6 +382,8 @@ export type PdfDocumentSpec = {
    * title line. Later pages keep the title line of their page style.
    */
   titleStrip?: PdfTitleStrip;
+  /** When true, continuation pages (Page 2+) omit repeating the document title header/line. */
+  titleFirstPageOnly?: boolean;
   overlays?: PdfOverlay[];
   /** Centred small print at the foot of every page, beside "Page X of Y". Body content stops above it. */
   footerNote?: string;

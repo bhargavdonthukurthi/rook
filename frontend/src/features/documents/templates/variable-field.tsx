@@ -1,7 +1,11 @@
 import { useContext, useRef, type ChangeEvent } from "react";
 import { FormField, Input, Select, Textarea } from "../../../design-system";
 import { WorkspaceContext } from "../../../app/workspace-context";
-import { PICKER_VARIABLES, filterVariablesByCapabilities } from "./variables";
+import {
+  PICKER_VARIABLES,
+  filterVariablesByCapabilities,
+  type TemplateVariable,
+} from "./variables";
 
 /** Puts `{{key}}` into `text` over the selection (or at the end when nothing was selected). Pure, so it is testable. */
 export function insertVariable(
@@ -20,22 +24,26 @@ export function VariablePicker({
   label,
   onPick,
   disabled,
+  variables: suppliedVariables,
 }: {
   label: string;
   onPick: (key: string) => void;
   disabled?: boolean;
+  variables?: readonly TemplateVariable[];
 }) {
   const workspace = useContext(WorkspaceContext);
-  const variables = filterVariablesByCapabilities(
-    PICKER_VARIABLES,
-    workspace
-      ? {
-          modules: workspace.modules,
-          organization: workspace.organization,
-          role: workspace.role,
-        }
-      : undefined,
-  );
+  const variables =
+    suppliedVariables ??
+    filterVariablesByCapabilities(
+      PICKER_VARIABLES,
+      workspace
+        ? {
+            modules: workspace.modules,
+            organization: workspace.organization,
+            role: workspace.role,
+          }
+        : undefined,
+    );
   const groups = Array.from(new Set(variables.map((v) => v.group)));
   return (
     <Select
@@ -71,6 +79,7 @@ export function VariableField({
   rows,
   hint,
   disabled,
+  variables,
 }: {
   label: string;
   value: string;
@@ -79,6 +88,7 @@ export function VariableField({
   rows?: number;
   hint?: string;
   disabled?: boolean;
+  variables?: readonly TemplateVariable[];
 }) {
   const input = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -111,7 +121,7 @@ export function VariableField({
           />
         )}
       </FormField>
-      <VariablePicker label={label} onPick={pick} disabled={disabled} />
+      <VariablePicker label={label} onPick={pick} disabled={disabled} variables={variables} />
     </div>
   );
 }
