@@ -639,3 +639,77 @@ async fn test_sse_stream_pushes_import_status_and_enforces_tenant_isolation() {
         .unwrap();
     assert_eq!(foreign_sse.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn test_stale_import_jobs_are_failed_and_clients_are_notified() {
+    let state = setup_import_test_state().await;
+    let conn = state.conn().unwrap();
+
+    // (id, status, age in minutes)
+    let jobs = [
+        ("stale-queued", "queued", 30),
+        ("stale-processing", "processing", 30),
+        ("fresh-processing", "processing", 1),
+        ("old-ready", "ready", 300),
+        ("old-committed", "committed", 300),
+    ];
+    for (id, status, age_minutes) in jobs {
+        conn.execute(
+            "INSERT INTO document_import_jobs (id, org_id, user_id, source_name, mime_type, storage_key, status, updated_at)
+             VALUES (?, 1, 1, 'bill.csv', 'text/csv', 'orgs/1/imports/x', ?, datetime('now', ?))",
+            libsql::params![id, status, format!("-{age_minutes} minutes")],
+        )
+        .await
+        .unwrap();
+    }
+
+    let mut events = state.import_events.subscribe();
+    let swept = rust_api::db::document_imports::sweep_stale_jobs(&state)
+        .await
+        .unwrap();
+    assert_eq!(swept, 2);
+
+    let status_of = |id: &'static str| {
+        let conn = state.conn().unwrap();
+        async move {
+            let mut rows = conn
+                .query(
+                    "SELECT status, error_message FROM document_import_jobs WHERE id = ?",
+                    [id],
+                )
+                .await
+                .unwrap();
+            let row = rows.next().await.unwrap().unwrap();
+            (
+                row.get::<String>(0).unwrap(),
+                row.get::<Option<String>>(1).unwrap(),
+            )
+        }
+    };
+    for id in ["stale-queued", "stale-processing"] {
+        let (status, error) = status_of(id).await;
+        assert_eq!(status, "failed", "{id}");
+        assert!(error.unwrap().contains("Upload the file again"));
+    }
+    assert_eq!(status_of("fresh-processing").await.0, "processing");
+    assert_eq!(status_of("old-ready").await.0, "ready");
+    assert_eq!(status_of("old-committed").await.0, "committed");
+
+    // Clients watching the SSE stream are told, scoped to the owning org.
+    let mut notified = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        assert_eq!(event.org_id, 1);
+        assert_eq!(event.status, "failed");
+        notified.push(event.job_id);
+    }
+    notified.sort();
+    assert_eq!(notified, ["stale-processing", "stale-queued"]);
+
+    // A second sweep finds nothing left to fail.
+    assert_eq!(
+        rust_api::db::document_imports::sweep_stale_jobs(&state)
+            .await
+            .unwrap(),
+        0
+    );
+}

@@ -164,6 +164,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cors_layer = build_cors_layer(state.config.as_ref());
 
+    // Fail import jobs a previous process left half-done (restart or crash) and keep sweeping.
+    db::document_imports::spawn_stale_job_sweeper(state.clone());
+
     let app = routes::create_router(state)
         // Ensure request ID is generated/propagated for tracing
         .layer(SetRequestIdLayer::new(
