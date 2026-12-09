@@ -66,6 +66,8 @@
 .month-swatch.is-full,.month-grid .month-cell.is-full{background:var(--success-bg);color:var(--success-fg)}
 .month-swatch.is-part,.month-grid .month-cell.is-part{background:var(--info-bg);color:var(--info-fg)}
 .month-swatch.is-overtime,.month-grid .month-cell.is-overtime{background:var(--warning-bg);color:var(--warning-fg)}
+.month-swatch.is-leave,.month-grid .month-cell.is-leave{background:var(--success-bg);color:var(--success-fg);background-image:repeating-linear-gradient(135deg,transparent 0 3px,var(--border) 3px 4px)}
+.month-swatch.is-missing,.month-grid .month-cell.is-missing{background:var(--danger-bg);color:var(--danger-fg)}
 .month-dot{display:inline-block;width:var(--space-8);height:var(--space-8);border-radius:50%;background:var(--text-muted)}
 .month-dot.dot-SUBMITTED{background:var(--warning-fg)}
 .month-dot.dot-REJECTED{background:var(--danger-fg)}

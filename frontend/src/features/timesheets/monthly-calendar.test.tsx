@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { employeeSchema } from "../employees/model";
+import { leaveSchema } from "./leave-model";
 import { timesheetSchema } from "./model";
 import { buildMonthlyRoster } from "./monthly-model";
 import { MonthlyCalendar } from "./monthly-calendar";
@@ -49,6 +50,19 @@ describe("MonthlyCalendar", () => {
     expect(aisha).toHaveTextContent(/10 h, 2 h overtime, Submitted/);
     expect(aisha).toHaveTextContent(/8 h, Approved/);
     expect(aisha).toHaveTextContent(/4 h, Draft/);
+  });
+
+  it("marks leave and working days with no hours, in text as well as colour", () => {
+    const leave = leaveSchema.parse({ id: 1, employee_id: 2, start_date: "2026-10-12", end_date: "2026-10-13", leave_type: "UNPAID", status: "APPROVED", days_count: 2 });
+    render(<MonthlyCalendar {...props} rows={rows()} leaves={[leave]} onOpen={vi.fn()} />);
+    const nila = screen.getByRole("row", { name: /Nila Ahmed/ });
+    expect(within(nila).getAllByText("Unpaid leave")).toHaveLength(2);
+    // Past working days with nothing logged are flagged; rest days and the future are not.
+    expect(within(nila).getAllByText("No hours logged").length).toBeGreaterThan(0);
+    expect(nila.querySelectorAll("td.is-leave")).toHaveLength(2);
+    expect(nila.querySelectorAll("td.is-missing").length).toBeGreaterThan(0);
+    const future = within(nila).getAllByText("No hours");
+    expect(future.length).toBeGreaterThan(0);
   });
 
   it("opens the employee from the name or a worked day", async () => {

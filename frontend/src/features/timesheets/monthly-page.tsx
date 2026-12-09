@@ -56,6 +56,7 @@ import {
 } from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
 import { MonthlyCalendar } from "./monthly-calendar";
+import { useLeaves } from "./hooks";
 import { MonthlyDetail } from "./monthly-detail";
 import { PreparePayrollDialog } from "../payroll/prepare-payroll";
 import type { WeeklyNavigation } from "./timesheets-page";
@@ -127,6 +128,7 @@ export function MonthlyTimesheets({
   const query = useMonthlyTimesheets(filter);
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
+  const leaves = useLeaves({ start_date: range.start, end_date: range.end }, rosterEnabled);
   const projects = useProjects(modules.includes("projects"));
   const ready =
     !query.isPending &&
@@ -395,6 +397,7 @@ export function MonthlyTimesheets({
             today={today}
             standards={standards(organization.meta_json)}
             rows={rows}
+            leaves={leaves.data ?? []}
             loading={query.isPending || (rosterEnabled && roster.isPending)}
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => {
