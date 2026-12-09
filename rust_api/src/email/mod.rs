@@ -809,6 +809,40 @@ pub async fn add_document_follow_up(
     row_to_json(&r)
 }
 
+/// Decides whether an inbound email-provider webhook may be processed.
+///
+/// With a configured secret the caller must present the same value (constant-time compare).
+/// Without one the endpoint fails closed, except in dev/test where it stays open so local
+/// provider simulations keep working.
+pub fn authorize_email_webhook(
+    configured_secret: Option<&str>,
+    dev_or_test: bool,
+    presented: Option<&str>,
+) -> Result<(), AppError> {
+    match configured_secret {
+        Some(secret) => {
+            let presented = presented.unwrap_or("");
+            let equal = presented.len() == secret.len()
+                && presented
+                    .bytes()
+                    .zip(secret.bytes())
+                    .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                    == 0;
+            if equal {
+                Ok(())
+            } else {
+                Err(AppError::Unauthorized(
+                    "Invalid email webhook token".to_string(),
+                ))
+            }
+        }
+        None if dev_or_test => Ok(()),
+        None => Err(AppError::ServiceUnavailable(
+            "Email webhook is not configured".to_string(),
+        )),
+    }
+}
+
 pub async fn handle_email_webhook(
     conn: &Connection,
     provider: &str,
@@ -865,6 +899,31 @@ pub async fn handle_email_webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_webhook_requires_matching_token_when_secret_is_configured() {
+        assert!(authorize_email_webhook(Some("s3cret"), false, Some("s3cret")).is_ok());
+        assert!(authorize_email_webhook(Some("s3cret"), true, Some("s3cret")).is_ok());
+        for presented in [None, Some(""), Some("wrong"), Some("s3cret-extra"), Some("s3cre")] {
+            assert!(matches!(
+                authorize_email_webhook(Some("s3cret"), true, presented),
+                Err(AppError::Unauthorized(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn email_webhook_fails_closed_without_secret_outside_dev() {
+        assert!(matches!(
+            authorize_email_webhook(None, false, None),
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        assert!(matches!(
+            authorize_email_webhook(None, false, Some("anything")),
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        assert!(authorize_email_webhook(None, true, None).is_ok());
+    }
 
     #[test]
     fn seal_and_open_smtp_password_roundtrips() {

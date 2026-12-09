@@ -37,6 +37,7 @@ pub async fn list_payment_applications(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_payment_applications(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let items = db_list_pay_apps(
         &conn,
         ctx.org_id,
@@ -56,6 +57,7 @@ pub async fn get_payment_application(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_payment_applications(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let app = db_get_pay_app(&conn, ctx.org_id, app_id).await?;
     match app {
         Some(data) => Ok(Json(data)),
@@ -72,6 +74,7 @@ pub async fn get_payment_application_baseline(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_payment_applications(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let baseline = db_get_baseline(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(baseline))
 }

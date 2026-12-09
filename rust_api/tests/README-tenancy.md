@@ -51,6 +51,7 @@ typo cannot silently weaken the matrix.
   /recurring-invoices` checks `client_id` against the org but stores `project_id` unchecked.
 * The cashier role is not in the read/edit/manage roles, but several read handlers only call
   `require_module` and no role guard (clients, projects and their expenses/milestones/
-  profitability, contracts, payment applications, invoice payments, price lists, goods ledger),
-  so a cashier can read them when the module is on. That is a role-floor question, not a
+  profitability, contracts, price lists, goods ledger), so a cashier can read them when the
+  module is on. Payment reads (invoice payments, allocations, the invoice summary and payment
+  applications) now have a read-floor guard, pinned in `ROLE_FLOOR_ROWS`. That is a role-floor question, not a
   cross-tenant one, and is intentionally not pinned here.

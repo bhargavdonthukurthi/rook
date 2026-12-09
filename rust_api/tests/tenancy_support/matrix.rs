@@ -984,6 +984,24 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         Some(r#"{"reason":"x"}"#),
         &["member", "viewer", "cashier"],
     ),
+    // Read floor (owner/admin/member/viewer): cashier is refused on payment reads
+    ("GET", "/payments", None, &["cashier"]),
+    ("GET", "/invoices/{invoice_id}/payments", None, &["cashier"]),
+    (
+        "GET",
+        "/payments/{payment_id}/allocations",
+        None,
+        &["cashier"],
+    ),
+    ("GET", "/invoices/summary", None, &["cashier"]),
+    ("GET", "/payment-applications", None, &["cashier"]),
+    ("GET", "/payment-applications/{app_id}", None, &["cashier"]),
+    (
+        "GET",
+        "/contracts/{contract_id}/payment-applications/next-baseline",
+        None,
+        &["cashier"],
+    ),
     // Counter floor (owner/admin/member/cashier): viewer is refused, cashier is allowed
     ("POST", "/customer-accounts/walk-in", None, &["viewer"]),
 ];
