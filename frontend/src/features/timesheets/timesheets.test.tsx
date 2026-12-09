@@ -121,7 +121,7 @@ async function openWeek(
 ) {
   const app = await coreSetup("/org/21/timesheets", role, modules);
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await app.user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await app.user.click(screen.getByRole("tab", { name: "Week" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -162,7 +162,7 @@ test("no feature reads with all source modules disabled", async () => {
 test("employee and project deep links open the existing weekly workflow", async () => {
   setup();
   await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects", "timesheets"]);
-  expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("tab", { name: "Week" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(shownOption(screen.getByLabelText("Worker"))).toBe("Ada Worker"));
   await waitFor(() => expect(shownOption(screen.getByLabelText("Project"))).toBe("Site"));
 });
@@ -441,7 +441,7 @@ test("unknown organization currency keeps hours readable and does not invent USD
     },
   );
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Week" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -608,7 +608,7 @@ test.each(["close", "worker", "week", "route"] as const)(
         await act(() => router.navigate("/org/21/team"));
         await act(() => router.navigate("/org/21/timesheets"));
         await screen.findByRole("heading", { name: "Workforce timesheets" });
-        await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+        await user.click(screen.getByRole("tab", { name: "Week" }));
       }
       if (change === "week") {
         fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-19" } });

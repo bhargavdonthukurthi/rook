@@ -90,7 +90,9 @@ import { MonthlyTimesheets } from "./monthly-page";
 import {
   VIEW_PARAM,
   WEEK_PARAM,
+  MONTH_PARAM,
   parseWeekParam,
+  parseMonthParam,
   patchParams,
 } from "./url-state";
 import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
@@ -153,7 +155,36 @@ function TimesheetsWorkspace() {
     canManage(role) && modules.includes("employees") && !hasWeeklyLink
       ? "monthly"
       : "weekly";
-  const [view, setView] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
+  const [view] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
+  const today = localCalendarDate(new Date());
+  /** Switching keeps the period: the week's month, or a week inside the month. */
+  const switchView = (next: View) => {
+    if (next === view) return;
+    setParams(
+      (current) => {
+        const patch: Record<string, string | null> = {
+          [VIEW_PARAM]: next === defaultView ? null : next,
+        };
+        if (next === "monthly") {
+          const week = parseWeekParam(current.get(WEEK_PARAM), today);
+          // A week that straddles two months keeps the month already chosen.
+          const chosen = parseMonthParam(current.get(MONTH_PARAM), today);
+          const month = weekDates(week).some((day) => day.startsWith(chosen))
+            ? chosen
+            : week.slice(0, 7);
+          patch[MONTH_PARAM] = month === today.slice(0, 7) ? null : month;
+        } else {
+          const month = parseMonthParam(current.get(MONTH_PARAM), today);
+          const kept = current.get(WEEK_PARAM);
+          const keptWeek = kept ? parseWeekParam(kept, today) : undefined;
+          if (month === today.slice(0, 7)) patch[WEEK_PARAM] = keptWeek && keptWeek.slice(0, 7) === month ? keptWeek : null;
+          else patch[WEEK_PARAM] = keptWeek && keptWeek.slice(0, 7) === month ? keptWeek : weekDates(`${month}-01`)[0]!;
+        }
+        return patchParams(current, patch);
+      },
+      { replace: true },
+    );
+  };
   // A monthly "open this week" request is consumed once by the weekly view when it mounts.
   const [navigation, setNavigation] = useState<WeeklyNavigation>();
   const consumeNavigation = useCallback(() => setNavigation(undefined), []);
@@ -171,13 +202,13 @@ function TimesheetsWorkspace() {
   };
   const viewSwitch = (
     <TabsList label="Timesheet view">
-      <TabsTrigger value="monthly">Monthly review</TabsTrigger>
-      <TabsTrigger value="weekly">Weekly entry</TabsTrigger>
+      <TabsTrigger value="weekly">Week</TabsTrigger>
+      <TabsTrigger value="monthly">Month</TabsTrigger>
     </TabsList>
   );
   // Only the active view is mounted, so there is one h1 and no hidden duplicate page.
   return (
-    <Tabs value={view} onValueChange={(next) => setView(next as View)}>
+    <Tabs value={view} onValueChange={(next) => switchView(next as View)}>
       {view === "monthly" ? (
         <MonthlyTimesheets viewSwitch={viewSwitch} onEditWeek={openWeek} />
       ) : (

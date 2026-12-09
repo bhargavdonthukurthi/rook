@@ -37,8 +37,8 @@ afterAll(() => server.close());
 test("manager opens monthly roster with one row per employee including no entries", async () => {
   setup();
   await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
-  expect(await screen.findByRole("tab", { name: "Monthly review" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByLabelText("Month")).toBeVisible();
+  expect(await screen.findByRole("tab", { name: "Month" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByLabelText("Month", { selector: "input" })).toBeVisible();
   const table = await screen.findByRole("table", { name: "monthly employees" });
   expect(within(table).getAllByText("Ada Worker")).toHaveLength(1);
   expect(within(table).getAllByText("Bea Worker")).toHaveLength(1);
@@ -54,7 +54,7 @@ test("monthly entry review opens that employee's existing weekly editor", async 
   await user.click(screen.getByRole("button", { name: "Review Ada Worker" }));
   await user.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: /Open week of/ })[0]!);
   expect(await screen.findByRole("dialog", { name: "Weekly Timesheet" })).toBeVisible();
-  expect(screen.getByRole("tab", { name: "Weekly entry", hidden: true })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Week", hidden: true })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   expect(shownOption(within(screen.getByRole("dialog")).getByLabelText("Worker *"))).toBe("Ada Worker");
 });
@@ -74,7 +74,7 @@ test("approval sends only visible submitted entry IDs and reports authoritative 
 test("viewer gets monthly details without approval or payroll controls", async () => {
   setup();
   const { user } = await coreSetup("/org/21/timesheets", "viewer", ["employees", "projects", "timesheets"]);
-  await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
+  await user.click(await screen.findByRole("tab", { name: "Month" }));
   await screen.findByRole("table", { name: "monthly employees" });
   expect(screen.queryByRole("button", { name: "Approve submitted hours" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Prepare payroll" })).not.toBeInTheDocument();

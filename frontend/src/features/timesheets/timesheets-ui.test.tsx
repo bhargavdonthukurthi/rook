@@ -137,29 +137,30 @@ test("view, week and month live in the URL, are validated, and only the active v
     "timesheets",
   ]);
   expect(
-    await screen.findByRole("tab", { name: "Weekly entry" }),
+    await screen.findByRole("tab", { name: "Week" }),
   ).toHaveAttribute("aria-selected", "true");
   // Any day inside the week resolves to its Monday.
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   // One page heading, and no hidden second copy of the other view.
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  expect(screen.queryByLabelText("Month")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+  expect(screen.queryByLabelText("Month", { selector: "input" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Month" }));
   // Owner with Employees: monthly is the default view, so the param is dropped; week survives the switch.
-  await waitFor(() => expect(screen.getByLabelText("Month")).toBeVisible());
+  await waitFor(() => expect(screen.getByLabelText("Month", { selector: "input" })).toBeVisible());
   expect(router.state.location.search).not.toContain("view=");
   expect(router.state.location.search).toContain("week=2026-10-14");
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText("Month"), {
+  fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), {
     target: { value: "2026-09" },
   });
   await waitFor(() =>
     expect(router.state.location.search).toContain("month=2026-09"),
   );
-  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Week" }));
   expect(router.state.location.search).toContain("view=weekly");
+  // The month chosen while in Month view carries back: its first week opens.
   expect(await screen.findByLabelText("Jump to date")).toHaveValue(
-    "2026-10-12",
+    "2026-08-31",
   );
 });
 
@@ -171,9 +172,9 @@ test("invalid view and month params fall back to safe defaults without crashing"
     "timesheets",
   ]);
   expect(
-    await screen.findByRole("tab", { name: "Monthly review" }),
+    await screen.findByRole("tab", { name: "Month" }),
   ).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByLabelText<HTMLInputElement>("Month").value).toMatch(
+  expect(screen.getByLabelText<HTMLInputElement>("Month", { selector: "input" }).value).toMatch(
     /^\d{4}-(0[1-9]|1[0-2])$/,
   );
 });
