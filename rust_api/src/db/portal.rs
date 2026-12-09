@@ -699,24 +699,42 @@ pub fn verify_stripe_signature(secret: &str, sig_header: &str, raw_body: &[u8]) 
     })
 }
 
+/// Maximum age (and clock skew) accepted for a signed Stripe webhook, matching Stripe's
+/// recommended default tolerance. Older signatures are treated as replays.
+pub const STRIPE_WEBHOOK_TOLERANCE_SECS: i64 = 300;
+
+fn stripe_header_timestamp(sig_header: &str) -> Option<i64> {
+    sig_header.split(',').find_map(|part| {
+        let (k, v) = part.trim().split_once('=')?;
+        if k == "t" { v.parse::<i64>().ok() } else { None }
+    })
+}
+
 /// Decides whether an inbound Stripe webhook may be processed.
 ///
-/// With a configured secret the `Stripe-Signature` header must verify. Without one the endpoint
-/// fails closed, except in dev/test where unsigned local simulations stay possible.
+/// With a configured secret the `Stripe-Signature` header must verify and its timestamp must be
+/// within `STRIPE_WEBHOOK_TOLERANCE_SECS` of `now_unix`. Without a secret the endpoint fails
+/// closed, except in dev/test where unsigned local simulations stay possible.
 pub fn authorize_stripe_webhook(
     configured_secret: Option<&str>,
     dev_or_test: bool,
     sig_header: Option<&str>,
     raw_body: &[u8],
+    now_unix: i64,
 ) -> Result<(), AppError> {
     match configured_secret {
         Some(secret) => {
-            if verify_stripe_signature(secret, sig_header.unwrap_or(""), raw_body) {
-                Ok(())
-            } else {
-                Err(AppError::Unauthorized(
+            let sig = sig_header.unwrap_or("");
+            if !verify_stripe_signature(secret, sig, raw_body) {
+                return Err(AppError::Unauthorized(
                     "Invalid Stripe signature".to_string(),
-                ))
+                ));
+            }
+            match stripe_header_timestamp(sig) {
+                Some(ts) if (now_unix - ts).abs() <= STRIPE_WEBHOOK_TOLERANCE_SECS => Ok(()),
+                _ => Err(AppError::Unauthorized(
+                    "Stripe signature timestamp outside tolerance".to_string(),
+                )),
             }
         }
         None if dev_or_test => Ok(()),
@@ -737,6 +755,7 @@ pub async fn handle_stripe_webhook(
         config.is_dev_or_test_env(),
         sig_header,
         raw_body,
+        chrono::Utc::now().timestamp(),
     )?;
 
     let event: JsonValue = serde_json::from_slice(raw_body)
@@ -885,26 +904,53 @@ mod tests {
     fn stripe_webhook_requires_valid_signature_when_secret_is_configured() {
         let secret = "whsec_test_123";
         let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
-        let ts = "1700000000";
-        let header = format!("t={},v1={}", ts, compute_stripe_hmac_hex(secret, ts, payload));
+        let now = 1_700_000_000_i64;
+        let ts = now.to_string();
+        let header = format!(
+            "t={},v1={}",
+            ts,
+            compute_stripe_hmac_hex(secret, &ts, payload)
+        );
 
-        assert!(authorize_stripe_webhook(Some(secret), false, Some(&header), payload).is_ok());
+        assert!(authorize_stripe_webhook(Some(secret), false, Some(&header), payload, now).is_ok());
         for sig in [None, Some(""), Some("t=1700000000,v1=deadbeef")] {
             assert!(matches!(
-                authorize_stripe_webhook(Some(secret), true, sig, payload),
+                authorize_stripe_webhook(Some(secret), true, sig, payload, now),
                 Err(AppError::Unauthorized(_))
             ));
         }
     }
 
     #[test]
+    fn stripe_webhook_rejects_stale_or_future_timestamps() {
+        let secret = "whsec_test_123";
+        let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+        let signed_at = 1_700_000_000_i64;
+        let ts = signed_at.to_string();
+        let header = format!(
+            "t={},v1={}",
+            ts,
+            compute_stripe_hmac_hex(secret, &ts, payload)
+        );
+        let ok = |now: i64| {
+            authorize_stripe_webhook(Some(secret), false, Some(&header), payload, now).is_ok()
+        };
+
+        assert!(ok(signed_at));
+        assert!(ok(signed_at + STRIPE_WEBHOOK_TOLERANCE_SECS));
+        assert!(ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS));
+        assert!(!ok(signed_at + STRIPE_WEBHOOK_TOLERANCE_SECS + 1));
+        assert!(!ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS - 1));
+    }
+
+    #[test]
     fn stripe_webhook_fails_closed_without_secret_outside_dev() {
         let payload = br#"{"type":"checkout.session.completed"}"#;
         assert!(matches!(
-            authorize_stripe_webhook(None, false, None, payload),
+            authorize_stripe_webhook(None, false, None, payload, 0),
             Err(AppError::ServiceUnavailable(_))
         ));
-        assert!(authorize_stripe_webhook(None, true, None, payload).is_ok());
+        assert!(authorize_stripe_webhook(None, true, None, payload, 0).is_ok());
     }
 
     #[test]

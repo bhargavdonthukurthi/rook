@@ -379,7 +379,7 @@ async fn test_public_portal_quote_accept_and_stripe_webhook_settlement() {
     // Valid HMAC settles invoice cleanly
     let sig = sign_stripe_payload(
         "whsec_test_phase3_123456",
-        "1700000000",
+        &chrono::Utc::now().timestamp().to_string(),
         webhook_body.as_bytes(),
     );
     let ok_req = Request::builder()
