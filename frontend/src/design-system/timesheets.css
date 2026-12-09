@@ -104,3 +104,6 @@
 .timesheets-chip.is-missing{background:var(--danger-bg);color:var(--danger-fg)}
 .timesheets-cell{min-width:0;padding:var(--space-2)}
 .timesheets-cell:hover .timesheets-chip,.timesheets-cell:focus-visible .timesheets-chip{outline:2px solid var(--focus-ring, currentColor)}
+.timesheets-day-view{display:grid;gap:var(--space-12);min-width:0}
+.timesheets-day-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);flex-wrap:wrap}
+.timesheets-day-summary{margin:0;color:var(--text-secondary);font-size:var(--font-small)}

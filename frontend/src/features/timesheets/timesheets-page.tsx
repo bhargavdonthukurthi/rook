@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
+  ButtonGroup,
   ConfirmDialog,
   CurrencyAmount,
   DataTable,
@@ -80,6 +81,7 @@ import {
   type Timesheet,
 } from "./model";
 import { WeekDialog, Receipts } from "./week-dialog";
+import { DayView } from "./day-view";
 import { executeWeek, type WeekReceipt } from "./workflow";
 import { MonthlyTimesheets } from "./monthly-page";
 import {
@@ -223,6 +225,8 @@ function Timesheets({
     [project, setProject] = useState(initialId("project_id")),
     [status, setStatus] = useState(""),
     [notice, setNotice] = useState(""),
+    [layout, setLayout] = useState<"worker" | "day">("worker"),
+    [dayIndex, setDayIndex] = useState<number>(),
     [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
       navigation
         ? { employee: navigation.employee, project: navigation.project }
@@ -296,7 +300,7 @@ function Timesheets({
   );
   const rowSubject = (row: WeeklyRow) => row.employee_name;
   /** A worker's week can be opened when anything in it is editable, or when there is nothing yet to protect. */
-  const canEditWorker = (r: WeeklyRow) =>
+  const canEditWorker = (r: Pick<WeeklyRow, "entries">) =>
     role !== "viewer" &&
     (r.entries.length === 0 ||
       r.entries.some(
@@ -335,6 +339,8 @@ function Timesheets({
   const orgStandards = standards(organization.meta_json);
   const dates = weekDates(week);
   const weekEnd = dates[6]!;
+  // The day view opens on today when it falls in this week, otherwise on the first day.
+  const activeDay = dayIndex ?? Math.max(0, dates.indexOf(today));
 
   const openStatus = (
     kind: "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
@@ -673,6 +679,45 @@ function Timesheets({
           </InlineAlert>
         )}
 
+        <div className="timesheets-layout-bar">
+          <ButtonGroup label="Week layout">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={layout === "worker"}
+              onClick={() => setLayout("worker")}
+            >
+              <Users aria-hidden="true" />
+              By worker
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={layout === "day"}
+              onClick={() => setLayout("day")}
+            >
+              <CalendarDays aria-hidden="true" />
+              By day
+            </Button>
+          </ButtonGroup>
+        </div>
+
+        {layout === "day" ? (
+          <DayView
+            dates={dates}
+            dayIndex={activeDay}
+            onDayIndex={setDayIndex}
+            today={today}
+            workers={rows}
+            standards={orgStandards}
+            canEditWorker={canEditWorker}
+            onEdit={(id) => setEditor({ employee: id })}
+            loading={query.isPending}
+            error={query.isError ? safeMessage(query.error) : undefined}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <>
         {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
         <div className="table-surface">
         <DataTable<WeeklyRow>
@@ -1002,6 +1047,8 @@ function Timesheets({
               }),
             ]}
           />
+        )}
+          </>
         )}
 
         {editor && (

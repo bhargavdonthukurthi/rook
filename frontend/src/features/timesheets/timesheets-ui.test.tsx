@@ -379,3 +379,52 @@ test("viewers see the grid without editable cells", async () => {
   const table = await screen.findByRole("table", { name: "Weekly timesheets" });
   expect(within(table).queryByRole("button", { name: /^Edit Ada Worker/ })).not.toBeInTheDocument();
 });
+
+test("the by-day view lists who logged, who is missing, and opens a worker's week", async () => {
+  setup([
+    { ...entry, total_hours: 9, regular_hours: 8, overtime_hours: 1 },
+    { ...entry, id: 2, employee_id: 8, employee_name: "Bea Worker", work_date: "2026-10-13" },
+  ]);
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        employee,
+        { ...employee, id: 8, name: "Bea Worker", status: "Active" },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  expect(screen.queryByRole("table", { name: "Weekly timesheets" })).not.toBeInTheDocument();
+
+  // The week is in the past, so the view opens on Monday: only Ada logged, with overtime.
+  expect(screen.getByRole("button", { name: /^Mon 12 Oct$/ })).toHaveAttribute("aria-pressed", "true");
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(screen.getByText(/1 worker logged/)).toHaveTextContent("1 worker logged 9 h, including 1 h of overtime. 1 still to log.");
+  const rows = within(table).getAllByRole("row").slice(1);
+  // Whoever still owes hours is listed first.
+  expect(rows[0]).toHaveTextContent("Bea Worker");
+  expect(rows[0]).toHaveTextContent("Missing");
+  expect(rows[1]).toHaveTextContent("Ada Worker");
+  expect(rows[1]).toHaveTextContent("Site 9 h");
+
+  await user.click(screen.getByRole("button", { name: /^Tue 13 Oct$/ }));
+  const tue = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(within(tue).getByRole("row", { name: /Bea Worker/ })).toHaveTextContent("Site 7.25 h");
+
+  await user.click(within(tue).getByRole("button", { name: "Edit Ada Worker Tue" }));
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Timesheet" });
+  expect(shownOption(within(dialog).getByLabelText("Worker *"))).toBe("Ada Worker");
+});
+
+test("rest days read as rest days in the by-day view", async () => {
+  setup([{ ...entry }]);
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  await user.click(screen.getByRole("button", { name: /^Sun 18 Oct$/ }));
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(within(table).getByRole("row", { name: /Ada Worker/ })).toHaveTextContent("Rest day");
+  expect(screen.getByText(/0 workers logged/)).toHaveTextContent("A rest day.");
+});
