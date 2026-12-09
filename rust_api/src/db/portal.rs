@@ -748,6 +748,42 @@ pub fn authorize_stripe_webhook(
     }
 }
 
+/// What a signed Stripe checkout event means for the matching `online_payment_sessions` row.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StripeSessionDecision {
+    /// Money has been captured: record the payment and complete the session.
+    Settle,
+    /// The session finished but the funds are not confirmed yet (delayed payment methods);
+    /// a later `checkout.session.async_payment_succeeded` event settles it.
+    AwaitingPayment,
+}
+
+/// Decides whether a checkout event may settle an invoice.
+///
+/// Settles only when Stripe reports `payment_status == "paid"` and the amount and currency Stripe
+/// charged match what this session was created for. A missing `payment_status` counts as unpaid.
+pub fn evaluate_stripe_session_event(
+    obj: &JsonValue,
+    expected_amount_minor: i64,
+    expected_currency: &str,
+) -> Result<StripeSessionDecision, AppError> {
+    if obj.get("payment_status").and_then(|v| v.as_str()) != Some("paid") {
+        return Ok(StripeSessionDecision::AwaitingPayment);
+    }
+    let amount_matches =
+        obj.get("amount_total").and_then(|v| v.as_i64()) == Some(expected_amount_minor);
+    let currency_matches = obj
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .is_some_and(|c| c.eq_ignore_ascii_case(expected_currency));
+    if !amount_matches || !currency_matches {
+        return Err(AppError::UnprocessableEntity(
+            "Stripe amount or currency does not match the checkout session".to_string(),
+        ));
+    }
+    Ok(StripeSessionDecision::Settle)
+}
+
 pub async fn handle_stripe_webhook(
     conn: &Connection,
     config: &Config,
@@ -765,7 +801,10 @@ pub async fn handle_stripe_webhook(
     let event: JsonValue = serde_json::from_slice(raw_body)
         .map_err(|_| AppError::UnprocessableEntity("Invalid JSON webhook body".to_string()))?;
     let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    if event_type != "checkout.session.completed" {
+    if !matches!(
+        event_type,
+        "checkout.session.completed" | "checkout.session.async_payment_succeeded"
+    ) {
         return Ok(json!({ "ignored": true, "event_type": event_type }));
     }
 
@@ -809,9 +848,37 @@ pub async fn handle_stripe_webhook(
         return Ok(json!({ "idempotent": true, "session_id": session_id }));
     }
 
+    if evaluate_stripe_session_event(obj, amount_minor, &currency)?
+        == StripeSessionDecision::AwaitingPayment
+    {
+        return Ok(json!({
+            "ignored": true,
+            "reason": "awaiting_payment",
+            "session_id": session_id
+        }));
+    }
+
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+
+    // Re-check under the write lock: a concurrent delivery of the same event may have completed
+    // this session between the unlocked read above and acquiring the transaction.
+    let mut recheck = tx
+        .query(
+            "SELECT status FROM online_payment_sessions WHERE id = ?",
+            [LibsqlValue::Integer(sess_id)],
+        )
+        .await?;
+    let already_completed = match recheck.next().await? {
+        Some(r) => r.get_value(0)?.as_text().map(|s| s == "completed") == Some(true),
+        None => false,
+    };
+    while recheck.next().await?.is_some() {}
+    drop(recheck);
+    if already_completed {
+        return Ok(json!({ "idempotent": true, "session_id": session_id }));
+    }
     let inv = find_by_id(&tx, org_id, invoice_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
@@ -945,6 +1012,42 @@ mod tests {
         assert!(ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS));
         assert!(!ok(signed_at + STRIPE_WEBHOOK_TOLERANCE_SECS + 1));
         assert!(!ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS - 1));
+    }
+
+    #[test]
+    fn stripe_session_event_settles_only_when_paid_and_amounts_match() {
+        let paid = |status: &str, amount: i64, currency: &str| {
+            json!({
+                "id": "cs_1",
+                "payment_status": status,
+                "amount_total": amount,
+                "currency": currency
+            })
+        };
+        assert_eq!(
+            evaluate_stripe_session_event(&paid("paid", 105_000, "aed"), 105_000, "AED").unwrap(),
+            StripeSessionDecision::Settle
+        );
+        // Delayed payment methods finish the session before the funds arrive
+        assert_eq!(
+            evaluate_stripe_session_event(&paid("unpaid", 105_000, "aed"), 105_000, "AED").unwrap(),
+            StripeSessionDecision::AwaitingPayment
+        );
+        // A missing payment_status counts as unpaid
+        assert_eq!(
+            evaluate_stripe_session_event(&json!({ "id": "cs_1" }), 105_000, "AED").unwrap(),
+            StripeSessionDecision::AwaitingPayment
+        );
+        for bad in [
+            paid("paid", 104_999, "aed"),
+            paid("paid", 105_000, "usd"),
+            json!({ "id": "cs_1", "payment_status": "paid" }),
+        ] {
+            assert!(matches!(
+                evaluate_stripe_session_event(&bad, 105_000, "AED"),
+                Err(AppError::UnprocessableEntity(_))
+            ));
+        }
     }
 
     #[test]
