@@ -1524,7 +1524,7 @@ where
             && let Some(cached) =
                 org_context_cache().get(db_ptr, user_id, org_id, claims.token_version, now)
         {
-            return Ok(cached);
+            return confine_employee(cached, parts.uri.path()).map_err(|r| *r);
         }
 
         let conn_err = |label: &'static str, err: libsql::Error| {
@@ -1632,12 +1632,59 @@ where
             );
         }
 
-        Ok(ctx)
+        confine_employee(ctx, parts.uri.path()).map_err(|r| *r)
     }
+}
+
+/// A worker login (role `employee`) belongs to one record and reaches only the `/me` routes. Every other
+/// handler lists its allowed roles, but a handler that only checks its module would otherwise be open to a
+/// worker, so the boundary is enforced once, here, for the whole router.
+fn confine_employee(ctx: OrgContext, path: &str) -> Result<OrgContext, Box<Response>> {
+    if ctx.role == "employee" && !is_self_service_path(path) {
+        return Err(Box::new(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({"detail": "Your organization role cannot perform this action"})),
+            )
+                .into_response(),
+        ));
+    }
+    Ok(ctx)
+}
+
+fn is_self_service_path(path: &str) -> bool {
+    let Some((_, rest)) = path.split_once("/organizations/") else {
+        return false;
+    };
+    let Some((_, tail)) = rest.split_once('/') else {
+        return false;
+    };
+    tail == "me" || tail.starts_with("me/")
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn employees_reach_only_the_me_routes() {
+        assert!(super::is_self_service_path("/api/v1/organizations/4/me"));
+        assert!(super::is_self_service_path(
+            "/api/v1/organizations/4/me/timesheets/week"
+        ));
+        assert!(!super::is_self_service_path("/api/v1/organizations/4"));
+        assert!(!super::is_self_service_path(
+            "/api/v1/organizations/4/projects"
+        ));
+        assert!(!super::is_self_service_path(
+            "/api/v1/organizations/4/members"
+        ));
+        assert!(!super::is_self_service_path(
+            "/api/v1/organizations/4/memory"
+        ));
+        assert!(!super::is_self_service_path(
+            "/api/v1/organizations/4/employees/me"
+        ));
+    }
+
     use super::*;
 
     #[test]

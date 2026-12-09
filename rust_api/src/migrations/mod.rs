@@ -2575,5 +2575,79 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 57: link a worker (employee row) to a login (users row)
+    if !versions.contains(&57) {
+        execute_ignore_dup(conn, "ALTER TABLE employees ADD COLUMN user_id INTEGER").await?;
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_org_user ON employees(org_id, user_id) WHERE user_id IS NOT NULL",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (57)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 58: one-time invites that let a worker create their own login
+    if !versions.contains(&58) {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS employee_invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+                email TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_by INTEGER,
+                expires_at TEXT NOT NULL, accepted_at TEXT, revoked_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_employee_invites_employee ON employee_invites(org_id, employee_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (58)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 59: allow the 'employee' role in org_members (rebuilt atomically, as in migration 34)
+    if !versions.contains(&59) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_members_v59 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('owner','admin','member','cashier','viewer','employee')), invited_by INTEGER,
+                joined_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, user_id)
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO org_members_v59 (id, org_id, user_id, role, invited_by, joined_at)              SELECT id, org_id, user_id, role, invited_by, joined_at FROM org_members",
+            (),
+        )
+        .await?;
+        tx.execute("DROP TABLE org_members", ()).await?;
+        tx.execute("ALTER TABLE org_members_v59 RENAME TO org_members", ())
+            .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_members_user ON org_members(user_id)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (59)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }

@@ -9,6 +9,7 @@ pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
 pub mod employee_financials;
+pub mod employee_portal;
 pub mod employees;
 pub mod events;
 pub mod expenses;

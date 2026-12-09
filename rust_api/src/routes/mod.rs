@@ -10,6 +10,7 @@ pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
 pub mod employee_financials;
+pub mod employee_portal;
 pub mod employees;
 pub mod expenses;
 pub mod exports;
@@ -487,6 +488,41 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/timesheets/week",
             post(timesheets::save_timesheet_week_handler),
+        )
+        // Worker self-service
+        .route(
+            "/api/v1/organizations/{org_id}/employees/{employee_id}/invite",
+            get(employee_portal::employee_invite_status_handler)
+                .post(employee_portal::invite_employee_handler)
+                .delete(employee_portal::revoke_employee_invite_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me",
+            get(employee_portal::my_profile_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/projects",
+            get(employee_portal::my_projects_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/timesheets",
+            get(employee_portal::my_timesheets_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/timesheets/week",
+            post(employee_portal::my_save_week_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/timesheets/submit",
+            post(employee_portal::my_submit_week_handler),
+        )
+        .route(
+            "/api/v1/auth/invites/{token}",
+            get(employee_portal::preview_invite_handler),
+        )
+        .route(
+            "/api/v1/auth/invites/{token}/accept",
+            post(employee_portal::accept_invite_handler),
         )
         // Payroll
         .route(
