@@ -466,8 +466,8 @@ test.each([
     ];
     const { user } = await openWeek(role);
     await user.click(
-      // Two project rows for one worker: row actions are named "<worker> – <project>"; the unlocked one is "Other".
-      await screen.findByRole("button", { name: "Edit Ada Worker – Other" }),
+      // One row per worker, even with several projects; the editor lists every project row.
+      await screen.findByRole("button", { name: "Edit Ada Worker" }),
     );
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled();

@@ -73,6 +73,7 @@ import {
   shiftDate,
   weeklyStatus,
   formatDayHeading,
+  dayNames,
   isRestDay,
   standards,
   sumHours,
@@ -90,12 +91,12 @@ import {
 import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import "../../design-system/timesheets.css";
 
+/** One worker's week: every project's entries together, so a gap in the week is visible at a glance. */
 type WeeklyRow = {
   key: string;
   employee_id: number;
   employee_name: string;
-  project_id: number | null;
-  project_name: string;
+  project_names: string[];
   entries: Timesheet[];
 };
 
@@ -253,7 +254,7 @@ function Timesheets({
     groups = new Map<string, WeeklyRow>();
 
   for (const e of entries) {
-    const key = `${e.employee_id}_${e.project_id ?? -1}`;
+    const key = String(e.employee_id);
     const row = groups.get(key) ?? {
       key,
       employee_id: e.employee_id,
@@ -261,31 +262,48 @@ function Timesheets({
         e.employee_name ||
         employees.data?.find((r) => r.id === e.employee_id)?.name ||
         `Worker #${e.employee_id}`,
-      project_id: e.project_id ?? null,
-      project_name:
-        e.project_name ||
-        (e.project_id ? `Project #${e.project_id}` : "General / Overhead"),
+      project_names: [],
       entries: [],
     };
     row.entries.push(e);
+    const projectName =
+      e.project_name ||
+      (e.project_id ? `Project #${e.project_id}` : "General / Overhead");
+    if (!row.project_names.includes(projectName))
+      row.project_names.push(projectName);
     groups.set(key, row);
   }
 
-  const rows = [...groups.values()].sort(
-    (a, b) =>
-      a.employee_name
-        .toLowerCase()
-        .localeCompare(b.employee_name.toLowerCase()) ||
-      a.project_name.toLowerCase().localeCompare(b.project_name.toLowerCase()),
+  // Active workers with no hours at all still get a row, so the whole roster is on one screen.
+  const wholeWeek = !employee && !project && !status;
+  const loggedWorkers = new Set(entries.map((e) => e.employee_id));
+  const missingWorkers = wholeWeek
+    ? (employees.data ?? []).filter(
+        (w) => w.status === "Active" && !loggedWorkers.has(w.id),
+      )
+    : [];
+  for (const w of missingWorkers)
+    groups.set(String(w.id), {
+      key: String(w.id),
+      employee_id: w.id,
+      employee_name: w.name,
+      project_names: [],
+      entries: [],
+    });
+
+  const rows = [...groups.values()].sort((a, b) =>
+    a.employee_name.toLowerCase().localeCompare(b.employee_name.toLowerCase()),
   );
-  const workerRows = new Map<number, number>();
-  for (const row of rows)
-    workerRows.set(row.employee_id, (workerRows.get(row.employee_id) ?? 0) + 1);
-  /** Row actions are named after the worker; a worker with several project rows also gets the project. */
-  const rowSubject = (row: WeeklyRow) =>
-    (workerRows.get(row.employee_id) ?? 0) > 1
-      ? `${row.employee_name} – ${row.project_name}`
-      : row.employee_name;
+  const rowSubject = (row: WeeklyRow) => row.employee_name;
+  /** A worker's week can be opened when anything in it is editable, or when there is nothing yet to protect. */
+  const canEditWorker = (r: WeeklyRow) =>
+    role !== "viewer" &&
+    (r.entries.length === 0 ||
+      r.entries.some(
+        (e) =>
+          e.status !== "LOCKED" &&
+          (canManage(role) || ["DRAFT", "REJECTED"].includes(e.status)),
+      ));
 
   const workerOptions = new Map<
     number,
@@ -328,14 +346,6 @@ function Timesheets({
   );
   const submittedEntries = entries.filter((e) => e.status === "SUBMITTED");
   const approvedEntries = entries.filter((e) => e.status === "APPROVED");
-  // Missing-hours and overtime hints only make sense for the whole workforce, not a filtered slice.
-  const wholeWeek = !employee && !project && !status;
-  const loggedWorkers = new Set(entries.map((e) => e.employee_id));
-  const missingWorkers = wholeWeek
-    ? (employees.data ?? []).filter(
-        (w) => w.status === "Active" && !loggedWorkers.has(w.id),
-      )
-    : [];
   const overtimeByWorker = new Map<number, number>();
   for (const e of entries)
     if (e.overtime_hours > 0)
@@ -689,14 +699,22 @@ function Timesheets({
               cell: ({ row }) => <WorkerName name={row.original.employee_name} />,
             }),
             tableTextColumn({
-              accessorKey: "project_name",
-              header: "Project",
-              cell: ({ row }) => (
-                <span className="timesheets-project">
-                  <Briefcase aria-hidden="true" />
-                  <span>{row.original.project_name}</span>
-                </span>
-              ),
+              id: "project_names",
+              accessorFn: (r: WeeklyRow) => r.project_names.join(", "),
+              header: "Projects",
+              cell: ({ row }) => {
+                const names = row.original.project_names;
+                if (!names.length)
+                  return <span className="timesheets-rest-empty">—</span>;
+                return (
+                  <span className="timesheets-project" title={names.join(", ")}>
+                    <Briefcase aria-hidden="true" />
+                    <span>
+                      {names.length === 1 ? names[0] : `${names.length} projects`}
+                    </span>
+                  </span>
+                );
+              },
             }),
             ...dates.map((date, i) => {
               const rest = isRestDay(i, orgStandards);
@@ -704,37 +722,77 @@ function Timesheets({
                 id: date,
                 header: formatDayHeading(date, i),
                 accessorFn: (r) =>
-                  r.entries.find((e) => e.work_date === date)?.total_hours ?? 0,
+                  sumHours(
+                    r.entries
+                      .filter((e) => e.work_date === date)
+                      .map((e) => e.total_hours),
+                  ),
                 cell: ({ row }) => {
-                  const e = row.original.entries.find(
+                  const day = row.original.entries.filter(
                     (e) => e.work_date === date,
                   );
-                  if (!e || e.total_hours === 0) {
-                    return (
+                  const total = sumHours(day.map((e) => e.total_hours));
+                  const overtime = sumHours(day.map((e) => e.overtime_hours));
+                  const missing = !rest && total === 0 && date <= today;
+                  const open = canEditWorker(row.original)
+                    ? () => setEditor({ employee: row.original.employee_id })
+                    : undefined;
+                  let content: ReactNode;
+                  if (total === 0) {
+                    content = (
                       <span
-                        className={rest ? "timesheets-rest-empty" : undefined}
+                        className={
+                          missing
+                            ? "timesheets-chip is-missing"
+                            : rest
+                              ? "timesheets-rest-empty"
+                              : undefined
+                        }
                       >
-                        <span aria-hidden="true">—</span>
+                        <span aria-hidden="true">{missing ? "?" : "—"}</span>
                         <span className="sr-only">
-                          {rest ? "No hours, rest day" : "No hours"}
+                          {missing
+                            ? "No hours logged"
+                            : rest
+                              ? "No hours, rest day"
+                              : "No hours"}
                         </span>
                       </span>
                     );
+                  } else {
+                    content = (
+                      <span
+                        className={
+                          overtime > 0
+                            ? "timesheets-num timesheets-chip is-overtime"
+                            : "timesheets-num timesheets-chip"
+                        }
+                        title={day
+                          .map(
+                            (e) =>
+                              `${e.project_name || "General / Overhead"}: ${formatHours(e.total_hours)}`,
+                          )
+                          .join("\n")}
+                      >
+                        {formatHours(total)}
+                        {overtime > 0 && (
+                          <span className="sr-only"> (includes overtime)</span>
+                        )}
+                      </span>
+                    );
                   }
-                  return (
-                    <span
-                      className={
-                        e.overtime_hours > 0
-                          ? "timesheets-num timesheets-chip is-overtime"
-                          : "timesheets-num timesheets-chip"
-                      }
-                      title={`${formatHours(e.regular_hours)} regular + ${formatHours(e.overtime_hours)} overtime`}
+                  return open ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="timesheets-cell"
+                      aria-label={`Edit ${row.original.employee_name} ${dayNames[i]}`}
+                      onClick={open}
                     >
-                      {formatHours(e.total_hours)}
-                      {e.overtime_hours > 0 && (
-                        <span className="sr-only"> (includes overtime)</span>
-                      )}
-                    </span>
+                      {content}
+                    </Button>
+                  ) : (
+                    content
                   );
                 },
               });
@@ -782,10 +840,14 @@ function Timesheets({
               id: "status",
               header: "Status",
               cell: ({ row }) => (
-                <StatusBadge
-                  domain="timesheet"
-                  value={weeklyStatus(row.original.entries)}
-                />
+                row.original.entries.length === 0 ? (
+                  <span className="field-hint">No hours</span>
+                ) : (
+                  <StatusBadge
+                    domain="timesheet"
+                    value={weeklyStatus(row.original.entries)}
+                  />
+                )
               ),
             }),
             tableTokenColumn(
@@ -797,14 +859,7 @@ function Timesheets({
                 const r = row.original,
                   st = weeklyStatus(r.entries),
                   locked = r.entries.some((e) => e.status === "LOCKED");
-                const canEdit =
-                  role !== "viewer" &&
-                  r.entries.some(
-                    (e) =>
-                      e.status !== "LOCKED" &&
-                      (canManage(role) ||
-                        ["DRAFT", "REJECTED"].includes(e.status)),
-                  );
+                const canEdit = canEditWorker(r);
                 const items: RowActionItem[] = [];
                 if (role !== "viewer" && ["DRAFT", "REJECTED"].includes(st))
                   items.push({
@@ -871,13 +926,10 @@ function Timesheets({
                     primary={
                       canEdit
                         ? {
-                            label: "Edit",
+                            label: r.entries.length ? "Edit" : "Log week",
                             icon: <Pencil />,
                             onSelect: () =>
-                              setEditor({
-                                employee: r.employee_id,
-                                project: r.project_id ?? undefined,
-                              }),
+                              setEditor({ employee: r.employee_id }),
                           }
                         : undefined
                     }

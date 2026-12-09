@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { weekSaveHandler } from "../../test/timesheet-week";
 import { coreSetup } from "../../test/core-fixtures";
-import { optionLabels } from "../../test/select";
+import { optionLabels, shownOption } from "../../test/select";
 
 const employee = {
   id: 7,
@@ -339,4 +339,43 @@ test("members get no manager hints in the attention panel", async () => {
   await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "Weekly timesheets" });
   expect(screen.queryByRole("region", { name: "Needs your attention" })).not.toBeInTheDocument();
+});
+
+test("the grid has one row per worker, summing projects per day and flagging missing workdays", async () => {
+  setup([
+    { ...entry, total_hours: 4, regular_hours: 4 },
+    { ...entry, id: 2, project_id: 6, project_name: "Office", total_hours: 3, regular_hours: 3 },
+  ]);
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const row = within(table).getByRole("row", { name: /Ada Worker/ });
+  expect(within(table).getAllByRole("row", { name: /Ada Worker/ })).toHaveLength(1);
+  expect(row).toHaveTextContent("2 projects");
+  // Both projects land on Monday: 4 h + 3 h.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Mon" })).toHaveTextContent("7 h");
+  // Tuesday is a past workday with nothing logged.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Tue" })).toHaveTextContent("No hours logged");
+});
+
+test("workers with no hours get a row, and clicking a day opens that worker's week", async () => {
+  setup();
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([employee, { ...employee, id: 8, name: "Bea Worker", status: "Active" }]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const bea = await within(table).findByRole("row", { name: /Bea Worker/ });
+  expect(bea).toHaveTextContent("No hours");
+  await user.click(within(bea).getByRole("button", { name: "Edit Bea Worker Wed" }));
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Timesheet" });
+  expect(shownOption(within(dialog).getByLabelText("Worker *"))).toBe("Bea Worker");
+});
+
+test("viewers see the grid without editable cells", async () => {
+  setup();
+  await coreSetup(WEEK_URL, "viewer", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(within(table).queryByRole("button", { name: /^Edit Ada Worker/ })).not.toBeInTheDocument();
 });
