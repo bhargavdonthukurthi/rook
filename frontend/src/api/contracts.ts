@@ -5,7 +5,10 @@ export const roleSchema = z.enum([
   "member",
   "cashier",
   "viewer",
+  "employee",
 ]);
+/** Roles a manager can hand out. `employee` is created only by accepting a worker invite. */
+export const assignableRoleSchema = roleSchema.exclude(["employee"]);
 export type Role = z.infer<typeof roleSchema>;
 export const idSchema = z
   .number()

@@ -225,6 +225,8 @@ async fn a_worker_keeps_only_their_own_timesheet() {
         .await;
     assert_eq!(me.status, StatusCode::OK, "{}", me.text);
     assert_eq!(json_of(&me.text)["employee"]["id"], TENANT_A.employee);
+    assert_eq!(json_of(&me.text)["standards"]["daily"], 8.0);
+    assert_eq!(json_of(&me.text)["organization"]["name"], "TENANT-A-org");
 
     let week = monday(0);
     let day = |offset: i64| {
@@ -361,4 +363,62 @@ async fn a_worker_is_refused_on_every_route_except_their_own() {
         }
     }
     assert!(checked > 100, "only {checked} routes were checked");
+}
+
+#[tokio::test]
+async fn editing_an_entry_keeps_what_only_managers_can_set() {
+    let h = Harness::new().await;
+    let worker = onboard(&h, "ivy@example.com").await;
+    let week = monday(0);
+    let uri = format!("{ORG}/me/timesheets/week");
+    let first = h
+        .call(
+            "POST",
+            &uri,
+            Some(worker),
+            Some(
+                &json!({
+                    "week_start": week,
+                    "entries": [{ "work_date": week, "total_hours": 4.0, "project_id": TENANT_A.project }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text);
+    let entry = json_of(&first.text)["entries"][0].clone();
+    let id = entry["id"].as_i64().unwrap();
+    assert_eq!(entry["is_billable"], 1);
+
+    // A manager adds a contract note the worker cannot set.
+    h.conn()
+        .execute(
+            "UPDATE timesheets SET meta_json = '{\"approved_by_site\":true}', location = 'Dock 4' WHERE id = ?",
+            [id],
+        )
+        .await
+        .unwrap();
+
+    let second = h
+        .call(
+            "POST",
+            &uri,
+            Some(worker),
+            Some(
+                &json!({
+                    "week_start": week,
+                    "entries": [{
+                        "id": id, "work_date": week, "total_hours": 5.0,
+                        "project_id": TENANT_A.project, "meta_json": {}, "location": "elsewhere",
+                    }],
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.text);
+    let updated = json_of(&second.text)["entries"][0].clone();
+    assert_eq!(updated["total_hours"], 5.0);
+    assert_eq!(updated["location"], "Dock 4");
+    assert_eq!(updated["meta_json"]["approved_by_site"], true);
 }

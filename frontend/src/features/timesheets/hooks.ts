@@ -2,7 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
-import { timesheetsApi, type TimesheetFilters } from "../../api/timesheets";
+import {
+  timesheetsApi,
+  weekApiFor,
+  type TimesheetFilters,
+} from "../../api/timesheets";
 import { leavesApi } from "../../api/leaves";
 import {
   findWriteRecovery,
@@ -11,7 +15,7 @@ import {
 import { weekDates } from "./model";
 export function useTimesheets(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "timesheets", "list", JSON.stringify(filters)),
     queryFn: async ({ signal }) => {
@@ -28,7 +32,7 @@ export function useTimesheets(filters: TimesheetFilters, enabled = true) {
             )
           : undefined;
       const version = recovery?.snapshot().version;
-      const rows = await timesheetsApi.list(
+      const rows = await weekApiFor(role).list(
         store.api,
         context,
         filters,

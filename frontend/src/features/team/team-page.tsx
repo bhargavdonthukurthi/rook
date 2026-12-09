@@ -25,7 +25,7 @@ import { ListPage } from "../../layouts";
 import { teamApi } from "../../api/team";
 import { safeMessage } from "../../api/errors";
 import { useResourceAction } from "../../api/resource-hooks";
-import { roleSchema, type Member, type Role } from "../../api/contracts";
+import { assignableRoleSchema, roleSchema, type Member, type Role } from "../../api/contracts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage, canManageMember, lastOwner } from "../../auth/permissions";
@@ -37,6 +37,8 @@ import {
   type RunAction,
 } from "./member-dialogs";
 
+const WORKER_LOGIN =
+  "A worker login is managed from the employee record, not by role.";
 type Editing = { kind: "role" | "password" | "remove"; member: Member };
 const ROLE_PARAM = "role";
 const NOT_ALLOWED =
@@ -152,7 +154,9 @@ export default function TeamPage() {
               ? NOT_ALLOWED
               : protectedOwner
                 ? LAST_OWNER
-                : undefined;
+                : member.role === "employee"
+                  ? WORKER_LOGIN
+                  : undefined;
             return (
               <RowActions
                 subject={member.display_name}
@@ -238,12 +242,12 @@ export default function TeamPage() {
             <Select
               value={roleFilter ?? "all"}
               onChange={(event) => {
-                const parsed = roleSchema.safeParse(event.target.value);
+                const parsed = assignableRoleSchema.safeParse(event.target.value);
                 setRoleFilter(parsed.success ? parsed.data : null);
               }}
             >
               <option value="all">All roles</option>
-              {roleSchema.options.map((option) => (
+              {assignableRoleSchema.options.map((option) => (
                 <option key={option} value={option}>
                   {statusLabel("team_role", option)}
                 </option>

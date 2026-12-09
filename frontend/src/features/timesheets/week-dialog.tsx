@@ -23,7 +23,7 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { safeMessage } from "../../api/errors";
-import { timesheetsApi } from "../../api/timesheets";
+import { weekApiFor } from "../../api/timesheets";
 import type { Employee } from "../employees/model";
 import type { Project } from "../../api/resource-schemas";
 import { useOwnedAction } from "../employee-finance/hooks";
@@ -329,7 +329,7 @@ function WeekEditor({
     setCopying(true);
     setCopyNote(undefined);
     try {
-      const previous = await timesheetsApi.list(store.api, context, {
+      const previous = await weekApiFor(role).list(store.api, context, {
         employee_id: employeeId,
         start_date: from,
         end_date: weekDates(from)[6],
@@ -409,7 +409,7 @@ function WeekEditor({
           const { receipts: result, rejected } = await executeWeekAtomic(
             ops,
             (entries, deleteIds) =>
-              timesheetsApi.saveWeek(store.api, context, {
+              weekApiFor(role).saveWeek(store.api, context, {
                 employee_id: employeeId,
                 week_start: week,
                 entries,

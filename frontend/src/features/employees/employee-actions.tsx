@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clock, Pencil, User } from "lucide-react";
+import { Clock, KeyRound, Pencil, User } from "lucide-react";
 import type { RowActionItem } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
-import { canEditNonRetail } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { EmployeeDialog } from "./employee-dialog";
 import { LifecycleDialog } from "./lifecycle-dialog";
+import { WorkerLoginDialog } from "./worker-login-dialog";
 import { lifecycleActions, type Employee } from "./model";
 
 export type LifecycleKind = ReturnType<typeof lifecycleActions>[number];
@@ -26,6 +27,7 @@ export function useEmployeeActions() {
   const { role, context, modules } = useWorkspace();
   const navigate = useNavigate();
   const [edit, setEdit] = useState<Employee>();
+  const [login, setLogin] = useState<Employee>();
   const [lifecycle, setLifecycle] = useState<{
     employee: Employee;
     kind: LifecycleKind;
@@ -65,6 +67,15 @@ export function useEmployeeActions() {
           },
         ]
       : []),
+    ...(canManage(role) && modules.includes("timesheets") && employee.status === "Active"
+      ? [
+          {
+            label: "Worker login",
+            icon: <KeyRound />,
+            onSelect: () => setLogin(employee),
+          },
+        ]
+      : []),
     ...lifecycleItems(employee),
   ];
 
@@ -75,6 +86,13 @@ export function useEmployeeActions() {
           key={edit.id}
           current={edit}
           close={() => setEdit(undefined)}
+        />
+      )}
+      {login && (
+        <WorkerLoginDialog
+          key={login.id}
+          employee={login}
+          close={() => setLogin(undefined)}
         />
       )}
       {lifecycle && (

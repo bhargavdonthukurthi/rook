@@ -24,6 +24,7 @@ use crate::{
         },
         row::row_to_json,
         timesheets::{list_timesheets_paginated, save_timesheet_week, submit_timesheets},
+        verify_child,
     },
     error::AppError,
     state::AppState,
@@ -34,8 +35,9 @@ const SELF_SERVICE_ROLES: [&str; 4] = ["owner", "admin", "member", "employee"];
 /// A worker can open the current and the previous week only.
 const MAX_RANGE_DAYS: i64 = 42;
 /// Fields a worker may set on their own entry. Rates, contract links and metadata stay with managers.
-const ENTRY_FIELDS: [&str; 8] = [
+const ENTRY_FIELDS: [&str; 9] = [
     "id",
+    "notes",
     "work_date",
     "project_id",
     "start_time",
@@ -44,6 +46,16 @@ const ENTRY_FIELDS: [&str; 8] = [
     "regular_hours",
     "overtime_hours",
 ];
+/// Carried over from the stored row when a worker edits an entry they cannot set these on.
+const PRESERVED_FIELDS: [&str; 6] = [
+    "contract_id",
+    "is_billable",
+    "billing_category",
+    "location",
+    "break_minutes",
+    "meta_json",
+];
+const RATE_FIELDS: [&str; 2] = ["cost_rate_minor", "billing_rate_minor"];
 
 #[derive(Debug, Deserialize)]
 pub struct InvitePayload {
@@ -189,19 +201,77 @@ fn check_editable_week(week_start: &str) -> Result<NaiveDate, AppError> {
     Ok(start)
 }
 
+/// Standard day and week for overtime: the worker's own compensation terms, else the organization's, else 8 / 40.
+async fn work_standards(
+    conn: &libsql::Connection,
+    org_id: i64,
+    employee_id: i64,
+) -> Result<(f64, f64), AppError> {
+    let positive = |v: Option<f64>| v.filter(|n| n.is_finite() && *n > 0.0);
+    let mut comp = conn
+        .query(
+            "SELECT standard_hours_per_day, standard_hours_per_week FROM employee_compensation              WHERE org_id = ? AND employee_id = ? AND effective_from <= date('now')                AND (effective_to IS NULL OR effective_to >= date('now'))              ORDER BY effective_from DESC, id DESC LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(employee_id)],
+        )
+        .await?;
+    let (own_day, own_week) = match comp.next().await? {
+        Some(row) => (
+            positive(row.get::<Option<f64>>(0).ok().flatten()),
+            positive(row.get::<Option<f64>>(1).ok().flatten()),
+        ),
+        None => (None, None),
+    };
+    let mut org = conn
+        .query(
+            "SELECT meta_json FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let meta: Value = match org.next().await? {
+        Some(row) => row
+            .get::<String>(0)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null),
+        None => Value::Null,
+    };
+    let from_org = |key: &str| positive(meta.get(key).and_then(|v| v.as_f64()));
+    Ok((
+        own_day
+            .or(from_org("standard_hours_per_day"))
+            .unwrap_or(8.0),
+        own_week
+            .or(from_org("standard_hours_per_week"))
+            .unwrap_or(40.0),
+    ))
+}
+
 pub async fn my_profile_handler(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
-    let (_conn, employee) = my_employee(&state, &ctx).await?;
-    let today = Utc::now().date_naive();
-    let weeks: Vec<String> = editable_weeks(today)
+    let (conn, employee) = my_employee(&state, &ctx).await?;
+    let (daily, weekly) = work_standards(&conn, ctx.org_id, employee_id_of(&employee)).await?;
+    let mut org = conn
+        .query(
+            "SELECT name FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(ctx.org_id)],
+        )
+        .await?;
+    let org_name: String = match org.next().await? {
+        Some(row) => row.get(0)?,
+        None => String::new(),
+    };
+    let weeks: Vec<String> = editable_weeks(Utc::now().date_naive())
         .into_iter()
         .map(|d| d.format("%Y-%m-%d").to_string())
         .collect();
-    Ok(Json(
-        json!({ "employee": employee, "editable_weeks": weeks }),
-    ))
+    Ok(Json(json!({
+        "employee": employee,
+        "organization": { "id": ctx.org_id, "name": org_name },
+        "standards": { "daily": daily, "weekly": weekly },
+        "editable_weeks": weeks,
+    })))
 }
 
 /// Active projects a worker can log against: name only, no client or money.
@@ -268,23 +338,46 @@ pub async fn my_save_week_handler(
     check_editable_week(week_start)?;
     // Rebuild the payload from the allowed fields only: the worker id is ours, and rates, contract links
     // and metadata cannot be supplied.
-    let entries: Vec<Value> = payload
+    let mut entries: Vec<Value> = Vec::new();
+    for entry in payload
         .get("entries")
         .and_then(|v| v.as_array())
-        .map(|list| {
-            list.iter()
-                .map(|entry| {
-                    let mut clean = serde_json::Map::new();
-                    for key in ENTRY_FIELDS {
-                        if let Some(value) = entry.get(key) {
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let mut clean = serde_json::Map::new();
+        for key in ENTRY_FIELDS {
+            if let Some(value) = entry.get(key) {
+                clean.insert(key.to_string(), value.clone());
+            }
+        }
+        let project = clean.get("project_id").and_then(|v| v.as_i64());
+        match clean.get("id").and_then(|v| v.as_i64()) {
+            Some(id) => {
+                // An update replaces the whole row, so what the worker cannot set is carried over from it.
+                // The save below checks that the entry is the worker's own.
+                let existing = verify_child(&conn, ctx.org_id, "timesheets", id).await?;
+                for key in PRESERVED_FIELDS {
+                    if let Some(value) = existing.get(key).filter(|v| !v.is_null()) {
+                        clean.insert(key.to_string(), value.clone());
+                    }
+                }
+                // Rates follow the project: they are kept only while the worker stays on the same one.
+                if existing.get("project_id").and_then(|v| v.as_i64()) == project {
+                    for key in RATE_FIELDS {
+                        if let Some(value) = existing.get(key).filter(|v| !v.is_null()) {
                             clean.insert(key.to_string(), value.clone());
                         }
                     }
-                    Value::Object(clean)
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+                }
+            }
+            None => {
+                clean.insert("is_billable".to_string(), json!(project.is_some()));
+                clean.insert("billing_category".to_string(), json!("standard"));
+            }
+        }
+        entries.push(Value::Object(clean));
+    }
     let clean = json!({
         "employee_id": employee_id_of(&employee),
         "week_start": week_start,

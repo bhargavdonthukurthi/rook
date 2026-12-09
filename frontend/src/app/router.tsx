@@ -164,6 +164,13 @@ export function createAppRoutes(): RouteObject[] {
           }),
         },
         {
+          path: "/invite/:token",
+          lazy: async () => ({
+            Component: (await import("../features/my-timesheet/invite-page"))
+              .default,
+          }),
+        },
+        {
           path: "/portal/:token",
           lazy: async () => ({
             Component: (

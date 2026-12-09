@@ -292,6 +292,7 @@ describe("statusRegistry tone standard (design-standard 3.1)", () => {
     expect(Object.keys(statusRegistry.team_role ?? {}).sort()).toEqual([
       "admin",
       "cashier",
+      "employee",
       "member",
       "owner",
       "viewer",
