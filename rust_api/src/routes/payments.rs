@@ -26,6 +26,7 @@ pub async fn list_invoice_payments(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let payments = db_list_payments(&conn, ctx.org_id, Some(invoice_id)).await?;
     Ok(Json(payments))
 }
@@ -61,6 +62,7 @@ pub async fn list_all_payments(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let payments = db_list_payments(&conn, ctx.org_id, None).await?;
     Ok(Json(payments))
 }
@@ -84,6 +86,7 @@ pub async fn invoice_summary(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "invoices").await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let summary = db_get_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
 }
@@ -107,6 +110,7 @@ pub async fn get_payment_allocations(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let res = list_payment_allocations(&conn, ctx.org_id, payment_id).await?;
     Ok(Json(res))
 }

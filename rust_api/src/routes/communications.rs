@@ -1,6 +1,7 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
+    http::HeaderMap,
 };
 use libsql::Value as LibsqlValue;
 use serde::Deserialize;
@@ -288,11 +289,28 @@ pub async fn send_client_statement_email(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EmailWebhookQuery {
+    pub token: Option<String>,
+}
+
 pub async fn email_webhook(
     State(state): State<AppState>,
     Path(provider): Path<String>,
+    Query(query): Query<EmailWebhookQuery>,
+    headers: HeaderMap,
     Json(payload): Json<JsonValue>,
 ) -> Result<Json<JsonValue>, AppError> {
+    let presented = headers
+        .get("x-webhook-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .or(query.token.as_deref());
+    email::authorize_email_webhook(
+        state.config.email_webhook_secret().as_deref(),
+        state.config.is_dev_or_test_env(),
+        presented,
+    )?;
     let conn = state.conn()?;
     let updated = handle_email_webhook(&conn, &provider, &payload).await?;
     Ok(Json(json!({ "updated": updated })))

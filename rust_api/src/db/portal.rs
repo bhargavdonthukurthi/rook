@@ -699,25 +699,112 @@ pub fn verify_stripe_signature(secret: &str, sig_header: &str, raw_body: &[u8]) 
     })
 }
 
+/// Maximum age (and clock skew) accepted for a signed Stripe webhook, matching Stripe's
+/// recommended default tolerance. Older signatures are treated as replays.
+pub const STRIPE_WEBHOOK_TOLERANCE_SECS: i64 = 300;
+
+fn stripe_header_timestamp(sig_header: &str) -> Option<i64> {
+    sig_header.split(',').find_map(|part| {
+        let (k, v) = part.trim().split_once('=')?;
+        if k == "t" {
+            v.parse::<i64>().ok()
+        } else {
+            None
+        }
+    })
+}
+
+/// Decides whether an inbound Stripe webhook may be processed.
+///
+/// With a configured secret the `Stripe-Signature` header must verify and its timestamp must be
+/// within `STRIPE_WEBHOOK_TOLERANCE_SECS` of `now_unix`. Without a secret the endpoint fails
+/// closed, except in dev/test where unsigned local simulations stay possible.
+pub fn authorize_stripe_webhook(
+    configured_secret: Option<&str>,
+    dev_or_test: bool,
+    sig_header: Option<&str>,
+    raw_body: &[u8],
+    now_unix: i64,
+) -> Result<(), AppError> {
+    match configured_secret {
+        Some(secret) => {
+            let sig = sig_header.unwrap_or("");
+            if !verify_stripe_signature(secret, sig, raw_body) {
+                return Err(AppError::Unauthorized(
+                    "Invalid Stripe signature".to_string(),
+                ));
+            }
+            match stripe_header_timestamp(sig) {
+                Some(ts) if (now_unix - ts).abs() <= STRIPE_WEBHOOK_TOLERANCE_SECS => Ok(()),
+                _ => Err(AppError::Unauthorized(
+                    "Stripe signature timestamp outside tolerance".to_string(),
+                )),
+            }
+        }
+        None if dev_or_test => Ok(()),
+        None => Err(AppError::ServiceUnavailable(
+            "Stripe webhook is not configured".to_string(),
+        )),
+    }
+}
+
+/// What a signed Stripe checkout event means for the matching `online_payment_sessions` row.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StripeSessionDecision {
+    /// Money has been captured: record the payment and complete the session.
+    Settle,
+    /// The session finished but the funds are not confirmed yet (delayed payment methods);
+    /// a later `checkout.session.async_payment_succeeded` event settles it.
+    AwaitingPayment,
+}
+
+/// Decides whether a checkout event may settle an invoice.
+///
+/// Settles only when Stripe reports `payment_status == "paid"` and the amount and currency Stripe
+/// charged match what this session was created for. A missing `payment_status` counts as unpaid.
+pub fn evaluate_stripe_session_event(
+    obj: &JsonValue,
+    expected_amount_minor: i64,
+    expected_currency: &str,
+) -> Result<StripeSessionDecision, AppError> {
+    if obj.get("payment_status").and_then(|v| v.as_str()) != Some("paid") {
+        return Ok(StripeSessionDecision::AwaitingPayment);
+    }
+    let amount_matches =
+        obj.get("amount_total").and_then(|v| v.as_i64()) == Some(expected_amount_minor);
+    let currency_matches = obj
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .is_some_and(|c| c.eq_ignore_ascii_case(expected_currency));
+    if !amount_matches || !currency_matches {
+        return Err(AppError::UnprocessableEntity(
+            "Stripe amount or currency does not match the checkout session".to_string(),
+        ));
+    }
+    Ok(StripeSessionDecision::Settle)
+}
+
 pub async fn handle_stripe_webhook(
     conn: &Connection,
     config: &Config,
     sig_header: Option<&str>,
     raw_body: &[u8],
 ) -> Result<JsonValue, AppError> {
-    if let Some(secret) = config.stripe_webhook_secret() {
-        let sig = sig_header.unwrap_or("");
-        if !verify_stripe_signature(&secret, sig, raw_body) {
-            return Err(AppError::Unauthorized(
-                "Invalid Stripe signature".to_string(),
-            ));
-        }
-    }
+    authorize_stripe_webhook(
+        config.stripe_webhook_secret().as_deref(),
+        config.is_dev_or_test_env(),
+        sig_header,
+        raw_body,
+        chrono::Utc::now().timestamp(),
+    )?;
 
     let event: JsonValue = serde_json::from_slice(raw_body)
         .map_err(|_| AppError::UnprocessableEntity("Invalid JSON webhook body".to_string()))?;
     let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
-    if event_type != "checkout.session.completed" {
+    if !matches!(
+        event_type,
+        "checkout.session.completed" | "checkout.session.async_payment_succeeded"
+    ) {
         return Ok(json!({ "ignored": true, "event_type": event_type }));
     }
 
@@ -761,9 +848,37 @@ pub async fn handle_stripe_webhook(
         return Ok(json!({ "idempotent": true, "session_id": session_id }));
     }
 
+    if evaluate_stripe_session_event(obj, amount_minor, &currency)?
+        == StripeSessionDecision::AwaitingPayment
+    {
+        return Ok(json!({
+            "ignored": true,
+            "reason": "awaiting_payment",
+            "session_id": session_id
+        }));
+    }
+
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+
+    // Re-check under the write lock: a concurrent delivery of the same event may have completed
+    // this session between the unlocked read above and acquiring the transaction.
+    let mut recheck = tx
+        .query(
+            "SELECT status FROM online_payment_sessions WHERE id = ?",
+            [LibsqlValue::Integer(sess_id)],
+        )
+        .await?;
+    let already_completed = match recheck.next().await? {
+        Some(r) => r.get_value(0)?.as_text().map(|s| s == "completed") == Some(true),
+        None => false,
+    };
+    while recheck.next().await?.is_some() {}
+    drop(recheck);
+    if already_completed {
+        return Ok(json!({ "idempotent": true, "session_id": session_id }));
+    }
     let inv = find_by_id(&tx, org_id, invoice_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
@@ -855,6 +970,95 @@ pub async fn handle_stripe_webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stripe_webhook_requires_valid_signature_when_secret_is_configured() {
+        let secret = "whsec_test_123";
+        let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+        let now = 1_700_000_000_i64;
+        let ts = now.to_string();
+        let header = format!(
+            "t={},v1={}",
+            ts,
+            compute_stripe_hmac_hex(secret, &ts, payload)
+        );
+
+        assert!(authorize_stripe_webhook(Some(secret), false, Some(&header), payload, now).is_ok());
+        for sig in [None, Some(""), Some("t=1700000000,v1=deadbeef")] {
+            assert!(matches!(
+                authorize_stripe_webhook(Some(secret), true, sig, payload, now),
+                Err(AppError::Unauthorized(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn stripe_webhook_rejects_stale_or_future_timestamps() {
+        let secret = "whsec_test_123";
+        let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+        let signed_at = 1_700_000_000_i64;
+        let ts = signed_at.to_string();
+        let header = format!(
+            "t={},v1={}",
+            ts,
+            compute_stripe_hmac_hex(secret, &ts, payload)
+        );
+        let ok = |now: i64| {
+            authorize_stripe_webhook(Some(secret), false, Some(&header), payload, now).is_ok()
+        };
+
+        assert!(ok(signed_at));
+        assert!(ok(signed_at + STRIPE_WEBHOOK_TOLERANCE_SECS));
+        assert!(ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS));
+        assert!(!ok(signed_at + STRIPE_WEBHOOK_TOLERANCE_SECS + 1));
+        assert!(!ok(signed_at - STRIPE_WEBHOOK_TOLERANCE_SECS - 1));
+    }
+
+    #[test]
+    fn stripe_session_event_settles_only_when_paid_and_amounts_match() {
+        let paid = |status: &str, amount: i64, currency: &str| {
+            json!({
+                "id": "cs_1",
+                "payment_status": status,
+                "amount_total": amount,
+                "currency": currency
+            })
+        };
+        assert_eq!(
+            evaluate_stripe_session_event(&paid("paid", 105_000, "aed"), 105_000, "AED").unwrap(),
+            StripeSessionDecision::Settle
+        );
+        // Delayed payment methods finish the session before the funds arrive
+        assert_eq!(
+            evaluate_stripe_session_event(&paid("unpaid", 105_000, "aed"), 105_000, "AED").unwrap(),
+            StripeSessionDecision::AwaitingPayment
+        );
+        // A missing payment_status counts as unpaid
+        assert_eq!(
+            evaluate_stripe_session_event(&json!({ "id": "cs_1" }), 105_000, "AED").unwrap(),
+            StripeSessionDecision::AwaitingPayment
+        );
+        for bad in [
+            paid("paid", 104_999, "aed"),
+            paid("paid", 105_000, "usd"),
+            json!({ "id": "cs_1", "payment_status": "paid" }),
+        ] {
+            assert!(matches!(
+                evaluate_stripe_session_event(&bad, 105_000, "AED"),
+                Err(AppError::UnprocessableEntity(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn stripe_webhook_fails_closed_without_secret_outside_dev() {
+        let payload = br#"{"type":"checkout.session.completed"}"#;
+        assert!(matches!(
+            authorize_stripe_webhook(None, false, None, payload, 0),
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        assert!(authorize_stripe_webhook(None, true, None, payload, 0).is_ok());
+    }
 
     #[test]
     fn stripe_signature_hmac_sha256_verifies_and_rejects_tamper() {

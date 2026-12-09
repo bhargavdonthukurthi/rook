@@ -294,6 +294,78 @@ pub async fn mark_processing(db: &Connection, org_id: i64, job_id: &str) -> Resu
     Ok(())
 }
 
+/// A job still `queued`/`processing` after this long has lost its in-process task (restart,
+/// crash). Extraction itself finishes in seconds to a couple of minutes.
+pub const STALE_IMPORT_JOB_MINUTES: i64 = 10;
+/// How often the API sweeps for stale jobs (the first sweep runs at startup).
+pub const STALE_IMPORT_SWEEP_SECONDS: u64 = 120;
+pub const STALE_IMPORT_ERROR: &str =
+    "The import was interrupted before it finished. Upload the file again.";
+
+/// Marks jobs left `queued`/`processing` for longer than `older_than_minutes` as failed and
+/// returns them as `(org_id, job_id, source_name, document_kind)`.
+pub async fn fail_stale_jobs(
+    db: &Connection,
+    older_than_minutes: i64,
+) -> Result<Vec<(i64, String, String, String)>, AppError> {
+    let mut rows = db
+        .query(
+            "UPDATE document_import_jobs
+             SET status = 'failed', error_message = ?, updated_at = datetime('now')
+             WHERE status IN ('queued', 'processing') AND updated_at < datetime('now', ?)
+             RETURNING org_id, id, source_name, document_kind",
+            vec![
+                LibsqlValue::Text(STALE_IMPORT_ERROR.to_string()),
+                LibsqlValue::Text(format!("-{} minutes", older_than_minutes.max(0))),
+            ],
+        )
+        .await?;
+    let mut failed = Vec::new();
+    while let Some(row) = rows.next().await? {
+        failed.push((
+            row.get_value(0)?.as_integer().copied().unwrap_or(0),
+            row.get_value(1)?.as_text().cloned().unwrap_or_default(),
+            row.get_value(2)?.as_text().cloned().unwrap_or_default(),
+            row.get_value(3)?.as_text().cloned().unwrap_or_default(),
+        ));
+    }
+    Ok(failed)
+}
+
+/// Fails stale jobs and tells connected clients, so a restart never leaves an import spinning.
+pub async fn sweep_stale_jobs(state: &AppState) -> Result<usize, AppError> {
+    let conn = state.conn()?;
+    let failed = fail_stale_jobs(&conn, STALE_IMPORT_JOB_MINUTES).await?;
+    for (org_id, job_id, source_name, document_kind) in &failed {
+        tracing::warn!(org_id, job_id = %job_id, "Failing stale document import job");
+        emit_status(
+            Some(&state.import_events),
+            *org_id,
+            job_id,
+            "failed",
+            document_kind,
+            source_name,
+            Some(STALE_IMPORT_ERROR.to_string()),
+        );
+    }
+    Ok(failed.len())
+}
+
+/// Runs `sweep_stale_jobs` now and then every `STALE_IMPORT_SWEEP_SECONDS` for the life of the
+/// process. Several API instances may run it; the UPDATE only touches rows that are already stale.
+pub fn spawn_stale_job_sweeper(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick =
+            tokio::time::interval(std::time::Duration::from_secs(STALE_IMPORT_SWEEP_SECONDS));
+        loop {
+            tick.tick().await;
+            if let Err(err) = sweep_stale_jobs(&state).await {
+                tracing::warn!(error = %err, "Stale import job sweep failed");
+            }
+        }
+    });
+}
+
 pub async fn mark_ready(
     db: &Connection,
     org_id: i64,

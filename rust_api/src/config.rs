@@ -165,6 +165,15 @@ impl Config {
             .filter(|v| !v.is_empty())
     }
 
+    /// Shared secret the email provider presents on delivery webhooks
+    /// (`x-webhook-token` header or `?token=` query parameter).
+    pub fn email_webhook_secret(&self) -> Option<String> {
+        env::var("EMAIL_WEBHOOK_SECRET")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     pub fn gemini_api_base_url(&self) -> String {
         env::var("GEMINI_API_BASE_URL")
             .ok()

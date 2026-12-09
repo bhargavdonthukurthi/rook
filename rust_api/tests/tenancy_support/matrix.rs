@@ -984,6 +984,59 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         Some(r#"{"reason":"x"}"#),
         &["member", "viewer", "cashier"],
     ),
+    // Read floor (owner/admin/member/viewer): cashier is refused on payment reads
+    ("GET", "/payments", None, &["cashier"]),
+    ("GET", "/invoices/{invoice_id}/payments", None, &["cashier"]),
+    (
+        "GET",
+        "/payments/{payment_id}/allocations",
+        None,
+        &["cashier"],
+    ),
+    ("GET", "/invoices/summary", None, &["cashier"]),
+    ("GET", "/payment-applications", None, &["cashier"]),
+    ("GET", "/payment-applications/{app_id}", None, &["cashier"]),
+    (
+        "GET",
+        "/contracts/{contract_id}/payment-applications/next-baseline",
+        None,
+        &["cashier"],
+    ),
+    // Read floor, non-retail areas: the cashier is refused (docs/retail-api-contract.md, "Roles
+    // and the cashier"). Clients list, items, price lists, stock and goods stay open to it.
+    ("GET", "/clients/{client_id}/overview", None, &["cashier"]),
+    ("GET", "/projects", None, &["cashier"]),
+    ("GET", "/projects/{project_id}", None, &["cashier"]),
+    ("GET", "/projects/profitability-summary", None, &["cashier"]),
+    (
+        "GET",
+        "/projects/{project_id}/profitability",
+        None,
+        &["cashier"],
+    ),
+    ("GET", "/projects/{project_id}/expenses", None, &["cashier"]),
+    (
+        "GET",
+        "/projects/{project_id}/milestones",
+        None,
+        &["cashier"],
+    ),
+    ("GET", "/contracts", None, &["cashier"]),
+    ("GET", "/contracts/{contract_id}", None, &["cashier"]),
+    ("GET", "/contracts/{contract_id}/items", None, &["cashier"]),
+    (
+        "GET",
+        "/contracts/{contract_id}/change-orders",
+        None,
+        &["cashier"],
+    ),
+    (
+        "GET",
+        "/contracts/{contract_id}/unbilled-work",
+        None,
+        &["cashier"],
+    ),
+    ("GET", "/items/suggest-sku", None, &["cashier"]),
     // Counter floor (owner/admin/member/cashier): viewer is refused, cashier is allowed
     ("POST", "/customer-accounts/walk-in", None, &["viewer"]),
 ];

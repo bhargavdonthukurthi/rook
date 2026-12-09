@@ -360,11 +360,63 @@ async fn test_public_portal_quote_accept_and_stripe_webhook_settlement() {
     .await
     .unwrap();
 
-    let webhook_body = json!({
-        "type": "checkout.session.completed",
-        "data": { "object": { "id": "cs_test_phase3_1" } }
-    })
-    .to_string();
+    let stripe_body = |event_type: &str, payment_status: &str, amount_total: i64| {
+        json!({
+            "type": event_type,
+            "data": { "object": {
+                "id": "cs_test_phase3_1",
+                "payment_status": payment_status,
+                "amount_total": amount_total,
+                "currency": "aed"
+            } }
+        })
+        .to_string()
+    };
+    let webhook_body = stripe_body("checkout.session.completed", "paid", total_minor);
+    let post_stripe = |body: String| {
+        let sig = sign_stripe_payload(
+            "whsec_test_phase3_123456",
+            &chrono::Utc::now().timestamp().to_string(),
+            body.as_bytes(),
+        );
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/api/v1/webhooks/stripe")
+                .header("stripe-signature", sig)
+                .body(Body::from(body))
+                .unwrap();
+            read_json(app.oneshot(req).await.unwrap()).await
+        }
+    };
+
+    // A completed session whose funds are not confirmed yet must not settle the invoice
+    let (st, res) = post_stripe(stripe_body(
+        "checkout.session.completed",
+        "unpaid",
+        total_minor,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["reason"], "awaiting_payment");
+    // A paid event for a different amount than the session was created for is refused
+    let (st, _) = post_stripe(stripe_body(
+        "checkout.session.completed",
+        "paid",
+        total_minor - 1,
+    ))
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/documents/{}", inv_id))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (_, inv_unsettled) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(inv_unsettled["status"], "approved");
+    assert_eq!(inv_unsettled["balance_due_minor"], total_minor);
 
     // Bad HMAC rejected with 401
     let bad_req = Request::builder()
@@ -379,17 +431,22 @@ async fn test_public_portal_quote_accept_and_stripe_webhook_settlement() {
     // Valid HMAC settles invoice cleanly
     let sig = sign_stripe_payload(
         "whsec_test_phase3_123456",
-        "1700000000",
+        &chrono::Utc::now().timestamp().to_string(),
         webhook_body.as_bytes(),
     );
     let ok_req = Request::builder()
         .method("POST")
         .uri("/api/v1/webhooks/stripe")
         .header("stripe-signature", sig)
-        .body(Body::from(webhook_body))
+        .body(Body::from(webhook_body.clone()))
         .unwrap();
     let (ok_status, _) = read_json(app.clone().oneshot(ok_req).await.unwrap()).await;
     assert_eq!(ok_status, StatusCode::OK);
+
+    // Redelivery of the same event is idempotent and records no second payment
+    let (st, res) = post_stripe(webhook_body).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["idempotent"], true);
 
     let req = Request::builder()
         .method("GET")

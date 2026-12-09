@@ -49,8 +49,8 @@ typo cannot silently weaken the matrix.
 
 * `known_gap_recurring_invoice_accepts_foreign_project_id` (`#[ignore]`): `POST
   /recurring-invoices` checks `client_id` against the org but stores `project_id` unchecked.
-* The cashier role is not in the read/edit/manage roles, but several read handlers only call
-  `require_module` and no role guard (clients, projects and their expenses/milestones/
-  profitability, contracts, payment applications, invoice payments, price lists, goods ledger),
-  so a cashier can read them when the module is on. That is a role-floor question, not a
+* The cashier is refused (pinned in `ROLE_FLOOR_ROWS`) on payment reads, payment applications,
+  the client overview, projects and their expenses/milestones/profitability, contracts and
+  `items/suggest-sku`. It stays allowed on `GET /clients`, items, price lists, stock and the
+  goods ledger, as `docs/retail-api-contract.md` ("Roles and the cashier") documents. That is a role-floor question, not a
   cross-tenant one, and is intentionally not pinned here.
