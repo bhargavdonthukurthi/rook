@@ -134,7 +134,6 @@ export function DayView({
         <DataTable<DayRow>
           mode="client"
           label="Daily timesheets"
-          mobileCards={false}
           data={rows}
           getRowId={(r) => r.key}
           loading={loading}

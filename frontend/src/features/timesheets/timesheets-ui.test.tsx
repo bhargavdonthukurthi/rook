@@ -179,6 +179,19 @@ test("invalid view and month params fall back to safe defaults without crashing"
   );
 });
 
+test("weekly, totals and by-day tables use card mode with a labelled cell per day on phones", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(table.closest(".data-table")).toHaveClass("data-table-cards");
+  const row = within(table).getAllByRole("row")[1]!;
+  const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
+  expect(labels).toEqual(expect.arrayContaining(["Worker", "Mon 12 Oct", "Sun 18 Oct", "Total"]));
+  expect(screen.getByRole("table", { name: "Week totals" }).closest(".data-table")).toHaveClass("data-table-cards");
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  expect((await screen.findByRole("table", { name: "Daily timesheets" })).closest(".data-table")).toHaveClass("data-table-cards");
+});
+
 test("hours read as 7.25 h (never 7.3), headings carry the month and status filter uses registry labels", async () => {
   setup();
   const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);

@@ -778,12 +778,11 @@ function Timesheets({
           />
         ) : (
           <>
-        {/* The weekly matrix scrolls sideways on narrow screens: seven day columns do not fit a card. */}
+        {/* Below 600px the matrix becomes one card per worker (design-system card mode): a labelled row per day. */}
         <div className="table-surface">
         <DataTable<WeeklyRow>
           mode="client"
           label="Weekly timesheets"
-          mobileCards={false}
           data={rows}
           getRowId={(r) => r.key}
           loading={query.isPending}
@@ -1069,7 +1068,6 @@ function Timesheets({
             mode="client"
             variant="embedded"
             label="Week totals"
-            mobileCards={false}
             data={totals}
             getRowId={(r) => r.key}
             columns={[
