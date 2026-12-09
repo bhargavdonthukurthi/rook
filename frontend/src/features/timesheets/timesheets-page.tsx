@@ -39,8 +39,6 @@ import {
   Clock,
   Timer,
   Users,
-  ChevronLeft,
-  ChevronRight,
   Plus,
   Send,
   CheckCheck,
@@ -51,6 +49,7 @@ import {
   Lock,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
+import { PeriodNav } from "./period-nav";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
@@ -538,43 +537,25 @@ function Timesheets({
         )}
 
         <div className="timesheets-toolbar">
-          <div className="timesheets-nav">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setWeek(shiftDate(week, -7))}
-              aria-label="Previous week"
-            >
-              <ChevronLeft aria-hidden="true" /> Prev
-            </Button>
-            <span className="timesheets-period">
-              <CalendarDays aria-hidden="true" />
-              <span>
-                <DateText value={week} /> – <DateText value={weekEnd} />
-              </span>
-            </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setWeek(shiftDate(week, 7))}
-              aria-label="Next week"
-            >
-              Next <ChevronRight aria-hidden="true" />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setWeek(today)}>
-              Current Week
-            </Button>
-          </div>
+          <PeriodNav
+            unit="week"
+            period={<><DateText value={week} /> – <DateText value={weekEnd} /></>}
+            onPrevious={() => setWeek(shiftDate(week, -7))}
+            onNext={() => setWeek(shiftDate(week, 7))}
+            onCurrent={() => setWeek(today)}
+            picker={
+              <FilterField label="Jump to date">
+                <Input
+                  type="date"
+                  value={week}
+                  onChange={(e) => {
+                    if (e.target.value.length === 10) setWeek(e.target.value);
+                  }}
+                />
+              </FilterField>
+            }
+          />
           <FilterBar>
-            <FilterField label="Jump to date">
-              <Input
-                type="date"
-                value={week}
-                onChange={(e) => {
-                  if (e.target.value.length === 10) setWeek(e.target.value);
-                }}
-              />
-            </FilterField>
             <FilterField label="Worker">
               <Select
                 value={employee}

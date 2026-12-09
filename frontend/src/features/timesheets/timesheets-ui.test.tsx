@@ -164,6 +164,20 @@ test("view, week and month live in the URL, are validated, and only the active v
   );
 });
 
+test("Week and Month share one period control with previous, next and a way back to the current period", async () => {
+  setup();
+  const { user, router } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.getByRole("button", { name: "Previous week" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Next week" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Month" }));
+  await user.click(await screen.findByRole("button", { name: "Previous month" }));
+  await waitFor(() => expect(router.state.location.search).toContain("month=2026-09"));
+  await user.click(screen.getByRole("button", { name: "Current Month" }));
+  await waitFor(() => expect(router.state.location.search).not.toContain("month="));
+  expect(screen.getByLabelText("Month", { selector: "input" })).toHaveValue(new Date().toISOString().slice(0, 7));
+});
+
 test("invalid view and month params fall back to safe defaults without crashing", async () => {
   setup();
   await coreSetup("/org/21/timesheets?view=nope&month=2026-99", "owner", [
