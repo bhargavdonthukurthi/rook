@@ -699,20 +699,45 @@ pub fn verify_stripe_signature(secret: &str, sig_header: &str, raw_body: &[u8]) 
     })
 }
 
+/// Decides whether an inbound Stripe webhook may be processed.
+///
+/// With a configured secret the `Stripe-Signature` header must verify. Without one the endpoint
+/// fails closed, except in dev/test where unsigned local simulations stay possible.
+pub fn authorize_stripe_webhook(
+    configured_secret: Option<&str>,
+    dev_or_test: bool,
+    sig_header: Option<&str>,
+    raw_body: &[u8],
+) -> Result<(), AppError> {
+    match configured_secret {
+        Some(secret) => {
+            if verify_stripe_signature(secret, sig_header.unwrap_or(""), raw_body) {
+                Ok(())
+            } else {
+                Err(AppError::Unauthorized(
+                    "Invalid Stripe signature".to_string(),
+                ))
+            }
+        }
+        None if dev_or_test => Ok(()),
+        None => Err(AppError::ServiceUnavailable(
+            "Stripe webhook is not configured".to_string(),
+        )),
+    }
+}
+
 pub async fn handle_stripe_webhook(
     conn: &Connection,
     config: &Config,
     sig_header: Option<&str>,
     raw_body: &[u8],
 ) -> Result<JsonValue, AppError> {
-    if let Some(secret) = config.stripe_webhook_secret() {
-        let sig = sig_header.unwrap_or("");
-        if !verify_stripe_signature(&secret, sig, raw_body) {
-            return Err(AppError::Unauthorized(
-                "Invalid Stripe signature".to_string(),
-            ));
-        }
-    }
+    authorize_stripe_webhook(
+        config.stripe_webhook_secret().as_deref(),
+        config.is_dev_or_test_env(),
+        sig_header,
+        raw_body,
+    )?;
 
     let event: JsonValue = serde_json::from_slice(raw_body)
         .map_err(|_| AppError::UnprocessableEntity("Invalid JSON webhook body".to_string()))?;
@@ -855,6 +880,32 @@ pub async fn handle_stripe_webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stripe_webhook_requires_valid_signature_when_secret_is_configured() {
+        let secret = "whsec_test_123";
+        let payload = br#"{"id":"evt_1","type":"checkout.session.completed"}"#;
+        let ts = "1700000000";
+        let header = format!("t={},v1={}", ts, compute_stripe_hmac_hex(secret, ts, payload));
+
+        assert!(authorize_stripe_webhook(Some(secret), false, Some(&header), payload).is_ok());
+        for sig in [None, Some(""), Some("t=1700000000,v1=deadbeef")] {
+            assert!(matches!(
+                authorize_stripe_webhook(Some(secret), true, sig, payload),
+                Err(AppError::Unauthorized(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn stripe_webhook_fails_closed_without_secret_outside_dev() {
+        let payload = br#"{"type":"checkout.session.completed"}"#;
+        assert!(matches!(
+            authorize_stripe_webhook(None, false, None, payload),
+            Err(AppError::ServiceUnavailable(_))
+        ));
+        assert!(authorize_stripe_webhook(None, true, None, payload).is_ok());
+    }
 
     #[test]
     fn stripe_signature_hmac_sha256_verifies_and_rejects_tamper() {
