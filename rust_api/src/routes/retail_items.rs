@@ -113,6 +113,7 @@ pub async fn suggest_sku(
     Query(query): Query<SkuQuery>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "price_book").await?;
     let sku = db_suggest_sku(&conn, ctx.org_id, query.category.as_deref()).await?;
     Ok(Json(json!({ "sku": sku })))

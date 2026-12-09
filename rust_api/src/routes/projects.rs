@@ -22,6 +22,7 @@ pub async fn list_projects(
     Query(query): Query<ProjectQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let projects = list_by_org_paginated(
         &conn,
@@ -53,6 +54,7 @@ pub async fn get_project(
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let project = crate::db::projects::find_by_id(&conn, ctx.org_id, project_id).await?;
     match project {
@@ -111,6 +113,7 @@ pub async fn get_portfolio_profitability_summary(
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let summary = crate::db::projects::portfolio_profitability_summary(&conn, ctx.org_id).await?;
     Ok(Json(summary))
@@ -122,6 +125,7 @@ pub async fn get_project_profitability(
     Path((_org_id, project_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     crate::db::verify_child(&conn, ctx.org_id, "projects", project_id).await?;
     let res = crate::db::projects::project_profitability(&conn, ctx.org_id, project_id).await?;

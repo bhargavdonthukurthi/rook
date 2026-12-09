@@ -34,6 +34,7 @@ pub async fn list_contracts(
     Query(query): Query<ContractQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let contracts =
         db_list_contracts(&conn, ctx.org_id, query.project_id, query.status.as_deref()).await?;
@@ -58,6 +59,7 @@ pub async fn get_contract(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let contract = db_get_contract(&conn, ctx.org_id, contract_id).await?;
     match contract {
@@ -98,6 +100,7 @@ pub async fn list_contract_items(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let items = db_list_contract_items(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(items))
@@ -156,6 +159,7 @@ pub async fn list_change_orders(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let orders = db_list_change_orders(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(orders))
@@ -234,6 +238,7 @@ pub async fn get_contract_unbilled_work(
     Path((_org_id, contract_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
     let unbilled = db_get_unbilled_work(&conn, ctx.org_id, contract_id).await?;
     Ok(Json(unbilled))

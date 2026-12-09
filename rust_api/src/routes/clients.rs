@@ -100,6 +100,7 @@ pub async fn get_client_overview(
     Path((_org_id, client_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "clients").await?;
     let client = crate::db::verify_child(&conn, ctx.org_id, "clients", client_id).await?;
     let mut documents = Vec::new();
