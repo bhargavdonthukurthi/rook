@@ -503,6 +503,33 @@ pub async fn issue_tokens(
     issue_tokens_for_version(config, db, user_id, token_version).await
 }
 
+const DUMMY_PASSWORD: &str = "rook-dummy-password";
+
+/// Hash of a throwaway password. It is verified when no real hash applies (unknown, inactive or
+/// password-less accounts) so those logins cost as much as a wrong password and response time
+/// does not reveal whether an account exists.
+fn dummy_password_hash() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| bcrypt::hash(DUMMY_PASSWORD, bcrypt::DEFAULT_COST).unwrap_or_default())
+}
+
+/// bcrypt is CPU-bound (hundreds of ms), so it runs on the blocking pool instead of stalling the
+/// async runtime's worker threads.
+async fn verify_password_off_runtime(password: &str, hash: Option<&str>) -> bool {
+    let password = password.to_owned();
+    let hash = hash.map(str::to_owned);
+    tokio::task::spawn_blocking(move || match hash {
+        Some(h) => bcrypt::verify(&password, &h).unwrap_or(false),
+        None => {
+            // Equalize timing; the result is deliberately discarded.
+            let _ = bcrypt::verify(&password, dummy_password_hash());
+            false
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
 pub async fn authenticate_password(
     db: &Connection,
     email: &str,
@@ -520,23 +547,26 @@ pub async fn authenticate_password(
             )
             .await?;
         match rows.next().await? {
-            Some(row) => row_to_json(&row)?,
-            None => return Ok(None),
+            Some(row) => Some(row_to_json(&row)?),
+            None => None,
         }
     };
 
-    let status = user.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status != "active" {
+    // Every path below does exactly one bcrypt verification, whether or not the account exists.
+    let Some(user) = user else {
+        verify_password_off_runtime(password, None).await;
         return Ok(None);
-    }
-
-    let password_hash = match user.get("password_hash").and_then(|v| v.as_str()) {
-        Some(h) if !h.is_empty() => h,
-        _ => return Ok(None),
     };
 
-    let valid = bcrypt::verify(password, password_hash).unwrap_or(false);
-    if !valid {
+    let active = user.get("status").and_then(|v| v.as_str()) == Some("active");
+    let password_hash = user
+        .get("password_hash")
+        .and_then(|v| v.as_str())
+        .filter(|h| !h.is_empty());
+    let hash_to_check = if active { password_hash } else { None };
+
+    let valid = verify_password_off_runtime(password, hash_to_check).await;
+    if !valid || hash_to_check.is_none() {
         return Ok(None);
     }
 
@@ -1867,5 +1897,21 @@ mod tests {
         cache.insert(100, 42, 2, 3, ctx, t0);
         cache.invalidate_user(42);
         assert!(cache.get(100, 42, 2, 3, t0).is_none());
+    }
+
+    #[test]
+    fn dummy_password_hash_is_a_valid_bcrypt_hash() {
+        // A malformed dummy hash would make unknown-account logins return instantly again.
+        assert!(bcrypt::verify(DUMMY_PASSWORD, dummy_password_hash()).unwrap());
+        assert!(!bcrypt::verify("something-else", dummy_password_hash()).unwrap());
+    }
+
+    #[tokio::test]
+    async fn password_verification_runs_off_runtime_and_matches_bcrypt() {
+        let hash = bcrypt::hash("correct horse", 4).unwrap();
+        assert!(verify_password_off_runtime("correct horse", Some(&hash)).await);
+        assert!(!verify_password_off_runtime("wrong", Some(&hash)).await);
+        // No real hash (unknown/inactive account): never valid, even for the dummy password.
+        assert!(!verify_password_off_runtime(DUMMY_PASSWORD, None).await);
     }
 }
