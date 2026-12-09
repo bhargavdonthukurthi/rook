@@ -1072,6 +1072,7 @@ async fn test_timesheets_logging_and_approval() {
     let state = setup_domain5_test_db().await;
     let app = create_router(state.clone());
     let token = create_auth_token(1, &state.config.jwt_secret);
+    let member_token = create_auth_token(3, &state.config.jwt_secret);
 
     // Create employee
     let req = Request::builder()
@@ -1097,7 +1098,7 @@ async fn test_timesheets_logging_and_approval() {
     .unwrap();
     let emp_id = emp["id"].as_i64().unwrap();
 
-    // 1. Log Timesheet (8 total hours)
+    // 1. A member logs a timesheet (8 total hours); it starts as a draft
     let ts_payload = json!({
         "employee_id": emp_id,
         "work_date": "2026-03-02", // Monday
@@ -1108,7 +1109,7 @@ async fn test_timesheets_logging_and_approval() {
     let req = Request::builder()
         .method("POST")
         .uri("/api/v1/organizations/1/timesheets")
-        .header("Authorization", format!("Bearer {}", token))
+        .header("Authorization", format!("Bearer {}", member_token))
         .header("Content-Type", "application/json")
         .body(Body::from(serde_json::to_vec(&ts_payload).unwrap()))
         .unwrap();
@@ -1128,7 +1129,7 @@ async fn test_timesheets_logging_and_approval() {
     let req = Request::builder()
         .method("POST")
         .uri("/api/v1/organizations/1/timesheets/status")
-        .header("Authorization", format!("Bearer {}", token))
+        .header("Authorization", format!("Bearer {}", member_token))
         .header("Content-Type", "application/json")
         .body(Body::from(serde_json::to_vec(&status_payload).unwrap()))
         .unwrap();
@@ -1164,7 +1165,6 @@ async fn test_timesheets_logging_and_approval() {
     assert_eq!(res.status(), StatusCode::OK);
 
     // 4. Non-admin cannot delete approved timesheet
-    let member_token = create_auth_token(3, &state.config.jwt_secret);
     let req = Request::builder()
         .method("DELETE")
         .uri(format!("/api/v1/organizations/1/timesheets/{}", ts_id))
@@ -1682,4 +1682,266 @@ async fn test_payroll_percentage_rules_caps_and_workforce_rbac() {
         app.clone().oneshot(req).await.unwrap().status(),
         StatusCode::FORBIDDEN
     );
+}
+
+async fn ts_call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("Authorization", format!("Bearer {}", token));
+    let body = match body {
+        Some(v) => {
+            builder = builder.header("Content-Type", "application/json");
+            Body::from(serde_json::to_vec(&v).unwrap())
+        }
+        None => Body::empty(),
+    };
+    let res = app
+        .clone()
+        .oneshot(builder.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn ts_employee(app: &axum::Router, token: &str, name: &str) -> i64 {
+    let (status, emp) = ts_call(
+        app,
+        "POST",
+        "/api/v1/organizations/1/employees",
+        token,
+        Some(json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    emp["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn test_timesheet_owner_entries_are_approved_and_member_entries_are_drafts() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let member = create_auth_token(3, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Ivy").await;
+    let uri = "/api/v1/organizations/1/timesheets";
+
+    let (status, by_owner) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &owner,
+        Some(json!({ "employee_id": emp, "work_date": "2026-03-02", "total_hours": 8.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_owner["status"], "APPROVED");
+    assert_eq!(by_owner["approved_by_user_id"], 1);
+
+    let (status, by_member) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &member,
+        Some(json!({ "employee_id": emp, "work_date": "2026-03-03", "total_hours": 8.0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_member["status"], "DRAFT");
+
+    // An owner editing a member draft approves it.
+    let id = by_member["id"].as_i64().unwrap();
+    let (status, edited) = ts_call(
+        &app,
+        "PUT",
+        &format!("{uri}/{id}"),
+        &owner,
+        Some(json!({ "employee_id": emp, "work_date": "2026-03-03", "total_hours": 7.5 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(edited["status"], "APPROVED");
+}
+
+#[tokio::test]
+async fn test_timesheet_rejects_invalid_hours_dates_and_breaks() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Jon").await;
+    let uri = "/api/v1/organizations/1/timesheets";
+
+    for bad in [
+        json!({ "employee_id": emp, "work_date": "2026-03-02", "total_hours": 25.0 }),
+        json!({ "employee_id": emp, "work_date": "2026-03-02", "total_hours": -2.0 }),
+        json!({ "employee_id": emp, "work_date": "2026-03-02", "total_hours": 8.0, "break_minutes": 2000 }),
+        json!({ "employee_id": emp, "work_date": "not-a-date", "total_hours": 8.0 }),
+        json!({ "employee_id": emp, "work_date": "2026-02-30", "total_hours": 8.0 }),
+        json!({ "employee_id": emp, "total_hours": 8.0 }),
+    ] {
+        let (status, body) = ts_call(&app, "POST", uri, &owner, Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {body}");
+    }
+    let (_, list) = ts_call(&app, "GET", uri, &owner, None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn test_timesheet_daily_hours_are_capped_across_rows() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Kai").await;
+    let other = ts_employee(&app, &owner, "Lee").await;
+    let uri = "/api/v1/organizations/1/timesheets";
+    let row =
+        |e: i64, h: f64| json!({ "employee_id": e, "work_date": "2026-03-04", "total_hours": h });
+
+    let (status, first) = ts_call(&app, "POST", uri, &owner, Some(row(emp, 16.0))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = ts_call(&app, "POST", uri, &owner, Some(row(emp, 9.0))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Other workers are unaffected, and exactly 24 h is allowed.
+    let (status, _) = ts_call(&app, "POST", uri, &owner, Some(row(other, 12.0))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = ts_call(&app, "POST", uri, &owner, Some(row(emp, 8.0))).await;
+    assert_eq!(status, StatusCode::OK);
+    // Editing a row does not count its own previous hours.
+    let id = first["id"].as_i64().unwrap();
+    let (status, _) = ts_call(
+        &app,
+        "PUT",
+        &format!("{uri}/{id}"),
+        &owner,
+        Some(row(emp, 16.0)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_timesheet_week_save_is_atomic() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let member = create_auth_token(3, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Max").await;
+    let uri = "/api/v1/organizations/1/timesheets/week";
+    let list_uri = format!("/api/v1/organizations/1/timesheets?employee_id={emp}");
+    let day = |d: &str, h: f64| json!({ "work_date": d, "total_hours": h });
+
+    // One bad row rolls back the whole save.
+    let (status, _) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &member,
+        Some(json!({
+            "employee_id": emp, "week_start": "2026-03-02",
+            "entries": [day("2026-03-02", 8.0), day("2026-03-03", 30.0)],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, rows) = ts_call(&app, "GET", &list_uri, &owner, None).await;
+    assert_eq!(rows.as_array().unwrap().len(), 0);
+
+    // A date outside the week is refused.
+    let (status, _) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &member,
+        Some(json!({
+            "employee_id": emp, "week_start": "2026-03-02",
+            "entries": [day("2026-03-09", 8.0)],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Create a week as a member: drafts.
+    let (status, saved) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &member,
+        Some(json!({
+            "employee_id": emp, "week_start": "2026-03-02",
+            "entries": [day("2026-03-02", 8.0), day("2026-03-03", 8.0), day("2026-03-04", 6.0)],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["created"], 3);
+    let entries = saved["entries"].as_array().unwrap().clone();
+    assert_eq!(entries.len(), 3);
+    assert!(entries.iter().all(|e| e["status"] == "DRAFT"));
+
+    // Edit one, remove one, add one; the owner save approves what it writes.
+    let id_of = |date: &str| {
+        entries.iter().find(|e| e["work_date"] == date).unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let mut edited = day("2026-03-02", 7.0);
+    edited["id"] = json!(id_of("2026-03-02"));
+    let (status, saved) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &owner,
+        Some(json!({
+            "employee_id": emp, "week_start": "2026-03-02",
+            "entries": [edited, day("2026-03-05", 5.0)],
+            "delete_ids": [id_of("2026-03-04")],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (
+            saved["created"].as_i64(),
+            saved["updated"].as_i64(),
+            saved["deleted"].as_i64()
+        ),
+        (Some(1), Some(1), Some(1))
+    );
+    let entries = saved["entries"].as_array().unwrap().clone();
+    assert_eq!(entries.len(), 3);
+    let by_date = |d: &str| {
+        entries
+            .iter()
+            .find(|e| e["work_date"] == d)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_date("2026-03-02")["total_hours"], 7.0);
+    assert_eq!(by_date("2026-03-02")["status"], "APPROVED");
+    assert_eq!(by_date("2026-03-05")["status"], "APPROVED");
+    assert_eq!(by_date("2026-03-03")["status"], "DRAFT");
+
+    // A member cannot rewrite approved rows through a week save.
+    let mut tamper = day("2026-03-02", 1.0);
+    tamper["id"] = by_date("2026-03-02")["id"].clone();
+    let (status, _) = ts_call(
+        &app,
+        "POST",
+        uri,
+        &member,
+        Some(json!({ "employee_id": emp, "week_start": "2026-03-02", "entries": [tamper] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

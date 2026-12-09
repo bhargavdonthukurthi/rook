@@ -1,4 +1,6 @@
 use chrono::{Datelike, NaiveDate, Utc};
+use std::collections::{HashMap, HashSet};
+
 use libsql::Connection;
 use serde_json::{Value, json};
 
@@ -566,14 +568,112 @@ pub async fn get_timesheet(
     Ok(shape_timesheet(Value::Object(full), is_admin))
 }
 
-pub async fn save_timesheet(
+/// A single worker cannot log more than a day's worth of hours on one date,
+/// across all of their rows (projects) combined.
+pub const MAX_HOURS_PER_DAY: f64 = 24.0;
+const MAX_BREAK_MINUTES: i64 = 24 * 60;
+const MAX_WEEK_ENTRIES: usize = 200;
+
+/// Field-level checks shared by the single-entry and week saves.
+pub fn validate_entry_fields(
+    work_date: &str,
+    total_hours: f64,
+    break_minutes: i64,
+) -> Result<(), AppError> {
+    if work_date.len() != 10 || NaiveDate::parse_from_str(work_date, "%Y-%m-%d").is_err() {
+        return Err(AppError::BadRequest(
+            "work_date must be a valid date (YYYY-MM-DD)".to_string(),
+        ));
+    }
+    if !total_hours.is_finite() || !(0.0..=MAX_HOURS_PER_DAY).contains(&total_hours) {
+        return Err(AppError::BadRequest(format!(
+            "total_hours must be between 0 and {MAX_HOURS_PER_DAY}"
+        )));
+    }
+    if !(0..=MAX_BREAK_MINUTES).contains(&break_minutes) {
+        return Err(AppError::BadRequest(format!(
+            "break_minutes must be between 0 and {MAX_BREAK_MINUTES}"
+        )));
+    }
+    Ok(())
+}
+
+/// Rows already claimed by a multi-row save, so the per-day cap sees the
+/// rows being written together and ignores the rows they replace.
+#[derive(Default)]
+pub struct BatchContext {
+    pub exclude_ids: HashSet<i64>,
+    pub pending_hours: HashMap<(i64, String), f64>,
+}
+
+/// A validated, rate-resolved write that has not been executed yet.
+pub struct PreparedSave {
+    pub id: Option<i64>,
+    sql: String,
+    params: Vec<libsql::Value>,
+    event_payload: Value,
+}
+
+impl PreparedSave {
+    fn queue(self, uow: &mut UnitOfWork<'_>, user_id: i64, single: bool) {
+        let mut payload = self.event_payload;
+        match self.id {
+            Some(tid) => {
+                uow.add(self.sql, self.params);
+                uow.event("timesheet.updated", "timesheets", tid, payload);
+            }
+            None => {
+                uow.add(self.sql, self.params);
+                if single {
+                    payload["created_by"] = json!(user_id);
+                    uow.event(
+                        "timesheet.created",
+                        "timesheets",
+                        crate::db::uow::EntityId::Latest("timesheets"),
+                        payload,
+                    );
+                }
+            }
+        }
+    }
+}
+
+async fn logged_hours_excluding(
     db: &Connection,
     org_id: i64,
-    user_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    exclude_ids: &HashSet<i64>,
+) -> Result<f64, AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT id, total_hours FROM timesheets \
+             WHERE org_id = ? AND employee_id = ? AND work_date = ?",
+        )
+        .await?;
+    let mut rows = stmt
+        .query(libsql::params![org_id, employee_id, work_date])
+        .await?;
+    let mut sum = 0.0;
+    while let Some(r) = rows.next().await? {
+        let id: i64 = r.get(0)?;
+        if !exclude_ids.contains(&id) {
+            sum += r.get::<f64>(1)?;
+        }
+    }
+    Ok(sum)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_timesheet_save(
+    db: &Connection,
+    org_id: i64,
     payload: &Value,
     timesheet_id: Option<i64>,
+    user_id: i64,
     is_admin: bool,
-) -> Result<Value, AppError> {
+    batch: &mut BatchContext,
+) -> Result<PreparedSave, AppError> {
     let employee_id = payload
         .get("employee_id")
         .and_then(|v| v.as_i64())
@@ -609,6 +709,11 @@ pub async fn save_timesheet(
         .get("total_hours")
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
+    if tot_hours < 0.0 {
+        return Err(AppError::BadRequest(format!(
+            "total_hours must be between 0 and {MAX_HOURS_PER_DAY}"
+        )));
+    }
     if tot_hours <= 0.0 {
         if let (Some(st), Some(et)) = (
             payload.get("start_time").and_then(|v| v.as_str()),
@@ -641,6 +746,28 @@ pub async fn save_timesheet(
         .get("work_date")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let break_minutes = payload
+        .get("break_minutes")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    validate_entry_fields(work_date, tot_hours, break_minutes)?;
+
+    let mut exclude_ids = batch.exclude_ids.clone();
+    if let Some(tid) = timesheet_id {
+        exclude_ids.insert(tid);
+    }
+    let day_key = (employee_id, work_date.to_string());
+    let already_logged = logged_hours_excluding(db, org_id, employee_id, work_date, &exclude_ids)
+        .await?
+        + batch.pending_hours.get(&day_key).copied().unwrap_or(0.0);
+    if already_logged + tot_hours > MAX_HOURS_PER_DAY + 1e-9 {
+        return Err(AppError::BadRequest(format!(
+            "A worker cannot log more than {MAX_HOURS_PER_DAY} hours on {work_date} \
+             ({already_logged} h already logged)"
+        )));
+    }
+    *batch.pending_hours.entry(day_key).or_insert(0.0) += tot_hours;
+
     let is_billable = payload
         .get("is_billable")
         .and_then(|v| v.as_bool())
@@ -658,10 +785,6 @@ pub async fn save_timesheet(
         .unwrap_or("standard");
     let start_time = payload.get("start_time").and_then(|v| v.as_str());
     let end_time = payload.get("end_time").and_then(|v| v.as_str());
-    let break_minutes = payload
-        .get("break_minutes")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
 
     let rates = resolve_timesheet_rates(
         db,
@@ -704,12 +827,57 @@ pub async fn save_timesheet(
         _ => "{}".to_string(),
     };
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    let final_id: i64;
+    let opt_i64 = |v: Option<i64>| v.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null);
+    let opt_text = |v: Option<&str>| {
+        v.map(|s| libsql::Value::Text(s.to_string()))
+            .unwrap_or(libsql::Value::Null)
+    };
+    let mut params = vec![
+        libsql::Value::Integer(employee_id),
+        opt_i64(project_id),
+        opt_i64(contract_id),
+        libsql::Value::Text(work_date.to_string()),
+        opt_text(start_time),
+        opt_text(end_time),
+        libsql::Value::Integer(break_minutes),
+        libsql::Value::Real(tot_hours),
+        libsql::Value::Real(rates.regular_hours),
+        libsql::Value::Real(rates.overtime_hours),
+        libsql::Value::Integer(if is_billable { 1 } else { 0 }),
+        libsql::Value::Text(billing_category.to_string()),
+        libsql::Value::Integer(cost_rate_m),
+        libsql::Value::Text(rates.cost_pay_type),
+        libsql::Value::Integer(cost_ot_m),
+        libsql::Value::Integer(rates.billing_rate_minor),
+        libsql::Value::Integer(rates.billing_overtime_rate_minor),
+        libsql::Value::Integer(cost_amount_m),
+        libsql::Value::Integer(rates.billable_amount_minor),
+        libsql::Value::Text(notes.to_string()),
+        libsql::Value::Text(location.to_string()),
+        libsql::Value::Text(meta_str),
+    ];
+    let event_payload = json!({
+        "employee_id": employee_id,
+        "project_id": project_id,
+        "contract_id": contract_id,
+        "work_date": work_date,
+        "total_hours": tot_hours
+    });
 
-    if let Some(ref ex) = existing {
+    // Owners and admins are the approvers, so what they record is approved on save.
+    if let Some(ex) = existing {
         let tid = ex.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        uow.add(
+        let ex_status = ex.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let approve_clause = if is_admin && ex_status != "APPROVED" {
+            params.push(libsql::Value::Integer(user_id));
+            ", status = 'APPROVED', approved_at = (datetime('now')), approved_by_user_id = ?, \
+             rejection_reason = ''"
+        } else {
+            ""
+        };
+        params.push(libsql::Value::Integer(org_id));
+        params.push(libsql::Value::Integer(tid));
+        let sql = format!(
             "UPDATE timesheets SET \
                 employee_id = ?, project_id = ?, contract_id = ?, work_date = ?, \
                 start_time = ?, end_time = ?, break_minutes = ?, total_hours = ?, \
@@ -717,110 +885,247 @@ pub async fn save_timesheet(
                 cost_rate_minor = ?, cost_pay_type = ?, cost_overtime_rate_minor = ?, \
                 billing_rate_minor = ?, billing_overtime_rate_minor = ?, \
                 cost_amount_minor = ?, billable_amount_minor = ?, notes = ?, location = ?, \
-                meta_json = ?, updated_at = (datetime('now')) \
-             WHERE org_id = ? AND id = ?",
-            vec![
-                libsql::Value::Integer(employee_id),
-                project_id
-                    .map(libsql::Value::Integer)
-                    .unwrap_or(libsql::Value::Null),
-                contract_id
-                    .map(libsql::Value::Integer)
-                    .unwrap_or(libsql::Value::Null),
-                libsql::Value::Text(work_date.to_string()),
-                start_time
-                    .map(|s| libsql::Value::Text(s.to_string()))
-                    .unwrap_or(libsql::Value::Null),
-                end_time
-                    .map(|s| libsql::Value::Text(s.to_string()))
-                    .unwrap_or(libsql::Value::Null),
-                libsql::Value::Integer(break_minutes),
-                libsql::Value::Real(tot_hours),
-                libsql::Value::Real(rates.regular_hours),
-                libsql::Value::Real(rates.overtime_hours),
-                libsql::Value::Integer(if is_billable { 1 } else { 0 }),
-                libsql::Value::Text(billing_category.to_string()),
-                libsql::Value::Integer(cost_rate_m),
-                libsql::Value::Text(rates.cost_pay_type),
-                libsql::Value::Integer(cost_ot_m),
-                libsql::Value::Integer(rates.billing_rate_minor),
-                libsql::Value::Integer(rates.billing_overtime_rate_minor),
-                libsql::Value::Integer(cost_amount_m),
-                libsql::Value::Integer(rates.billable_amount_minor),
-                libsql::Value::Text(notes.to_string()),
-                libsql::Value::Text(location.to_string()),
-                libsql::Value::Text(meta_str),
-                libsql::Value::Integer(org_id),
-                libsql::Value::Integer(tid),
-            ],
+                meta_json = ?, updated_at = (datetime('now')){approve_clause} \
+             WHERE org_id = ? AND id = ?"
         );
-        uow.event(
-            "timesheet.updated",
-            "timesheets",
-            tid,
-            json!({
-                "employee_id": employee_id,
-                "project_id": project_id,
-                "contract_id": contract_id,
-                "work_date": work_date,
-                "total_hours": tot_hours
-            }),
-        );
-        uow.commit().await?;
-        final_id = tid;
+        Ok(PreparedSave {
+            id: Some(tid),
+            sql,
+            params,
+            event_payload,
+        })
     } else {
-        let _step = uow.add(
+        // `meta_json` is last in the shared params, so the status columns follow it.
+        let mut insert_params = vec![libsql::Value::Integer(org_id)];
+        insert_params.extend(params);
+        let status_sql = if is_admin {
+            insert_params.push(libsql::Value::Integer(user_id));
+            "'APPROVED', (datetime('now')), ?"
+        } else {
+            "'DRAFT', NULL, NULL"
+        };
+        let sql = format!(
             "INSERT INTO timesheets ( \
                 org_id, employee_id, project_id, contract_id, work_date, start_time, end_time, \
                 break_minutes, total_hours, regular_hours, overtime_hours, \
                 is_billable, billing_category, cost_rate_minor, cost_pay_type, \
                 cost_overtime_rate_minor, billing_rate_minor, billing_overtime_rate_minor, \
-                cost_amount_minor, billable_amount_minor, notes, location, \
-                status, meta_json \
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)",
-            vec![
-                libsql::Value::Integer(org_id),
-                libsql::Value::Integer(employee_id),
-                project_id.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null),
-                contract_id.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null),
-                libsql::Value::Text(work_date.to_string()),
-                start_time.map(|s| libsql::Value::Text(s.to_string())).unwrap_or(libsql::Value::Null),
-                end_time.map(|s| libsql::Value::Text(s.to_string())).unwrap_or(libsql::Value::Null),
-                libsql::Value::Integer(break_minutes),
-                libsql::Value::Real(tot_hours),
-                libsql::Value::Real(rates.regular_hours),
-                libsql::Value::Real(rates.overtime_hours),
-                libsql::Value::Integer(if is_billable { 1 } else { 0 }),
-                libsql::Value::Text(billing_category.to_string()),
-                libsql::Value::Integer(cost_rate_m),
-                libsql::Value::Text(rates.cost_pay_type),
-                libsql::Value::Integer(cost_ot_m),
-                libsql::Value::Integer(rates.billing_rate_minor),
-                libsql::Value::Integer(rates.billing_overtime_rate_minor),
-                libsql::Value::Integer(cost_amount_m),
-                libsql::Value::Integer(rates.billable_amount_minor),
-                libsql::Value::Text(notes.to_string()),
-                libsql::Value::Text(location.to_string()),
-                libsql::Value::Text(meta_str),
-            ],
+                cost_amount_minor, billable_amount_minor, notes, location, meta_json, \
+                status, approved_at, approved_by_user_id \
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {status_sql})"
         );
-        uow.event(
-            "timesheet.created",
-            "timesheets",
-            crate::db::uow::EntityId::Latest("timesheets"),
-            json!({
-                "employee_id": employee_id,
-                "project_id": project_id,
-                "contract_id": contract_id,
-                "work_date": work_date,
-                "total_hours": tot_hours,
-                "created_by": user_id
-            }),
-        );
-        final_id = uow.commit().await?;
+        Ok(PreparedSave {
+            id: None,
+            sql,
+            params: insert_params,
+            event_payload,
+        })
+    }
+}
+
+pub async fn save_timesheet(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: &Value,
+    timesheet_id: Option<i64>,
+    is_admin: bool,
+) -> Result<Value, AppError> {
+    let mut batch = BatchContext::default();
+    let prepared = prepare_timesheet_save(
+        db,
+        org_id,
+        payload,
+        timesheet_id,
+        user_id,
+        is_admin,
+        &mut batch,
+    )
+    .await?;
+    let mut uow = UnitOfWork::new(db, org_id);
+    let existing_id = prepared.id;
+    prepared.queue(&mut uow, user_id, true);
+    let committed_id = uow.commit().await?;
+    get_timesheet(db, org_id, existing_id.unwrap_or(committed_id), is_admin).await
+}
+
+/// Saves one worker's whole week (creates, edits and removals) in a single
+/// transaction, so a failure leaves the week exactly as it was.
+pub async fn save_timesheet_week(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: &Value,
+    is_admin: bool,
+) -> Result<Value, AppError> {
+    let employee_id = payload
+        .get("employee_id")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    crate::db::verify_child(db, org_id, "employees", employee_id).await?;
+
+    let week_start = payload
+        .get("week_start")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let start = if week_start.len() == 10 {
+        NaiveDate::parse_from_str(week_start, "%Y-%m-%d").ok()
+    } else {
+        None
+    }
+    .ok_or_else(|| {
+        AppError::BadRequest("week_start must be a valid date (YYYY-MM-DD)".to_string())
+    })?;
+    let week_end = start + chrono::Duration::days(6);
+    let in_week = |d: &str| {
+        NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map(|d| d >= start && d <= week_end)
+            .unwrap_or(false)
+    };
+
+    let entries = payload
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let delete_ids: Vec<i64> = payload
+        .get("delete_ids")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_i64()).collect())
+        .unwrap_or_default();
+    if entries.len() + delete_ids.len() > MAX_WEEK_ENTRIES {
+        return Err(AppError::BadRequest(format!(
+            "A week save accepts at most {MAX_WEEK_ENTRIES} changes"
+        )));
     }
 
-    get_timesheet(db, org_id, final_id, is_admin).await
+    let mut batch = BatchContext::default();
+    let mut touched = HashSet::new();
+    for tid in &delete_ids {
+        if !touched.insert(*tid) {
+            return Err(AppError::BadRequest(format!(
+                "Timesheet {tid} appears more than once"
+            )));
+        }
+        batch.exclude_ids.insert(*tid);
+    }
+    for entry in &entries {
+        if let Some(tid) = entry.get("id").and_then(|v| v.as_i64()) {
+            if !touched.insert(tid) {
+                return Err(AppError::BadRequest(format!(
+                    "Timesheet {tid} appears more than once"
+                )));
+            }
+            batch.exclude_ids.insert(tid);
+        }
+    }
+
+    let mut uow = UnitOfWork::new(db, org_id);
+    let mut created = 0_i64;
+    let mut updated = 0_i64;
+    let mut deleted = 0_i64;
+
+    for tid in &delete_ids {
+        let row = crate::db::verify_child(db, org_id, "timesheets", *tid).await?;
+        let owner = row.get("employee_id").and_then(|v| v.as_i64());
+        let date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
+        if owner != Some(employee_id) || !in_week(date) {
+            return Err(AppError::BadRequest(format!(
+                "Timesheet {tid} is not part of this worker's week"
+            )));
+        }
+        let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if status == "LOCKED" || (status == "APPROVED" && !is_admin) {
+            return Err(AppError::CustomForbidden(
+                "Cannot delete approved or locked timesheets".to_string(),
+            ));
+        }
+        uow.add(
+            "DELETE FROM timesheets WHERE org_id = ? AND id = ?",
+            vec![libsql::Value::Integer(org_id), libsql::Value::Integer(*tid)],
+        );
+        uow.event("timesheet.deleted", "timesheets", *tid, json!({}));
+        deleted += 1;
+    }
+
+    for entry in &entries {
+        let mut entry = entry.clone();
+        let existing_id = entry.get("id").and_then(|v| v.as_i64());
+        let date = entry
+            .get("work_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if !in_week(&date) {
+            return Err(AppError::BadRequest(format!(
+                "work_date {date} is outside the week starting {week_start}"
+            )));
+        }
+        if let Some(tid) = existing_id {
+            let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+            let owner = row.get("employee_id").and_then(|v| v.as_i64());
+            let old_date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
+            if owner != Some(employee_id) || !in_week(old_date) {
+                return Err(AppError::BadRequest(format!(
+                    "Timesheet {tid} is not part of this worker's week"
+                )));
+            }
+        }
+        entry["employee_id"] = json!(employee_id);
+        let prepared = prepare_timesheet_save(
+            db,
+            org_id,
+            &entry,
+            existing_id,
+            user_id,
+            is_admin,
+            &mut batch,
+        )
+        .await?;
+        if prepared.id.is_some() {
+            updated += 1;
+        } else {
+            created += 1;
+        }
+        prepared.queue(&mut uow, user_id, false);
+    }
+
+    if created + updated + deleted > 0 {
+        uow.event(
+            "timesheet.week_saved",
+            "employees",
+            employee_id,
+            json!({
+                "week_start": week_start,
+                "created": created,
+                "updated": updated,
+                "deleted": deleted,
+                "saved_by": user_id
+            }),
+        );
+        uow.commit().await?;
+    }
+
+    let end = week_end.format("%Y-%m-%d").to_string();
+    let rows = list_timesheets_paginated(
+        db,
+        org_id,
+        Some(employee_id),
+        None,
+        Some(week_start),
+        Some(&end),
+        None,
+        is_admin,
+        Some(MAX_WEEK_ENTRIES as i64 * 2),
+        None,
+    )
+    .await?;
+    Ok(json!({
+        "entries": rows,
+        "created": created,
+        "updated": updated,
+        "deleted": deleted,
+    }))
 }
 
 pub async fn submit_timesheets(

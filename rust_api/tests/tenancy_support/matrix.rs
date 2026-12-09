@@ -201,6 +201,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/timesheets/{timesheet_id}"),
     ("DELETE", "/timesheets/{timesheet_id}"),
     ("POST", "/timesheets/status"),
+    ("POST", "/timesheets/week"),
     ("GET", "/payroll-runs"),
     ("POST", "/payroll-runs"),
     ("GET", "/payroll-runs/capabilities"),

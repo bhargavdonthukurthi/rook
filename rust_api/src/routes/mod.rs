@@ -484,6 +484,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/timesheets/status",
             post(timesheets::update_timesheet_status_handler),
         )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/week",
+            post(timesheets::save_timesheet_week_handler),
+        )
         // Payroll
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs",
