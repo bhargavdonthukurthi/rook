@@ -156,11 +156,11 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
   const edits: Record<string, unknown>[] = [];
   server.use(
     http.get(`${base}/organizations/:org/timesheets`, () => HttpResponse.json([persisted])),
-    http.put(`${base}/organizations/:org/timesheets/1`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>;
-      edits.push(body);
-      persisted = { ...persisted, notes: String(body.notes) };
-      return HttpResponse.json(persisted);
+    http.post(`${base}/organizations/:org/timesheets/week`, async ({ request }) => {
+      const body = await request.json() as { entries: Record<string, unknown>[] };
+      edits.push(...body.entries);
+      persisted = { ...persisted, notes: String(body.entries[0]?.notes) };
+      return HttpResponse.json({ entries: [persisted], created: 0, updated: body.entries.length, deleted: 0 });
     }),
   );
   const { user } = await monthly();

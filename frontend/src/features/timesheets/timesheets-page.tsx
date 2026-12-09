@@ -47,6 +47,7 @@ import {
   Briefcase,
   Pencil,
   Trash2,
+  Lock,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
@@ -326,6 +327,31 @@ function Timesheets({
     ["DRAFT", "REJECTED"].includes(e.status),
   );
   const submittedEntries = entries.filter((e) => e.status === "SUBMITTED");
+  const approvedEntries = entries.filter((e) => e.status === "APPROVED");
+  // Missing-hours and overtime hints only make sense for the whole workforce, not a filtered slice.
+  const wholeWeek = !employee && !project && !status;
+  const loggedWorkers = new Set(entries.map((e) => e.employee_id));
+  const missingWorkers = wholeWeek
+    ? (employees.data ?? []).filter(
+        (w) => w.status === "Active" && !loggedWorkers.has(w.id),
+      )
+    : [];
+  const overtimeByWorker = new Map<number, number>();
+  for (const e of entries)
+    if (e.overtime_hours > 0)
+      overtimeByWorker.set(
+        e.employee_id,
+        sumHours([overtimeByWorker.get(e.employee_id) ?? 0, e.overtime_hours]),
+      );
+  const overtimeTotal = sumHours([...overtimeByWorker.values()]);
+  const showAttention =
+    role !== "viewer" &&
+    (draftEntries.length > 0 ||
+      (canManage(role) &&
+        (submittedEntries.length > 0 ||
+          approvedEntries.length > 0 ||
+          missingWorkers.length > 0 ||
+          overtimeByWorker.size > 0)));
 
   const totals = [
     {
@@ -516,9 +542,7 @@ function Timesheets({
           </FilterBar>
         </div>
 
-        {role !== "viewer" &&
-          (draftEntries.length > 0 ||
-            (canManage(role) && submittedEntries.length > 0)) && (
+        {showAttention && (
             <div
               className="timesheets-attention"
               role="region"
@@ -544,6 +568,27 @@ function Timesheets({
                       not submitted yet.
                     </>
                   )}
+                  {canManage(role) && missingWorkers.length > 0 && (
+                    <>
+                      {" "}
+                      No hours yet from{" "}
+                      {missingWorkers
+                        .slice(0, 3)
+                        .map((w) => w.name)
+                        .join(", ")}
+                      {missingWorkers.length > 3 &&
+                        ` and ${missingWorkers.length - 3} more`}
+                      .
+                    </>
+                  )}
+                  {canManage(role) && overtimeByWorker.size > 0 && (
+                    <>
+                      {" "}
+                      {overtimeByWorker.size}{" "}
+                      {overtimeByWorker.size === 1 ? "worker has" : "workers have"}{" "}
+                      {formatHours(overtimeTotal)} of overtime.
+                    </>
+                  )}
                 </span>
               </span>
               <div className="timesheets-actions">
@@ -564,6 +609,26 @@ function Timesheets({
                   >
                     <CheckCheck aria-hidden="true" />
                     Approve All ({submittedEntries.length})
+                  </Button>
+                )}
+                {canManage(role) && missingWorkers.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setEditor({ employee: missingWorkers[0]!.id })}
+                  >
+                    <Plus aria-hidden="true" />
+                    Log week for {missingWorkers[0]!.name}
+                  </Button>
+                )}
+                {canManage(role) && approvedEntries.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openStatus("LOCKED", approvedEntries)}
+                  >
+                    <Lock aria-hidden="true" />
+                    Lock Approved ({approvedEntries.length})
                   </Button>
                 )}
               </div>

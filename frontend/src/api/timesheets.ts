@@ -5,6 +5,8 @@ import type { TimesheetPayload, TimesheetStatusPayload } from "./generated";
 import {
   timesheetSchema,
   timesheetSummarySchema,
+  timesheetWeekResultSchema,
+  type TimesheetWeekPayload,
 } from "../features/timesheets/model";
 export type TimesheetFilters = {
   employee_id?: number;
@@ -52,6 +54,19 @@ export const timesheetsApi = {
       idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
       body,
       schema: timesheetSchema,
+      refresh: false,
+    }),
+  saveWeek: (
+    a: ApiClient,
+    c: RequestContext,
+    body: TimesheetWeekPayload,
+  ) =>
+    a.request(`${path(c)}/week`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: timesheetWeekResultSchema,
       refresh: false,
     }),
   remove: (a: ApiClient, c: RequestContext, id: number) =>

@@ -2,6 +2,7 @@ import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
 import { screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
+import { weekSaveHandler } from "../../test/timesheet-week";
 import { coreSetup } from "../../test/core-fixtures";
 import { optionLabels } from "../../test/select";
 
@@ -62,6 +63,11 @@ function setup(initial = [{ ...entry }]) {
     http.get(`${base}/organizations/:org/timesheets`, () =>
       HttpResponse.json(rows),
     ),
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+    }),
     http.post(`${base}/organizations/:org/timesheets`, async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       writes.push(body);
@@ -299,4 +305,38 @@ test("a pristine week editor closes without a prompt", async () => {
     ).not.toBeInTheDocument(),
   );
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+test("the attention panel names workers with no hours, overtime, and offers to log or lock", async () => {
+  setup([
+    { ...entry, status: "APPROVED", overtime_hours: 2, regular_hours: 5.25 },
+  ]);
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        employee,
+        { ...employee, id: 8, name: "Bea Worker", status: "Active" },
+        { ...employee, id: 9, name: "Old Hand", status: "Terminated" },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const panel = await screen.findByRole("region", { name: "Needs your attention" });
+  expect(panel).toHaveTextContent("No hours yet from Bea Worker.");
+  expect(panel).not.toHaveTextContent("Old Hand");
+  expect(panel).toHaveTextContent("1 worker has 2 h of overtime.");
+  expect(
+    within(panel).getByRole("button", { name: "Log week for Bea Worker" }),
+  ).toBeVisible();
+  await user.click(
+    within(panel).getByRole("button", { name: /Lock Approved \(1\)/ }),
+  );
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("1 entry (7.25 h)");
+});
+
+test("members get no manager hints in the attention panel", async () => {
+  setup([{ ...entry, status: "APPROVED", overtime_hours: 2 }]);
+  await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.queryByRole("region", { name: "Needs your attention" })).not.toBeInTheDocument();
 });
