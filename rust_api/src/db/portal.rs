@@ -706,7 +706,11 @@ pub const STRIPE_WEBHOOK_TOLERANCE_SECS: i64 = 300;
 fn stripe_header_timestamp(sig_header: &str) -> Option<i64> {
     sig_header.split(',').find_map(|part| {
         let (k, v) = part.trim().split_once('=')?;
-        if k == "t" { v.parse::<i64>().ok() } else { None }
+        if k == "t" {
+            v.parse::<i64>().ok()
+        } else {
+            None
+        }
     })
 }
 

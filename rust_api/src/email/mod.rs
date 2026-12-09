@@ -904,7 +904,13 @@ mod tests {
     fn email_webhook_requires_matching_token_when_secret_is_configured() {
         assert!(authorize_email_webhook(Some("s3cret"), false, Some("s3cret")).is_ok());
         assert!(authorize_email_webhook(Some("s3cret"), true, Some("s3cret")).is_ok());
-        for presented in [None, Some(""), Some("wrong"), Some("s3cret-extra"), Some("s3cre")] {
+        for presented in [
+            None,
+            Some(""),
+            Some("wrong"),
+            Some("s3cret-extra"),
+            Some("s3cre"),
+        ] {
             assert!(matches!(
                 authorize_email_webhook(Some("s3cret"), true, presented),
                 Err(AppError::Unauthorized(_))
