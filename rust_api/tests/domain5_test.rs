@@ -1945,3 +1945,68 @@ async fn test_timesheet_week_save_is_atomic() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn test_leave_validation_and_date_range_listing() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Nia").await;
+    let create = format!("/api/v1/organizations/1/employees/{emp}/leaves");
+    let leave = |from: &str, to: &str, days: f64| json!({ "leave_type": "PAID", "start_date": from, "end_date": to, "days_count": days });
+
+    for bad in [
+        leave("2026-03-05", "2026-03-04", 1.0),
+        leave("2026-03-05", "2026-03-05", 0.0),
+        leave("2026-03-05", "2026-03-05", 400.0),
+        leave("nope", "2026-03-05", 1.0),
+        json!({ "start_date": "2026-03-05", "end_date": "2026-03-05", "hours_count": 30.0 }),
+    ] {
+        let (status, body) = ts_call(&app, "POST", &create, &owner, Some(bad.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {body}");
+    }
+
+    let (status, early) = ts_call(
+        &app,
+        "POST",
+        &create,
+        &owner,
+        Some(leave("2026-03-02", "2026-03-03", 2.0)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(early["status"], "APPROVED");
+    let (status, _) = ts_call(
+        &app,
+        "POST",
+        &create,
+        &owner,
+        Some(leave("2026-03-20", "2026-03-20", 1.0)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let list = |q: &str| format!("/api/v1/organizations/1/leaves?{q}");
+    let (_, all) = ts_call(&app, "GET", &list(""), &owner, None).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    // A week that only overlaps the first leave, including one that straddles the week start.
+    let (_, week) = ts_call(
+        &app,
+        "GET",
+        &list("start_date=2026-03-03&end_date=2026-03-09"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(week.as_array().unwrap().len(), 1);
+    assert_eq!(week[0]["start_date"], "2026-03-02");
+    let (_, none) = ts_call(
+        &app,
+        "GET",
+        &list("start_date=2026-03-10&end_date=2026-03-16"),
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(none.as_array().unwrap().len(), 0);
+}

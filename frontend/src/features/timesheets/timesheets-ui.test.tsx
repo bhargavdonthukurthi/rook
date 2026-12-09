@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { weekSaveHandler } from "../../test/timesheet-week";
 import { coreSetup } from "../../test/core-fixtures";
-import { optionLabels, shownOption } from "../../test/select";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 
 const employee = {
   id: 7,
@@ -41,10 +41,35 @@ const entry = {
 };
 let rows: (typeof entry)[];
 let writes: Record<string, unknown>[];
+let leaves: Record<string, unknown>[];
+let leavePosts: Record<string, unknown>[];
+const leave = (over: Record<string, unknown> = {}) => ({
+  id: 90,
+  employee_id: 7,
+  leave_type: "PAID",
+  start_date: "2026-10-13",
+  end_date: "2026-10-13",
+  days_count: 1,
+  hours_count: 8,
+  status: "APPROVED",
+  reason: "",
+  ...over,
+});
 function setup(initial = [{ ...entry }]) {
   rows = initial;
   writes = [];
+  leaves = [];
+  leavePosts = [];
   server.use(
+    http.get(`${base}/organizations/:org/leaves`, () => HttpResponse.json(leaves)),
+    http.post(
+      `${base}/organizations/:org/employees/:id/leaves`,
+      async ({ request, params }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        leavePosts.push({ employee_id: Number(params.id), ...body });
+        return HttpResponse.json(leave({ ...body, employee_id: Number(params.id) }));
+      },
+    ),
     http.get(`${base}/organizations/:org/members`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
@@ -427,4 +452,91 @@ test("rest days read as rest days in the by-day view", async () => {
   const table = await screen.findByRole("table", { name: "Daily timesheets" });
   expect(within(table).getByRole("row", { name: /Ada Worker/ })).toHaveTextContent("Rest day");
   expect(screen.getByText(/0 workers logged/)).toHaveTextContent("A rest day.");
+});
+
+test("approved leave shows as leave, not as a missing day", async () => {
+  setup([{ ...entry }]);
+  leaves = [leave(), leave({ id: 91, start_date: "2026-10-14", end_date: "2026-10-14", leave_type: "UNPAID" })];
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const row = within(table).getByRole("row", { name: /Ada Worker/ });
+  const tue = await within(row).findByRole("button", { name: "Edit Ada Worker Tue" });
+  expect(tue).toHaveTextContent("Leave");
+  expect(tue).not.toHaveTextContent("No hours logged");
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Wed" })).toHaveTextContent("Unpaid leave");
+  // Thursday has neither hours nor leave.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Thu" })).toHaveTextContent("No hours logged");
+});
+
+test("a worker on leave all week is not listed as having logged nothing", async () => {
+  setup([{ ...entry, employee_id: 8, employee_name: "Bea Worker", id: 5 }]);
+  leaves = [leave({ employee_id: 7, start_date: "2026-10-12", end_date: "2026-10-17", days_count: 6 })];
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "Needs your attention" })).not.toHaveTextContent(
+      "No hours yet from Ada Worker",
+    ),
+  );
+});
+
+test("the by-day view marks workers on leave", async () => {
+  setup([{ ...entry, work_date: "2026-10-12" }]);
+  leaves = [leave({ employee_id: 8, start_date: "2026-10-12", end_date: "2026-10-12" })];
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([employee, { ...employee, id: 8, name: "Bea Worker", status: "Active" }]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  await waitFor(() =>
+    expect(within(table).getByRole("row", { name: /Bea Worker/ })).toHaveTextContent("Leave"),
+  );
+  expect(screen.getByText(/1 on leave/)).toBeVisible();
+});
+
+test("marking leave sends the working-day count and leave type, and warns about unpaid leave", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await user.click(await screen.findByRole("button", { name: "Mark leave" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
+  fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-12" } });
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
+  // This organization works a six-day week (7 h days), so Mon to Sat count and Sunday does not.
+  expect(within(dialog).getByText("6 working days of leave.")).toBeVisible();
+  await chooseOption(user, within(dialog).getByLabelText(/^Leave type/), "Unpaid leave");
+  expect(within(dialog).getByText(/deducted from payroll/)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
+  await waitFor(() => expect(leavePosts).toHaveLength(1));
+  expect(leavePosts[0]).toMatchObject({
+    employee_id: 7,
+    leave_type: "UNPAID",
+    start_date: "2026-10-12",
+    end_date: "2026-10-18",
+    days_count: 6,
+    hours_count: 7,
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+test("leave on a rest day alone is refused before anything is sent", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await user.click(await screen.findByRole("button", { name: "Mark leave" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
+  fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-18" } });
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
+  await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
+  expect(await within(dialog).findByText(/no working days/)).toBeVisible();
+  expect(leavePosts).toHaveLength(0);
+});
+
+test("only managers can mark leave from the timesheet screen", async () => {
+  setup();
+  await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.queryByRole("button", { name: "Mark leave" })).not.toBeInTheDocument();
 });

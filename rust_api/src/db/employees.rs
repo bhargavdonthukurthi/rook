@@ -1980,6 +1980,44 @@ pub async fn list_employee_leaves(
     Ok(out)
 }
 
+/// Dates must be real and ordered, and the day and hour counts sane: payroll deducts unpaid leave
+/// by `days_count`, so a nonsense value would silently change someone's pay.
+fn validate_leave_payload(payload: &EmployeeLeavePayload) -> Result<(), AppError> {
+    let parse = |label: &str, value: &str| {
+        if value.len() != 10 {
+            return Err(AppError::BadRequest(format!(
+                "{label} must be a valid date (YYYY-MM-DD)"
+            )));
+        }
+        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|_| AppError::BadRequest(format!("{label} must be a valid date (YYYY-MM-DD)")))
+    };
+    let start = parse("start_date", &payload.start_date)?;
+    let end = parse("end_date", &payload.end_date)?;
+    if end < start {
+        return Err(AppError::BadRequest(
+            "end_date cannot be before start_date".to_string(),
+        ));
+    }
+    if !payload.days_count.is_finite() || payload.days_count <= 0.0 || payload.days_count > 366.0 {
+        return Err(AppError::BadRequest(
+            "days_count must be between 0 and 366".to_string(),
+        ));
+    }
+    if !payload.hours_count.is_finite() || !(0.0..=24.0).contains(&payload.hours_count) {
+        return Err(AppError::BadRequest(
+            "hours_count must be between 0 and 24".to_string(),
+        ));
+    }
+    let kind = payload.leave_type.trim();
+    if kind.is_empty() || kind.len() > 32 {
+        return Err(AppError::BadRequest(
+            "leave_type must be 1 to 32 characters".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save_employee_leave(
     db: &Connection,
     org_id: i64,
@@ -1988,6 +2026,7 @@ pub async fn save_employee_leave(
     payload: EmployeeLeavePayload,
     leave_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    validate_leave_payload(&payload)?;
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
 

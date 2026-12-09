@@ -3,6 +3,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { timesheetsApi, type TimesheetFilters } from "../../api/timesheets";
+import { leavesApi } from "../../api/leaves";
 import {
   findWriteRecovery,
   weekRecoveryKey,
@@ -70,6 +71,7 @@ export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">, e
 export const timesheetResources = [
   "timesheets",
   "timesheet",
+  "leaves",
   "employees",
   "employee",
   "employee-finance",
@@ -83,3 +85,18 @@ export const timesheetResources = [
   "projects",
   "project",
 ] as const;
+/** Approved leave that touches the range; read alongside timesheets so days off are not shown as missing. */
+export function useLeaves(
+  range: { start_date: string; end_date: string },
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "leaves", "list", JSON.stringify(range)),
+    queryFn: ({ signal }) =>
+      leavesApi.list(store.api, context, { ...range, status: "APPROVED" }, signal),
+    enabled,
+    retry: false,
+  });
+}

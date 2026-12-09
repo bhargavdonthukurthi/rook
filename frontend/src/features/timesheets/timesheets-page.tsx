@@ -67,6 +67,7 @@ import { useOwnedAction } from "../employee-finance/hooks";
 import {
   useTimesheets,
   useTimesheetSummary,
+  useLeaves,
   timesheetResources,
 } from "./hooks";
 import {
@@ -82,6 +83,8 @@ import {
 } from "./model";
 import { WeekDialog, Receipts } from "./week-dialog";
 import { DayView } from "./day-view";
+import { LeaveDialog } from "./leave-dialog";
+import { leaveLabel, leaveOn } from "./leave-model";
 import { executeWeek, type WeekReceipt } from "./workflow";
 import { MonthlyTimesheets } from "./monthly-page";
 import {
@@ -226,6 +229,7 @@ function Timesheets({
     [status, setStatus] = useState(""),
     [notice, setNotice] = useState(""),
     [layout, setLayout] = useState<"worker" | "day">("worker"),
+    [leaveEditor, setLeaveEditor] = useState<{ employee?: number }>(),
     [dayIndex, setDayIndex] = useState<number>(),
     [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
       navigation
@@ -251,7 +255,12 @@ function Timesheets({
   const query = useTimesheets({ ...filter, status: status || undefined }),
     summary = useTimesheetSummary(filter),
     employees = useEmployees(modules.includes("employees")),
-    projects = useProjects(modules.includes("projects"));
+    projects = useProjects(modules.includes("projects")),
+    leaves = useLeaves(
+      { start_date: week, end_date: weekDates(week)[6]! },
+      modules.includes("employees"),
+    );
+  const weekLeaves = leaves.data ?? [];
 
   const deleted = new Set(deleteReceipts.filter((r) => r.ok).map((r) => r.id));
   const entries = (query.data ?? []).filter((r) => !deleted.has(r.id)),
@@ -283,7 +292,16 @@ function Timesheets({
   const loggedWorkers = new Set(entries.map((e) => e.employee_id));
   const missingWorkers = wholeWeek
     ? (employees.data ?? []).filter(
-        (w) => w.status === "Active" && !loggedWorkers.has(w.id),
+        (w) =>
+          w.status === "Active" &&
+          !loggedWorkers.has(w.id) &&
+          // A worker on leave for every workday so far has nothing missing.
+          weekDates(week).some(
+            (date, i) =>
+              !isRestDay(i, standards(organization.meta_json)) &&
+              date <= today &&
+              !leaveOn(weekLeaves, w.id, date),
+          ),
       )
     : [];
   for (const w of missingWorkers)
@@ -410,11 +428,21 @@ function Timesheets({
               Log Week Timesheet
             </Button>
           )}
+          {canManage(role) && modules.includes("employees") && (
+            <Button
+              variant="secondary"
+              onClick={() => setLeaveEditor({})}
+            >
+              <CalendarDays aria-hidden="true" />
+              Mark leave
+            </Button>
+          )}
           <Button
             variant="secondary"
             onClick={() => {
               void query.refetch();
               void summary.refetch();
+              void leaves.refetch();
             }}
           >
             <RotateCcw aria-hidden="true" />
@@ -709,6 +737,7 @@ function Timesheets({
             onDayIndex={setDayIndex}
             today={today}
             workers={rows}
+            leaves={weekLeaves}
             standards={orgStandards}
             canEditWorker={canEditWorker}
             onEdit={(id) => setEditor({ employee: id })}
@@ -778,12 +807,20 @@ function Timesheets({
                   );
                   const total = sumHours(day.map((e) => e.total_hours));
                   const overtime = sumHours(day.map((e) => e.overtime_hours));
-                  const missing = !rest && total === 0 && date <= today;
+                  const leave = leaveOn(weekLeaves, row.original.employee_id, date);
+                  const missing = !rest && total === 0 && date <= today && !leave;
                   const open = canEditWorker(row.original)
                     ? () => setEditor({ employee: row.original.employee_id })
                     : undefined;
                   let content: ReactNode;
-                  if (total === 0) {
+                  if (total === 0 && leave) {
+                    content = (
+                      <span className="timesheets-chip is-leave">
+                        <span aria-hidden="true">Leave</span>
+                        <span className="sr-only">{leaveLabel(leave)}</span>
+                      </span>
+                    );
+                  } else if (total === 0) {
                     content = (
                       <span
                         className={
@@ -928,6 +965,12 @@ function Timesheets({
                     label: "Lock week",
                     onSelect: () => openStatus("LOCKED", r.entries),
                   });
+                if (canManage(role) && modules.includes("employees"))
+                  items.push({
+                    label: "Mark leave",
+                    icon: <CalendarDays />,
+                    onSelect: () => setLeaveEditor({ employee: r.employee_id }),
+                  });
                 if (
                   role !== "viewer" &&
                   !locked &&
@@ -1060,6 +1103,15 @@ function Timesheets({
             initialEmployeeId={editor.employee}
             initialProjectId={editor.project}
             close={() => setEditor(undefined)}
+          />
+        )}
+
+        {leaveEditor && (
+          <LeaveDialog
+            workers={[...workerOptions.values()]}
+            initialEmployeeId={leaveEditor.employee}
+            initialDate={today >= week && today <= weekEnd ? today : week}
+            close={() => setLeaveEditor(undefined)}
           />
         )}
 

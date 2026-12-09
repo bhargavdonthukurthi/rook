@@ -8,6 +8,7 @@ import {
   tableTokenColumn,
 } from "../../design-system";
 import { Pencil } from "lucide-react";
+import { leaveLabel, leaveOn, type Leave } from "./leave-model";
 import { formatHours } from "../../domain/number-format";
 import {
   dayNames,
@@ -32,7 +33,8 @@ type DayRow = DayWorker & {
   day: Timesheet[];
   hours: number;
   overtime: number;
-  state: "logged" | "missing" | "rest" | "none";
+  state: "logged" | "leave" | "missing" | "rest" | "none";
+  leave?: Leave;
 };
 
 type Props = {
@@ -41,6 +43,7 @@ type Props = {
   onDayIndex: (index: number) => void;
   today: string;
   workers: readonly DayWorker[];
+  leaves: readonly Leave[];
   standards: Standards;
   canEditWorker: (worker: DayWorker) => boolean;
   onEdit: (employeeId: number) => void;
@@ -56,6 +59,7 @@ export function DayView({
   onDayIndex,
   today,
   workers,
+  leaves,
   standards,
   canEditWorker,
   onEdit,
@@ -68,7 +72,9 @@ export function DayView({
   const rows: DayRow[] = workers.map((w) => {
     const day = w.entries.filter((e) => e.work_date === date);
     const hours = sumHours(day.map((e) => e.total_hours));
+    const leave = leaveOn(leaves, w.employee_id, date);
     return {
+      leave,
       ...w,
       key: String(w.employee_id),
       day,
@@ -77,11 +83,13 @@ export function DayView({
       state:
         hours > 0
           ? "logged"
-          : rest
-            ? "rest"
-            : date <= today
-              ? "missing"
-              : "none",
+          : leave
+            ? "leave"
+            : rest
+              ? "rest"
+              : date <= today
+                ? "missing"
+                : "none",
     };
   });
   // Whoever still owes hours comes first, then the rest alphabetically.
@@ -92,6 +100,7 @@ export function DayView({
   );
   const logged = rows.filter((r) => r.state === "logged");
   const missing = rows.filter((r) => r.state === "missing");
+  const onLeave = rows.filter((r) => r.state === "leave");
   const overtime = sumHours(rows.map((r) => r.overtime));
 
   return (
@@ -116,6 +125,7 @@ export function DayView({
           {logged.length === 1 ? "worker" : "workers"} logged{" "}
           {formatHours(sumHours(rows.map((r) => r.hours)))}
           {overtime > 0 && <>, including {formatHours(overtime)} of overtime</>}
+          {onLeave.length > 0 && <>. {onLeave.length} on leave</>}
           {missing.length > 0 && <>. {missing.length} still to log.</>}
           {rest && logged.length === 0 && <> A rest day.</>}
         </p>
@@ -191,6 +201,12 @@ export function DayView({
                   );
                 if (r.state === "missing")
                   return <span className="timesheets-chip is-missing">Missing</span>;
+                if (r.state === "leave")
+                  return (
+                    <span className="timesheets-chip is-leave">
+                      {leaveLabel(r.leave!)}
+                    </span>
+                  );
                 return (
                   <span className="field-hint">
                     {r.state === "rest" ? "Rest day" : "Not due yet"}

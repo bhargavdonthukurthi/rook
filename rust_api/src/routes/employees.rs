@@ -36,6 +36,10 @@ pub struct ActiveCompQuery {
 pub struct LeavesQuery {
     pub employee_id: Option<i64>,
     pub status: Option<String>,
+    /// Only leaves that end on or after this date.
+    pub start_date: Option<String>,
+    /// Only leaves that start on or before this date.
+    pub end_date: Option<String>,
 }
 
 pub async fn list_employees(
@@ -326,8 +330,8 @@ pub async fn list_leaves_handler(
         ctx.org_id,
         query.employee_id,
         query.status.as_deref(),
-        None,
-        None,
+        query.start_date.as_deref(),
+        query.end_date.as_deref(),
     )
     .await?;
     Ok(Json(leaves))

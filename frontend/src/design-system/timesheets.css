@@ -107,3 +107,4 @@
 .timesheets-day-view{display:grid;gap:var(--space-12);min-width:0}
 .timesheets-day-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);flex-wrap:wrap}
 .timesheets-day-summary{margin:0;color:var(--text-secondary);font-size:var(--font-small)}
+.timesheets-chip.is-leave{background:var(--success-bg);color:var(--success-fg)}
