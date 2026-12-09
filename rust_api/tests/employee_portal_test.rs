@@ -422,3 +422,151 @@ async fn editing_an_entry_keeps_what_only_managers_can_set() {
     assert_eq!(updated["location"], "Dock 4");
     assert_eq!(updated["meta_json"]["approved_by_site"], true);
 }
+
+async fn exec(h: &Harness, sql: &str) {
+    h.conn().execute(sql, ()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_team_lead_reviews_only_their_own_reports() {
+    let h = Harness::new().await;
+    let lead = onboard(&h, "lead@example.com").await;
+    let lead_employee = TENANT_A.employee;
+    let week = monday(0);
+    let start = format!("start_date={week}&end_date={week}");
+
+    // Reports: 301 reports to the lead; 302 does not. 303 is in another organization.
+    exec(&h, &format!("INSERT INTO employees (id, org_id, name, manager_id) VALUES (301, 1, 'Report', {lead_employee})")).await;
+    exec(
+        &h,
+        "INSERT INTO employees (id, org_id, name) VALUES (302, 1, 'Stranger')",
+    )
+    .await;
+    exec(
+        &h,
+        "INSERT INTO employees (id, org_id, name) VALUES (303, 2, 'Foreign')",
+    )
+    .await;
+    for (id, org, emp) in [
+        (9001, 1, 301),
+        (9002, 1, 302),
+        (9003, 2, 303),
+        (9004, 1, lead_employee),
+    ] {
+        exec(&h, &format!("INSERT INTO timesheets (id, org_id, employee_id, work_date, total_hours, status) VALUES ({id}, {org}, {emp}, '{week}', 8, 'SUBMITTED')")).await;
+    }
+    let list = format!("{ORG}/me/team/timesheets?{start}");
+    let status = format!("{ORG}/me/team/timesheets/status");
+    let act = |ids: Value, status: &str| {
+        json!({ "status": status, "timesheet_ids": ids, "rejection_reason": "Wrong project" })
+            .to_string()
+    };
+
+    // Off by default.
+    let res = h.call("GET", &list, Some(lead), None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
+    assert_eq!(
+        json_of(
+            &h.call("GET", &format!("{ORG}/me"), Some(lead), None)
+                .await
+                .text
+        )["team"]["enabled"],
+        false
+    );
+
+    exec(
+        &h,
+        "UPDATE orgs SET meta_json = '{\"team_lead_approval\":true}' WHERE id = 1",
+    )
+    .await;
+    let me = h.call("GET", &format!("{ORG}/me"), Some(lead), None).await;
+    assert_eq!(json_of(&me.text)["team"]["enabled"], true);
+    assert_eq!(json_of(&me.text)["team"]["reports"], 1);
+
+    // Sees only the report's hours, never their own or anyone else's.
+    let res = h.call("GET", &list, Some(lead), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    let rows = json_of(&res.text);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["employee_id"], 301);
+
+    // Cannot touch a stranger, a foreign tenant, or their own hours - and nothing changes.
+    for id in [9002, 9003, 9004] {
+        let res = h
+            .call(
+                "POST",
+                &status,
+                Some(lead),
+                Some(&act(json!([9001, id]), "APPROVED")),
+            )
+            .await;
+        let expected = if id == 9003 {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::FORBIDDEN
+        };
+        assert_eq!(res.status, expected, "{id}: {}", res.text);
+    }
+    let still: Value = json_of(
+        &h.call(
+            "GET",
+            &format!("{ORG}/timesheets?employee_id=301"),
+            Some(OWNER_A),
+            None,
+        )
+        .await
+        .text,
+    );
+    assert_eq!(still[0]["status"], "SUBMITTED");
+
+    // Only approve and reject; reject needs a reason.
+    let res = h
+        .call(
+            "POST",
+            &status,
+            Some(lead),
+            Some(&act(json!([9001]), "LOCKED")),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    let res = h
+        .call(
+            "POST",
+            &status,
+            Some(lead),
+            Some(&json!({ "status": "REJECTED", "timesheet_ids": [9001] }).to_string()),
+        )
+        .await;
+    assert!(res.status.is_client_error(), "{}", res.text);
+
+    let res = h
+        .call(
+            "POST",
+            &status,
+            Some(lead),
+            Some(&act(json!([9001]), "REJECTED")),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    exec(
+        &h,
+        "UPDATE timesheets SET status = 'SUBMITTED' WHERE id = 9001",
+    )
+    .await;
+    let res = h
+        .call(
+            "POST",
+            &status,
+            Some(lead),
+            Some(&act(json!([9001]), "APPROVED")),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    let done = json_of(&h.call("GET", &list, Some(lead), None).await.text);
+    assert_eq!(done[0]["status"], "APPROVED");
+
+    // A worker with nobody reporting to them is refused.
+    exec(&h, "UPDATE employees SET manager_id = NULL WHERE id = 301").await;
+    let res = h.call("GET", &list, Some(lead), None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+}

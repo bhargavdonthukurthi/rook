@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { roleSchema, type Member, type Role } from "../api/contracts";
+import { assignableRoleSchema, roleSchema, type Member, type Role } from "../api/contracts";
 import {
   can,
   canBackdate,
@@ -70,7 +70,8 @@ const matrix: Record<Action, Record<Role, boolean>> = {
 
 describe("role matrix", () => {
   it("lists every role the server knows, cashier included", () => {
-    expect([...roleSchema.options].sort()).toEqual([...ROLES].sort());
+    expect([...assignableRoleSchema.options].sort()).toEqual([...ROLES].sort());
+    expect(roleSchema.options).toContain("employee");
     expect(ROLES).toContain("cashier");
   });
   for (const [action, expected] of Object.entries(matrix) as [Action, Record<Role, boolean>][])

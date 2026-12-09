@@ -41,6 +41,10 @@ export const meSchema = z.object({
     department: rowText,
     status: rowText,
   }),
+  team: z.object({
+    enabled: z.boolean(),
+    reports: z.number().int().nonnegative(),
+  }),
   organization: z.object({ id: idSchema, name: z.string() }),
   standards: z.object({
     daily: z.number().positive(),
@@ -119,6 +123,38 @@ export const employeePortalApi = {
       query: range,
       signal,
       schema: z.array(timesheetSchema),
+    }),
+  teamTimesheets: (
+    a: ApiClient,
+    c: RequestContext,
+    range: { start_date: string; end_date: string; status?: string },
+    signal?: AbortSignal,
+  ) =>
+    a.request(`${orgPath(c)}/me/team/timesheets`, {
+      context: c,
+      query: range,
+      signal,
+      schema: z.array(timesheetSchema),
+    }),
+  reviewTeam: (
+    a: ApiClient,
+    c: RequestContext,
+    body: {
+      status: "APPROVED" | "REJECTED";
+      timesheet_ids: number[];
+      rejection_reason?: string;
+    },
+  ) =>
+    a.request(`${orgPath(c)}/me/team/timesheets/status`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: z.object({
+        updated: z.number().int().nonnegative(),
+        status: z.string(),
+      }),
+      refresh: false,
     }),
   submitWeek: (a: ApiClient, c: RequestContext, weekStart: string) =>
     a.request(`${orgPath(c)}/me/timesheets/submit`, {

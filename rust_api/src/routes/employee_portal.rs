@@ -19,11 +19,14 @@ use crate::{
     auth::OrgContext,
     db::{
         employee_portal::{
-            accept_invite, create_invite, invite_status, linked_employee, preview_invite,
-            revoke_invite,
+            accept_invite, create_invite, direct_reports, invite_status, linked_employee,
+            preview_invite, revoke_invite, team_approval_enabled,
         },
         row::row_to_json,
-        timesheets::{list_timesheets_paginated, save_timesheet_week, submit_timesheets},
+        timesheets::{
+            approve_timesheets, list_timesheets_paginated, reject_timesheets, save_timesheet_week,
+            submit_timesheets,
+        },
         verify_child,
     },
     error::AppError,
@@ -266,8 +269,16 @@ pub async fn my_profile_handler(
         .into_iter()
         .map(|d| d.format("%Y-%m-%d").to_string())
         .collect();
+    let reports = if team_approval_enabled(&conn, ctx.org_id).await? {
+        direct_reports(&conn, ctx.org_id, employee_id_of(&employee))
+            .await?
+            .len()
+    } else {
+        0
+    };
     Ok(Json(json!({
         "employee": employee,
+        "team": { "enabled": reports > 0, "reports": reports },
         "organization": { "id": ctx.org_id, "name": org_name },
         "standards": { "daily": daily, "weekly": weekly },
         "editable_weeks": weeks,
@@ -427,4 +438,127 @@ pub async fn my_submit_week_handler(
     }
     let submitted = submit_timesheets(&conn, ctx.org_id, ctx.user_id, &ids).await?;
     Ok(Json(json!({ "submitted": submitted })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TeamTimesheetQuery {
+    pub start_date: String,
+    pub end_date: String,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TeamStatusPayload {
+    pub status: String,
+    pub timesheet_ids: Vec<i64>,
+    pub rejection_reason: Option<String>,
+}
+
+const MAX_TEAM_IDS: usize = 200;
+
+/// The worker's direct reports, when the organization lets team leads approve. Anyone else gets 403, so a
+/// worker with no reports (or an organization with the setting off) learns nothing about other people.
+async fn my_team(
+    state: &AppState,
+    ctx: &OrgContext,
+) -> Result<(libsql::Connection, i64, Vec<Value>), AppError> {
+    let (conn, employee) = my_employee(state, ctx).await?;
+    if !team_approval_enabled(&conn, ctx.org_id).await? {
+        return Err(AppError::CustomForbidden(
+            "Team approval is turned off for this organization".to_string(),
+        ));
+    }
+    let me = employee_id_of(&employee);
+    let reports = direct_reports(&conn, ctx.org_id, me).await?;
+    if reports.is_empty() {
+        return Err(AppError::CustomForbidden(
+            "Nobody reports to you".to_string(),
+        ));
+    }
+    Ok((conn, me, reports))
+}
+
+pub async fn my_team_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<TeamTimesheetQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let (conn, _me, reports) = my_team(&state, &ctx).await?;
+    let start = parse_date(&query.start_date, "start_date")?;
+    let end = parse_date(&query.end_date, "end_date")?;
+    if end < start || (end - start).num_days() > MAX_RANGE_DAYS {
+        return Err(AppError::BadRequest(format!(
+            "The date range must be {MAX_RANGE_DAYS} days or fewer"
+        )));
+    }
+    let mut rows = Vec::new();
+    for report in &reports {
+        let id = report.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        rows.extend(
+            list_timesheets_paginated(
+                &conn,
+                ctx.org_id,
+                Some(id),
+                None,
+                Some(&query.start_date),
+                Some(&query.end_date),
+                query.status.as_deref(),
+                false,
+                Some(500),
+                None,
+            )
+            .await?,
+        );
+    }
+    Ok(Json(rows))
+}
+
+pub async fn my_team_status_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<TeamStatusPayload>,
+) -> Result<Json<Value>, AppError> {
+    let (conn, me, reports) = my_team(&state, &ctx).await?;
+    if payload.timesheet_ids.is_empty() || payload.timesheet_ids.len() > MAX_TEAM_IDS {
+        return Err(AppError::BadRequest(format!(
+            "Choose between 1 and {MAX_TEAM_IDS} timesheets"
+        )));
+    }
+    let team: Vec<i64> = reports
+        .iter()
+        .filter_map(|r| r.get("id").and_then(|v| v.as_i64()))
+        .collect();
+    // Every id must belong to someone who reports to the caller. This also rules out approving your own hours.
+    for id in &payload.timesheet_ids {
+        let row = verify_child(&conn, ctx.org_id, "timesheets", *id).await?;
+        let owner = row.get("employee_id").and_then(|v| v.as_i64());
+        if owner == Some(me) || !owner.is_some_and(|o| team.contains(&o)) {
+            return Err(AppError::CustomForbidden(
+                "You can only review hours from people who report to you".to_string(),
+            ));
+        }
+    }
+    let updated = match payload.status.as_str() {
+        "APPROVED" => {
+            approve_timesheets(&conn, ctx.org_id, ctx.user_id, &payload.timesheet_ids).await?
+        }
+        "REJECTED" => {
+            reject_timesheets(
+                &conn,
+                ctx.org_id,
+                ctx.user_id,
+                &payload.timesheet_ids,
+                payload.rejection_reason.as_deref().unwrap_or(""),
+            )
+            .await?
+        }
+        other => {
+            return Err(AppError::BadRequest(format!(
+                "Team leads can approve or reject, not {other}"
+            )));
+        }
+    };
+    Ok(Json(
+        json!({ "updated": updated, "status": payload.status }),
+    ))
 }

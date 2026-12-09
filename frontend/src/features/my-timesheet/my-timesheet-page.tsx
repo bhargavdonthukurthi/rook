@@ -32,6 +32,7 @@ import {
   type Timesheet,
 } from "../timesheets/model";
 import { WeekDialog } from "../timesheets/week-dialog";
+import { TeamApprovals } from "./team-approvals";
 import "./my-timesheet.css";
 
 const WEEK_PARAM = "week";
@@ -168,6 +169,10 @@ export function MyTimesheetPage({ me }: { me: Me }) {
           </Button>
         </div>
       </section>
+
+      {me.team.enabled && (
+        <TeamApprovals from={lastWeek} to={weekDates(thisWeek)[6]!} />
+      )}
 
       {editing && (
         <WeekDialog

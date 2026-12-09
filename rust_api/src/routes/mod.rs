@@ -517,6 +517,14 @@ pub fn create_router(state: AppState) -> Router {
             post(employee_portal::my_submit_week_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/me/team/timesheets",
+            get(employee_portal::my_team_timesheets_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/team/timesheets/status",
+            post(employee_portal::my_team_status_handler),
+        )
+        .route(
             "/api/v1/auth/invites/{token}",
             get(employee_portal::preview_invite_handler),
         )

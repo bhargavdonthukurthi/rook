@@ -200,6 +200,8 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/me/timesheets"),
     ("POST", "/me/timesheets/week"),
     ("POST", "/me/timesheets/submit"),
+    ("GET", "/me/team/timesheets"),
+    ("POST", "/me/team/timesheets/status"),
     ("GET", "/employees/{employee_id}/financial-summary"),
     ("GET", "/employees/{employee_id}/ledger"),
     ("GET", "/timesheets"),

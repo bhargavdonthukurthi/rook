@@ -25,6 +25,7 @@ const me = {
     department: "Site",
     status: "Active",
   },
+  team: { enabled: false, reports: 0 },
   organization: { id: 21, name: "Alpha Builders" },
   standards: { daily: 8, weekly: 40 },
   editable_weeks: [thisMonday, lastMonday],
@@ -277,4 +278,58 @@ test("an invite that is no longer valid says so", async () => {
   );
   renderInvite();
   expect(await screen.findByRole("heading", { name: "This invite cannot be used" })).toBeVisible();
+});
+
+test("a team lead approves a report's week and sends another back with a reason", async () => {
+  setup();
+  const report = (id: number, name: string, over: Record<string, unknown> = {}) =>
+    entry({ id, employee_id: id, employee_name: name, status: "SUBMITTED", ...over });
+  let team = [report(21, "Bo Report"), report(22, "Cy Report", { total_hours: 5 })];
+  const reviews: Record<string, unknown>[] = [];
+  server.use(
+    http.get(`${base}/organizations/:org/me`, () =>
+      HttpResponse.json({ ...me, team: { enabled: true, reports: 2 } }),
+    ),
+    http.get(`${base}/organizations/:org/me/team/timesheets`, () =>
+      HttpResponse.json(team),
+    ),
+    http.post(`${base}/organizations/:org/me/team/timesheets/status`, async ({ request }) => {
+      const body = (await request.json()) as {
+        timesheet_ids: number[];
+        status: string;
+      };
+      reviews.push(body);
+      team = team.filter((r) => !body.timesheet_ids.includes(r.id));
+      return HttpResponse.json({ updated: body.timesheet_ids.length, status: body.status });
+    }),
+  );
+  const { user } = await coreSetup("/org/21", "employee", []);
+  const panel = await screen.findByRole("region", { name: "Team approvals" });
+  expect(await within(panel).findByText("Bo Report")).toBeVisible();
+
+  await user.click(within(panel).getByRole("button", { name: /Approve Bo Report/ }));
+  await waitFor(() => expect(reviews).toHaveLength(1));
+  expect(reviews[0]).toMatchObject({ status: "APPROVED", timesheet_ids: [21] });
+  await waitFor(() => expect(within(panel).queryByText("Bo Report")).not.toBeInTheDocument());
+
+  await user.click(within(panel).getByRole("button", { name: /Send back Cy Report/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Send this week back?" });
+  await user.click(within(dialog).getByRole("button", { name: "Send back" }));
+  expect(await within(dialog).findByText("A reason is required.")).toBeVisible();
+  expect(reviews).toHaveLength(1);
+  await user.type(within(dialog).getByLabelText("Reason"), "Wrong site");
+  await user.click(within(dialog).getByRole("button", { name: "Send back" }));
+  await waitFor(() => expect(reviews).toHaveLength(2));
+  expect(reviews[1]).toMatchObject({
+    status: "REJECTED",
+    timesheet_ids: [22],
+    rejection_reason: "Wrong site",
+  });
+});
+
+test("a worker with no team sees no approvals panel", async () => {
+  setup();
+  await coreSetup("/org/21", "employee", []);
+  await screen.findByRole("list", { name: "Hours by day" });
+  expect(screen.queryByRole("region", { name: "Team approvals" })).not.toBeInTheDocument();
 });

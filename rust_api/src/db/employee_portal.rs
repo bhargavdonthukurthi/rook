@@ -413,3 +413,43 @@ async fn unique_username(tx: &libsql::Transaction, email: &str) -> Result<String
         username = format!("{base}{suffix}");
     }
 }
+
+/// Whether the organization lets a team lead approve their own team's hours (`meta_json.team_lead_approval`).
+pub async fn team_approval_enabled(db: &Connection, org_id: i64) -> Result<bool, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT meta_json FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let Some(row) = rows.next().await? else {
+        return Ok(false);
+    };
+    let text: String = row.get(0).unwrap_or_default();
+    let meta: JsonValue = serde_json::from_str(&text).unwrap_or(JsonValue::Null);
+    Ok(meta.get("team_lead_approval").and_then(|v| v.as_bool()) == Some(true))
+}
+
+/// The workers who report directly to this worker (`employees.manager_id`), never including themselves.
+pub async fn direct_reports(
+    db: &Connection,
+    org_id: i64,
+    manager_employee_id: i64,
+) -> Result<Vec<JsonValue>, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT id, name, status FROM employees \
+             WHERE org_id = ? AND manager_id = ? AND id != ? ORDER BY name",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(manager_employee_id),
+                LibsqlValue::Integer(manager_employee_id),
+            ],
+        )
+        .await?;
+    let mut reports = Vec::new();
+    while let Some(row) = rows.next().await? {
+        reports.push(row_to_json(&row)?);
+    }
+    Ok(reports)
+}
