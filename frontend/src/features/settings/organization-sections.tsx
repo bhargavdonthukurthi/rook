@@ -871,6 +871,12 @@ export function PreferencesSection() {
                     ]}
                   />
                 </div>
+                <RHFCheckbox
+                  control={form.control}
+                  name="team_lead_approval"
+                  label="Let team leads approve their team's timesheets"
+                  hint="A worker who has people reporting to them can approve or reject those people's submitted hours from My timesheet."
+                />
               </>
             )}
             <RHFTextarea

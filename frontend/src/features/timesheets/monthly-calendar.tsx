@@ -1,6 +1,7 @@
 import { ErrorState, LoadingState, statusLabel } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
 import { isRestDay, sumHours, type Standards, type Timesheet } from "./model";
+import { leaveLabel, leaveOn, type Leave } from "./leave-model";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 
 /** The status that matters most for one day when several entries share it: what still needs action wins. */
@@ -35,6 +36,7 @@ export function MonthlyCalendar({
   today,
   standards,
   rows,
+  leaves = [],
   loading,
   error,
   onRetry,
@@ -45,6 +47,7 @@ export function MonthlyCalendar({
   today: string;
   standards: Standards;
   rows: readonly MonthlyEmployeeRow[];
+  leaves?: readonly Leave[];
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
@@ -62,6 +65,8 @@ export function MonthlyCalendar({
         <li><span className="month-swatch is-full" aria-hidden="true" /> Standard day met</li>
         <li><span className="month-swatch is-part" aria-hidden="true" /> Part day</li>
         <li><span className="month-swatch is-overtime" aria-hidden="true" /> Overtime</li>
+        <li><span className="month-swatch is-leave" aria-hidden="true" /> Leave</li>
+        <li><span className="month-swatch is-missing" aria-hidden="true" /> No hours on a working day</li>
         <li><span className="month-dot dot-SUBMITTED" aria-hidden="true" /> Awaiting approval</li>
         <li><span className="month-dot dot-REJECTED" aria-hidden="true" /> Rejected</li>
         <li><span className="month-dot dot-DRAFT" aria-hidden="true" /> Draft</li>
@@ -108,8 +113,12 @@ export function MonthlyCalendar({
                   const hours = sumHours(entries.map((e) => e.total_hours));
                   const ot = sumHours(entries.map((e) => e.overtime_hours));
                   const status = dayStatus(entries);
+                  const leave = hours <= 0 ? leaveOn(leaves, row.employeeId, d.date) : undefined;
+                  const missing = hours <= 0 && !leave && !d.rest && d.date < today;
                   const level =
-                    hours <= 0 ? (d.rest ? "is-rest" : "is-empty")
+                    leave ? "is-leave"
+                    : missing ? "is-missing"
+                    : hours <= 0 ? (d.rest ? "is-rest" : "is-empty")
                     : ot > 0 ? "is-overtime"
                     : hours >= standards.daily ? "is-full"
                     : "is-part";
@@ -134,8 +143,10 @@ export function MonthlyCalendar({
                             <span className={`month-dot dot-${status}`} aria-hidden="true" />
                           )}
                         </>
+                      ) : leave ? (
+                        <span className="sr-only">{leaveLabel(leave)}</span>
                       ) : (
-                        <span className="sr-only">No hours</span>
+                        <span className="sr-only">{missing ? "No hours logged" : "No hours"}</span>
                       )}
                     </td>
                   );

@@ -71,12 +71,12 @@ test.each(["project", "status", "search", "month", "view"] as const)("monthly se
   if (scope === "status") await chooseOption(user, screen.getByRole("combobox", { name: "Status" }), "Submitted");
   if (scope === "search") await user.type(screen.getByRole("searchbox", { name: "Search monthly employees" }), "Ada");
   if (scope === "month") {
-    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-09" } });
-    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
+    fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), { target: { value: "2026-09" } });
+    fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), { target: { value: "2026-10" } });
   }
   if (scope === "view") {
-    await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
-    await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+    await user.click(screen.getByRole("tab", { name: "Week" }));
+    await user.click(screen.getByRole("tab", { name: "Month" }));
   }
   expect(await screen.findByRole("checkbox", { name: "Select Ada Worker" })).not.toBeChecked();
   expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();
@@ -104,13 +104,13 @@ test.each(["month", "view", "tenant"] as const)("late persisted-month response a
   await user.click(screen.getByRole("button", { name: "Reload persisted month" }));
   await waitFor(() => expect(requested).toBe(true));
   try {
-    if (scope === "month") fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-09" } });
-    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+    if (scope === "month") fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), { target: { value: "2026-09" } });
+    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Week" }));
     if (scope === "tenant") {
       server.use(http.get(`${base}/organizations/22/employees`, () => HttpResponse.json([employee(9, "Tenant Beta Worker")])));
       await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets?month=2026-10"); });
       await screen.findByRole("heading", { name: "Workforce timesheets" });
-      await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+      await user.click(screen.getByRole("tab", { name: "Month" }));
       expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
     }
     const currentOwner = scope === "tenant" ? writeRecovery(store, store.capture(22), "monthly-status:2026-10") : oldOwner;
@@ -125,8 +125,8 @@ test.each(["month", "view", "tenant"] as const)("late persisted-month response a
       expect(within(screen.getByRole("table", { name: "monthly employees" })).queryByText("Ada Worker")).not.toBeInTheDocument();
       expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();
     }
-    if (scope === "month") fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
-    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+    if (scope === "month") fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), { target: { value: "2026-10" } });
+    if (scope === "view") await user.click(screen.getByRole("tab", { name: "Month" }));
     if (scope !== "tenant") expect(await screen.findByRole("button", { name: "Reload persisted month" })).toBeVisible();
   } finally { release(); }
 });
@@ -156,11 +156,11 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
   const edits: Record<string, unknown>[] = [];
   server.use(
     http.get(`${base}/organizations/:org/timesheets`, () => HttpResponse.json([persisted])),
-    http.put(`${base}/organizations/:org/timesheets/1`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>;
-      edits.push(body);
-      persisted = { ...persisted, notes: String(body.notes) };
-      return HttpResponse.json(persisted);
+    http.post(`${base}/organizations/:org/timesheets/week`, async ({ request }) => {
+      const body = await request.json() as { entries: Record<string, unknown>[] };
+      edits.push(...body.entries);
+      persisted = { ...persisted, notes: String(body.entries[0]?.notes) };
+      return HttpResponse.json({ entries: [persisted], created: 0, updated: body.entries.length, deleted: 0 });
     }),
   );
   const { user } = await monthly();
@@ -184,11 +184,11 @@ test("repeated monthly handoffs after a saved weekly edit open fresh requests wi
   }
   await handoff(true);
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-05" } });
-  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+  await user.click(screen.getByRole("tab", { name: "Month" }));
   await handoff();
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-26" } });
-  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
-  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Month" }));
+  await user.click(screen.getByRole("tab", { name: "Week" }));
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-26");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -204,7 +204,7 @@ test("tenant replacement clears selected employee identities and monthly bulk co
     http.get(`${base}/organizations/22/timesheets`, () => HttpResponse.json([])),
   );
   await act(async () => { store.switchOrg(22); await router.navigate("/org/22/timesheets?month=2026-10"); });
-  await user.click(await screen.findByRole("tab", { name: "Monthly review" }));
+  await user.click(await screen.findByRole("tab", { name: "Month" }));
   expect(await within(await screen.findByRole("table", { name: "monthly employees" })).findByText("Tenant Beta Worker")).toBeVisible();
   expect(screen.queryByText("Ada Worker")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Monthly selection" })).not.toBeInTheDocument();

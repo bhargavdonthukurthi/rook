@@ -1,0 +1,202 @@
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { CalendarDays, Pencil, Send } from "lucide-react";
+import {
+  Button,
+  ButtonGroup,
+  ConfirmDialog,
+  ErrorState,
+  InlineAlert,
+  LoadingState,
+  StatusBadge,
+} from "../../design-system";
+import { DashboardPage } from "../../layouts";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
+import { useWorkspace } from "../../app/workspace-context";
+import { safeMessage } from "../../api/errors";
+import { employeePortalApi, type Me } from "../../api/employee-portal";
+import { localCalendarDate } from "../../domain/dates";
+import { formatHours } from "../../domain/number-format";
+import { useOwnedAction } from "../employee-finance/hooks";
+import { timesheetResources, useTimesheets } from "../timesheets/hooks";
+import {
+  dayNames,
+  formatShortDate,
+  isRestDay,
+  shiftDate,
+  sumHours,
+  weekDates,
+  weeklyStatus,
+  type Timesheet,
+} from "../timesheets/model";
+import { WeekDialog } from "../timesheets/week-dialog";
+import { TeamApprovals } from "./team-approvals";
+import "./my-timesheet.css";
+
+const WEEK_PARAM = "week";
+
+/** This week and last week are the only ones a worker can change; older weeks belong to their manager. */
+export function MyTimesheetPage({ me }: { me: Me }) {
+  const { context } = useWorkspace();
+  const { store } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const thisWeek = weekDates(localCalendarDate(new Date()))[0]!;
+  const lastWeek = shiftDate(thisWeek, -7);
+  const requested = params.get(WEEK_PARAM);
+  const week = requested === lastWeek ? lastWeek : thisWeek;
+  const days = weekDates(week);
+  const [editing, setEditing] = useState(false);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+
+  const entries = useTimesheets({ start_date: week, end_date: days[6] });
+  const projects = useQuery({
+    queryKey: queryKey(context, "projects", "mine"),
+    queryFn: ({ signal }) => employeePortalApi.projects(store.api, context, signal),
+    retry: false,
+  });
+  const submit = useOwnedAction(`submit:${week}`, timesheetResources);
+
+  const rows: Timesheet[] = entries.data ?? [];
+  const status = weeklyStatus(rows);
+  const total = sumHours(rows.map((e) => e.total_hours));
+  const overtime = sumHours(rows.map((e) => e.overtime_hours));
+  const standards = {
+    daily: me.standards.daily,
+    weekly: me.standards.weekly,
+  };
+  const submittable = rows.some((e) => e.status === "DRAFT" || e.status === "REJECTED");
+  const rejected = rows.find((e) => e.status === "REJECTED" && e.rejection_reason);
+  const locked = rows.length > 0 && rows.every((e) => e.status === "APPROVED" || e.status === "LOCKED");
+
+  return (
+    <DashboardPage
+      title="My timesheet"
+      description={`${me.employee.name} · ${me.organization.name}`}
+      actions={
+        <ButtonGroup label="Week">
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-pressed={week === lastWeek}
+            onClick={() => setParams({ [WEEK_PARAM]: lastWeek }, { replace: true })}
+          >
+            Last week
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-pressed={week === thisWeek}
+            onClick={() => setParams({}, { replace: true })}
+          >
+            This week
+          </Button>
+        </ButtonGroup>
+      }
+    >
+      <section className="my-week" aria-label="Week summary">
+        <div className="my-week-head">
+          <p className="my-week-range">
+            <CalendarDays aria-hidden="true" />
+            {formatShortDate(days[0]!)} – {formatShortDate(days[6]!)}
+          </p>
+          {rows.length > 0 && <StatusBadge domain="timesheet" value={status} />}
+        </div>
+        <p className="my-week-total">
+          <strong>{formatHours(total)}</strong>
+          {overtime > 0 && (
+            <span className="field-hint"> including {formatHours(overtime)} overtime</span>
+          )}
+        </p>
+
+        {rejected && (
+          <InlineAlert tone="warning">
+            Your manager sent this week back: {rejected.rejection_reason}
+          </InlineAlert>
+        )}
+        {locked && (
+          <InlineAlert tone="info">
+            This week is approved. Ask your manager if something needs to change.
+          </InlineAlert>
+        )}
+        {submit.error && <InlineAlert tone="error">{submit.error}</InlineAlert>}
+
+        {entries.isPending ? (
+          <LoadingState label="Loading your week" />
+        ) : entries.isError ? (
+          <ErrorState
+            description={safeMessage(entries.error)}
+            onRetry={() => void entries.refetch()}
+          />
+        ) : (
+          <ul className="my-days" aria-label="Hours by day">
+            {days.map((date, i) => {
+              const day = rows.filter((e) => e.work_date === date);
+              const hours = sumHours(day.map((e) => e.total_hours));
+              const rest = isRestDay(i, standards);
+              return (
+                <li key={date} className={`my-day${rest ? " is-rest" : ""}${date === localCalendarDate(new Date()) ? " is-today" : ""}`}>
+                  <span className="my-day-name">
+                    {dayNames[i]} <span className="field-hint">{formatShortDate(date)}</span>
+                  </span>
+                  <span className="my-day-projects">
+                    {day.length
+                      ? day.map((e) => e.project_name || "General").join(", ")
+                      : rest
+                        ? "Rest day"
+                        : ""}
+                  </span>
+                  <span className="my-day-hours">{hours > 0 ? formatHours(hours) : "—"}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <div className="my-week-actions">
+          <Button onClick={() => setEditing(true)} disabled={locked}>
+            <Pencil aria-hidden="true" />
+            {rows.length ? "Edit hours" : "Log hours"}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!submittable || submit.pending}
+            onClick={() => setConfirmSubmit(true)}
+          >
+            <Send aria-hidden="true" />
+            Submit for approval
+          </Button>
+        </div>
+      </section>
+
+      {me.team.enabled && (
+        <TeamApprovals from={lastWeek} to={weekDates(thisWeek)[6]!} />
+      )}
+
+      {editing && (
+        <WeekDialog
+          week={week}
+          employees={[{ id: me.employee.id, name: me.employee.name, active_compensation: null }]}
+          projects={projects.data ?? []}
+          initialEmployeeId={me.employee.id}
+          close={() => setEditing(false)}
+        />
+      )}
+      <ConfirmDialog
+        open={confirmSubmit}
+        onOpenChange={setConfirmSubmit}
+        title="Submit this week?"
+        description={`Your ${formatHours(total)} for ${formatShortDate(days[0]!)} – ${formatShortDate(days[6]!)} will go to your manager for approval. You cannot change them after they approve.`}
+        confirmLabel="Submit"
+        cancelLabel="Not yet"
+        destructive={false}
+        onConfirm={async () => {
+          await submit.run(() =>
+            employeePortalApi.submitWeek(store.api, context, week),
+          );
+        }}
+      />
+    </DashboardPage>
+  );
+}

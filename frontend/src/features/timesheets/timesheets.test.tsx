@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOption, searchAndChoose, shownOption } from "../../test/select";
+import { weekSaveHandler } from "../../test/timesheet-week";
 // Design-standard migration (phase 5): the view switch is a tablist; week-grid cells are named "<project> <day> hours";
 // row actions use RowActions ("Actions for <worker>"); bulk confirmations are ConfirmDialogs; hours use formatHours.
 const employee = {
@@ -72,6 +73,17 @@ function setup() {
         status_breakdown: { DRAFT: 1 },
       }),
     ),
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+      deletes,
+      onCreate: (e) => postDays.push(String(e.work_date)),
+      reject: (body) =>
+        body.entries.some((e) => e.work_date === failDay)
+          ? HttpResponse.json({ detail: "Denied shift" }, { status: 400 })
+          : undefined,
+    }),
     http.post(`${base}/organizations/:org/timesheets`, async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       writes.push(body);
@@ -109,7 +121,7 @@ async function openWeek(
 ) {
   const app = await coreSetup("/org/21/timesheets", role, modules);
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await app.user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await app.user.click(screen.getByRole("tab", { name: "Week" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -150,7 +162,7 @@ test("no feature reads with all source modules disabled", async () => {
 test("employee and project deep links open the existing weekly workflow", async () => {
   setup();
   await coreSetup("/org/21/timesheets?employee_id=7&project_id=5", "owner", ["employees", "projects", "timesheets"]);
-  expect(await screen.findByRole("tab", { name: "Weekly entry" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("tab", { name: "Week" })).toHaveAttribute("aria-selected", "true");
   await waitFor(() => expect(shownOption(screen.getByLabelText("Worker"))).toBe("Ada Worker"));
   await waitFor(() => expect(shownOption(screen.getByLabelText("Project"))).toBe("Site"));
 });
@@ -179,7 +191,7 @@ test("weekly editor quick fill honors compensation, clear deletes existing, mult
   });
   expect(deletes).toEqual([1]);
 });
-test("partial save keeps exact receipts, refetches persisted rows and does not duplicate successful creates on retry", async () => {
+test("a week the server rejects saves nothing, keeps the typed hours and saves once fixed", async () => {
   setup();
   failDay = "2026-10-13";
   const { user } = await openWeek();
@@ -189,26 +201,27 @@ test("partial save keeps exact receipts, refetches persisted rows and does not d
   const dialog = screen.getByRole("dialog");
   await user.type(within(dialog).getByLabelText("Site Tue hours"), "4");
   await user.type(within(dialog).getByLabelText("Site Wed hours"), "5");
-  const prior = reads;
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
-  expect(await within(dialog).findByText(/Some entries failed/)).toBeVisible();
   expect(
-    await within(dialog).findByText(/2026-10-14.*Saved.*#43/),
+    await within(dialog).findByText(/Check the entered information/),
   ).toBeVisible();
-  await waitFor(() => expect(reads).toBeGreaterThan(prior));
+  // Nothing was written, nothing needs reloading, and the typed hours are still there.
+  expect(writes).toHaveLength(0);
+  expect(rows).toHaveLength(1);
+  expect(within(dialog).queryByText(/Some entries failed/)).not.toBeInTheDocument();
+  expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("4");
   expect(within(dialog).getByLabelText("Site Wed hours")).toHaveValue("5");
-  expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("");
+  expect(within(dialog).getByRole("button", { name: "Save Timesheet" })).toBeEnabled();
   failDay = "";
-  await user.type(within(dialog).getByLabelText("Site Tue hours"), "4");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   await waitFor(() =>
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
-  expect(writes.filter((w) => w.work_date === "2026-10-14")).toHaveLength(2);
+  expect(rows.filter((r) => r.work_date === "2026-10-13")).toHaveLength(1);
   expect(rows.filter((r) => r.work_date === "2026-10-14")).toHaveLength(1);
 });
 test("reject requires trimmed reason, approved locking uses status endpoint and locked week has no edit/delete", async () => {
@@ -262,11 +275,14 @@ test("late weekly save cannot close a replacement week or populate its form", as
   setup();
   let release!: () => void;
   server.use(
-    http.put(`${base}/organizations/:org/timesheets/:id`, async () => {
-      await new Promise<void>((r) => {
-        release = r;
-      });
-      return HttpResponse.json(entry);
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+      gate: () =>
+        new Promise<void>((r) => {
+          release = r;
+        }),
     }),
   );
   const { user, router } = await openWeek();
@@ -425,7 +441,7 @@ test("unknown organization currency keeps hours readable and does not invent USD
     },
   );
   await screen.findByRole("heading", { name: "Workforce timesheets" });
-  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Week" }));
   fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-12" } });
 
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
@@ -450,8 +466,8 @@ test.each([
     ];
     const { user } = await openWeek(role);
     await user.click(
-      // Two project rows for one worker: row actions are named "<worker> – <project>"; the unlocked one is "Other".
-      await screen.findByRole("button", { name: "Edit Ada Worker – Other" }),
+      // One row per worker, even with several projects; the editor lists every project row.
+      await screen.findByRole("button", { name: "Edit Ada Worker" }),
     );
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled();
@@ -482,28 +498,23 @@ test.each([
   },
 );
 
-test("newly denied sibling retains accepted project identity and retry never duplicates its create", async () => {
+test("a week refused because a sibling was locked meanwhile writes nothing and retries without duplicates", async () => {
   setup();
   let deny = true;
   server.use(
-    http.put(
-      `${base}/organizations/:org/timesheets/:id`,
-      async ({ request, params }) => {
-        const body = (await request.json()) as Record<string, unknown>;
-        writes.push(body);
-        if (deny && Number(params.id) === 1) {
-          rows = rows.map((r) => (r.id === 1 ? { ...r, status: "LOCKED" } : r));
-          return HttpResponse.json(
-            { detail: "Locked timesheets cannot be modified" },
-            { status: 400 },
-          );
-        }
-        rows = rows.map((r) =>
-          r.id === Number(params.id) ? { ...r, ...body } : r,
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+      reject: (body) => {
+        if (!deny || !body.entries.some((e) => e.id === 1)) return undefined;
+        rows = rows.map((r) => (r.id === 1 ? { ...r, status: "LOCKED" } : r));
+        return HttpResponse.json(
+          { detail: "Locked timesheets cannot be modified" },
+          { status: 400 },
         );
-        return HttpResponse.json(rows.find((r) => r.id === Number(params.id)));
       },
-    ),
+    }),
   );
   const { user } = await openWeek();
   await user.click(
@@ -518,17 +529,12 @@ test("newly denied sibling retains accepted project identity and retry never dup
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
   expect(
-    await within(dialog).findByText(/Failed.*Check the entered information/),
+    await within(dialog).findByText(/Check the entered information/),
   ).toBeVisible();
-  expect(
-    await within(dialog).findByText(/2026-10-13.*Saved.*#42/),
-  ).toBeVisible();
-  await waitFor(() =>
-    expect(within(dialog).getByLabelText("Site Mon hours")).toBeDisabled(),
-  );
+  expect(writes).toHaveLength(0);
+  expect(rows.filter((r) => r.work_date === "2026-10-13")).toHaveLength(0);
   expect(within(dialog).getByLabelText("General / Overhead Tue hours")).toHaveValue("3");
   deny = false;
-  await user.type(within(dialog).getByLabelText("General / Overhead Wed hours"), "2");
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
   );
@@ -536,7 +542,6 @@ test("newly denied sibling retains accepted project identity and retry never dup
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
   expect(rows.filter((r) => r.work_date === "2026-10-13")).toHaveLength(1);
-  expect(writes.filter((w) => w.work_date === "2026-10-12")).toHaveLength(1);
 });
 
 test("a mixed-status project row exposes editing of its unlocked day", async () => {
@@ -603,7 +608,7 @@ test.each(["close", "worker", "week", "route"] as const)(
         await act(() => router.navigate("/org/21/team"));
         await act(() => router.navigate("/org/21/timesheets"));
         await screen.findByRole("heading", { name: "Workforce timesheets" });
-        await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+        await user.click(screen.getByRole("tab", { name: "Week" }));
       }
       if (change === "week") {
         fireEvent.change(screen.getByLabelText("Jump to date"), { target: { value: "2026-10-19" } });

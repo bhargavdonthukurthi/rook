@@ -208,6 +208,7 @@ export const statusRegistry: Readonly<
     member: status("Member", "neutral", UserRound),
     cashier: status("Cashier", "neutral", ShoppingCart),
     viewer: status("Viewer", "neutral", Eye),
+    employee: status("Employee", "neutral", UserRound),
   },
   // Inventory (features/inventory): on-hand state of a tracked item, and why a stock movement happened.
   stock: {

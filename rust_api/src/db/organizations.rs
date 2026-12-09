@@ -18,7 +18,7 @@ pub const DEFAULT_PLAN_ID: &str = "trial";
 
 pub fn role_rank(role: &str) -> i32 {
     match role {
-        "viewer" => 1,
+        "viewer" | "employee" => 1,
         "cashier" => 2,
         "member" => 3,
         "admin" => 4,

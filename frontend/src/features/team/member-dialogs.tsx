@@ -168,7 +168,7 @@ export function RoleDialog({
   const allowed = grantableRoles(role);
   const form = useForm<RoleForm>({
     resolver: zodResolver(roleFormSchema),
-    defaultValues: { role: member.role },
+    defaultValues: { role: member.role === "employee" ? "viewer" : member.role },
   });
   const submitting = form.formState.isSubmitting;
   async function change(values: RoleForm) {

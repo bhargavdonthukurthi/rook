@@ -5,6 +5,8 @@ import type { TimesheetPayload, TimesheetStatusPayload } from "./generated";
 import {
   timesheetSchema,
   timesheetSummarySchema,
+  timesheetWeekResultSchema,
+  type TimesheetWeekPayload,
 } from "../features/timesheets/model";
 export type TimesheetFilters = {
   employee_id?: number;
@@ -15,6 +17,34 @@ export type TimesheetFilters = {
 };
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/timesheets${id === undefined ? "" : `/${id}`}`;
+/** The worker's own copy of the week routes: the server fixes the worker, so there is no employee in the request. */
+const mine = (c: RequestContext) => `${orgPath(c)}/me/timesheets`;
+export const myTimesheetsApi = {
+  list: (
+    a: ApiClient,
+    c: RequestContext,
+    filters: TimesheetFilters = {},
+    signal?: AbortSignal,
+  ) =>
+    a.request(mine(c), {
+      context: c,
+      query: { start_date: filters.start_date, end_date: filters.end_date },
+      signal,
+      schema: z.array(timesheetSchema),
+    }),
+  saveWeek: (a: ApiClient, c: RequestContext, body: TimesheetWeekPayload) =>
+    a.request(`${mine(c)}/week`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: timesheetWeekResultSchema,
+      refresh: false,
+    }),
+};
+/** Week reads and saves go to the worker's own routes for the `employee` role, and to the manager routes otherwise. */
+export const weekApiFor = (role: string) =>
+  role === "employee" ? myTimesheetsApi : timesheetsApi;
 export const timesheetsApi = {
   list: (
     a: ApiClient,
@@ -52,6 +82,19 @@ export const timesheetsApi = {
       idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
       body,
       schema: timesheetSchema,
+      refresh: false,
+    }),
+  saveWeek: (
+    a: ApiClient,
+    c: RequestContext,
+    body: TimesheetWeekPayload,
+  ) =>
+    a.request(`${path(c)}/week`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: timesheetWeekResultSchema,
       refresh: false,
     }),
   remove: (a: ApiClient, c: RequestContext, id: number) =>

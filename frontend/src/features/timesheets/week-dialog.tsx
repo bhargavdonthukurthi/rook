@@ -23,7 +23,7 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { safeMessage } from "../../api/errors";
-import { timesheetsApi } from "../../api/timesheets";
+import { weekApiFor } from "../../api/timesheets";
 import type { Employee } from "../employees/model";
 import type { Project } from "../../api/resource-schemas";
 import { useOwnedAction } from "../employee-finance/hooks";
@@ -44,7 +44,7 @@ import {
   type Timesheet,
   type WeekRow,
 } from "./model";
-import { executeWeek, type WeekReceipt } from "./workflow";
+import { executeWeekAtomic, type WeekReceipt } from "./workflow";
 import { WeekGrid } from "./week-grid";
 import { formatHours } from "../../domain/number-format";
 
@@ -329,7 +329,7 @@ function WeekEditor({
     setCopying(true);
     setCopyNote(undefined);
     try {
-      const previous = await timesheetsApi.list(store.api, context, {
+      const previous = await weekApiFor(role).list(store.api, context, {
         employee_id: employeeId,
         start_date: from,
         end_date: weekDates(from)[6],
@@ -400,13 +400,30 @@ function WeekEditor({
             s,
             v.notes,
           ).filter((op) => op.id === undefined || !restrictedIds.has(op.id));
+          if (!ops.length) {
+            close();
+            return;
+          }
           setNeedsReload(true);
           recovery.recovery.begin();
-          const result = await executeWeek(ops, (op) =>
-            op.kind === "delete"
-              ? timesheetsApi.remove(store.api, context, op.id)
-              : timesheetsApi.save(store.api, context, op.body, op.id),
+          const { receipts: result, rejected } = await executeWeekAtomic(
+            ops,
+            (entries, deleteIds) =>
+              weekApiFor(role).saveWeek(store.api, context, {
+                employee_id: employeeId,
+                week_start: week,
+                entries,
+                delete_ids: deleteIds,
+              }),
           );
+          if (rejected) {
+            // The server refused the whole week and wrote nothing: keep what was typed.
+            recovery.recovery.clear();
+            if (!action.current()) return;
+            setNeedsReload(false);
+            action.setError(result[0]?.error ?? "The week could not be saved.");
+            return;
+          }
           recovery.recovery.settled(result);
           if (!action.current()) return;
           setReceipts(result);

@@ -14,6 +14,7 @@ const rank: Record<Role, number> = {
   member: 3,
   cashier: 2,
   viewer: 1,
+  employee: 1,
 };
 export function effectiveRole(user: User | null, role: Role): Role {
   return user?.is_super_admin ? "owner" : role;
@@ -96,11 +97,11 @@ export function canSeeCost(role: Role): boolean {
 }
 /** Everything outside the retail modules (projects, documents, employees, dashboard command centre, ...) is closed to a cashier. */
 export function canReadBackOffice(role: Role): boolean {
-  return role !== "cashier";
+  return role !== "cashier" && role !== "employee";
 }
 /** Create / edit in the non-retail modules (projects, documents, employees, ...): not a viewer, not a cashier. */
 export function canEditNonRetail(role: Role): boolean {
-  return role !== "viewer" && role !== "cashier";
+  return role !== "viewer" && role !== "cashier" && role !== "employee";
 }
 /** A cashier cannot back-date: the server only accepts today's date (in the organization's timezone). */
 export function canBackdate(role: Role): boolean {
@@ -117,6 +118,7 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   cashier:
     "Records sales, payments and returns at the counter; cannot change prices, stock, or refund; cost prices hidden.",
   viewer: "Read-only access; cost prices hidden.",
+  employee: "A worker who keeps their own timesheet; sees nothing else.",
 };
 export function roleDescription(role: Role): string {
   return ROLE_DESCRIPTIONS[role];

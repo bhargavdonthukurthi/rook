@@ -12,7 +12,6 @@ import {
   FilterField,
   FormDialog,
   FormField,
-  IconButton,
   Input,
   Select,
   InlineAlert,
@@ -25,14 +24,13 @@ import {
 import {
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Inbox,
   List,
   Timer,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
+import { PeriodNav } from "./period-nav";
 import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -56,6 +54,7 @@ import {
 } from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
 import { MonthlyCalendar } from "./monthly-calendar";
+import { useLeaves } from "./hooks";
 import { MonthlyDetail } from "./monthly-detail";
 import { PreparePayrollDialog } from "../payroll/prepare-payroll";
 import type { WeeklyNavigation } from "./timesheets-page";
@@ -127,6 +126,7 @@ export function MonthlyTimesheets({
   const query = useMonthlyTimesheets(filter);
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
+  const leaves = useLeaves({ start_date: range.start, end_date: range.end }, rosterEnabled);
   const projects = useProjects(modules.includes("projects"));
   const ready =
     !query.isPending &&
@@ -247,43 +247,36 @@ export function MonthlyTimesheets({
       {viewSwitch}
       <TabsContent value="monthly" className="timesheets-view">
         <div className="timesheets-toolbar">
-          <div className="timesheets-month-nav">
-            <IconButton
-              label="Previous month"
-              variant="secondary"
-              onClick={() => {
-                setMonth(shiftMonth(month, -1));
-                resetScope();
-              }}
-            >
-              <ChevronLeft aria-hidden="true" />
-            </IconButton>
-            <FormField label="Month">
-              <Input
-                type="month"
-                value={month}
-                onChange={(event) => {
-                  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) {
-                    setMonth(event.target.value);
-                    resetScope();
-                  }
-                }}
-              />
-            </FormField>
-            <IconButton
-              label="Next month"
-              variant="secondary"
-              onClick={() => {
-                setMonth(shiftMonth(month, 1));
-                resetScope();
-              }}
-            >
-              <ChevronRight aria-hidden="true" />
-            </IconButton>
-            <span className="timesheets-period">
-              <DateText value={range.start} /> – <DateText value={range.end} />
-            </span>
-          </div>
+          <PeriodNav
+            unit="month"
+            period={<><DateText value={range.start} /> – <DateText value={range.end} /></>}
+            onPrevious={() => {
+              setMonth(shiftMonth(month, -1));
+              resetScope();
+            }}
+            onNext={() => {
+              setMonth(shiftMonth(month, 1));
+              resetScope();
+            }}
+            onCurrent={() => {
+              setMonth(today.slice(0, 7));
+              resetScope();
+            }}
+            picker={
+              <FormField label="Month">
+                <Input
+                  type="month"
+                  value={month}
+                  onChange={(event) => {
+                    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) {
+                      setMonth(event.target.value);
+                      resetScope();
+                    }
+                  }}
+                />
+              </FormField>
+            }
+          />
           <div className="timesheets-filters">
             <FilterField label="Project">
               <Select
@@ -395,6 +388,7 @@ export function MonthlyTimesheets({
             today={today}
             standards={standards(organization.meta_json)}
             rows={rows}
+            leaves={leaves.data ?? []}
             loading={query.isPending || (rosterEnabled && roster.isPending)}
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => {

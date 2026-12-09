@@ -17,6 +17,7 @@ export const STRICT_FEATURE_DIRS = [
   "goods-ledger",
   "inventory",
   "letters",
+  "my-timesheet",
   "notifications",
   "organizations",
   "payment-applications",

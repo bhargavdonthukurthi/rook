@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { roleSchema } from "../../api/contracts";
+import { assignableRoleSchema } from "../../api/contracts";
 export const addSchema = z.object({
   display_name: z.string().trim().min(1, "Enter a full name.").max(200),
   email: z.string().trim().min(3, "Enter a work email.").max(254),
-  role: roleSchema,
+  role: assignableRoleSchema,
   password: z.string(),
   create_hr_employee: z.boolean(),
   employee_role: z.string().trim(),
@@ -12,7 +12,7 @@ export const addSchema = z.object({
     .string()
     .refine((v) => Number.isFinite(Number(v)), "Enter a number."),
 });
-export const roleFormSchema = z.object({ role: roleSchema });
+export const roleFormSchema = z.object({ role: assignableRoleSchema });
 export const passwordSchema = z.object({
   password: z
     .string()

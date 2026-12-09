@@ -56,7 +56,7 @@ Read from the environment / `rust_api/.env` (`src/config.rs`, template `.env.exa
 
 ## 5. Migrations
 
-`migrations::migrate` in `src/migrations/mod.rs` runs at API startup. Each step is `if !versions.contains(&N) { ...; INSERT OR IGNORE INTO schema_migrations (version) VALUES (N) }`. **The latest is 48** (`pos_shifts`). Add 49 next, at the end, in the same style: additive only, idempotent (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`), no destructive changes, and a test. Never edit an applied step.
+`migrations::migrate` in `src/migrations/mod.rs` runs at API startup. Each step is `if !versions.contains(&N) { ...; INSERT OR IGNORE INTO schema_migrations (version) VALUES (N) }`. **The latest is 59** (`org_members` allows the `employee` role). Add 60 next, at the end, in the same style: additive only, idempotent (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`), no destructive changes, and a test. Never edit an applied step.
 
 ## 6. Data conventions
 

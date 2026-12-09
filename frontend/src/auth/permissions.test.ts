@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { roleSchema, type Member, type Role } from "../api/contracts";
+import { assignableRoleSchema, roleSchema, type Member, type Role } from "../api/contracts";
 import {
   can,
   canBackdate,
@@ -28,49 +28,50 @@ const member = (role: Role, user_id = 1): Member => ({
 /** The contract's role matrix (docs/retail-api-contract.md, "Roles and the cashier"), one row per action. */
 const matrix: Record<Action, Record<Role, boolean>> = {
   // Counter: the till.
-  recordSale: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  recordPayment: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  recordReturnByLines: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  receiveGoods: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  releaseGoods: { owner: true, admin: true, member: true, cashier: true, viewer: false },
+  recordSale: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  recordPayment: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  recordReturnByLines: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  receiveGoods: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  releaseGoods: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
   // Edit: records and catalog.
-  recordReturnByAmount: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  editCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  recordOpeningBalance: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  assignPriceList: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  editCreditTerms: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  editItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  editItemPrice: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  importItems: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  importCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  editPrices: { owner: true, admin: true, member: true, cashier: false, viewer: false },
-  recordStockMovement: { owner: true, admin: true, member: true, cashier: true, viewer: false },
-  editGoods: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  recordReturnByAmount: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  editCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  recordOpeningBalance: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  assignPriceList: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  editCreditTerms: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  editItems: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  editItemPrice: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  importItems: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  importCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  editPrices: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
+  recordStockMovement: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  editGoods: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   // Cost.
-  seeCost: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  seeCost: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   // Export: CSV downloads of lists; every read role, never the cashier.
-  export: { owner: true, admin: true, member: true, cashier: false, viewer: true },
+  export: { owner: true, admin: true, member: true, cashier: false, viewer: true, employee: false },
   // Reports: every read role; closing and reopening a day is owner / admin only; the cashier has neither (day totals aside).
-  viewReports: { owner: true, admin: true, member: true, cashier: false, viewer: true },
-  closeDay: { owner: true, admin: true, member: false, cashier: false, viewer: false },
+  viewReports: { owner: true, admin: true, member: true, cashier: false, viewer: true, employee: false },
+  closeDay: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
   // Document template library: owner and admin save and delete templates; everyone else only uses them.
-  editTemplates: { owner: true, admin: true, member: false, cashier: false, viewer: false },
+  editTemplates: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
   // Saving a composed letter to the records: owner, admin and member (the server's edit roles).
-  saveLetters: { owner: true, admin: true, member: true, cashier: false, viewer: false },
+  saveLetters: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   // Manage: owner and admin only.
-  refund: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  voidEntry: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  adjustAccount: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  adjustStock: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  archiveItems: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  deleteItems: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  deleteCustomers: { owner: true, admin: true, member: false, cashier: false, viewer: false },
-  deleteGoods: { owner: true, admin: true, member: false, cashier: false, viewer: false },
+  refund: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  voidEntry: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  adjustAccount: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  adjustStock: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  archiveItems: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  deleteItems: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  deleteCustomers: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
+  deleteGoods: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
 };
 
 describe("role matrix", () => {
   it("lists every role the server knows, cashier included", () => {
-    expect([...roleSchema.options].sort()).toEqual([...ROLES].sort());
+    expect([...assignableRoleSchema.options].sort()).toEqual([...ROLES].sort());
+    expect(roleSchema.options).toContain("employee");
     expect(ROLES).toContain("cashier");
   });
   for (const [action, expected] of Object.entries(matrix) as [Action, Record<Role, boolean>][])

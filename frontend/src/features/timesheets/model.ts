@@ -344,3 +344,16 @@ export const weekFormSchema = z.object({
     )
     .min(1),
 });
+/** One worker's whole week, saved together: either every change lands or none does. */
+export type TimesheetWeekPayload = {
+  employee_id: number;
+  week_start: string;
+  entries: (TimesheetPayload)[];
+  delete_ids: number[];
+};
+export const timesheetWeekResultSchema = z.object({
+  entries: z.array(timesheetSchema),
+  created: minor,
+  updated: minor,
+  deleted: minor,
+});

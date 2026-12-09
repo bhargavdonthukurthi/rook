@@ -2,7 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
-import { timesheetsApi, type TimesheetFilters } from "../../api/timesheets";
+import {
+  timesheetsApi,
+  weekApiFor,
+  type TimesheetFilters,
+} from "../../api/timesheets";
+import { leavesApi } from "../../api/leaves";
 import {
   findWriteRecovery,
   weekRecoveryKey,
@@ -10,7 +15,7 @@ import {
 import { weekDates } from "./model";
 export function useTimesheets(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "timesheets", "list", JSON.stringify(filters)),
     queryFn: async ({ signal }) => {
@@ -27,7 +32,7 @@ export function useTimesheets(filters: TimesheetFilters, enabled = true) {
             )
           : undefined;
       const version = recovery?.snapshot().version;
-      const rows = await timesheetsApi.list(
+      const rows = await weekApiFor(role).list(
         store.api,
         context,
         filters,
@@ -70,6 +75,7 @@ export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">, e
 export const timesheetResources = [
   "timesheets",
   "timesheet",
+  "leaves",
   "employees",
   "employee",
   "employee-finance",
@@ -83,3 +89,18 @@ export const timesheetResources = [
   "projects",
   "project",
 ] as const;
+/** Approved leave that touches the range; read alongside timesheets so days off are not shown as missing. */
+export function useLeaves(
+  range: { start_date: string; end_date: string },
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "leaves", "list", JSON.stringify(range)),
+    queryFn: ({ signal }) =>
+      leavesApi.list(store.api, context, { ...range, status: "APPROVED" }, signal),
+    enabled,
+    retry: false,
+  });
+}

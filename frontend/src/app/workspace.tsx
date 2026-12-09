@@ -52,6 +52,7 @@ import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 import { DocumentImportWatcherProvider } from "../features/documents/import-job-watcher";
+import { EmployeeWorkspace } from "../features/my-timesheet/employee-workspace";
 const noModules: readonly string[] = [];
 /**
  * Shell for pages that exist outside an organization (unknown address, route crash, foreign
@@ -118,8 +119,13 @@ export function OrganizationBoundary() {
         <LoadingState label="Switching organization" />
       </main>
     );
+  // A worker login reaches one screen and cannot read the organization, so it gets its own small shell.
+  const worker =
+    session.organizations.find((org) => org.id === id)?.role === "employee" &&
+    !session.user?.is_super_admin;
+  const Shell = worker ? EmployeeWorkspace : WorkspaceShell;
   return (
-    <WorkspaceShell
+    <Shell
       key={`${session.sessionKey}:${session.generation}:${id}`}
       context={store.capture(id)}
     />

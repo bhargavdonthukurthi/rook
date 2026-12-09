@@ -40,6 +40,7 @@ const ROLE_LABELS: Record<Role, string> = {
   member: "Member",
   cashier: "Cashier",
   viewer: "Viewer",
+  employee: "Employee",
 };
 
 function scopesForRole(

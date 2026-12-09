@@ -2,8 +2,9 @@ import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
 import { screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
+import { weekSaveHandler } from "../../test/timesheet-week";
 import { coreSetup } from "../../test/core-fixtures";
-import { optionLabels } from "../../test/select";
+import { chooseOption, optionLabels, shownOption } from "../../test/select";
 
 const employee = {
   id: 7,
@@ -40,10 +41,35 @@ const entry = {
 };
 let rows: (typeof entry)[];
 let writes: Record<string, unknown>[];
+let leaves: Record<string, unknown>[];
+let leavePosts: Record<string, unknown>[];
+const leave = (over: Record<string, unknown> = {}) => ({
+  id: 90,
+  employee_id: 7,
+  leave_type: "PAID",
+  start_date: "2026-10-13",
+  end_date: "2026-10-13",
+  days_count: 1,
+  hours_count: 8,
+  status: "APPROVED",
+  reason: "",
+  ...over,
+});
 function setup(initial = [{ ...entry }]) {
   rows = initial;
   writes = [];
+  leaves = [];
+  leavePosts = [];
   server.use(
+    http.get(`${base}/organizations/:org/leaves`, () => HttpResponse.json(leaves)),
+    http.post(
+      `${base}/organizations/:org/employees/:id/leaves`,
+      async ({ request, params }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        leavePosts.push({ employee_id: Number(params.id), ...body });
+        return HttpResponse.json(leave({ ...body, employee_id: Number(params.id) }));
+      },
+    ),
     http.get(`${base}/organizations/:org/members`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
@@ -62,6 +88,11 @@ function setup(initial = [{ ...entry }]) {
     http.get(`${base}/organizations/:org/timesheets`, () =>
       HttpResponse.json(rows),
     ),
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+    }),
     http.post(`${base}/organizations/:org/timesheets`, async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       writes.push(body);
@@ -106,30 +137,45 @@ test("view, week and month live in the URL, are validated, and only the active v
     "timesheets",
   ]);
   expect(
-    await screen.findByRole("tab", { name: "Weekly entry" }),
+    await screen.findByRole("tab", { name: "Week" }),
   ).toHaveAttribute("aria-selected", "true");
   // Any day inside the week resolves to its Monday.
   expect(screen.getByLabelText("Jump to date")).toHaveValue("2026-10-12");
   // One page heading, and no hidden second copy of the other view.
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  expect(screen.queryByLabelText("Month")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("tab", { name: "Monthly review" }));
+  expect(screen.queryByLabelText("Month", { selector: "input" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Month" }));
   // Owner with Employees: monthly is the default view, so the param is dropped; week survives the switch.
-  await waitFor(() => expect(screen.getByLabelText("Month")).toBeVisible());
+  await waitFor(() => expect(screen.getByLabelText("Month", { selector: "input" })).toBeVisible());
   expect(router.state.location.search).not.toContain("view=");
   expect(router.state.location.search).toContain("week=2026-10-14");
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText("Month"), {
+  fireEvent.change(screen.getByLabelText("Month", { selector: "input" }), {
     target: { value: "2026-09" },
   });
   await waitFor(() =>
     expect(router.state.location.search).toContain("month=2026-09"),
   );
-  await user.click(screen.getByRole("tab", { name: "Weekly entry" }));
+  await user.click(screen.getByRole("tab", { name: "Week" }));
   expect(router.state.location.search).toContain("view=weekly");
+  // The month chosen while in Month view carries back: its first week opens.
   expect(await screen.findByLabelText("Jump to date")).toHaveValue(
-    "2026-10-12",
+    "2026-08-31",
   );
+});
+
+test("Week and Month share one period control with previous, next and a way back to the current period", async () => {
+  setup();
+  const { user, router } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.getByRole("button", { name: "Previous week" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Next week" })).toBeVisible();
+  await user.click(screen.getByRole("tab", { name: "Month" }));
+  await user.click(await screen.findByRole("button", { name: "Previous month" }));
+  await waitFor(() => expect(router.state.location.search).toContain("month=2026-09"));
+  await user.click(screen.getByRole("button", { name: "Current Month" }));
+  await waitFor(() => expect(router.state.location.search).not.toContain("month="));
+  expect(screen.getByLabelText("Month", { selector: "input" })).toHaveValue(new Date().toISOString().slice(0, 7));
 });
 
 test("invalid view and month params fall back to safe defaults without crashing", async () => {
@@ -140,11 +186,24 @@ test("invalid view and month params fall back to safe defaults without crashing"
     "timesheets",
   ]);
   expect(
-    await screen.findByRole("tab", { name: "Monthly review" }),
+    await screen.findByRole("tab", { name: "Month" }),
   ).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByLabelText<HTMLInputElement>("Month").value).toMatch(
+  expect(screen.getByLabelText<HTMLInputElement>("Month", { selector: "input" }).value).toMatch(
     /^\d{4}-(0[1-9]|1[0-2])$/,
   );
+});
+
+test("weekly, totals and by-day tables use card mode with a labelled cell per day on phones", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(table.closest(".data-table")).toHaveClass("data-table-cards");
+  const row = within(table).getAllByRole("row")[1]!;
+  const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
+  expect(labels).toEqual(expect.arrayContaining(["Worker", "Mon 12 Oct", "Sun 18 Oct", "Total"]));
+  expect(screen.getByRole("table", { name: "Week totals" }).closest(".data-table")).toHaveClass("data-table-cards");
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  expect((await screen.findByRole("table", { name: "Daily timesheets" })).closest(".data-table")).toHaveClass("data-table-cards");
 });
 
 test("hours read as 7.25 h (never 7.3), headings carry the month and status filter uses registry labels", async () => {
@@ -299,4 +358,213 @@ test("a pristine week editor closes without a prompt", async () => {
     ).not.toBeInTheDocument(),
   );
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+
+test("the attention panel names workers with no hours, overtime, and offers to log or lock", async () => {
+  setup([
+    { ...entry, status: "APPROVED", overtime_hours: 2, regular_hours: 5.25 },
+  ]);
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        employee,
+        { ...employee, id: 8, name: "Bea Worker", status: "Active" },
+        { ...employee, id: 9, name: "Old Hand", status: "Terminated" },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const panel = await screen.findByRole("region", { name: "Needs your attention" });
+  expect(panel).toHaveTextContent("No hours yet from Bea Worker.");
+  expect(panel).not.toHaveTextContent("Old Hand");
+  expect(panel).toHaveTextContent("1 worker has 2 h of overtime.");
+  expect(
+    within(panel).getByRole("button", { name: "Log week for Bea Worker" }),
+  ).toBeVisible();
+  await user.click(
+    within(panel).getByRole("button", { name: /Lock Approved \(1\)/ }),
+  );
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("1 entry (7.25 h)");
+});
+
+test("members get no manager hints in the attention panel", async () => {
+  setup([{ ...entry, status: "APPROVED", overtime_hours: 2 }]);
+  await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.queryByRole("region", { name: "Needs your attention" })).not.toBeInTheDocument();
+});
+
+test("the grid has one row per worker, summing projects per day and flagging missing workdays", async () => {
+  setup([
+    { ...entry, total_hours: 4, regular_hours: 4 },
+    { ...entry, id: 2, project_id: 6, project_name: "Office", total_hours: 3, regular_hours: 3 },
+  ]);
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const row = within(table).getByRole("row", { name: /Ada Worker/ });
+  expect(within(table).getAllByRole("row", { name: /Ada Worker/ })).toHaveLength(1);
+  expect(row).toHaveTextContent("2 projects");
+  // Both projects land on Monday: 4 h + 3 h.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Mon" })).toHaveTextContent("7 h");
+  // Tuesday is a past workday with nothing logged.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Tue" })).toHaveTextContent("No hours logged");
+});
+
+test("workers with no hours get a row, and clicking a day opens that worker's week", async () => {
+  setup();
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([employee, { ...employee, id: 8, name: "Bea Worker", status: "Active" }]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const bea = await within(table).findByRole("row", { name: /Bea Worker/ });
+  expect(bea).toHaveTextContent("No hours");
+  await user.click(within(bea).getByRole("button", { name: "Edit Bea Worker Wed" }));
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Timesheet" });
+  expect(shownOption(within(dialog).getByLabelText("Worker *"))).toBe("Bea Worker");
+});
+
+test("viewers see the grid without editable cells", async () => {
+  setup();
+  await coreSetup(WEEK_URL, "viewer", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(within(table).queryByRole("button", { name: /^Edit Ada Worker/ })).not.toBeInTheDocument();
+});
+
+test("the by-day view lists who logged, who is missing, and opens a worker's week", async () => {
+  setup([
+    { ...entry, total_hours: 9, regular_hours: 8, overtime_hours: 1 },
+    { ...entry, id: 2, employee_id: 8, employee_name: "Bea Worker", work_date: "2026-10-13" },
+  ]);
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([
+        employee,
+        { ...employee, id: 8, name: "Bea Worker", status: "Active" },
+      ]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  expect(screen.queryByRole("table", { name: "Weekly timesheets" })).not.toBeInTheDocument();
+
+  // The week is in the past, so the view opens on Monday: only Ada logged, with overtime.
+  expect(screen.getByRole("button", { name: /^Mon 12 Oct$/ })).toHaveAttribute("aria-pressed", "true");
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(screen.getByText(/1 worker logged/)).toHaveTextContent("1 worker logged 9 h, including 1 h of overtime. 1 still to log.");
+  const rows = within(table).getAllByRole("row").slice(1);
+  // Whoever still owes hours is listed first.
+  expect(rows[0]).toHaveTextContent("Bea Worker");
+  expect(rows[0]).toHaveTextContent("Missing");
+  expect(rows[1]).toHaveTextContent("Ada Worker");
+  expect(rows[1]).toHaveTextContent("Site 9 h");
+
+  await user.click(screen.getByRole("button", { name: /^Tue 13 Oct$/ }));
+  const tue = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(within(tue).getByRole("row", { name: /Bea Worker/ })).toHaveTextContent("Site 7.25 h");
+
+  await user.click(within(tue).getByRole("button", { name: "Edit Ada Worker Tue" }));
+  const dialog = await screen.findByRole("dialog", { name: "Weekly Timesheet" });
+  expect(shownOption(within(dialog).getByLabelText("Worker *"))).toBe("Ada Worker");
+});
+
+test("rest days read as rest days in the by-day view", async () => {
+  setup([{ ...entry }]);
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  await user.click(screen.getByRole("button", { name: /^Sun 18 Oct$/ }));
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  expect(within(table).getByRole("row", { name: /Ada Worker/ })).toHaveTextContent("Rest day");
+  expect(screen.getByText(/0 workers logged/)).toHaveTextContent("A rest day.");
+});
+
+test("approved leave shows as leave, not as a missing day", async () => {
+  setup([{ ...entry }]);
+  leaves = [leave(), leave({ id: 91, start_date: "2026-10-14", end_date: "2026-10-14", leave_type: "UNPAID" })];
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  const table = await screen.findByRole("table", { name: "Weekly timesheets" });
+  const row = within(table).getByRole("row", { name: /Ada Worker/ });
+  const tue = await within(row).findByRole("button", { name: "Edit Ada Worker Tue" });
+  expect(tue).toHaveTextContent("Leave");
+  expect(tue).not.toHaveTextContent("No hours logged");
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Wed" })).toHaveTextContent("Unpaid leave");
+  // Thursday has neither hours nor leave.
+  expect(within(row).getByRole("button", { name: "Edit Ada Worker Thu" })).toHaveTextContent("No hours logged");
+});
+
+test("a worker on leave all week is not listed as having logged nothing", async () => {
+  setup([{ ...entry, employee_id: 8, employee_name: "Bea Worker", id: 5 }]);
+  leaves = [leave({ employee_id: 7, start_date: "2026-10-12", end_date: "2026-10-17", days_count: 6 })];
+  await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "Needs your attention" })).not.toHaveTextContent(
+      "No hours yet from Ada Worker",
+    ),
+  );
+});
+
+test("the by-day view marks workers on leave", async () => {
+  setup([{ ...entry, work_date: "2026-10-12" }]);
+  leaves = [leave({ employee_id: 8, start_date: "2026-10-12", end_date: "2026-10-12" })];
+  server.use(
+    http.get(`${base}/organizations/:org/employees`, () =>
+      HttpResponse.json([employee, { ...employee, id: 8, name: "Bea Worker", status: "Active" }]),
+    ),
+  );
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  await user.click(screen.getByRole("button", { name: "By day" }));
+  const table = await screen.findByRole("table", { name: "Daily timesheets" });
+  await waitFor(() =>
+    expect(within(table).getByRole("row", { name: /Bea Worker/ })).toHaveTextContent("Leave"),
+  );
+  expect(screen.getByText(/1 on leave/)).toBeVisible();
+});
+
+test("marking leave sends the working-day count and leave type, and warns about unpaid leave", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await user.click(await screen.findByRole("button", { name: "Mark leave" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
+  fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-12" } });
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
+  // This organization works a six-day week (7 h days), so Mon to Sat count and Sunday does not.
+  expect(within(dialog).getByText("6 working days of leave.")).toBeVisible();
+  await chooseOption(user, within(dialog).getByLabelText(/^Leave type/), "Unpaid leave");
+  expect(within(dialog).getByText(/deducted from payroll/)).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
+  await waitFor(() => expect(leavePosts).toHaveLength(1));
+  expect(leavePosts[0]).toMatchObject({
+    employee_id: 7,
+    leave_type: "UNPAID",
+    start_date: "2026-10-12",
+    end_date: "2026-10-18",
+    days_count: 6,
+    hours_count: 7,
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+test("leave on a rest day alone is refused before anything is sent", async () => {
+  setup();
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await user.click(await screen.findByRole("button", { name: "Mark leave" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
+  fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-18" } });
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
+  await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
+  expect(await within(dialog).findByText(/no working days/)).toBeVisible();
+  expect(leavePosts).toHaveLength(0);
+});
+
+test("only managers can mark leave from the timesheet screen", async () => {
+  setup();
+  await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
+  await screen.findByRole("table", { name: "Weekly timesheets" });
+  expect(screen.queryByRole("button", { name: "Mark leave" })).not.toBeInTheDocument();
 });
