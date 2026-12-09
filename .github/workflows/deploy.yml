@@ -77,9 +77,10 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || 22 }}
         run: |
           # 1. Prepare target app directories on VM with clean permissions for embedded replica SQLite DB
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/scripts && sudo mkdir -p ~/rook/data/rust_api && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
+          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "mkdir -p ~/rook/backend ~/rook/rust_api ~/rook/scripts && rm -rf ~/rook/rust_api/src && sudo mkdir -p ~/rook/data/rust_api && sudo chown -R 1000:1000 ~/rook/data && sudo chmod -R 777 ~/rook/data"
 
-          # 2. Transfer rust_api source code
+          # 2. Transfer rust_api source code. The tar only adds and overwrites files, so src is cleared in step 1:
+          # a file removed or moved in git (such as a module split into a directory) must not linger on the VM.
           echo "Packaging and transferring rust_api source..."
           tar -czf - --exclude='.env' --exclude='.env.*' --exclude='target' -C rust_api . | ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "tar -xzf - -C ~/rook/rust_api"
 
