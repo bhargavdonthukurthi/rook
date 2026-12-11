@@ -74,3 +74,37 @@ test.each([
     ]);
   },
 );
+
+test("JPEG marks preserve JPEG encoding and downscale oversized photos to bounded dimensions", async () => {
+  const toBlobMime: string[] = [];
+  const drawnSizes: [number, number][] = [];
+  vi.stubGlobal("createImageBitmap", async () => ({
+    width: 2400,
+    height: 1200,
+    close: () => {},
+  }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+    function (this: HTMLCanvasElement) {
+      return {
+        drawImage: () => {
+          drawnSizes.push([this.width, this.height]);
+        },
+      } as unknown as CanvasRenderingContext2D;
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
+    (callback, type) => {
+      toBlobMime.push(type ?? "");
+      callback(new Blob([new Uint8Array([1, 2])], { type: "image/jpeg" }));
+    },
+  );
+  // Valid minimal SOF0 header for 2400x1200 JPEG
+  const jpegBytes = Uint8Array.from([
+    255, 216, 255, 192, 0, 11, 8, 0x04, 0xb0, 0x09, 0x60, 1, 1, 17, 0, 255,
+    217,
+  ]);
+  const mark = await readMark(new Blob([jpegBytes], { type: "image/jpeg" }));
+  expect(mark.format).toBe("jpeg");
+  expect(toBlobMime).toEqual(["image/jpeg"]);
+  expect(drawnSizes).toEqual([[1200, 600]]);
+});

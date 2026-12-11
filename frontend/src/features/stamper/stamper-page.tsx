@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   buttonVariants,
+  Checkbox,
   DetailPanel,
   FormField,
   IconButton,
@@ -23,11 +24,21 @@ import type { PdfImage } from "../../document-engine";
 import {
   defaultPlacement,
   clampMark,
+  clampOpacity,
+  formatPageSelection,
+  parsePageSelection,
   type Mark,
+  type PageMarks,
+  type PerPagePlacements,
   type Placement,
 } from "./model";
 import { readLocalDocument, readMark, type LocalDocument } from "./files";
-import { stampRasterPages, stampedPages, type StampScope } from "./export";
+import {
+  stampPdfDocument,
+  stampRasterPages,
+  stampedPages,
+  type StampScope,
+} from "./export";
 import stampSvg from "./assets/nnt-stamp.svg?raw";
 import signSvg from "./assets/sign.svg?raw";
 import {
@@ -49,6 +60,7 @@ const markSchema = z.object({
   y: z.number().min(0).max(1),
   width: z.number().min(0.02).max(0.8),
   height: z.number().min(0.02).max(0.8),
+  opacity: z.number().min(0.1).max(1).optional(),
   show: z.boolean(),
 });
 
@@ -77,7 +89,8 @@ function Owner() {
     active = useRef(false),
     busyRef = useRef(false),
     markGeneration = useRef({ stamp: 0, signature: 0 }),
-    pendingMarksRef = useRef({ stamp: true, signature: true });
+    pendingMarksRef = useRef({ stamp: true, signature: true }),
+    perPageRef = useRef<PerPagePlacements>({});
 
   const [doc, setDoc] = useState<{ name: string; pages: number }>(),
     [preview, setPreview] = useState(""),
@@ -86,6 +99,11 @@ function Owner() {
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [scope, setScope] = useState<StampScope>("selected"),
+    [customPages, setCustomPages] = useState<number[]>([0]),
+    [pageRangeText, setPageRangeText] = useState("1"),
+    [pageRangeError, setPageRangeError] = useState(""),
+    [perPage, setPerPage] = useState<PerPagePlacements>({}),
+    [activeDrag, setActiveDrag] = useState<"stamp" | "signature" | null>(null),
     [isDragging, setIsDragging] = useState(false),
     [pendingMarks, setPendingMarks] = useState({
       stamp: true,
@@ -105,6 +123,35 @@ function Owner() {
       defaultValues: structuredClone(defaultPlacement),
     }),
     placement = form.watch();
+
+  const scopeRef = useRef<StampScope>(scope);
+  scopeRef.current = scope;
+  const switchingPageRef = useRef(false);
+
+  useEffect(() => {
+    const subscription = form.watch((values) => {
+      if (switchingPageRef.current || scopeRef.current !== "perPage") return;
+      const idx = values.pageIndex;
+      const s = values.stamp;
+      const g = values.signature;
+      if (
+        typeof idx !== "number" ||
+        !s ||
+        !g ||
+        ![s.x, s.y, s.width, s.height, g.x, g.y, g.width, g.height].every(
+          (n) => typeof n === "number" && Number.isFinite(n),
+        )
+      )
+        return;
+      const entry: PageMarks = {
+        stamp: clampMark(s as Mark),
+        signature: clampMark(g as Mark),
+      };
+      perPageRef.current = { ...perPageRef.current, [idx]: entry };
+      setPerPage(perPageRef.current);
+    });
+    return () => subscription.unsubscribe();
+  }, [form]);
 
   useEffect(() => {
     active.current = true;
@@ -219,6 +266,11 @@ function Owner() {
     setError("");
     setNotice("");
     setScope("selected");
+    setCustomPages([0]);
+    setPageRangeText("1");
+    setPageRangeError("");
+    perPageRef.current = {};
+    setPerPage({});
     setPreview("");
     previewController.current?.abort();
     source.current?.dispose();
@@ -241,6 +293,102 @@ function Owner() {
         );
       }
     }
+  };
+
+  const goToPage = (nextIndex: number) => {
+    if (!doc || nextIndex < 0 || nextIndex >= doc.pages) return;
+    if (scope === "perPage") {
+      const currentValues = form.getValues();
+      const saved: PageMarks = {
+        stamp: clampMark(currentValues.stamp),
+        signature: clampMark(currentValues.signature),
+      };
+      perPageRef.current = {
+        ...perPageRef.current,
+        [currentValues.pageIndex]: saved,
+      };
+      const existing = perPageRef.current[nextIndex];
+      const target: PageMarks = existing ?? {
+        stamp: { ...saved.stamp, show: false },
+        signature: { ...saved.signature, show: false },
+      };
+      setPerPage(perPageRef.current);
+      switchingPageRef.current = true;
+      form.reset({
+        pageIndex: nextIndex,
+        stamp: structuredClone(target.stamp),
+        signature: structuredClone(target.signature),
+      });
+      switchingPageRef.current = false;
+      return;
+    }
+    form.setValue("pageIndex", nextIndex);
+  };
+
+  const handleScopeChange = (nextScope: StampScope) => {
+    setError("");
+    if (nextScope === "perPage") {
+      const currentValues = form.getValues();
+      const entry: PageMarks = {
+        stamp: clampMark(currentValues.stamp),
+        signature: clampMark(currentValues.signature),
+      };
+      perPageRef.current = {
+        ...perPageRef.current,
+        [currentValues.pageIndex]: entry,
+      };
+      setPerPage(perPageRef.current);
+    } else if (nextScope === "custom" && doc) {
+      const valid = customPages.filter((p) => p >= 0 && p < doc.pages);
+      const nextPages = valid.length ? valid : [placement.pageIndex];
+      setCustomPages(nextPages);
+      setPageRangeText(formatPageSelection(nextPages));
+      setPageRangeError("");
+    }
+    setScope(nextScope);
+  };
+
+  const updateCustomPages = (next: number[]) => {
+    const sorted = [...new Set(next)].sort((a, b) => a - b);
+    setCustomPages(sorted);
+    setPageRangeText(formatPageSelection(sorted));
+    setPageRangeError("");
+  };
+
+  const toggleCustomPage = (index: number) => {
+    if (customPages.includes(index)) {
+      updateCustomPages(customPages.filter((p) => p !== index));
+    } else {
+      updateCustomPages([...customPages, index]);
+    }
+  };
+
+  const handleRangeInput = (text: string) => {
+    setPageRangeText(text);
+    if (!doc) return;
+    const { pages, invalid } = parsePageSelection(text, doc.pages);
+    setCustomPages(pages);
+    setPageRangeError(
+      invalid.length
+        ? `Invalid page ${invalid.length === 1 ? "entry" : "entries"}: ${invalid.join(", ")} (use 1–${doc.pages}).`
+        : "",
+    );
+  };
+
+  const copyCurrentPageToAll = () => {
+    if (!doc) return;
+    const currentValues = form.getValues();
+    const entry: PageMarks = {
+      stamp: clampMark(currentValues.stamp),
+      signature: clampMark(currentValues.signature),
+    };
+    const next: PerPagePlacements = {};
+    for (let i = 0; i < doc.pages; i++) {
+      next[i] = structuredClone(entry);
+    }
+    perPageRef.current = next;
+    setPerPage(next);
+    setNotice(`Copied page ${currentValues.pageIndex + 1} placement to all ${doc.pages} pages.`);
   };
 
   const pickMark = async (key: "stamp" | "signature", file: File) => {
@@ -307,6 +455,7 @@ function Owner() {
       width: canvas.width,
       height: canvas.height,
     };
+    setActiveDrag(key);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
@@ -323,6 +472,11 @@ function Owner() {
     );
   };
 
+  const stopDrag = () => {
+    drag.current = undefined;
+    setActiveDrag(null);
+  };
+
   const exportPdf = async (values: Placement) => {
     if (
       busyRef.current ||
@@ -337,18 +491,81 @@ function Owner() {
     setNotice("");
     const src = source.current;
     const exportScope = scope;
+    const resolvedPerPage: PerPagePlacements | undefined =
+      exportScope === "perPage"
+        ? {
+            ...perPageRef.current,
+            [values.pageIndex]: {
+              stamp: clampMark(values.stamp),
+              signature: clampMark(values.signature),
+            },
+          }
+        : undefined;
+    const exportOptions =
+      exportScope === "custom"
+        ? { customPages }
+        : exportScope === "perPage"
+          ? { perPage: resolvedPerPage }
+          : undefined;
     try {
-      if (
-        (values.stamp.show && !marks.stamp) ||
-        (values.signature.show && !marks.signature)
-      )
-        throw Error("Load marks before export.");
-      const pages = [];
-      for (let i = 0; i < src.pages; i++) {
-        if (!current()) return;
-        pages.push(await src.page(i, 150, controller.current.signal));
+      const stamped = stampedPages(
+        src.pages,
+        values.pageIndex,
+        exportScope,
+        exportOptions,
+      );
+      if (exportScope === "custom" && !stamped.length) {
+        setError("Select at least one valid page to export.");
+        return;
       }
-      const blob = await stampRasterPages(pages, values, marks, exportScope);
+      const needsStamp =
+        exportScope === "perPage"
+          ? stamped.some((i) => resolvedPerPage?.[i]?.stamp.show)
+          : stamped.length > 0 && values.stamp.show;
+      const needsSignature =
+        exportScope === "perPage"
+          ? stamped.some((i) => resolvedPerPage?.[i]?.signature.show)
+          : stamped.length > 0 && values.signature.show;
+      if ((needsStamp && !marks.stamp) || (needsSignature && !marks.signature))
+        throw Error("Load marks before export.");
+
+      let blob: Blob | undefined;
+      if (src.kind === "pdf" && src.sourcePdfBytes) {
+        try {
+          blob = await stampPdfDocument(
+            src.sourcePdfBytes,
+            values,
+            marks,
+            exportScope,
+            exportOptions,
+          );
+        } catch {
+          blob = undefined;
+        }
+      }
+      if (!blob) {
+        const pages = [];
+        for (let i = 0; i < src.pages; i++) {
+          if (!current()) return;
+          pages.push(
+            await src.page(
+              i,
+              150,
+              controller.current.signal,
+              src.kind === "pdf" ? "jpeg" : undefined,
+            ),
+          );
+        }
+        blob = exportOptions
+          ? await stampRasterPages(
+              pages,
+              values,
+              marks,
+              exportScope,
+              exportOptions,
+            )
+          : await stampRasterPages(pages, values, marks, exportScope);
+      }
       if (current()) {
         const { saveLocalPdf } = await import("../../api/render-branded");
         if (current()) {
@@ -356,19 +573,20 @@ function Owner() {
             blob,
             `Stamped_${src.name.replace(/\.[^.]+$/, "")}.pdf`,
           );
-          const stamped = stampedPages(
-            src.pages,
-            values.pageIndex,
-            exportScope,
-          );
+          const summary =
+            exportScope === "all"
+              ? `all ${src.pages} pages`
+              : exportScope === "last"
+                ? `the last page (page ${src.pages})`
+                : exportScope === "custom" || exportScope === "perPage"
+                  ? stamped.length === 0
+                    ? "no pages (no marks enabled)"
+                    : stamped.length === 1
+                      ? `page ${stamped[0]! + 1}`
+                      : `pages ${formatPageSelection(stamped)}`
+                  : `page ${(stamped[0] ?? values.pageIndex) + 1}`;
           setNotice(
-            `Stamped PDF download requested. Marks were applied to ${
-              exportScope === "all"
-                ? `all ${src.pages} pages`
-                : exportScope === "last"
-                  ? `the last page (page ${src.pages})`
-                  : `page ${(stamped[0] ?? values.pageIndex) + 1}`
-            }.`,
+            `Stamped PDF download requested. Marks were applied to ${summary}.`,
           );
         }
       }
@@ -565,9 +783,7 @@ function Owner() {
                         label="Previous page"
                         variant="secondary"
                         disabled={placement.pageIndex === 0 || busy || loading}
-                        onClick={() =>
-                          form.setValue("pageIndex", placement.pageIndex - 1)
-                        }
+                        onClick={() => goToPage(placement.pageIndex - 1)}
                       >
                         <ChevronLeft aria-hidden="true" />
                       </IconButton>
@@ -579,9 +795,7 @@ function Owner() {
                           busy ||
                           loading
                         }
-                        onClick={() =>
-                          form.setValue("pageIndex", placement.pageIndex + 1)
-                        }
+                        onClick={() => goToPage(placement.pageIndex + 1)}
                       >
                         <ChevronRight aria-hidden="true" />
                       </IconButton>
@@ -592,21 +806,104 @@ function Owner() {
                     hint={
                       scope === "selected"
                         ? "Marks are added to the page shown in the preview."
-                        : "Marks keep the same relative position and size on every stamped page."
+                        : scope === "custom"
+                          ? "Marks keep the same relative position and size on selected pages."
+                          : scope === "perPage"
+                            ? "Navigate pages to position or toggle marks independently per page."
+                            : "Marks keep the same relative position and size on every stamped page."
                     }
                   >
                     <Select
                       value={scope}
                       disabled={busy}
-                      onChange={(e) => setScope(e.target.value as StampScope)}
+                      onChange={(e) =>
+                        handleScopeChange(e.target.value as StampScope)
+                      }
                     >
                       <option value="selected">
                         This page (page {placement.pageIndex + 1})
                       </option>
+                      <option value="custom">Custom pages</option>
+                      <option value="perPage">Per-page placement</option>
                       <option value="all">All pages ({doc.pages})</option>
                       <option value="last">Last page (page {doc.pages})</option>
                     </Select>
                   </FormField>
+
+                  {scope === "custom" && (
+                    <div className="stamper-page-selection">
+                      <Checkbox
+                        checked={customPages.includes(placement.pageIndex)}
+                        onCheckedChange={() =>
+                          toggleCustomPage(placement.pageIndex)
+                        }
+                        label={`Include page ${placement.pageIndex + 1}`}
+                        disabled={busy}
+                      />
+                      <FormField
+                        label="Selected pages"
+                        hint={`Enter pages or ranges (1–${doc.pages}), e.g. 1, 3, 5-7`}
+                        error={pageRangeError}
+                      >
+                        <Input
+                          type="text"
+                          value={pageRangeText}
+                          placeholder="e.g. 1, 3, 5-7"
+                          disabled={busy}
+                          onChange={(e) => handleRangeInput(e.target.value)}
+                        />
+                      </FormField>
+                      {doc.pages <= 12 && (
+                        <div
+                          className="stamper-page-chips"
+                          role="group"
+                          aria-label="Toggle pages"
+                        >
+                          {Array.from({ length: doc.pages }, (_, i) => {
+                            const selected = customPages.includes(i);
+                            return (
+                              <Button
+                                key={i}
+                                size="xs"
+                                variant={selected ? "primary" : "secondary"}
+                                aria-pressed={selected}
+                                disabled={busy}
+                                onClick={() => toggleCustomPage(i)}
+                              >
+                                {i + 1}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {scope === "perPage" && (
+                    <div className="stamper-page-selection">
+                      <p className="stamper-meta">
+                        {(() => {
+                          const stamped = stampedPages(
+                            doc.pages,
+                            placement.pageIndex,
+                            "perPage",
+                            { perPage },
+                          );
+                          return stamped.length
+                            ? `Stamped pages: ${formatPageSelection(stamped)}`
+                            : "No pages have active marks yet.";
+                        })()}
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={copyCurrentPageToAll}
+                      >
+                        Copy page {placement.pageIndex + 1} to all pages
+                      </Button>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -629,16 +926,24 @@ function Owner() {
 
             {(
               [
-                ["stamp", "Company stamp", "Show stamp", Stamp, "Stamp size"],
+                [
+                  "stamp",
+                  "Company stamp",
+                  "Show stamp",
+                  Stamp,
+                  "Stamp size",
+                  "Stamp opacity",
+                ],
                 [
                   "signature",
                   "Signature",
                   "Show signature",
                   PenTool,
                   "Signature size",
+                  "Signature opacity",
                 ],
               ] as const
-            ).map(([key, title, showLabel, Icon, sizeLabel]) => (
+            ).map(([key, title, showLabel, Icon, sizeLabel, opacityLabel]) => (
               <DetailPanel
                 key={key}
                 title={title}
@@ -662,7 +967,15 @@ function Owner() {
                         ? `Applied on all ${doc.pages} pages`
                         : scope === "last"
                           ? `Applied on the last page (page ${doc.pages})`
-                          : `Applied on page ${placement.pageIndex + 1}`}
+                          : scope === "custom"
+                            ? customPages.length
+                              ? `Applied on ${customPages.length} ${customPages.length === 1 ? "page" : "pages"} (${formatPageSelection(customPages)})`
+                              : "No pages selected"
+                            : scope === "perPage"
+                              ? placement[key].show
+                                ? `Shown on page ${placement.pageIndex + 1}`
+                                : `Hidden on page ${placement.pageIndex + 1}`
+                              : `Applied on page ${placement.pageIndex + 1}`}
                     </span>
                   </div>
                 </div>
@@ -690,32 +1003,59 @@ function Owner() {
                 </FormField>
 
                 {placement[key].show && (
-                  <div className="stamper-slider">
-                    <div className="stamper-slider-heading">
-                      <span>{sizeLabel}</span>
-                      <span className="stamper-slider-value">
-                        {Math.round(placement[key].width * 100)}%
-                      </span>
+                  <>
+                    <div className="stamper-slider">
+                      <div className="stamper-slider-heading">
+                        <span>{sizeLabel}</span>
+                        <span className="stamper-slider-value">
+                          {Math.round(placement[key].width * 100)}%
+                        </span>
+                      </div>
+                      <Input
+                        type="range"
+                        min="4"
+                        max="50"
+                        step="1"
+                        value={Math.round(placement[key].width * 100)}
+                        aria-label={sizeLabel}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) / 100;
+                          setMark(key, {
+                            ...placement[key],
+                            width: val,
+                            height: val,
+                          });
+                        }}
+                        className={`stamper-range stamper-range-${key}`}
+                      />
                     </div>
-                    <Input
-                      type="range"
-                      min="4"
-                      max="50"
-                      step="1"
-                      value={Math.round(placement[key].width * 100)}
-                      aria-label={sizeLabel}
-                      disabled={busy}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) / 100;
-                        setMark(key, {
-                          ...placement[key],
-                          width: val,
-                          height: val,
-                        });
-                      }}
-                      className={`stamper-range stamper-range-${key}`}
-                    />
-                  </div>
+                    <div className="stamper-slider">
+                      <div className="stamper-slider-heading">
+                        <span>{opacityLabel}</span>
+                        <span className="stamper-slider-value">
+                          {Math.round(clampOpacity(placement[key].opacity) * 100)}%
+                        </span>
+                      </div>
+                      <Input
+                        type="range"
+                        min="10"
+                        max="100"
+                        step="5"
+                        value={Math.round(clampOpacity(placement[key].opacity) * 100)}
+                        aria-label={opacityLabel}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const val = Number(e.target.value) / 100;
+                          setMark(key, {
+                            ...placement[key],
+                            opacity: val,
+                          });
+                        }}
+                        className={`stamper-range stamper-range-${key}`}
+                      />
+                    </div>
+                  </>
                 )}
               </DetailPanel>
             ))}
@@ -766,6 +1106,23 @@ function Owner() {
                           />
                         </FormField>
                       ))}
+                      <FormField label={`${key} opacity (%)`}>
+                        <Input
+                          type="number"
+                          min={10}
+                          max={100}
+                          step="1"
+                          value={Math.round(
+                            clampOpacity(placement[key].opacity) * 100,
+                          )}
+                          onChange={(e) =>
+                            setMark(key, {
+                              ...placement[key],
+                              opacity: Number(e.target.value) / 100,
+                            })
+                          }
+                        />
+                      </FormField>
                     </div>
                   </fieldset>
                 ))}
@@ -791,10 +1148,18 @@ function Owner() {
                   .filter((key) => placement[key].show && urls[key])
                   .map((key) => {
                     const mark = placement[key];
+                    const markOpacity = clampOpacity(mark.opacity);
+                    const previewOpacity =
+                      activeDrag === key
+                        ? Math.min(markOpacity, 0.7)
+                        : markOpacity;
                     return (
                       <div
                         key={key}
-                        className={`stamp-mark stamp-mark-${key}`}
+                        className={cn(
+                          `stamp-mark stamp-mark-${key}`,
+                          mark.y < 0.05 && "is-near-top",
+                        )}
                         style={{
                           left: `${mark.x * 100}%`,
                           top: `${mark.y * 100}%`,
@@ -816,9 +1181,8 @@ function Owner() {
                           disabled={busy}
                           onPointerDown={(e) => start(e, key)}
                           onPointerMove={move}
-                          onPointerUp={() => {
-                            drag.current = undefined;
-                          }}
+                          onPointerUp={stopDrag}
+                          onPointerCancel={stopDrag}
                           onKeyDown={(e) => {
                             if (
                               ![
@@ -865,7 +1229,11 @@ function Owner() {
                             );
                           }}
                         >
-                          <img src={urls[key]} alt={key} />
+                          <img
+                            src={urls[key]}
+                            alt={key}
+                            style={{ opacity: previewOpacity }}
+                          />
                         </button>
                         {/* design-standard §7 exemption: stamper canvas */}
                         {/* eslint-disable-next-line local/feature-policy */}
@@ -876,9 +1244,8 @@ function Owner() {
                           disabled={busy}
                           onPointerDown={(e) => start(e, key, true)}
                           onPointerMove={move}
-                          onPointerUp={() => {
-                            drag.current = undefined;
-                          }}
+                          onPointerUp={stopDrag}
+                          onPointerCancel={stopDrag}
                           onKeyDown={(e) => {
                             if (
                               ![

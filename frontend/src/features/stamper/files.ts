@@ -5,27 +5,37 @@ import type { RasterPage } from "./export";
 export type LocalDocument = {
   name: string;
   pages: number;
+  kind?: "pdf" | "image";
+  sourcePdfBytes?: Uint8Array;
   page: (
     index: number,
     dpi: 120 | 150,
     signal?: AbortSignal,
+    format?: "png" | "jpeg",
   ) => Promise<RasterPage>;
   dispose: () => void;
 };
 const maxBytes = 20 * 1024 * 1024,
-  maxPixels = 16_000_000;
+  maxPixels = 16_000_000,
+  maxMarkEdge = 1200,
+  jpegQuality = 0.88;
 const check = (signal?: AbortSignal) => {
   if (signal?.aborted)
     throw new DOMException("File owner changed.", "AbortError");
 };
-async function pngCanvas(canvas: HTMLCanvasElement): Promise<PdfImage> {
+async function encodeCanvas(
+  canvas: HTMLCanvasElement,
+  format: "png" | "jpeg" = "png",
+): Promise<PdfImage> {
+  const mime = format === "jpeg" ? "image/jpeg" : "image/png";
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(Error("Image could not be encoded."))),
-      "image/png",
+      mime,
+      format === "jpeg" ? jpegQuality : undefined,
     ),
   );
-  return { format: "png", bytes: new Uint8Array(await blob.arrayBuffer()) };
+  return { format, bytes: new Uint8Array(await blob.arrayBuffer()) };
 }
 /** Read declared raster bounds before a browser allocates the decoded pixels. */
 async function checkRasterHeader(blob: Blob) {
@@ -79,7 +89,7 @@ async function checkRasterHeader(blob: Blob) {
   if (width * height > maxPixels)
     throw Error("Image exceeds 16 million pixels.");
 }
-async function decodeImage(blob: Blob, svg = false) {
+async function decodeImage(blob: Blob, svg = false, maxEdge?: number) {
   if (!svg) await checkRasterHeader(blob);
   // Chromium does not support SVG Blob inputs to createImageBitmap. Decode the
   // already-sanitized inert SVG through an ephemeral image, then rasterize it.
@@ -102,7 +112,7 @@ async function decodeImage(blob: Blob, svg = false) {
       if (!ctx) throw Error("Image decoder unavailable.");
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
       return {
-        image: await pngCanvas(canvas),
+        image: await encodeCanvas(canvas, "png"),
         width: canvas.width,
         height: canvas.height,
       };
@@ -121,17 +131,24 @@ async function decodeImage(blob: Blob, svg = false) {
       bitmap.width * bitmap.height > maxPixels
     )
       throw Error("Image exceeds 16 million pixels.");
+    const scale =
+      maxEdge && Math.max(bitmap.width, bitmap.height) > maxEdge
+        ? maxEdge / Math.max(bitmap.width, bitmap.height)
+        : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
+    canvas.width = width;
+    canvas.height = height;
     try {
       const ctx = canvas.getContext("2d");
       if (!ctx) throw Error("Image decoder unavailable.");
-      ctx.drawImage(bitmap, 0, 0);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      const format = blob.type === "image/jpeg" ? "jpeg" : "png";
       return {
-        image: await pngCanvas(canvas),
-        width: bitmap.width,
-        height: bitmap.height,
+        image: await encodeCanvas(canvas, format),
+        width,
+        height,
       };
     } finally {
       canvas.width = 0;
@@ -157,7 +174,7 @@ export async function readMark(
   } else {
     if (!["image/png", "image/jpeg"].includes(file.type))
       throw Error("Choose PNG, JPEG or SVG.");
-    const decoded = await decodeImage(file);
+    const decoded = await decodeImage(file, false, maxMarkEdge);
     result = decoded.image;
   }
   check(signal);
@@ -177,6 +194,7 @@ export async function readLocalDocument(
     return {
       name: file.name,
       pages: 1,
+      kind: "image",
       page: async (index, _dpi, readSignal) => {
         check(readSignal);
         if (!active || index !== 0) throw Error("Page is unavailable.");
@@ -196,7 +214,7 @@ export async function readLocalDocument(
   const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const task = pdfjs.getDocument({
-    data: bytes,
+    data: bytes.slice(),
     useSystemFonts: false,
     standardFontDataUrl: "/pdfjs/standard_fonts/",
     cMapUrl: "/pdfjs/cmaps/",
@@ -228,10 +246,12 @@ export async function readLocalDocument(
     if (pixels > 60_000_000)
       throw Error("PDF exceeds the 60 million pixel export budget.");
     let active = true;
-    return {
+    const doc: LocalDocument = {
       name: file.name,
       pages: pdf.numPages,
-      page: async (index, dpi, readSignal) => {
+      kind: "pdf",
+      sourcePdfBytes: bytes,
+      page: async (index, dpi, readSignal, format = "png") => {
         check(readSignal);
         if (!active || index < 0 || index >= pdf.numPages)
           throw Error("Page is unavailable.");
@@ -248,7 +268,7 @@ export async function readLocalDocument(
           check(readSignal);
           if (!active) throw Error("Page owner changed.");
           return {
-            image: await pngCanvas(canvas),
+            image: await encodeCanvas(canvas, format),
             width: canvas.width,
             height: canvas.height,
           };
@@ -261,10 +281,12 @@ export async function readLocalDocument(
       },
       dispose: () => {
         active = false;
+        doc.sourcePdfBytes = undefined;
         signal?.removeEventListener("abort", abort);
         void task.destroy();
       },
     };
+    return doc;
   } catch (e) {
     signal?.removeEventListener("abort", abort);
     await task.destroy();

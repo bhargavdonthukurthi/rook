@@ -1,5 +1,5 @@
 import { beforeAll, afterAll, afterEach, test, expect, vi } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOption, optionLabels, shownOption } from "../../test/select";
@@ -57,7 +57,13 @@ test("apply-to defaults to this page, offers all and last pages, and exports wit
   const { user, stamp } = await setup(3);
   const scope = screen.getByLabelText("Apply to");
   expect(shownOption(scope)).toBe("This page (page 1)");
-  expect(await optionLabels(user, scope)).toEqual(["This page (page 1)", "All pages (3)", "Last page (page 3)"]);
+  expect(await optionLabels(user, scope)).toEqual([
+    "This page (page 1)",
+    "Custom pages",
+    "Per-page placement",
+    "All pages (3)",
+    "Last page (page 3)",
+  ]);
 
   // Default scope keeps the previous behaviour: only the previewed page is stamped.
   await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
@@ -107,4 +113,47 @@ test("canvas marks keep their keyboard alternatives", async () => {
   await user.click(screen.getByText("Fine-tune coordinates & sizing (%)"));
   expect(screen.getByLabelText("stamp x (%)")).toHaveValue(56);
   expect(screen.getByRole("button", { name: "Resize stamp" })).toBeVisible();
+});
+
+test("custom pages and per-page placement export multiple chosen pages and preserve independent placements", async () => {
+  const { user, stamp } = await setup(3);
+  const scope = screen.getByLabelText("Apply to");
+
+  await chooseOption(user, scope, "Custom pages");
+  const pagesInput = screen.getByLabelText("Selected pages");
+  await user.clear(pagesInput);
+  await user.type(pagesInput, "1, 3");
+  expect(screen.getAllByText("Applied on 2 pages (1, 3)")).toHaveLength(2);
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
+  expect(stamp.mock.calls[0]![3]).toBe("custom");
+  expect(stamp.mock.calls[0]![4]).toEqual({ customPages: [0, 2] });
+  expect(
+    await screen.findByText(/Marks were applied to pages 1, 3\./),
+  ).toBeVisible();
+
+  await chooseOption(user, scope, "Per-page placement");
+  expect(screen.getByText("Stamped pages: 1")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("img", { name: "Document page 2" });
+  // Page 2 starts with marks hidden until toggled on.
+  expect(screen.getByLabelText("Show stamp")).not.toBeChecked();
+  await user.click(screen.getByLabelText("Show signature"));
+  expect(screen.getByText("Stamped pages: 1-2")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(2));
+  expect(stamp.mock.calls[1]![3]).toBe("perPage");
+  expect(
+    await screen.findByText(/Marks were applied to pages 1-2\./),
+  ).toBeVisible();
+});
+
+test("mark opacity updates preview translucency", async () => {
+  await setup(1);
+  const slider = screen.getByLabelText("Stamp opacity");
+  fireEvent.change(slider, { target: { value: "55" } });
+  expect(screen.getByRole("img", { name: "stamp" })).toHaveStyle({
+    opacity: "0.55",
+  });
 });

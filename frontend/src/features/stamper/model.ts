@@ -4,14 +4,36 @@ export type Mark = {
   y: number;
   width: number;
   height: number;
+  opacity?: number;
   show: boolean;
 };
-export type Placement = { pageIndex: number; stamp: Mark; signature: Mark };
+export type PageMarks = { stamp: Mark; signature: Mark };
+export type Placement = PageMarks & { pageIndex: number };
+export type PerPagePlacements = Record<number, PageMarks>;
 export const defaultPlacement: Placement = {
   pageIndex: 0,
-  stamp: { x: 0.55, y: 0.65, width: 0.19, height: 95 / 700, show: true },
-  signature: { x: 0.15, y: 0.68, width: 0.19, height: 95 / 700, show: true },
+  stamp: {
+    x: 0.55,
+    y: 0.65,
+    width: 0.19,
+    height: 95 / 700,
+    opacity: 1,
+    show: true,
+  },
+  signature: {
+    x: 0.15,
+    y: 0.68,
+    width: 0.19,
+    height: 95 / 700,
+    opacity: 1,
+    show: true,
+  },
 };
+export function clampOpacity(opacity: number | undefined): number {
+  if (opacity === undefined) return 1;
+  if (!Number.isFinite(opacity)) throw Error("Invalid mark opacity");
+  return Math.min(1, Math.max(0.1, opacity));
+}
 export function clampMark(mark: Mark): Mark {
   if (![mark.x, mark.y, mark.width, mark.height].every(Number.isFinite))
     throw Error("Invalid placement");
@@ -19,6 +41,9 @@ export function clampMark(mark: Mark): Mark {
     height = Math.min(0.8, Math.max(0.02, mark.height));
   return {
     ...mark,
+    ...(mark.opacity !== undefined
+      ? { opacity: clampOpacity(mark.opacity) }
+      : {}),
     width,
     height,
     x: Math.min(1 - width, Math.max(0, mark.x)),
@@ -33,6 +58,73 @@ export function markRect(mark: Mark, width: number, height: number) {
     width: m.width * width,
     height: m.height * height,
   };
+}
+/** Parse 1-based page numbers and ranges (e.g. "1, 3, 5-7") into sorted 0-based indexes. */
+export function parsePageSelection(
+  input: string,
+  pageCount: number,
+): { pages: number[]; invalid: string[] } {
+  const selected = new Set<number>();
+  const invalid: string[] = [];
+  const tokens = input
+    .split(/[,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  for (const token of tokens) {
+    const range = /^(\d+)\s*-\s*(\d+)$/.exec(token);
+    if (range) {
+      const start = Number(range[1]);
+      const end = Number(range[2]);
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 1 ||
+        end < 1 ||
+        start > pageCount ||
+        end > pageCount
+      ) {
+        invalid.push(token);
+        continue;
+      }
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      for (let p = lo; p <= hi; p++) selected.add(p - 1);
+      continue;
+    }
+    if (/^\d+$/.test(token)) {
+      const page = Number(token);
+      if (page >= 1 && page <= pageCount) {
+        selected.add(page - 1);
+      } else {
+        invalid.push(token);
+      }
+      continue;
+    }
+    invalid.push(token);
+  }
+  return { pages: [...selected].sort((a, b) => a - b), invalid };
+}
+/** Format sorted 0-based page indexes as compact 1-based ranges (e.g. "1, 3, 5-7"). */
+export function formatPageSelection(indices: number[]): string {
+  const unique = [...new Set(indices.filter((n) => Number.isInteger(n) && n >= 0))].sort(
+    (a, b) => a - b,
+  );
+  if (!unique.length) return "";
+  const parts: string[] = [];
+  let start = unique[0]!;
+  let prev = unique[0]!;
+  for (let i = 1; i < unique.length; i++) {
+    const curr = unique[i]!;
+    if (curr === prev + 1) {
+      prev = curr;
+    } else {
+      parts.push(start === prev ? `${start + 1}` : `${start + 1}-${prev + 1}`);
+      start = curr;
+      prev = curr;
+    }
+  }
+  parts.push(start === prev ? `${start + 1}` : `${start + 1}-${prev + 1}`);
+  return parts.join(", ");
 }
 const tags = new Set([
   "svg",

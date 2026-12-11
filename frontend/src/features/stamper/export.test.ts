@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
-import { PDFDocument, PDFName, PDFDict } from "pdf-lib";
-import { stampRasterPages, stampedPages } from "./export";
+import { PDFDocument, PDFName, PDFDict, degrees, StandardFonts } from "pdf-lib";
+import { stampPdfDocument, stampRasterPages, stampedPages } from "./export";
 import { defaultPlacement } from "./model";
 const png = {
   format: "png" as const,
@@ -100,4 +100,103 @@ test("page scopes list exactly the stamped pages, and only the selected scope de
       "selected",
     ),
   ).rejects.toThrow();
+});
+
+test("vector PDF export preserves source pages, deduplicates embedded marks, and supports custom/perPage/rotated pages", async () => {
+  const source = await PDFDocument.create();
+  const font = await source.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < 4; i++) {
+    const p = source.addPage([400, 600]);
+    p.drawText(`Page ${i + 1}`, { x: 40, y: 520, font, size: 16 });
+    p.setRotation(degrees(i * 90));
+  }
+  const sourceBytes = new Uint8Array(await source.save());
+
+  // Custom scope stamping pages 1, 3, and 4 (0, 2, 3)
+  const customBlob = await stampPdfDocument(
+    sourceBytes,
+    {
+      ...defaultPlacement,
+      stamp: { ...defaultPlacement.stamp, opacity: 0.65 },
+      signature: { ...defaultPlacement.signature, show: false },
+    },
+    { stamp: png, signature: png },
+    "custom",
+    { customPages: [0, 2, 3] },
+  );
+  // Vector export stays compact (well under 50 KB overhead, no raster page images).
+  expect(customBlob.size - sourceBytes.length).toBeLessThan(20_000);
+  const customPdf = await PDFDocument.load(await customBlob.arrayBuffer());
+  const xObjects = customPdf
+    .getPages()
+    .map((p) =>
+      p.node.Resources()?.lookupMaybe(PDFName.of("XObject"), PDFDict),
+    );
+  expect(xObjects[0]?.keys().length).toBe(1);
+  expect(xObjects[1]?.keys().length ?? 0).toBe(0);
+  expect(xObjects[2]?.keys().length).toBe(1);
+  expect(xObjects[3]?.keys().length).toBe(1);
+  // Deduplicated image XObject: pages 0, 2, and 3 reference the exact same PDFRef.
+  const ref0 = xObjects[0]!.get(xObjects[0]!.keys()[0]!);
+  const ref2 = xObjects[2]!.get(xObjects[2]!.keys()[0]!);
+  const ref3 = xObjects[3]!.get(xObjects[3]!.keys()[0]!);
+  expect(ref2).toEqual(ref0);
+  expect(ref3).toEqual(ref0);
+  // Translucent opacity creates an ExtGState entry on stamped pages.
+  expect(
+    customPdf.getPage(0).node.Resources()?.lookupMaybe(PDFName.of("ExtGState"), PDFDict)
+      ?.keys().length,
+  ).toBeGreaterThan(0);
+
+  // Per-page scope stamps independent marks on pages 0 and 2 only.
+  const perPageBlob = await stampPdfDocument(
+    sourceBytes,
+    defaultPlacement,
+    { stamp: png, signature: png },
+    "perPage",
+    {
+      perPage: {
+        0: {
+          stamp: { ...defaultPlacement.stamp, show: true },
+          signature: { ...defaultPlacement.signature, show: false },
+        },
+        2: {
+          stamp: { ...defaultPlacement.stamp, show: false },
+          signature: { ...defaultPlacement.signature, show: true },
+        },
+      },
+    },
+  );
+  const perPagePdf = await PDFDocument.load(await perPageBlob.arrayBuffer());
+  expect(
+    perPagePdf
+      .getPages()
+      .map(
+        (p) =>
+          p.node
+            .Resources()
+            ?.lookupMaybe(PDFName.of("XObject"), PDFDict)
+            ?.keys().length ?? 0,
+      ),
+  ).toEqual([1, 0, 1, 0]);
+});
+
+test("stampedPages resolves custom and perPage scopes accurately", () => {
+  expect(
+    stampedPages(5, 0, "custom", { customPages: [3, 1, 9, 1] }),
+  ).toEqual([1, 3]);
+  expect(
+    stampedPages(4, 0, "perPage", {
+      perPage: {
+        0: {
+          stamp: { ...defaultPlacement.stamp, show: false },
+          signature: { ...defaultPlacement.signature, show: false },
+        },
+        2: {
+          stamp: { ...defaultPlacement.stamp, show: true },
+          signature: { ...defaultPlacement.signature, show: false },
+        },
+      },
+    }),
+  ).toEqual([2]);
 });

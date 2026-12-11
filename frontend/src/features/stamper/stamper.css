@@ -253,6 +253,19 @@
   align-items: center;
   gap: var(--space-8);
 }
+.stamper-page-selection {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+.stamper-page-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
 .stamper-slider {
   display: grid;
   gap: var(--space-4);
@@ -365,33 +378,49 @@
   position: absolute;
   border-radius: var(--radius-control);
   border: 2px dashed var(--border-strong);
+  background: transparent;
 }
 .stamp-mark-stamp {
   border-color: var(--danger-fg);
-  background: var(--danger-bg);
+  background: transparent;
+}
+.stamp-mark-stamp:hover,
+.stamp-mark-stamp:focus-within {
+  background: color-mix(in srgb, var(--danger-fg) 4%, transparent);
 }
 .stamp-mark-signature {
   border-color: var(--success-fg);
-  background: var(--success-bg);
+  background: transparent;
+}
+.stamp-mark-signature:hover,
+.stamp-mark-signature:focus-within {
+  background: color-mix(in srgb, var(--success-fg) 4%, transparent);
 }
 .stamp-handle-badge {
   position: absolute;
-  top: 0;
-  left: 0;
+  bottom: calc(100% + var(--space-2));
+  left: calc(var(--space-2) * -1);
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-8);
+  padding: var(--space-2) var(--space-6);
   font-size: var(--font-small);
   line-height: var(--line-small);
   font-weight: 600;
   /* Light text on the strong tone in light theme, dark text on the light tone in dark theme. */
   color: var(--surface);
-  border-bottom-right-radius: var(--radius-control);
+  border-radius: var(--radius-badge);
   letter-spacing: 0.05em;
   pointer-events: none;
   user-select: none;
   z-index: 2;
+}
+.stamp-mark.is-near-top .stamp-handle-badge {
+  bottom: auto;
+  top: 0;
+  left: 0;
+  border-radius: 0;
+  border-bottom-right-radius: var(--radius-control);
 }
 .stamp-handle-badge svg {
   width: var(--space-12);
@@ -424,6 +453,7 @@
   max-height: 90%;
   object-fit: contain;
   pointer-events: none;
+  transition: opacity var(--motion-fast) ease-out;
 }
 .stamp-resize {
   position: absolute;
