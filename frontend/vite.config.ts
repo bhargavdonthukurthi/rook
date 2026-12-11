@@ -10,6 +10,29 @@ export default defineConfig({
     },
   },
   server: { port: 3000, strictPort: true },
+  build: {
+    rolldownOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (
+            id.includes("/react/") ||
+            id.includes("/react-dom/") ||
+            id.includes("/react-router")
+          )
+            return "vendor-react";
+          if (id.includes("/@tanstack/")) return "vendor-query";
+          if (id.includes("/@radix-ui/") || id.includes("/radix-ui/"))
+            return "vendor-radix";
+          if (id.includes("/@tiptap/") || id.includes("/prosemirror"))
+            return "vendor-editor";
+          if (id.includes("/pdf-lib/") || id.includes("/@pdf-lib/"))
+            return "vendor-pdf";
+          if (id.includes("/lucide-react/")) return "vendor-icons";
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     // CI runners have 2 cores: 4 workers starve timing-sensitive tests (cross-tab session lock, dropdowns).

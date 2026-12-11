@@ -301,11 +301,15 @@ pub async fn email_webhook(
     headers: HeaderMap,
     Json(payload): Json<JsonValue>,
 ) -> Result<Json<JsonValue>, AppError> {
-    let presented = headers
+    let header_token = headers
         .get("x-webhook-token")
         .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .or(query.token.as_deref());
+        .map(str::trim);
+    let presented = if state.config.is_dev_or_test_env() {
+        header_token.or(query.token.as_deref())
+    } else {
+        header_token
+    };
     email::authorize_email_webhook(
         state.config.email_webhook_secret().as_deref(),
         state.config.is_dev_or_test_env(),

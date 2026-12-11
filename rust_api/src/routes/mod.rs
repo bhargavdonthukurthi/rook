@@ -38,25 +38,92 @@ pub mod tenant;
 pub mod timesheets;
 pub mod workflows;
 
-use crate::state::AppState;
+use crate::{
+    rate_limit::{RateLimiter, rate_limit_middleware},
+    state::AppState,
+};
 use axum::{
     Router,
+    body::Body,
+    http::{HeaderValue, Request, header},
+    middleware::{Next, from_fn, from_fn_with_state},
+    response::Response,
     routing::{delete, get, patch, post, put},
 };
+use std::time::Duration;
+
+async fn security_headers_middleware(request: Request<Body>, next: Next) -> Response {
+    let is_api_path = request.uri().path().starts_with("/api/");
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    if is_api_path && !headers.contains_key(header::CACHE_CONTROL) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+    }
+    response
+}
 
 pub fn create_router(state: AppState) -> Router {
-    Router::new()
-        .route("/health", get(health::health_check))
-        .route("/healthz", get(health::health_check))
-        .route("/ready", get(health::readiness_check))
+    let dev_or_test = state.config.is_dev_or_test_env();
+    let auth_limiter = RateLimiter::new(
+        state.config.auth_rate_limit_per_min(),
+        Duration::from_secs(60),
+        dev_or_test,
+    );
+    let public_limiter = RateLimiter::new(
+        state.config.public_rate_limit_per_min(),
+        Duration::from_secs(60),
+        dev_or_test,
+    );
+
+    let auth_limited = Router::new()
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/refresh", post(auth::refresh))
-        .route("/api/v1/auth/logout", post(auth::logout))
-        .route("/api/v1/auth/me", get(auth::me))
         .route(
             "/api/v1/auth/firebase/exchange",
             post(auth::firebase_exchange),
         )
+        .layer(from_fn_with_state(auth_limiter, rate_limit_middleware));
+
+    let public_limited = Router::new()
+        .route(
+            "/api/v1/auth/invites/{token}",
+            get(employee_portal::preview_invite_handler),
+        )
+        .route(
+            "/api/v1/auth/invites/{token}/accept",
+            post(employee_portal::accept_invite_handler),
+        )
+        .route(
+            "/api/v1/public/portal/{token}",
+            get(portal::get_public_portal_view),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/respond",
+            post(portal::respond_public_quote),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/pay",
+            post(portal::pay_public_invoice),
+        )
+        .layer(from_fn_with_state(public_limiter, rate_limit_middleware));
+
+    Router::new()
+        .route("/health", get(health::health_check))
+        .route("/healthz", get(health::health_check))
+        .route("/ready", get(health::readiness_check))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/me", get(auth::me))
         .route(
             "/api/v1/observability/test-event",
             post(observability::test_observability_event),
@@ -523,14 +590,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/me/team/timesheets/status",
             post(employee_portal::my_team_status_handler),
-        )
-        .route(
-            "/api/v1/auth/invites/{token}",
-            get(employee_portal::preview_invite_handler),
-        )
-        .route(
-            "/api/v1/auth/invites/{token}/accept",
-            post(employee_portal::accept_invite_handler),
         )
         // Payroll
         .route(
@@ -1051,18 +1110,6 @@ pub fn create_router(state: AppState) -> Router {
             delete(portal::revoke_org_share_link),
         )
         .route(
-            "/api/v1/public/portal/{token}",
-            get(portal::get_public_portal_view),
-        )
-        .route(
-            "/api/v1/public/portal/{token}/respond",
-            post(portal::respond_public_quote),
-        )
-        .route(
-            "/api/v1/public/portal/{token}/pay",
-            post(portal::pay_public_invoice),
-        )
-        .route(
             "/api/v1/webhooks/email/{provider}",
             post(communications::email_webhook),
         )
@@ -1070,6 +1117,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/webhooks/stripe",
             post(portal::stripe_webhook),
         )
+        .merge(auth_limited)
+        .merge(public_limited)
+        .layer(from_fn(security_headers_middleware))
         .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state)
 }

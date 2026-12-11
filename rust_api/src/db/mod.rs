@@ -117,7 +117,58 @@ pub async fn verify_child(
 }
 
 use crate::error::AppError;
+use std::collections::{HashMap, HashSet};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::RwLock;
 use tracing::{info, warn};
+
+static SCHEMA_COLUMN_CACHE_ENABLED: AtomicBool = AtomicBool::new(false);
+static SCHEMA_COLUMN_CACHE: OnceLock<RwLock<HashMap<&'static str, HashSet<String>>>> =
+    OnceLock::new();
+
+pub fn enable_schema_column_cache() {
+    SCHEMA_COLUMN_CACHE_ENABLED.store(true, Ordering::Relaxed);
+}
+
+fn schema_column_cache() -> &'static RwLock<HashMap<&'static str, HashSet<String>>> {
+    SCHEMA_COLUMN_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+pub async fn table_columns(
+    db: &libsql::Connection,
+    table: &'static str,
+) -> Result<HashSet<String>, AppError> {
+    const ALLOWED: &[&str] = &["documents", "invoice_payments", "purchase_entries"];
+    if !ALLOWED.contains(&table) {
+        return Err(AppError::Internal("Invalid table".to_string()));
+    }
+    let use_cache = SCHEMA_COLUMN_CACHE_ENABLED.load(Ordering::Relaxed);
+    if use_cache {
+        let guard = schema_column_cache().read().await;
+        if let Some(cols) = guard.get(table) {
+            return Ok(cols.clone());
+        }
+    }
+
+    let stmt = db.prepare(&format!("PRAGMA table_info({table})")).await?;
+    let mut rows = stmt.query(()).await?;
+    let mut cols = HashSet::new();
+    while let Some(row) = rows.next().await? {
+        if let Ok(libsql::Value::Text(name)) = row.get_value(1) {
+            cols.insert(name);
+        }
+    }
+    drop(rows);
+
+    if use_cache {
+        let mut guard = schema_column_cache().write().await;
+        guard.insert(table, cols.clone());
+    }
+    Ok(cols)
+}
 
 pub fn append_pagination(
     sql: &mut String,

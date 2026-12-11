@@ -2649,5 +2649,19 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 60: Dual-Zone meta_json expression index for document PO number lookups
+    if !versions.contains(&60) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_org_po_number ON documents(org_id, json_extract(meta_json, '$.po_number')) WHERE json_extract(meta_json, '$.po_number') IS NOT NULL",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (60)",
+            (),
+        )
+        .await?;
+    }
+
     Ok(())
 }

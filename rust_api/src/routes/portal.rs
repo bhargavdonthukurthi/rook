@@ -9,7 +9,7 @@ use serde_json::{Value as JsonValue, json};
 
 use crate::{
     auth::OrgContext,
-    client_ip,
+    client_ip::ClientIp,
     db::documents::find_by_id,
     db::portal::{
         CreateShareLinkPayload, QuoteRespondPayload, create_share_link,
@@ -108,11 +108,11 @@ pub async fn get_public_portal_view(
 pub async fn respond_public_quote(
     State(state): State<AppState>,
     Path(token): Path<String>,
-    headers: HeaderMap,
+    ClientIp(client_ip): ClientIp,
     Json(payload): Json<QuoteRespondPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
-    let ip = client_ip::extract_client_ip(&headers, None).map(|ip| ip.to_string());
+    let ip = client_ip.map(|ip| ip.to_string());
     let res = respond_to_public_quote(&conn, &token, payload, ip.as_deref()).await?;
     Ok(Json(res))
 }

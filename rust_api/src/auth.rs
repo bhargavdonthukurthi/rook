@@ -893,7 +893,7 @@ where
             let key_hash = crate::db::apikeys::hash_key(token);
             let mut rows = match conn
                 .query(
-                    "SELECT ak.id, ak.org_id, ak.scopes_json, ak.created_by_user_id, ak.expires_at, ak.revoked_at, o.status AS org_status \
+                    "SELECT ak.id, ak.org_id, ak.scopes_json, ak.created_by_user_id, ak.expires_at, ak.revoked_at, ak.last_used_at, o.status AS org_status \
                      FROM api_keys ak JOIN orgs o ON o.id = ak.org_id WHERE ak.key_hash = ?1 LIMIT 1",
                     [LibsqlValue::Text(key_hash)],
                 )
@@ -968,12 +968,21 @@ where
                     .collect(),
                 _ => HashSet::new(),
             };
-            let _ = conn
-                .execute(
-                    "UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?1",
-                    [LibsqlValue::Integer(key_id)],
-                )
-                .await;
+            let stale_cutoff = (chrono::Utc::now() - chrono::Duration::minutes(5))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            let needs_touch = row
+                .get("last_used_at")
+                .and_then(|v| v.as_str())
+                .is_none_or(|ts| ts <= stale_cutoff.as_str());
+            if needs_touch {
+                let _ = conn
+                    .execute(
+                        "UPDATE api_keys SET last_used_at = datetime('now') WHERE id = ?1",
+                        [LibsqlValue::Integer(key_id)],
+                    )
+                    .await;
+            }
             return Ok(CurrentUser {
                 user_id: created_by,
                 is_super_admin: false,
@@ -1182,23 +1191,33 @@ impl OrgContext {
 
     /// Enforces that a module is enabled. Returns 403 Forbidden with
     /// `{"detail": "Module '<module>' is not enabled"}` if not enabled.
+    fn module_scope_prefix(module_name: &str) -> &'static str {
+        let canonical = crate::modules::normalize_module_id(module_name);
+        match canonical {
+            "quotes" | "invoices" => "documents",
+            other => other,
+        }
+    }
+
+    fn has_scope_for_module(&self, module_name: &str) -> bool {
+        let Some(ref scopes) = self.api_key_scopes else {
+            return true;
+        };
+        let scope_prefix = Self::module_scope_prefix(module_name);
+        let prefix = format!("{}:", scope_prefix);
+        scopes.iter().any(|s| s.starts_with(&prefix))
+    }
+
     pub async fn require_module(&self, db: &Connection, module_name: &str) -> Result<(), AppError> {
         if !self.is_module_enabled(db, module_name).await? {
             return Err(AppError::ModuleNotEnabled(module_name.to_string()));
         }
-        if let Some(ref scopes) = self.api_key_scopes {
-            let canonical = crate::modules::normalize_module_id(module_name);
-            let scope_prefix = match canonical {
-                "quotes" | "invoices" => "documents",
-                other => other,
-            };
-            let prefix = format!("{}:", scope_prefix);
-            if !scopes.iter().any(|s| s.starts_with(&prefix)) {
-                return Err(AppError::CustomForbidden(format!(
-                    "API key is missing '{}' scope",
-                    scope_prefix
-                )));
-            }
+        if !self.has_scope_for_module(module_name) {
+            let scope_prefix = Self::module_scope_prefix(module_name);
+            return Err(AppError::CustomForbidden(format!(
+                "API key is missing '{}' scope",
+                scope_prefix
+            )));
         }
         Ok(())
     }
@@ -1218,16 +1237,25 @@ impl OrgContext {
             .unwrap_or(false)
     }
 
-    /// Enforces that at least one of the given modules is enabled.
+    /// Enforces that at least one of the given modules is enabled (and covered by API-key scopes).
     pub async fn require_any_module(
         &self,
         db: &Connection,
         modules: &[&str],
     ) -> Result<(), AppError> {
+        let mut enabled_found = false;
         for module in modules {
             if self.is_module_enabled(db, module).await? {
-                return Ok(());
+                enabled_found = true;
+                if self.has_scope_for_module(module) {
+                    return Ok(());
+                }
             }
+        }
+        if enabled_found {
+            return Err(AppError::CustomForbidden(
+                "API key is missing required module scope".to_string(),
+            ));
         }
         let fallback_module = modules.first().copied().unwrap_or("unknown");
         Err(AppError::ModuleNotEnabled(fallback_module.to_string()))
@@ -1368,7 +1396,7 @@ async fn query_org_membership_raw(
         }
     };
 
-    if let Some(row) = rows.next().await? {
+    let res = if let Some(row) = rows.next().await? {
         let row_json = row_to_json(&row).map_err(|e| {
             tracing::error!("Error mapping membership row to json: {:?}", e);
             libsql::Error::Misuse(e.to_string())
@@ -1382,10 +1410,12 @@ async fn query_org_membership_raw(
             .get("role")
             .and_then(|r| if r.is_null() { None } else { r.as_str() })
             .map(|s| s.to_string());
-        Ok((role, Some(plan_id)))
+        (role, Some(plan_id))
     } else {
-        Ok((None, None))
-    }
+        (None, None)
+    };
+    drop(rows);
+    Ok(res)
 }
 
 pub async fn check_org_membership(
@@ -1557,63 +1587,28 @@ where
             return confine_employee(cached, parts.uri.path()).map_err(|r| *r);
         }
 
-        let conn_err = |label: &'static str, err: libsql::Error| {
-            tracing::error!("Database connect error {}: {:?}", label, err);
+        let conn = app_state.conn().map_err(|err| {
+            tracing::error!("Database connect error verifying org context: {:?}", err);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"detail": "Internal server error"})),
             )
                 .into_response()
-        };
-        let conn_user = app_state
-            .conn()
-            .map_err(|e| conn_err("verifying user account", e))?;
-        let conn_member = app_state
-            .conn()
-            .map_err(|e| conn_err("checking org membership", e))?;
-        let conn_modules = app_state
-            .conn()
-            .map_err(|e| conn_err("loading org modules", e))?;
+        })?;
 
-        let user_fut = async {
-            verify_jwt_user(&conn_user, user_id, claims.token_version)
-                .await
-                .map_err(|r| *r)
-        };
-        let member_fut = async {
-            query_org_membership_raw(&conn_member, user_id, org_id)
-                .await
-                .map_err(|err| {
-                    tracing::error!("Database error checking org membership: {:?}", err);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({"detail": "Internal server error"})),
-                    )
-                        .into_response()
-                })
-        };
-        let modules_fut = async {
-            active_modules_for_org(&conn_modules, org_id)
-                .await
-                .map_err(|err| match err {
-                    AppError::NotFound => (
-                        StatusCode::NOT_FOUND,
-                        Json(json!({"detail": "Organization not found"})),
-                    )
-                        .into_response(),
-                    other => {
-                        tracing::error!("Database error loading org modules: {:?}", other);
-                        (
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            Json(json!({"detail": "Internal server error"})),
-                        )
-                            .into_response()
-                    }
-                })
-        };
-
-        let (is_super_admin, (role, plan_id), enabled_modules) =
-            tokio::try_join!(user_fut, member_fut, modules_fut)?;
+        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version)
+            .await
+            .map_err(|r| *r)?;
+        let (role, plan_id) = query_org_membership_raw(&conn, user_id, org_id)
+            .await
+            .map_err(|err| {
+                tracing::error!("Database error checking org membership: {:?}", err);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            })?;
 
         let Some(plan_id) = plan_id else {
             return Err((
@@ -1622,6 +1617,29 @@ where
             )
                 .into_response());
         };
+        if !is_super_admin && role.is_none() {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(json!({"detail": "Organization not found"})),
+            )
+                .into_response());
+        }
+
+        let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| match err {
+            AppError::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"detail": "Organization not found"})),
+            )
+                .into_response(),
+            other => {
+                tracing::error!("Database error loading org modules: {:?}", other);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": "Internal server error"})),
+                )
+                    .into_response()
+            }
+        })?;
 
         let ctx = if is_super_admin {
             OrgContext {
@@ -1960,5 +1978,48 @@ mod tests {
         assert!(!verify_password_off_runtime("wrong", Some(&hash)).await);
         // No real hash (unknown/inactive account): never valid, even for the dummy password.
         assert!(!verify_password_off_runtime(DUMMY_PASSWORD, None).await);
+    }
+
+    #[tokio::test]
+    async fn require_any_module_enforces_api_key_scopes() {
+        let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let conn = db.connect().unwrap();
+        let enabled = HashSet::from([
+            "clients".to_string(),
+            "sales".to_string(),
+            "customer_accounts".to_string(),
+        ]);
+
+        let clients_only_key = OrgContext {
+            org_id: 1,
+            user_id: 10,
+            role: "member".to_string(),
+            plan_id: "starter".to_string(),
+            is_super_admin: false,
+            enabled_modules: enabled.clone(),
+            api_key_scopes: Some(HashSet::from(["clients:read".to_string()])),
+        };
+        assert!(matches!(
+            clients_only_key
+                .require_any_module(&conn, &["sales", "customer_accounts"])
+                .await,
+            Err(AppError::CustomForbidden(_))
+        ));
+
+        let sales_key = OrgContext {
+            org_id: 1,
+            user_id: 10,
+            role: "member".to_string(),
+            plan_id: "starter".to_string(),
+            is_super_admin: false,
+            enabled_modules: enabled,
+            api_key_scopes: Some(HashSet::from(["sales:write".to_string()])),
+        };
+        assert!(
+            sales_key
+                .require_any_module(&conn, &["sales", "customer_accounts"])
+                .await
+                .is_ok()
+        );
     }
 }

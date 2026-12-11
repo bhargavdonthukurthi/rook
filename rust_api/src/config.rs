@@ -193,6 +193,31 @@ impl Config {
             .collect()
     }
 
+    pub fn trusted_proxy_cidrs(&self) -> Vec<String> {
+        env::var("TRUSTED_PROXY_CIDRS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    pub fn auth_rate_limit_per_min(&self) -> u32 {
+        env::var("AUTH_RATE_LIMIT_PER_MIN")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(20)
+    }
+
+    pub fn public_rate_limit_per_min(&self) -> u32 {
+        env::var("PUBLIC_RATE_LIMIT_PER_MIN")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(60)
+    }
+
     /// Validates security-critical settings before starting the HTTP server.
     pub fn validate_api_startup(&self) -> Result<(), String> {
         if self.is_dev_or_test_env() {

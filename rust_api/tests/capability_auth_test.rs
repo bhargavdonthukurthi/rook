@@ -777,3 +777,70 @@ async fn test_role_module_and_membership_changes_apply_with_same_token() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn test_api_key_scope_enforced_on_require_any_module_credit_check() {
+    let (state, conn) = setup_full_db("{}").await;
+    set_org_caps(&conn, &["dashboard", "clients", "sales", "customer_accounts"], false).await;
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name) VALUES (1, 1, 'Credit Check Client')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let clients_only_key = rust_api::db::apikeys::create_api_key(
+        &conn,
+        1,
+        1,
+        rust_api::db::apikeys::ApiKeyPayload {
+            name: "clients-only".to_string(),
+            scopes: vec!["clients:read".to_string()],
+            expires_in_days: None,
+        },
+    )
+    .await
+    .unwrap();
+    let clients_only_token = clients_only_key["api_key"].as_str().unwrap().to_string();
+
+    let scoped_key = rust_api::db::apikeys::create_api_key(
+        &conn,
+        1,
+        1,
+        rust_api::db::apikeys::ApiKeyPayload {
+            name: "credit-reader".to_string(),
+            scopes: vec![
+                "clients:read".to_string(),
+                "customer_accounts:read".to_string(),
+            ],
+            expires_in_days: None,
+        },
+    )
+    .await
+    .unwrap();
+    let scoped_token = scoped_key["api_key"].as_str().unwrap().to_string();
+
+    let app = create_router(state);
+
+    let denied_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/customer-accounts/1/credit-check")
+        .header("authorization", format!("Bearer {}", clients_only_token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(denied_req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let allowed_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/customer-accounts/1/credit-check")
+        .header("authorization", format!("Bearer {}", scoped_token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(allowed_req).await.unwrap().status(),
+        StatusCode::OK
+    );
+}

@@ -583,15 +583,10 @@ pub async fn record_purchase_bill(
         .map(|s| crate::db::documents::normalize_tax_category(Some(s)).to_string())
         .unwrap_or_else(|| "standard".to_string());
 
-    let mut has_tax_cols = false;
-    if let Ok(mut p_rows) = tx.query("PRAGMA table_info(purchase_entries)", ()).await {
-        while let Ok(Some(r)) = p_rows.next().await {
-            if r.get::<String>(1).ok().as_deref() == Some("tax_minor") {
-                has_tax_cols = true;
-                break;
-            }
-        }
-    }
+    let has_tax_cols = crate::db::table_columns(&tx, "purchase_entries")
+        .await
+        .map(|cols| cols.contains("tax_minor"))
+        .unwrap_or(false);
 
     if has_tax_cols {
         tx.execute(

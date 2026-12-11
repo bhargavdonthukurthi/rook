@@ -15,6 +15,7 @@ pub mod error;
 pub mod export;
 pub mod migrations;
 pub mod modules;
+pub mod rate_limit;
 pub mod routes;
 pub mod state;
 pub mod storage;

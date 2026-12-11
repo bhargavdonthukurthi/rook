@@ -81,34 +81,51 @@ pub async fn aging(
     let (currency, today) = org_currency_and_today(conn, org_id).await?;
     let day = as_of.unwrap_or(&today);
 
-    let mut client_rows = conn
-        .query(
-            "SELECT id, name, phone, contact_name, meta_json FROM clients WHERE org_id = ?",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await?;
+    let needle = q.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
+    let mut client_sql =
+        "SELECT id, name, phone, contact_name FROM clients WHERE org_id = ?".to_string();
+    let mut client_args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(ref n) = needle {
+        client_sql.push_str(
+            " AND INSTR(LOWER(COALESCE(name, '') || ' ' || COALESCE(phone, '') || ' ' || COALESCE(contact_name, '')), ?) > 0",
+        );
+        client_args.push(LibsqlValue::Text(n.clone()));
+    }
+
+    let mut client_rows = conn.query(&client_sql, client_args).await?;
 
     let mut clients = Vec::new();
     while let Some(r) = client_rows.next().await? {
         clients.push(crate::db::row::row_to_json(&r)?);
     }
-
-    let mut entry_rows = conn
-        .query(
-            "SELECT id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, reference_no, status, related_entry_id \
-             FROM account_entries WHERE org_id = ? AND status = 'active'",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await?;
+    drop(client_rows);
 
     let mut by_client: HashMap<i64, Vec<JsonValue>> = HashMap::new();
-    while let Some(r) = entry_rows.next().await? {
-        let mut entry = crate::db::row::row_to_json(&r)?;
-        if let Some(obj) = entry.as_object_mut() {
-            obj.insert("lines".to_string(), json!([]));
+    if !clients.is_empty() {
+        let mut entry_sql = "SELECT id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, reference_no, status, related_entry_id \
+             FROM account_entries WHERE org_id = ? AND status = 'active'"
+            .to_string();
+        let mut entry_args = vec![LibsqlValue::Integer(org_id)];
+        if as_of.is_some() {
+            entry_sql.push_str(" AND substr(entry_date, 1, 10) <= ?");
+            entry_args.push(LibsqlValue::Text(day.to_string()));
         }
-        let cid = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
-        by_client.entry(cid).or_default().push(entry);
+        if needle.is_some() && clients.len() <= 500 {
+            let placeholders = vec!["?"; clients.len()].join(", ");
+            entry_sql.push_str(&format!(" AND client_id IN ({placeholders})"));
+            for client in &clients {
+                let cid = client.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                entry_args.push(LibsqlValue::Integer(cid));
+            }
+        }
+
+        let mut entry_rows = conn.query(&entry_sql, entry_args).await?;
+        while let Some(r) = entry_rows.next().await? {
+            let entry = crate::db::row::row_to_json(&r)?;
+            let cid = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
+            by_client.entry(cid).or_default().push(entry);
+        }
+        drop(entry_rows);
     }
 
     let mut out: Vec<JsonValue> = Vec::new();
@@ -116,23 +133,12 @@ pub async fn aging(
 
     for client in &clients {
         let cid = client.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let mut entries = match by_client.get(&cid) {
-            Some(e) => e.clone(),
-            None => continue,
+        let entries = match by_client.get(&cid) {
+            Some(e) if !e.is_empty() => e,
+            _ => continue,
         };
 
-        if as_of.is_some() {
-            entries.retain(|e| {
-                let ed = e.get("entry_date").and_then(|s| s.as_str()).unwrap_or("");
-                let ed_clean = if ed.len() >= 10 { &ed[..10] } else { ed };
-                ed_clean <= day
-            });
-        }
-        if entries.is_empty() {
-            continue;
-        }
-
-        let computed = customer_accounts::compute_statement(&entries, day);
+        let computed = customer_accounts::compute_statement(entries, day);
         let computed_entries = computed.entries;
 
         let mut buckets_map: HashMap<&'static str, i64> = BUCKETS.iter().map(|&b| (b, 0)).collect();

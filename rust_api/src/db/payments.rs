@@ -86,16 +86,7 @@ pub async fn get_paid_minor(
 }
 
 async fn get_payment_columns(db: &Connection) -> Result<HashSet<String>, AppError> {
-    let mut set = HashSet::new();
-    let stmt = db.prepare("PRAGMA table_info(invoice_payments)").await?;
-    let mut rows = stmt.query(()).await?;
-    while let Some(row) = rows.next().await? {
-        let r = row_to_json(&row)?;
-        if let Some(name) = r.get("name").and_then(|v| v.as_str()) {
-            set.insert(name.to_string());
-        }
-    }
-    Ok(set)
+    crate::db::table_columns(db, "invoice_payments").await
 }
 
 pub async fn list_payments(

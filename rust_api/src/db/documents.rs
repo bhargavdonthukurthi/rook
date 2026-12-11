@@ -1163,15 +1163,7 @@ pub async fn claim_reference(
 }
 
 pub async fn get_document_columns(db: &Connection) -> Result<HashSet<String>, AppError> {
-    let stmt = db.prepare("PRAGMA table_info(documents)").await?;
-    let mut rows = stmt.query(()).await?;
-    let mut cols = HashSet::new();
-    while let Some(row) = rows.next().await? {
-        if let Ok(LibsqlValue::Text(name)) = row.get_value(1) {
-            cols.insert(name);
-        }
-    }
-    Ok(cols)
+    crate::db::table_columns(db, "documents").await
 }
 
 const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, kind, reference, \
