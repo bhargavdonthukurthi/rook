@@ -56,7 +56,7 @@ import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { parseBankDetails } from "../../domain/bank-details";
-import { maskSecret } from "../employees/model";
+import { maskSecret } from "../employees/public";
 import { safeMessage } from "../../api/errors";
 import { useItems } from "../../api/items";
 import { useProjects, useResourceAction } from "../../api/resource-hooks";

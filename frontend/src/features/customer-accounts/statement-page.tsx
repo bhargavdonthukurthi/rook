@@ -41,7 +41,7 @@ import {
 } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { today as todayFor } from "../../domain/dates";
-import { PriceListSelect } from "../price-book/price-list-select";
+import { PriceListSelect } from "../price-book/public";
 import { CreditTermsDialog } from "./credit-terms-dialog";
 import { daysText } from "./credit-model";
 import { EntryTable } from "./entry-table";

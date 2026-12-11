@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
 import { screen, within, act, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
-import { writeRecovery } from "../employee-finance/recovery";
+import { writeRecovery } from "../../api/write-recovery";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOption, optionLabels, shownOption } from "../../test/select";
 export const run = {

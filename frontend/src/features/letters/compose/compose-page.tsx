@@ -32,15 +32,15 @@ import {
   useUpdateLetter,
   type LetterRow,
 } from "../../../api/letters";
-import { useEmployees } from "../../employees/hooks";
-import type { Employee } from "../../employees/model";
+import { useEmployees } from "../../employees/public";
+import type { Employee } from "../../employees/public";
 import { documentId } from "../model";
-import { downloadBlob, sharePdf, type ShareOutcome } from "../../customer-accounts/share";
-import { whatsappLink } from "../../customer-accounts/model";
-import { headerLeftOutOnCanvas } from "../../documents/templates/canvas/letterhead-in-effect";
-import { introspectTemplateInputs } from "../../documents/templates/template-introspection";
-import type { TemplateLibrary } from "../../documents/templates/template-model";
-import { useMediaQuery } from "../../documents/templates/use-media-query";
+import { downloadBlob, sharePdf, type ShareOutcome } from "../../customer-accounts/public";
+import { whatsappLink } from "../../customer-accounts/public";
+import { headerLeftOutOnCanvas } from "../../documents/public";
+import { introspectTemplateInputs } from "../../documents/public";
+import type { TemplateLibrary } from "../../documents/public";
+import { useMediaQuery } from "../../documents/public";
 import {
   BLANK_STARTER_KEY,
   buildPayload,

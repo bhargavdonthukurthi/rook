@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { groupModules, moduleGroupDefs } from "./module-groups";
-import { moduleLabels } from "../organizations/presets";
-import { moduleDescriptions } from "../organizations/module-descriptions";
+import { moduleLabels } from "../organizations/public";
+import { moduleDescriptions } from "../organizations/public";
 
 describe("groupModules", () => {
   test("splits the registry into the named groups, retail first, with nothing lost or repeated", () => {

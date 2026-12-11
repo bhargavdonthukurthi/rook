@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { employeeSchema } from "../employees/model";
+import { employeeSchema } from "../employees/public";
 import { timesheetSchema } from "./model";
 import {
   monthRange,

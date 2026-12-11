@@ -23,9 +23,9 @@ import { projectsApi } from "../../api/projects";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import type { DocumentDraft } from "../../domain/document";
-import { useDocument, useInvalidateDocuments } from "../documents/hooks";
-import { DocumentEditor } from "../documents/document-editor";
-import { documentPayload, toDraft, type DocumentRow } from "../documents/model";
+import { useDocument, useInvalidateDocuments } from "../documents/public";
+import { DocumentEditor } from "../documents/public";
+import { documentPayload, toDraft, type DocumentRow } from "../documents/public";
 import {
   quoteInvoiceDraft,
   invoiceEditorDraft,

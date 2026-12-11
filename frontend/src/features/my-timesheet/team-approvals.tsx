@@ -17,14 +17,14 @@ import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
 import { employeePortalApi } from "../../api/employee-portal";
 import { formatHours } from "../../domain/number-format";
-import { useOwnedAction } from "../employee-finance/hooks";
-import { timesheetResources } from "../timesheets/hooks";
+import { useOwnedAction } from "../../api/owned-action";
+import { timesheetResources } from "../timesheets/public";
 import {
   formatShortDate,
   sumHours,
   weekDates,
   type Timesheet,
-} from "../timesheets/model";
+} from "../timesheets/public";
 
 type TeamWeek = {
   key: string;

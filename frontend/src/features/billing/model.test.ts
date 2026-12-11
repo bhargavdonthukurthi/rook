@@ -12,7 +12,7 @@ import {
   LinkedInvoiceWorkflow,
 } from "./model";
 import { dateOnly } from "../../domain/dates";
-import { documentRowSchema } from "../documents/model";
+import { documentRowSchema } from "../documents/public";
 import { coreOrg, coreProject } from "../../test/core-fixtures";
 const contract = {
   id: 1,

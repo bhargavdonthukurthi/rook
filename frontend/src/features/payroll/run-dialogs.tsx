@@ -16,7 +16,7 @@ import {
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { useEmployees } from "../employees/hooks";
+import { useEmployees } from "../employees/public";
 import { ApiError } from "../../api/errors";
 import { payrollApi } from "../../api/payroll";
 import { localCalendarDate, dateOnlySchema } from "../../domain/dates";

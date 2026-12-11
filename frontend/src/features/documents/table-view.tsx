@@ -8,6 +8,7 @@ import {
   subtotalMinor,
 } from "../../domain/custom-table";
 import { exponentForCurrency, toMinor } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import { MoneyText } from "../../design-system";
 import { getColumnWidth, getColumnAlignment } from "./table-editor";
 
@@ -33,10 +34,11 @@ function formatNumericAmountCell(raw: string, currency: string): string | null {
   const exponent = exponentForCurrency(currency);
   const minor = toMinor(value, exponent);
   const major = minor / 10 ** exponent;
-  return new Intl.NumberFormat("en-US", {
+  return formatNumber(major, {
+    locale: "en-US",
     minimumFractionDigits: exponent,
     maximumFractionDigits: exponent,
-  }).format(major);
+  });
 }
 
 /** Specialized merged document table, shared by authoring details. No entity list chrome. */

@@ -18,12 +18,12 @@ import { canManage } from "../../auth/permissions";
 import { billingApi } from "../../api/billing";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
-import { useInvalidateDocuments } from "../documents/hooks";
+import { useInvalidateDocuments } from "../documents/public";
 import {
   documentPayload,
   effectiveCurrency,
   type DocumentRow,
-} from "../documents/model";
+} from "../documents/public";
 import { quoteInvoiceDraft, retentionEligible } from "./model";
 export function DocumentBillingActions({
   row,

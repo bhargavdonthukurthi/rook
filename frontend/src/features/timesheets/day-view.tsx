@@ -130,8 +130,7 @@ export function DayView({
           {rest && logged.length === 0 && <> A rest day.</>}
         </p>
       </div>
-      <div className="table-surface">
-        <DataTable<DayRow>
+      <DataTable<DayRow>
           mode="client"
           label="Daily timesheets"
           data={rows}
@@ -235,7 +234,6 @@ export function DayView({
             ),
           ]}
         />
-      </div>
     </div>
   );
 }

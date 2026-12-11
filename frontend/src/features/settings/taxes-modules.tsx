@@ -61,8 +61,8 @@ import {
   orgTaxJurisdiction,
   type TaxForm,
 } from "./schemas";
-import { moduleLabels, presets } from "../organizations/presets";
-import { moduleDescription } from "../organizations/module-descriptions";
+import { moduleLabels, presets } from "../organizations/public";
+import { moduleDescription } from "../organizations/public";
 import { groupModules } from "./module-groups";
 import {
   autoEnabledNotice,
@@ -70,7 +70,7 @@ import {
   enabledDependents,
   moduleRequires,
   withRequirements,
-} from "../organizations/module-rules";
+} from "../organizations/public";
 import { cn } from "../../design-system/utils";
 import { SettingsSection } from "../../layouts";
 import { SalesTaxSection } from "./sales-tax-section";

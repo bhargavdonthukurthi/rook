@@ -16,6 +16,7 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
+  ListHeader,
   MoneyText,
   StatusBadge,
   SummaryStrip,
@@ -42,7 +43,7 @@ import type { PaymentApplicationRecord } from "../../domain/payment-application"
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
-import { useBrandedStyledSpec } from "../documents/document-style";
+import { useBrandedStyledSpec } from "../documents/public";
 import { safeMessage } from "../../api/errors";
 import { normalizeCurrency } from "../../domain/money";
 import type { PdfDocumentSpec } from "../../document-engine";
@@ -288,7 +289,6 @@ export function PaymentApplicationsListPage() {
       <ListPage
         title="Subcontractor Payment Applications"
         description="Automated cumulative progress tracking, retention calculations, and invoice conversions."
-        actions={newButton}
         metrics={
           <SummaryStrip label="Payment applications summary">
             <SummaryTile
@@ -354,7 +354,19 @@ export function PaymentApplicationsListPage() {
           </SummaryStrip>
         }
         filters={
-          <TabsList label="Payment application status">
+          <>
+            <ListHeader
+              icon={<FileSpreadsheet />}
+              objectLabel="Payment applications"
+              title="All payment applications"
+              primaryAction={newButton}
+              resultCount={
+                query.isPending || query.isError
+                  ? undefined
+                  : `${filteredData.length} ${filteredData.length === 1 ? "application" : "applications"}`
+              }
+            />
+            <TabsList label="Payment application status">
             <TabsTrigger value="all" count={allApps.length}>
               All
             </TabsTrigger>
@@ -389,6 +401,7 @@ export function PaymentApplicationsListPage() {
               Void
             </TabsTrigger>
           </TabsList>
+          </>
         }
       >
         <DataTable

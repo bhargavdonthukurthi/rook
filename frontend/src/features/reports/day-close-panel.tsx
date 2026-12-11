@@ -22,7 +22,7 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
-import { organizationPayload } from "../settings/schemas";
+import { organizationPayload } from "../settings/public";
 import {
   deleteDailyExpense,
   expenseCategoryLabel,

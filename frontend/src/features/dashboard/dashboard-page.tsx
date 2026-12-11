@@ -62,7 +62,7 @@ import {
   effectiveCurrency,
   savedMinor,
   type DocumentRow,
-} from "../documents/model";
+} from "../documents/public";
 import {
   DEFAULT_PERIOD,
   groupedInvoiceMetrics,

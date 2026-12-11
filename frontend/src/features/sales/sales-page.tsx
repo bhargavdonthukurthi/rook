@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { Plus } from "lucide-react";
-import { buttonVariants } from "../../design-system";
+import { Plus, Receipt } from "lucide-react";
+import { buttonVariants, ListHeader } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { safeMessage } from "../../api/errors";
 import { useSalesSummary } from "../../api/sales";
@@ -104,13 +104,14 @@ export default function SalesPage() {
     <ListPage
       title="Sales"
       description="Every sale in one place, with what was paid and what is still owed."
-      actions={
-        dayTotals || newSale ? (
-          <>
-            {dayTotals}
-            {newSale}
-          </>
-        ) : undefined
+      filters={
+        <ListHeader
+          icon={<Receipt />}
+          objectLabel="Sales"
+          title="Sales register"
+          primaryAction={newSale}
+          actions={dayTotals}
+        />
       }
     >
       <SalesRangeBar

@@ -4,7 +4,7 @@ import type {
   PdfCellBlock,
   PdfDocumentSpec,
 } from "../../document-engine/types";
-import type { TemplateLayoutSchema } from "../documents/templates/types/template-schema";
+import type { TemplateLayoutSchema } from "../documents/public";
 import { renderSaleReceiptFromTemplate } from "./receipt-template";
 import { customTable } from "../../domain/custom-table";
 import { calculateLineDiscount, isInterstateGst, splitGstTax } from "../../domain/discount-math";

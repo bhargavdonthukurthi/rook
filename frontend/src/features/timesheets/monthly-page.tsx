@@ -13,6 +13,7 @@ import {
   FormDialog,
   FormField,
   Input,
+  ListHeader,
   Select,
   InlineAlert,
   RHFTextarea,
@@ -37,11 +38,11 @@ import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
-import { useEmployees } from "../employees/hooks";
+import { useEmployees } from "../employees/public";
 import { useProjects } from "../../api/resource-hooks";
 import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
-import { useWriteRecovery } from "../employee-finance/recovery";
+import { useWriteRecovery } from "../../api/write-recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
 import { standards, sumHours, weekDates, type Timesheet } from "./model";
 import { LAYOUT_PARAM, MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
@@ -56,7 +57,7 @@ import { MonthlyReviewTable } from "./monthly-review";
 import { MonthlyCalendar } from "./monthly-calendar";
 import { useLeaves } from "./hooks";
 import { MonthlyDetail } from "./monthly-detail";
-import { PreparePayrollDialog } from "../payroll/prepare-payroll";
+import { PreparePayrollDialog } from "../payroll/public";
 import type { WeeklyNavigation } from "./timesheets-page";
 
 function shiftMonth(month: string, amount: number) {
@@ -218,33 +219,42 @@ export function MonthlyTimesheets({
     <ListPage
       title="Workforce timesheets"
       description="Review recorded employee hours for the month."
-      actions={
-        <div className="timesheets-actions">
-          {role !== "viewer" && (
-            <Button
-              onClick={() =>
-                onEditWeek({
-                  week: weekDates(localCalendarDate(new Date()))[0]!,
-                })
-              }
-            >
-              Log week timesheet
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            onClick={() => {
-              void query.refetch();
-              void roster.refetch();
-              if (modules.includes("projects")) void projects.refetch();
-            }}
-          >
-            Refresh timesheets
-          </Button>
-        </div>
+      filters={
+        <>
+          <ListHeader
+            icon={<Clock />}
+            objectLabel="Timesheets"
+            title="Monthly review"
+            primaryAction={
+              role !== "viewer" ? (
+                <Button
+                  onClick={() =>
+                    onEditWeek({
+                      week: weekDates(localCalendarDate(new Date()))[0]!,
+                    })
+                  }
+                >
+                  Log week timesheet
+                </Button>
+              ) : undefined
+            }
+            actions={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  void query.refetch();
+                  void roster.refetch();
+                  if (modules.includes("projects")) void projects.refetch();
+                }}
+              >
+                Refresh timesheets
+              </Button>
+            }
+          />
+          {viewSwitch}
+        </>
       }
     >
-      {viewSwitch}
       <TabsContent value="monthly" className="timesheets-view">
         <div className="timesheets-toolbar">
           <PeriodNav

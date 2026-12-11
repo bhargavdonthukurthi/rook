@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { letterStarterFor } from "../../documents/templates/letter-starters";
-import type { TemplateLayoutSchema } from "../../documents/templates/types/template-schema";
+import { letterStarterFor } from "../../documents/public";
+import type { TemplateLayoutSchema } from "../../documents/public";
 import {
   applyLetterOverrides,
   bodyBlockOf,

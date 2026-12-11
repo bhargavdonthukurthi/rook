@@ -6,7 +6,7 @@ import {
   readAddressComponents,
   validateStructuredAddress,
 } from "../../domain/address";
-import { requiredText } from "../settings/schemas";
+import { requiredText } from "../settings/public";
 /** Statuses the client form can save; the status filter adds any other stored value it finds. */
 export const clientStatuses = ["Active", "Inactive"] as const;
 /**

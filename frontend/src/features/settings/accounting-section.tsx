@@ -52,7 +52,7 @@ export function AccountingSection() {
 
         <div className="settings-field-group">
           <h3 className="settings-group-title">Export Date Range</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+          <div className="settings-field-grid">
             <div className="flex flex-col gap-1">
               <label htmlFor="acc-from" className="text-sm font-medium">
                 From Date

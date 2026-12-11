@@ -33,7 +33,7 @@ import { useWriteKey } from "../../api/idempotency";
 import { canBackdate } from "../../auth/permissions";
 import { today } from "../../domain/dates";
 import { normalizeUnit, unitOptions } from "../../domain/units";
-import { clientDisplayName } from "../clients/schemas";
+import { clientDisplayName } from "../clients/public";
 import { RHFQuantityField } from "./quantity-field";
 import {
   DELETE_HAS_RELEASES_MESSAGE,

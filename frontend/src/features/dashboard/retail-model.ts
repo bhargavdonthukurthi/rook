@@ -1,6 +1,6 @@
 import { sumMinor } from "../../domain/money";
 import type { AccountsOverview } from "../../api/accounts";
-import { isWalkIn } from "../customer-accounts/model";
+import { isWalkIn } from "../customer-accounts/public";
 
 /*
  * Pure logic for the retail dashboard: no React, no I/O. Money stays in integer minor units; nothing here formats it

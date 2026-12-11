@@ -21,10 +21,10 @@ import {
   knownVariablesForTemplate,
   variablesForSchemaKind,
   type TemplateVariable,
-} from "../../documents/templates/variables";
-import type { TemplateInputRequirements } from "../../documents/templates/template-introspection";
-import type { CustomTableRow } from "../../documents/templates/types/template-schema";
-import type { Employee } from "../../employees/model";
+} from "../../documents/public";
+import type { TemplateInputRequirements } from "../../documents/public";
+import type { CustomTableRow } from "../../documents/public";
+import type { Employee } from "../../employees/public";
 import {
   customLabels,
   fieldGroups,

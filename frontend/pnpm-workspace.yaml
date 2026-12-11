@@ -3,6 +3,6 @@ allowBuilds:
   esbuild: true
   protobufjs: false
 minimumReleaseAgeExclude:
-  - '@types/node@26.6.5'
-  - lucide-react@1.54.0
-  - msw@3.0.3
+  - '@types/node@26.6.11'
+  - lucide-react@1.89.0
+  - msw@3.0.10

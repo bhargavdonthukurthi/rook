@@ -1,4 +1,4 @@
-import type { Employee } from "../employees/model";
+import type { Employee } from "../employees/public";
 import { sumHours, type Timesheet } from "./model";
 export type MonthlyEmployeeRow = {
   employeeId: number;

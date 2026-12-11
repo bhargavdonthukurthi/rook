@@ -2,20 +2,20 @@ import type { Organization } from "../../../api/contracts";
 import type { LetterPayload, LetterRow } from "../../../api/letters";
 import { documentDraft, type DocumentDraft } from "../../../domain/document";
 import { exponentForCurrency, toMinor, decimalMoney } from "../../../domain/money";
-import { calendarToday, newDocument } from "../../documents/model";
-import { LAYOUT_SNAPSHOT_KEY } from "../../documents/templates/document-design";
+import { calendarToday, newDocument } from "../../documents/public";
+import { LAYOUT_SNAPSHOT_KEY } from "../../documents/public";
 import {
   LETTER_STARTERS,
   letterStarterById,
   letterStarterFor,
   type LetterStarter,
-} from "../../documents/templates/letter-starters";
-import { LETTER_TYPES, letterTypeLabel } from "../../documents/templates/letter-types";
+} from "../../documents/public";
+import { LETTER_TYPES, letterTypeLabel } from "../../documents/public";
 import {
   LETTER_VARIABLES,
   resolveLetterVariables,
   type LetterValues,
-} from "../../documents/templates/letter-variables";
+} from "../../documents/public";
 import {
   defaultIdFor,
   isDesignAllowed,
@@ -23,12 +23,12 @@ import {
   type TemplateCapabilityContext,
   type TemplateItem,
   type TemplateLibrary,
-} from "../../documents/templates/template-model";
-import type { CustomTableRow, TemplateLayoutSchema } from "../../documents/templates/types/template-schema";
-import type { TemplateRuntimeData } from "../../documents/templates/schema-to-pdf";
-import { introspectTemplateInputs } from "../../documents/templates/template-introspection";
-import { resolveVariables } from "../../documents/templates/variables";
-import type { Employee } from "../../employees/model";
+} from "../../documents/public";
+import type { CustomTableRow, TemplateLayoutSchema } from "../../documents/public";
+import type { TemplateRuntimeData } from "../../documents/public";
+import { introspectTemplateInputs } from "../../documents/public";
+import { resolveVariables } from "../../documents/public";
+import type { Employee } from "../../employees/public";
 import { workersToRosterData } from "../template-bridge";
 import {
   applyLetterOverrides,

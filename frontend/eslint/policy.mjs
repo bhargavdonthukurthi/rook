@@ -38,6 +38,11 @@ const rawElements = new Set(["button", "input", "select", "textarea", "table"]);
 const classFunctions = new Set(["cn", "clsx", "cva", "twMerge", "classNames"]);
 // Strict class patterns. Tailwind variants (hover:, md:) are allowed in front of the utility.
 const arbitraryType = /(?<![\w-])text-\[\s*\d*\.?\d+(?:px|rem|em)\s*\]/;
+const arbitrarySpacing =
+  /(?<![\w-])(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|w|h|min-w|max-w|min-h|max-h)-\[\s*\d*\.?\d+(?:px|rem|em)\s*\]/;
+const adHocStack = /(?<![\w-])space-y-6(?![\w-])/;
+const settingsMaxWidth =
+  /(?<![\w-])max-w-(?!full|none|min|max|fit)[\w./[\]-]+(?![\w-])/;
 // Radius, elevation and z-index come from tokens; *-none stays allowed.
 const shapeUtility =
   /(?<![\w-])(?:(?:rounded|shadow)-(?!none(?![\w-]))[\w./[\]()%-]+|z-(?!index)[\w./[\]()-]+)(?![\w-])/;
@@ -86,11 +91,28 @@ export default {
             "Use ListPage, DetailPage, RecordPage, DashboardPage, or FormPage from layouts instead of PageHeader directly in features.",
           listHeaderLayout:
             "Pass ListHeader directly to ListPage's filters slot; never wrap it in a flex container or pair it with a duplicate search Input.",
+          primitivesImport:
+            "Import UI components from design-system instead of design-system/primitives in features.",
+          arbitrarySpacing:
+            "Use design-system spacing/sizing tokens instead of arbitrary bracket pixel/rem/em utilities.",
+          adHocStack:
+            "Use layout templates (PageHeader/ListPage/FormPage/field-stack/settings-section-stack) instead of ad-hoc space-y-6 wrappers.",
+          settingsMaxWidth:
+            "Do not apply per-page max-w-* overrides in settings; inherit width from the shared settings workspace container.",
+          crossFeatureImport:
+            "Import sibling feature internals through features/{{feature}}/public (or extract shared code to api/domain/design-system).",
         },
       },
       create(context) {
         const filename = context.filename.replaceAll("\\", "/");
-        const feature = filename.includes("/features/");
+        const featureMarker = "/features/";
+        const featureIndex = filename.lastIndexOf(featureMarker);
+        const feature = featureIndex !== -1;
+        const featureRelParts = feature
+          ? filename.slice(featureIndex + featureMarker.length).split("/")
+          : [];
+        const currentFeature = featureRelParts[0] ?? "";
+        const inSettings = currentFeature === "settings";
         const shared = /\/(design-system|layouts)\//.test(filename);
         const strictDirs =
           context.options[0]?.strictFeatureDirs ?? STRICT_FEATURE_DIRS;
@@ -126,6 +148,12 @@ export default {
             );
         const checkStrictClasses = (node, text) => {
           if (arbitraryType.test(text)) report(node, "arbitraryType");
+          if (arbitrarySpacing.test(text) && inClassContext(node))
+            report(node, "arbitrarySpacing");
+          if (adHocStack.test(text) && inClassContext(node))
+            report(node, "adHocStack");
+          if (inSettings && settingsMaxWidth.test(text) && inClassContext(node))
+            report(node, "settingsMaxWidth");
           if (
             shapeUtility.test(text) ||
             (bareShapeUtility.test(text) && inClassContext(node))
@@ -153,6 +181,39 @@ export default {
               /^(axios|ky|superagent|node-fetch)(\/|$)/.test(source)
             )
               report(node, "transport");
+            if (
+              feature &&
+              /(?:^|\/)design-system\/primitives(?:\/|$)/.test(source)
+            )
+              report(node, "primitivesImport");
+            if (feature && source.startsWith(".")) {
+              const stack = ["features", ...featureRelParts.slice(0, -1)];
+              let leftFeatures = false;
+              for (const seg of source.split("/")) {
+                if (!seg || seg === ".") continue;
+                if (seg === "..") {
+                  if (stack.length <= 1) {
+                    leftFeatures = true;
+                    break;
+                  }
+                  stack.pop();
+                } else {
+                  stack.push(seg);
+                }
+              }
+              if (!leftFeatures && stack[0] === "features" && stack[1]) {
+                const targetFeature = stack[1];
+                const subpath = stack.slice(2);
+                const isPublicEntry =
+                  subpath.length === 1 &&
+                  /^public(?:\.(?:[cm]?[tj]sx?))?$/.test(subpath[0]);
+                if (targetFeature !== currentFeature && !isPublicEntry) {
+                  report(node, "crossFeatureImport", {
+                    feature: targetFeature,
+                  });
+                }
+              }
+            }
             if (
               strict &&
               /(?:^|\/)layouts(?:\/page-templates(?:\.tsx?)?)?$/.test(source)

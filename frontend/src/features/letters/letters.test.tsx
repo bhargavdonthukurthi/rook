@@ -5,7 +5,7 @@ import { base, server } from "../../test/identity-fixtures";
 import { lettersApi } from "../../api/letters";
 import { ApiError } from "../../api/errors";
 import { letterSchema } from "./model";
-import { letterStarterById } from "../documents/templates/letter-starters";
+import { letterStarterById } from "../documents/public";
 import { coreSetup } from "../../test/core-fixtures";
 import { chooseOrganization } from "../../test/org-switcher";
 import { chooseOption } from "../../test/select";

@@ -11,7 +11,7 @@ import {
   cn,
 } from "../../design-system";
 import type { Client, Project } from "../../api/resource-schemas";
-import { clientDisplayName } from "../clients/schemas";
+import { clientDisplayName } from "../clients/public";
 import type { DocumentForm } from "./schemas";
 import {
   Building2,

@@ -49,6 +49,9 @@
   --color-success: var(--success-fg);
   --color-warning: var(--warning-fg);
   --color-info: var(--info-fg);
+  --breakpoint-sm: 600px;
+  --breakpoint-md: 840px;
+  --breakpoint-lg: 1100px;
 }
 :root {
   color-scheme: light;

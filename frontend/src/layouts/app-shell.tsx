@@ -69,7 +69,7 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <aside className={cn("sidebar", collapsed && "sidebar-collapsed")}>
-      <div className="flex items-center justify-between min-h-[40px]">
+      <div className="flex items-center justify-between min-h-10">
         {collapsed ? (
           <button
             type="button"
@@ -94,7 +94,7 @@ export function Sidebar({
           <IconButton
             label="Collapse sidebar"
             variant="ghost"
-            className="h-8 w-8 text-muted-foreground hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground"
             onClick={onToggleCollapse}
           >
             <PanelLeft className="h-4 w-4" aria-hidden="true" />
@@ -196,7 +196,7 @@ export function AppHeader({
             <IconButton
               label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               variant="ghost"
-              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+              className="text-muted-foreground hover:text-foreground"
               onClick={onToggleCollapse}
             >
               <PanelLeft className="h-4 w-4" aria-hidden="true" />
@@ -320,7 +320,7 @@ export function AppHeader({
             <Bell aria-hidden="true" />
             {notificationsCount !== undefined && notificationsCount > 0 && (
               <span
-                className="absolute -top-0.5 -right-0.5 inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+                className="absolute -top-0.5 -right-0.5 inline-flex min-w-4 min-h-4 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
                 aria-hidden="true"
               >
                 {notificationsCount > 99 ? "99+" : notificationsCount}

@@ -12,7 +12,7 @@ import { withOrgBranding } from "../../api/org-pdf-branding";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { useDocumentStyle } from "../documents/document-style";
+import { useDocumentStyle } from "../documents/public";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { buildWhatsAppUrl } from "../../domain/whatsapp";
 import { whatsappLink } from "./model";

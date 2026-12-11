@@ -99,10 +99,10 @@
 .month-grid .month-total:not(.month-total + .month-total){right:var(--space-64)}
 .month-swatch{border:1px solid var(--border)}
 /* The row actions stay in view while the seven day columns scroll sideways */
-.timesheets-view .table-surface .data-table th:last-child,
-.timesheets-view .table-surface .data-table td:last-child{position:sticky;right:0;z-index:1;background:var(--surface);border-left:1px solid var(--border)}
-.timesheets-view .table-surface .data-table th:last-child{background:var(--surface)}
-.timesheets-view .table-surface .data-table tbody tr:hover td:last-child{background:var(--surface-subtle)}
+.timesheets-view .data-table th:last-child,
+.timesheets-view .data-table td:last-child{position:sticky;right:0;z-index:1;background:var(--surface);border-left:1px solid var(--border)}
+.timesheets-view .data-table th:last-child{background:var(--surface)}
+.timesheets-view .data-table tbody tr:hover td:last-child{background:var(--surface-subtle)}
 .timesheets-chip.is-missing{background:var(--danger-bg);color:var(--danger-fg)}
 .timesheets-cell{min-width:0;padding:var(--space-2)}
 .timesheets-cell:hover .timesheets-chip,.timesheets-cell:focus-visible .timesheets-chip{outline:2px solid var(--focus-ring, currentColor)}

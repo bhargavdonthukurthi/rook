@@ -109,7 +109,7 @@ export function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       className={cn(
-        "px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground",
+        "px-2.5 py-1.5 text-xs font-semibold text-muted-foreground",
         inset && "pl-8",
         className,
       )}

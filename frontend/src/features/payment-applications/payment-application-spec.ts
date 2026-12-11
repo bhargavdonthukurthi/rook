@@ -4,10 +4,11 @@ import { splitAddressLines } from "../../domain/address";
 import { customTable } from "../../domain/custom-table";
 import { parseBankDetails } from "../../domain/bank-details";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import type { CreatePaymentApplicationPayload } from "../../api/payment-applications";
 import { orgBrandHex } from "../../api/org-pdf-branding";
-import { classicContactLine, formatLongDate } from "../documents/templates/page-chrome";
+import { classicContactLine, formatLongDate } from "../documents/public";
 
 export type PaymentApplicationOrg = {
   id: number;
@@ -41,10 +42,11 @@ export type PaymentApplicationSpecData =
 function formatNum(minor: number, currency: string): string {
   const exp = exponentForCurrency(currency);
   const major = fromMinor(minor, exp);
-  return new Intl.NumberFormat("en-US", {
+  return formatNumber(major, {
+    locale: "en-US",
     minimumFractionDigits: exp,
     maximumFractionDigits: exp,
-  }).format(major);
+  });
 }
 
 function buildBankBoxRows(

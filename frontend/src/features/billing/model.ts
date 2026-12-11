@@ -20,6 +20,7 @@ import {
   fromMinor,
 } from "../../domain/money";
 import { dateOnly } from "../../domain/dates";
+import { formatNumber } from "../../domain/number-format";
 import { documentDraft, type DocumentDraft } from "../../domain/document";
 import {
   toDraft,
@@ -28,7 +29,7 @@ import {
   calendarToday,
   addDays,
   type DocumentRow,
-} from "../documents/model";
+} from "../documents/public";
 const minor = z.number().int().safe();
 export const contractSchema = z.object({
   id: idSchema,
@@ -318,9 +319,7 @@ export function milestoneInvoiceDraft(
     notes: `Billing for milestone: ${milestone.title}`,
     items: [
       {
-        // Persisted invoice line text: keep the exact toFixed(1) rounding (financial semantics, AGENTS rule 11).
-        // eslint-disable-next-line local/feature-policy
-        description: `${milestone.title} (${milestone.billing_percentage.toFixed(1)}% of total contract value)`,
+        description: `${milestone.title} (${formatNumber(milestone.billing_percentage, { locale: "en-US", minimumFractionDigits: 1, maximumFractionDigits: 1 })}% of total contract value)`,
         quantity: 1,
         unitPrice: amount,
       },

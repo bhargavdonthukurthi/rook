@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderPdfBytes } from "../../document-engine/renderer";
 import type { Organization } from "../../api/contracts";
-import { employeeSchema } from "../employees/model";
-import { letterStarterById } from "../documents/templates/letter-starters";
-import type { TemplateItem } from "../documents/templates/template-model";
+import { employeeSchema } from "../employees/public";
+import { letterStarterById } from "../documents/public";
+import type { TemplateItem } from "../documents/public";
 import { letterDefaults } from "./model";
 import { templateLetterSpec, workersToRosterData } from "./template-bridge";
 

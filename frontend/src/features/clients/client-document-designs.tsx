@@ -12,7 +12,7 @@ import {
 } from "../../api/document-templates";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import type { TemplateKind } from "../documents/templates/template-model";
+import type { TemplateKind } from "../documents/public";
 
 /** The document kinds a customer can have a default design for, with the module each needs. */
 const KINDS: readonly {

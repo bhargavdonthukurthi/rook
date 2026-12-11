@@ -13,7 +13,7 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
 import { safeMessage } from "../../api/errors";
-import type { Payslip } from "../payroll/model";
+import type { Payslip } from "../payroll/public";
 import { useEmployeePayslips } from "./hooks";
 
 /**

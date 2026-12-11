@@ -22,15 +22,15 @@ import { queryKey } from "../../auth/session";
 import { billingApi } from "../../api/billing";
 import { safeMessage } from "../../api/errors";
 import { formatHours, formatNumber } from "../../domain/number-format";
-import { useDocuments } from "../documents/hooks";
+import { useDocuments } from "../documents/public";
 import {
   effectiveCurrency,
   savedMinor,
   type DocumentRow,
-} from "../documents/model";
+} from "../documents/public";
 import { DocumentBillingActions } from "./document-actions";
 import { useContracts } from "./hooks";
-import "../projects/projects.css";
+import "../projects/public";
 export function ProjectFinancials({ projectId }: { projectId: number }) {
   const { modules, context } = useWorkspace();
   return (

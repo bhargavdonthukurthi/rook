@@ -5,7 +5,7 @@ import { useDocumentTemplates } from "../../api/document-templates";
 import { useWorkspace } from "../../app/workspace-context";
 import type { PdfDocumentSpec } from "../../document-engine/types";
 import { formatMoney } from "../../domain/money";
-import type { TemplateLayoutSchema } from "../documents/templates/types/template-schema";
+import type { TemplateLayoutSchema } from "../documents/public";
 import { methodLabel } from "./model";
 import { pdfOrgFromOrganization, type PdfOrg, type ReceiptSize } from "./pdf-common";
 import {

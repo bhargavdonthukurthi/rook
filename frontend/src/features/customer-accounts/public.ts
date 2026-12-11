@@ -49,16 +49,22 @@ export {
   type PdfOrg,
   type PdfTax,
 } from "./pdf-common";
-export { computeStatementAgingBuckets } from "./statement-pdf";
+export {
+  accountStatementPdfSpec,
+  computeStatementAgingBuckets,
+} from "./statement-pdf";
 export { pdfTaxOf, useSalesTax } from "./sales-tax";
 export { useReceiptOffer } from "./receipt-flow";
+export { downloadBlob, sharePdf, type ShareOutcome } from "./share";
 export {
   addDays,
   coverageText,
   customerName,
   entryTaxView,
+  isWalkIn,
   methodLabel,
   quantityLabel,
+  whatsappLink,
   type EntryTaxView,
 } from "./model";
 export { useDebounced } from "./use-debounced";

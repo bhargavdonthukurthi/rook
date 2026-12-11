@@ -11,7 +11,7 @@ import {
   undertakingSpec,
   defaultCompanyCode,
 } from "./model";
-import { employeeSchema } from "../employees/model";
+import { employeeSchema } from "../employees/public";
 import { renderPdfWithLayout } from "../../document-engine/renderer";
 test("nine active templates only expose their source conditional fields", () => {
   expect(letterTypes).toHaveLength(9);

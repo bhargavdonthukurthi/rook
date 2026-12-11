@@ -13,18 +13,18 @@ import {
 import { documentDraft, type DocumentDraft } from "../../domain/document";
 import { formatTaxRate, orgTaxJurisdiction } from "../../domain/sales-tax";
 import { gstUqcForUnit } from "../../domain/units";
-import { getTemplateConfig } from "../documents/template-customization";
-import { schemaToPdfBlocks } from "../documents/templates/schema-to-pdf";
+import { getTemplateConfig } from "../documents/public";
+import { schemaToPdfBlocks } from "../documents/public";
 import {
   defaultIdFor,
   designSchema,
   type TemplateLibrary,
-} from "../documents/templates/template-model";
+} from "../documents/public";
 import type {
   DynamicTableBlock,
   TemplateLayoutSchema,
-} from "../documents/templates/types/template-schema";
-import { buildVariableContext } from "../documents/templates/variables";
+} from "../documents/public";
+import { buildVariableContext } from "../documents/public";
 import { entryTaxView, methodLabel, quantityLabel, settlesText } from "./model";
 import {
   amountToIndianWords,

@@ -13,7 +13,8 @@ const entry = (id: number, employeeId: number, projectId: number, status: string
   work_date: "2026-10-12", total_hours: 8, regular_hours: 8, overtime_hours: 0,
   status, billable_amount_minor: 0, is_billable: false, meta_json: {},
 });
-import { writeRecovery, weekRecoveryKey } from "../employee-finance/recovery";
+import { writeRecovery } from "../../api/write-recovery";
+import { weekRecoveryKey } from "./hooks";
 
 let submitted: Record<string, unknown>[];
 function setup() {

@@ -12,7 +12,7 @@ import {
   subjects,
   undertakingSpec,
   type LetterType,
-} from "../../letters/model";
+} from "../../letters/public";
 import { schemaBytes } from "./design-compact";
 import { LAYOUT_SNAPSHOT_MAX_BYTES, layoutSnapshot, snapshotBytes } from "./document-design";
 import { htmlToLines } from "./html-text";

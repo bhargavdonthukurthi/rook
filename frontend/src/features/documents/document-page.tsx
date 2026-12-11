@@ -1,10 +1,10 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
-import { DocumentBillingActions } from "../billing/document-actions";
+import { DocumentBillingActions } from "../billing/public";
 import { DocumentTableView } from "./table-view";
 import { documentPdfSpec } from "./pdf";
 import { extraFields } from "./model";
 import { parseBankDetails } from "./bank-details";
-import { maskSecret } from "../employees/model";
+import { maskSecret } from "../employees/public";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import {

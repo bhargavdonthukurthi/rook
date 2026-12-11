@@ -25,7 +25,7 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
-import { useWriteRecovery } from "../employee-finance/recovery";
+import { useWriteRecovery } from "../../api/write-recovery";
 import { safeMessage } from "../../api/errors";
 import { localCalendarDate } from "../../domain/dates";
 import { usePayrollRuns } from "./hooks";

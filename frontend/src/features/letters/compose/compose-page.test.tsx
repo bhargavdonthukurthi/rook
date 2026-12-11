@@ -14,7 +14,7 @@ import {
 } from "../../../test/template-fixtures";
 import { renderDocumentPdf } from "../../../api/render-document-pdf";
 import { lettersApi } from "../../../api/letters";
-import { letterStarterById } from "../../documents/templates/letter-starters";
+import { letterStarterById } from "../../documents/public";
 import type { Role } from "../../../api/contracts";
 
 vi.mock("../../../api/render-document-pdf", () => ({ renderDocumentPdf: vi.fn() }));

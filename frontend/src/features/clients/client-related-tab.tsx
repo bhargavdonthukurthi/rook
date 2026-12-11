@@ -14,7 +14,7 @@ import {
   tableTokenColumn,
   type RelatedListState,
 } from "../../design-system";
-import { formatProjectScope } from "../projects/schemas";
+import { formatProjectScope } from "../projects/public";
 import { safeMessage } from "../../api/errors";
 import type { ClientDocument, Project } from "../../api/resource-schemas";
 import { sumMinor } from "../../domain/money";

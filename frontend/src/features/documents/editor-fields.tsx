@@ -48,7 +48,7 @@ import {
   lineTotalMinor,
   normalizeCurrency,
 } from "../../domain/money";
-import { ItemPicker, type PickedItem } from "../price-book/item-picker";
+import { ItemPicker, type PickedItem } from "../price-book/public";
 
 type LineItem = DocumentForm["items"][number];
 type LineCell = "description" | "quantity" | "rate";
@@ -243,7 +243,7 @@ export function EditorFields({
   }
 
   return (
-    <div className="document-editor-fields space-y-6">
+    <div className="document-editor-fields">
       <div className="document-editor-top">
         {/* Document details come first in reading and focus order, matching their place above Bill to. */}
         {documentDetails}
@@ -720,7 +720,7 @@ export function EditorFields({
 
         {/* MODE B: Custom Multi-Column BOQ Tables */}
         {isCustomTable && (
-          <div className="space-y-6 min-w-0 max-w-full">
+          <div className="field-stack min-w-0 max-w-full">
             {tables.map((table, i) => (
               <div
                 key={i}

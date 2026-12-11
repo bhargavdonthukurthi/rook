@@ -24,7 +24,7 @@ import {
 } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { today as shopToday } from "../../domain/dates";
-import { clientDisplayName } from "../clients/schemas";
+import { clientDisplayName } from "../clients/public";
 import { goodsColumns } from "./goods-columns";
 import {
   OLD_HOLDING_DAYS,

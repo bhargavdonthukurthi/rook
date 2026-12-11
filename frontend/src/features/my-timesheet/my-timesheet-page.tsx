@@ -19,8 +19,8 @@ import { safeMessage } from "../../api/errors";
 import { employeePortalApi, type Me } from "../../api/employee-portal";
 import { localCalendarDate } from "../../domain/dates";
 import { formatHours } from "../../domain/number-format";
-import { useOwnedAction } from "../employee-finance/hooks";
-import { timesheetResources, useTimesheets } from "../timesheets/hooks";
+import { useOwnedAction } from "../../api/owned-action";
+import { timesheetResources, useTimesheets } from "../timesheets/public";
 import {
   dayNames,
   formatShortDate,
@@ -30,8 +30,8 @@ import {
   weekDates,
   weeklyStatus,
   type Timesheet,
-} from "../timesheets/model";
-import { WeekDialog } from "../timesheets/week-dialog";
+} from "../timesheets/public";
+import { WeekDialog } from "../timesheets/public";
 import { TeamApprovals } from "./team-approvals";
 import "./my-timesheet.css";
 

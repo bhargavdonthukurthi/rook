@@ -10,7 +10,7 @@ import {
 import type { PdfDocumentSpec } from "../../document-engine";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { safeMessage } from "../../api/errors";
-import { useBrandedStyledSpec } from "../documents/document-style";
+import { useBrandedStyledSpec } from "../documents/public";
 import "./payment-applications.css";
 
 interface PreviewState {

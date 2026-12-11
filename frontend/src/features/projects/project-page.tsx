@@ -1,5 +1,5 @@
-import { ContractsPanel } from "../billing/contracts-panel";
-import { ProjectFinancials } from "../billing/project-financials";
+import { ContractsPanel } from "../billing/public";
+import { ProjectFinancials } from "../billing/public";
 import { useState, useMemo } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -45,8 +45,8 @@ import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import { formatProjectScope } from "./schemas";
-import { savedMinor } from "../clients/statement";
-import { clientDisplayName } from "../clients/schemas";
+import { savedMinor } from "../clients/public";
+import { clientDisplayName } from "../clients/public";
 import { ProjectDialog } from "./project-dialog";
 import { MilestoneDialog, ExpenseDialog } from "./child-dialogs";
 import { milestonePayload } from "./schemas";

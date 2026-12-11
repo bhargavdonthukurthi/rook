@@ -3,8 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
 import { communicationsApi } from "../../api/communications";
-import { SharePortalDialog } from "../documents/document-communications";
-import { AllocatePaymentDialog } from "../documents/allocate-payment-dialog";
+import { SharePortalDialog } from "../documents/public";
+import { AllocatePaymentDialog } from "../documents/public";
 import {
   Badge,
   Breadcrumbs,
@@ -42,7 +42,7 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
-import { useDocumentStyle } from "../documents/document-style";
+import { useDocumentStyle } from "../documents/public";
 import { canEditRecords } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { formatMoney } from "../../domain/money";
@@ -51,7 +51,7 @@ import { ClientDialog } from "./client-dialog";
 import { ClientDocumentDesigns } from "./client-document-designs";
 import { ClientRelatedTab } from "./client-related-tab";
 import { ClientStatementTab } from "./client-statement-tab";
-import { ClientGoodsTab } from "../goods-ledger/client-goods-tab";
+import { ClientGoodsTab } from "../goods-ledger/public";
 import { buildStatement, statementPdfSpec } from "./statement";
 const CLIENT_TABS = [
   "details",

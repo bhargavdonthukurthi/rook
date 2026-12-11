@@ -19,7 +19,7 @@ import {
   normalizeCurrency,
 } from "../../domain/money";
 import { dateOnlySchema } from "../../domain/dates";
-import { calendarToday } from "../documents/model";
+import { calendarToday } from "../documents/public";
 import {
   itemPayload,
   type Contract,

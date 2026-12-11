@@ -4,7 +4,7 @@ import type { RequestContext } from "../../../api/client";
 import { isAbort } from "../../../api/errors";
 import { DocumentEngineError } from "../../../document-engine/types";
 import type { DocumentDraft } from "../../../domain/document";
-import type { TemplateRuntimeData } from "../../documents/templates/schema-to-pdf";
+import type { TemplateRuntimeData } from "../../documents/public";
 import { useAuth } from "../../../auth/provider";
 import { useWorkspace } from "../../../app/workspace-context";
 

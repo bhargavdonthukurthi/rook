@@ -127,7 +127,7 @@ export default function SettingsPage() {
               : (currentItem?.subtitle ?? "Organization settings.")
         }
       >
-        <div className="settings-workspace max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+        <div className="settings-workspace w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
           <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border">
             <div className="flex items-center justify-between gap-2">
               <Link
@@ -213,7 +213,7 @@ export default function SettingsPage() {
                     `/org/${context.orgId}/settings/${event.target.value}`,
                   );
                 }}
-                className="w-full sm:w-auto min-w-[200px]"
+                className="w-full sm:w-auto settings-mobile-select"
               >
                 {(!currentItem || denied) && (
                   <option value="" disabled>
@@ -232,7 +232,7 @@ export default function SettingsPage() {
               </Select>
             </div>
           </div>
-          <aside className="settings-sidebar hidden lg:flex flex-col w-64 shrink-0 sticky top-[calc(var(--header-height)+var(--space-16))] max-h-[calc(100dvh-var(--space-48))] overflow-y-auto overscroll-contain pr-2" aria-label="Settings navigation">
+          <aside className="settings-sidebar hidden lg:flex flex-col w-64 shrink-0 pr-2" aria-label="Settings navigation">
             <Link
               to={`/org/${context.orgId}`}
               className="settings-back-link inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-4 px-3 py-1.5 hover:bg-secondary"
@@ -281,7 +281,7 @@ export default function SettingsPage() {
             </nav>
           </aside>
           <section
-            className="settings-content flex-1 min-w-0 w-full space-y-6"
+            className="settings-content flex-1 min-w-0 w-full settings-section-stack"
             aria-label={currentItem?.label ?? "Settings section"}
           >
             <header className="settings-content-header pb-3 mb-5 border-b border-border">

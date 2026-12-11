@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -46,12 +47,12 @@ import { queryKey } from "../../auth/session";
 import { lettersApi, type LetterRow } from "../../api/letters";
 import { employeesApi } from "../../api/employees";
 import { withStyleText } from "../../api/org-pdf-branding";
-import { useDocumentStyle } from "../documents/document-style";
+import { useDocumentStyle } from "../documents/public";
 import { useResourceAction } from "../../api/resource-hooks";
-import { useEmployees } from "../employees/hooks";
-import { piiHidden, type Employee } from "../employees/model";
-import { useOwnedAction } from "../employee-finance/hooks";
-import { useWriteRecovery } from "../employee-finance/recovery";
+import { useEmployees } from "../employees/public";
+import { piiHidden, type Employee } from "../employees/public";
+import { useOwnedAction } from "../../api/owned-action";
+import { useWriteRecovery } from "../../api/write-recovery";
 import { safeMessage, ApiError } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
 import {
@@ -68,7 +69,7 @@ import {
   type LetterRecord,
 } from "./model";
 import { useDocumentTemplates } from "../../api/document-templates";
-import { defaultIdFor } from "../documents/templates/template-model";
+import { defaultIdFor } from "../documents/public";
 import {
   letterCategoryForType,
   letterTemplateDraftAndContext,
@@ -81,6 +82,188 @@ import {
 import { LetterWorkflow, describeLetterError } from "./workflow";
 import { LetterPreviewDialog } from "./letter-preview";
 const VIEWS = ["generator", "history"] as const;
+type WorkerOverrideField =
+  | "name"
+  | "designation"
+  | "nationality"
+  | "national_id"
+  | "eid_expiry"
+  | "company_name";
+type WorkerTableRow = {
+  employee: Employee;
+  overrides: NonNullable<LetterForm["worker_overrides"]>[string];
+  defaultCompany: string;
+  onOverride: (
+    workerId: number | string,
+    field: WorkerOverrideField,
+    val: string,
+  ) => void;
+  onRemove: (workerId: number) => void;
+};
+
+const WORKER_TABLE_COLUMNS: ColumnDef<WorkerTableRow>[] = [
+  {
+    id: "index",
+    header: "#",
+    enableSorting: false,
+    meta: {
+      align: "center",
+      headerClassName: "th-num",
+      cellClassName: "worker-row-index",
+    },
+    cell: ({ row }) => row.index + 1,
+  },
+  {
+    id: "name",
+    header: "Worker Name",
+    enableSorting: false,
+    meta: { headerClassName: "th-name" },
+    cell: ({ row }) => {
+      const { employee: e, overrides, onOverride } = row.original;
+      return (
+        <Input
+          className="worker-table-input"
+          aria-label={`Worker ${e.name} name`}
+          value={overrides.name ?? e.name}
+          placeholder={e.name}
+          onChange={(ev) => onOverride(e.id, "name", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "designation",
+    header: "Designation",
+    enableSorting: false,
+    meta: { headerClassName: "th-desig" },
+    cell: ({ row }) => {
+      const { employee: e, overrides, onOverride } = row.original;
+      const defaultRole = e.role || "";
+      return (
+        <Input
+          className={cn(
+            "worker-table-input",
+            overrides.designation && "worker-table-input--modified",
+          )}
+          aria-label={`Worker ${e.name} designation`}
+          value={overrides.designation ?? defaultRole}
+          placeholder={defaultRole || "Designation"}
+          onChange={(ev) => onOverride(e.id, "designation", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "nationality",
+    header: "Nationality",
+    enableSorting: false,
+    meta: { headerClassName: "th-nat" },
+    cell: ({ row }) => {
+      const { employee: e, overrides, onOverride } = row.original;
+      const defaultNat = e.nationality || "INDIAN";
+      return (
+        <Input
+          className="worker-table-input"
+          aria-label={`Worker ${e.name} nationality`}
+          value={overrides.nationality ?? defaultNat}
+          placeholder={defaultNat}
+          onChange={(ev) => onOverride(e.id, "nationality", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "national_id",
+    header: "Emirates ID (EID)",
+    enableSorting: false,
+    meta: { headerClassName: "th-eid" },
+    cell: ({ row }) => {
+      const { employee: e, overrides, onOverride } = row.original;
+      const defaultDoc =
+        documentId(e) || e.national_id || e.passport_number || "";
+      return (
+        <Input
+          className="worker-table-input"
+          aria-label={`Worker ${e.name} Emirates ID`}
+          value={overrides.national_id ?? defaultDoc}
+          placeholder="Emirates ID"
+          onChange={(ev) => onOverride(e.id, "national_id", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "eid_expiry",
+    header: "EID Expiry",
+    enableSorting: false,
+    meta: { headerClassName: "th-expiry" },
+    cell: ({ row }) => {
+      const { employee: e, overrides, onOverride } = row.original;
+      const defaultExpiry = e.passport_expiry
+        ? e.passport_expiry.includes("-")
+          ? e.passport_expiry.split("-").reverse().join("/")
+          : e.passport_expiry
+        : "";
+      return (
+        <Input
+          className="worker-table-input"
+          aria-label={`Worker ${e.name} EID expiry`}
+          value={overrides.eid_expiry ?? defaultExpiry}
+          placeholder="DD/MM/YYYY"
+          onChange={(ev) => onOverride(e.id, "eid_expiry", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "company_name",
+    header: "Company",
+    enableSorting: false,
+    meta: { headerClassName: "th-company" },
+    cell: ({ row }) => {
+      const {
+        employee: e,
+        overrides,
+        defaultCompany,
+        onOverride,
+      } = row.original;
+      return (
+        <Input
+          className="worker-table-input"
+          aria-label={`Worker ${e.name} company name`}
+          value={overrides.company_name ?? defaultCompany}
+          placeholder={defaultCompany}
+          onChange={(ev) => onOverride(e.id, "company_name", ev.target.value)}
+        />
+      );
+    },
+  },
+  {
+    id: "actions",
+    header: () => <span title="Remove worker from letter">✕</span>,
+    enableSorting: false,
+    meta: {
+      align: "center",
+      headerClassName: "th-action",
+      cellClassName: "worker-row-action",
+    },
+    cell: ({ row }) => {
+      const { employee: e, onRemove } = row.original;
+      return (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="worker-action-remove-btn"
+          title={`Remove ${e.name} from letter`}
+          aria-label={`Remove ${e.name} from letter`}
+          onClick={() => onRemove(e.id)}
+        >
+          <X size={14} aria-hidden="true" />
+        </Button>
+      );
+    },
+  },
+];
 /** A letter saved from the composer carries its text (`has_body`) and the template it was written on. */
 const composed = (letter: LetterRow) =>
   letter.has_body === true || letter.has_body === 1 || !!letter.body_html;
@@ -680,30 +863,27 @@ function Generator() {
     }
   };
 
-  const updateWorkerOverride = (
-    workerId: number | string,
-    field:
-      | "name"
-      | "designation"
-      | "nationality"
-      | "national_id"
-      | "eid_expiry"
-      | "company_name",
-    val: string,
-  ) => {
-    const currentOverrides = form.getValues("worker_overrides") ?? {};
-    form.setValue(
-      "worker_overrides",
-      {
-        ...currentOverrides,
-        [String(workerId)]: {
-          ...(currentOverrides[String(workerId)] ?? {}),
-          [field]: val,
+  const updateWorkerOverride = useCallback(
+    (
+      workerId: number | string,
+      field: WorkerOverrideField,
+      val: string,
+    ) => {
+      const currentOverrides = form.getValues("worker_overrides") ?? {};
+      form.setValue(
+        "worker_overrides",
+        {
+          ...currentOverrides,
+          [String(workerId)]: {
+            ...(currentOverrides[String(workerId)] ?? {}),
+            [field]: val,
+          },
         },
-      },
-      { shouldDirty: true },
-    );
-  };
+        { shouldDirty: true },
+      );
+    },
+    [form],
+  );
 
   const overridesMap = useMemo(
     () => v.worker_overrides ?? {},
@@ -823,6 +1003,30 @@ function Generator() {
   const resetWorkerOverrides = () => {
     form.setValue("worker_overrides", {}, { shouldDirty: true });
   };
+
+  const workerTableRows = useMemo<WorkerTableRow[]>(
+    () =>
+      visibleTableWorkers.map((e) => ({
+        employee: e,
+        overrides: overridesMap[String(e.id)] ?? {},
+        defaultCompany: defaultCompanyCode(organization.name),
+        onOverride: updateWorkerOverride,
+        onRemove: (workerId: number) =>
+          form.setValue(
+            "worker_ids",
+            v.worker_ids.filter((id) => id !== workerId),
+            { shouldDirty: true, shouldValidate: true },
+          ),
+      })),
+    [
+      visibleTableWorkers,
+      overridesMap,
+      organization.name,
+      updateWorkerOverride,
+      form,
+      v.worker_ids,
+    ],
+  );
 
   return (
     <>
@@ -1327,164 +1531,20 @@ function Generator() {
                     </div>
                   </div>
 
-                  <div className="worker-table-container">
-                    {/* eslint-disable-next-line local/feature-policy */}
-                    <table className="worker-details-table">
-                      <thead>
-                        <tr>
-                          <th className="th-num">#</th>
-                          <th className="th-name">Worker Name</th>
-                          <th className="th-desig">Designation</th>
-                          <th className="th-nat">Nationality</th>
-                          <th className="th-eid">Emirates ID (EID)</th>
-                          <th className="th-expiry">EID Expiry</th>
-                          <th className="th-company">Company</th>
-                          <th
-                            className="th-action"
-                            title="Remove worker from letter"
-                          >
-                            ✕
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleTableWorkers.map((e, idx) => {
-                          const overrides = v.worker_overrides?.[String(e.id)] ?? {};
-                          const defaultName = e.name;
-                          const defaultRole = e.role || "";
-                          const defaultNat = e.nationality || "INDIAN";
-                          const defaultDoc =
-                            documentId(e) ||
-                            e.national_id ||
-                            e.passport_number ||
-                            "";
-                          const defaultExpiry = e.passport_expiry
-                            ? e.passport_expiry.includes("-")
-                              ? e.passport_expiry.split("-").reverse().join("/")
-                              : e.passport_expiry
-                            : "";
-                          const defaultCo = defaultCompanyCode(organization.name);
-
-                          return (
-                            <tr key={e.id}>
-                              <td className="worker-row-index">{idx + 1}</td>
-                              <td>
-                                <Input
-                                  className="worker-table-input"
-                                  aria-label={`Worker ${e.name} name`}
-                                  value={overrides.name ?? defaultName}
-                                  placeholder={defaultName}
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(e.id, "name", ev.target.value)
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <Input
-                                  className={cn(
-                                    "worker-table-input",
-                                    overrides.designation &&
-                                      "worker-table-input--modified",
-                                  )}
-                                  aria-label={`Worker ${e.name} designation`}
-                                  value={overrides.designation ?? defaultRole}
-                                  placeholder={defaultRole || "Designation"}
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(
-                                      e.id,
-                                      "designation",
-                                      ev.target.value,
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <Input
-                                  className="worker-table-input"
-                                  aria-label={`Worker ${e.name} nationality`}
-                                  value={overrides.nationality ?? defaultNat}
-                                  placeholder={defaultNat}
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(
-                                      e.id,
-                                      "nationality",
-                                      ev.target.value,
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <Input
-                                  className="worker-table-input"
-                                  aria-label={`Worker ${e.name} Emirates ID`}
-                                  value={overrides.national_id ?? defaultDoc}
-                                  placeholder="Emirates ID"
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(
-                                      e.id,
-                                      "national_id",
-                                      ev.target.value,
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <Input
-                                  className="worker-table-input"
-                                  aria-label={`Worker ${e.name} EID expiry`}
-                                  value={overrides.eid_expiry ?? defaultExpiry}
-                                  placeholder="DD/MM/YYYY"
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(
-                                      e.id,
-                                      "eid_expiry",
-                                      ev.target.value,
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td>
-                                <Input
-                                  className="worker-table-input"
-                                  aria-label={`Worker ${e.name} company name`}
-                                  value={overrides.company_name ?? defaultCo}
-                                  placeholder={defaultCo}
-                                  onChange={(ev) =>
-                                    updateWorkerOverride(
-                                      e.id,
-                                      "company_name",
-                                      ev.target.value,
-                                    )
-                                  }
-                                />
-                              </td>
-                              <td className="worker-row-action">
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  className="worker-action-remove-btn"
-                                  title={`Remove ${e.name} from letter`}
-                                  aria-label={`Remove ${e.name} from letter`}
-                                  onClick={() =>
-                                    form.setValue(
-                                      "worker_ids",
-                                      v.worker_ids.filter((id) => id !== e.id),
-                                      {
-                                        shouldDirty: true,
-                                        shouldValidate: true,
-                                      },
-                                    )
-                                  }
-                                >
-                                  <X size={14} aria-hidden="true" />
-                                </Button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                  <DataTable<WorkerTableRow>
+                    mode="client"
+                    variant="embedded"
+                    label="Worker details"
+                    data={workerTableRows}
+                    getRowId={(row) => String(row.employee.id)}
+                    pageSize={100}
+                    stickyHeader
+                    maxBodyHeight={400}
+                    mobileCards={false}
+                    isFiltered={Boolean(tableSearch.trim())}
+                    onResetFilters={() => setTableSearch("")}
+                    columns={WORKER_TABLE_COLUMNS}
+                  />
                 </div>
               )}
             </FormSection>

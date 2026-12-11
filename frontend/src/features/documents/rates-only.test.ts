@@ -7,7 +7,7 @@ import {
   toDraft,
 } from "./model";
 import { formDefaults, formDraft } from "./schemas";
-import { quoteInvoiceDraft } from "../billing/model";
+import { quoteInvoiceDraft } from "../billing/public";
 
 const row = (meta_json: Record<string, unknown> = {}) =>
   documentRowSchema.parse({

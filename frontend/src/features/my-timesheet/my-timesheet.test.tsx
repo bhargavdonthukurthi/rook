@@ -10,7 +10,7 @@ import { AuthProvider } from "../../auth/provider";
 import { SessionStore } from "../../auth/session";
 import { memoryStorage } from "../../test/identity-fixtures";
 import { localCalendarDate } from "../../domain/dates";
-import { shiftDate, weekDates } from "../timesheets/model";
+import { shiftDate, weekDates } from "../timesheets/public";
 import InvitePage from "./invite-page";
 
 const thisMonday = weekDates(localCalendarDate(new Date()))[0]!;

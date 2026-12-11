@@ -5,7 +5,7 @@ import {
 import {
   availablePdfLayoutLabels,
   pdfLayoutLabels,
-} from "../documents/templates/pdf-layouts";
+} from "../documents/public";
 import { mapFormError } from "../../auth/form-errors";
 import { Link } from "react-router-dom";
 import { useMemo, useRef, useState } from "react";
@@ -1078,7 +1078,7 @@ export function BrandingSection() {
           title="Brand Appearance"
           description="Color accents and presentation styling for PDF documents."
         >
-          <div className="space-y-6">
+          <div className="settings-section-stack">
             <div className="settings-field-grid">
               <RHFField
                 control={form.control}

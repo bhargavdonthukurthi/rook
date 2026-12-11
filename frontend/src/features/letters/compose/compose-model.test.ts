@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import type { Organization } from "../../../api/contracts";
-import { documentPdfSpec } from "../../documents/pdf";
-import { resolveLetterVariables } from "../../documents/templates/letter-variables";
-import { emptyLibrary } from "../../documents/templates/template-model";
+import { documentPdfSpec } from "../../documents/public";
+import { resolveLetterVariables } from "../../documents/public";
+import { emptyLibrary } from "../../documents/public";
 import {
   BODY_LIMIT_BYTES,
   buildPayload,

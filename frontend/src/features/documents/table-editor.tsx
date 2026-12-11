@@ -1136,7 +1136,7 @@ export function DocumentTableEditor({
               })
             }
             className={cn(
-              "gap-1.5 h-8 text-xs font-medium cursor-pointer",
+              "gap-1.5 min-h-8 text-xs font-medium cursor-pointer",
               table.hideHeaders &&
                 "bg-brand/10 text-brand border border-brand/20 font-semibold",
             )}
@@ -1649,7 +1649,7 @@ export function DocumentTableEditor({
                         t.headers[i] = e.target.value;
                       })
                     }
-                    className="flex-1 h-7 px-2 text-xs border border-border bg-surface text-foreground font-medium"
+                    className="flex-1 min-h-7 px-2 text-xs border border-border bg-surface text-foreground font-medium"
                   />
                   <div className="flex items-center gap-1">
                     {/* eslint-disable-next-line local/feature-policy */}
@@ -1790,7 +1790,7 @@ export function DocumentTableEditor({
                       e.target.value === "" ? null : Number(e.target.value);
                   })
                 }
-                className="w-full h-8 px-2 border border-border bg-surface text-foreground font-mono"
+                className="w-full min-h-8 px-2 border border-border bg-surface text-foreground font-mono"
               />
             </div>
             <div>
@@ -1815,7 +1815,7 @@ export function DocumentTableEditor({
                       e.target.value === "" ? null : Number(e.target.value);
                   })
                 }
-                className="w-full h-8 px-2 border border-border bg-surface text-foreground font-mono"
+                className="w-full min-h-8 px-2 border border-border bg-surface text-foreground font-mono"
               />
             </div>
             <div>

@@ -8,7 +8,7 @@ import {
 import type { Role } from "../../api/contracts";
 import { can } from "../../auth/permissions";
 import type { Item, ItemPayload } from "../../api/items";
-import { itemFormDefaults, itemPayload } from "../price-book/schemas";
+import { itemFormDefaults, itemPayload } from "../price-book/public";
 
 /** Every reason a person can record, worded for someone who has never used a stock system. */
 export const reasonLabels: Record<RecordableReason, string> = {

@@ -34,10 +34,10 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { payrollApi } from "../../api/payroll";
 import { withDocumentStyle } from "../../api/org-pdf-branding";
-import { useDocumentStyle } from "../documents/document-style";
+import { useDocumentStyle } from "../documents/public";
 import { safeMessage } from "../../api/errors";
 import { formatHours, formatNumber } from "../../domain/number-format";
-import { useOwnedAction } from "../employee-finance/hooks";
+import { useOwnedAction } from "../../api/owned-action";
 import { usePayslip, payrollResources } from "./hooks";
 import {
   formatDateOnly,
@@ -45,7 +45,7 @@ import {
   payslipCategoryLabel,
   type Payslip,
 } from "./model";
-import { baseLetterSpec } from "../letters/model";
+import { baseLetterSpec } from "../letters/public";
 import type { PdfBlock } from "../../document-engine";
 
 type LineItem = Payslip["line_items"][number];

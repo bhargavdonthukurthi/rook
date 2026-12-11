@@ -1,8 +1,7 @@
 import {
   useWriteRecovery,
-  weekRecoveryKey,
   type RecoveryReceipt,
-} from "../employee-finance/recovery";
+} from "../../api/write-recovery";
 import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -24,10 +23,10 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { safeMessage } from "../../api/errors";
 import { weekApiFor } from "../../api/timesheets";
-import type { Employee } from "../employees/model";
+import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
-import { useOwnedAction } from "../employee-finance/hooks";
-import { useTimesheets, timesheetResources } from "./hooks";
+import { useOwnedAction } from "../../api/owned-action";
+import { useTimesheets, timesheetResources, weekRecoveryKey } from "./hooks";
 import {
   buildRows,
   emptyRow,

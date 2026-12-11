@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { employeeSchema } from "../employees/model";
+import { employeeSchema } from "../employees/public";
 import { leaveSchema } from "./leave-model";
 import { timesheetSchema } from "./model";
 import { buildMonthlyRoster } from "./monthly-model";

@@ -60,7 +60,7 @@ import { CompensationPanel } from "./compensation-panel";
 import { FilesPanel } from "./files-panel";
 import { useEmployeeActions } from "./employee-actions";
 import { WorkerAvatar } from "./worker-avatar";
-import { EmployeeFinancialHub } from "../employee-finance/financial-hub";
+import { EmployeeFinancialHub } from "../employee-finance/public";
 import "./employees.css";
 
 const text = (

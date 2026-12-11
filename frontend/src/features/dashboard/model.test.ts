@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { documentRowSchema } from "../documents/model";
+import { documentRowSchema } from "../documents/public";
 import {
   groupedInvoiceMetrics,
   inPeriod,

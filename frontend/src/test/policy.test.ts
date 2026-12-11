@@ -188,6 +188,40 @@ it("strict folders reject direct PageHeader usage and ListHeader + Input flex wr
     ),
   ).toEqual([]);
 });
+it("enforces design-system primitives, token spacing, settings max-width, and public cross-feature barrels", () => {
+  expect(
+    check('import { Button } from "../../design-system/primitives/button";'),
+  ).toEqual(["primitivesImport"]);
+  expect(
+    strictCheck('<div className="p-[13px] min-w-[200px]" />'),
+  ).toEqual(["arbitrarySpacing"]);
+  expect(strictCheck('<div className="space-y-6" />')).toEqual(["adHocStack"]);
+  expect(
+    check(
+      '<div className="max-w-4xl" />',
+      "src/features/settings/profile-page.tsx",
+      { strictFeatureDirs: ["settings"] },
+    ),
+  ).toEqual(["settingsMaxWidth"]);
+  expect(
+    strictCheck(
+      'import { helper } from "../documents/model";',
+      "src/features/clients/page.tsx",
+    ),
+  ).toEqual(["crossFeatureImport"]);
+  expect(
+    strictCheck(
+      'import { helper } from "../documents/public";',
+      "src/features/clients/page.tsx",
+    ),
+  ).toEqual([]);
+  expect(
+    strictCheck(
+      'import { helper } from "./model"; import { useOwnedAction } from "../../api/owned-action";',
+      "src/features/clients/page.tsx",
+    ),
+  ).toEqual([]);
+});
 it("strict enforcement applies to nested sub-folders such as documents/templates", () => {
   const code = `const view = <div className="rounded-lg"><button /></div>`;
   const nested = new Linter().verify(

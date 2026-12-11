@@ -38,7 +38,7 @@ import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
 import { ApiError, safeMessage } from "../../api/errors";
 import { formatHours } from "../../domain/number-format";
-import { useMonthlyTimesheets } from "../timesheets/hooks";
+import { useMonthlyTimesheets } from "../timesheets/public";
 import { usePayrollRun, usePayslips, usePayrollCommand } from "./hooks";
 import {
   exceptionLabel,

@@ -1,4 +1,4 @@
-import { PortfolioProfitability } from "../billing/project-financials";
+import { PortfolioProfitability } from "../billing/public";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -39,8 +39,8 @@ import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { normalizeCurrency } from "../../domain/money";
-import { savedMinor } from "../clients/statement";
-import { clientDisplayName } from "../clients/schemas";
+import { savedMinor } from "../clients/public";
+import { clientDisplayName } from "../clients/public";
 import { ProjectDialog } from "./project-dialog";
 import { formatProjectScope } from "./schemas";
 const STATUS_PARAM = "status";

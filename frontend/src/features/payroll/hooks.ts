@@ -3,11 +3,11 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { payrollApi } from "../../api/payroll";
-import { useOwnedAction } from "../employee-finance/hooks";
+import { useOwnedAction } from "../../api/owned-action";
 import {
   useWriteRecovery,
   findWriteRecovery,
-} from "../employee-finance/recovery";
+} from "../../api/write-recovery";
 import { ApiError } from "../../api/errors";
 export const payrollResources = [
   "payroll",

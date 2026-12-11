@@ -378,9 +378,9 @@ function PortalContent({
   };
 
   return (
-    <main className="min-h-screen bg-surface-subtle py-8 px-4 sm:px-6">
-      <div className="max-w-4xl mx-auto space-y-6">
-        <header className="bg-background border border-border p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <main className="portal-shell">
+      <div className="portal-container">
+        <div className="portal-header">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Building2 className="h-5 w-5 text-brand" aria-hidden="true" />
@@ -394,7 +394,7 @@ function PortalContent({
             {orgEmail && <p>{orgEmail}</p>}
             {orgPhone && <p>{orgPhone}</p>}
           </div>
-        </header>
+        </div>
 
         {paymentFeedback === "success" && (
           <InlineAlert tone="success">

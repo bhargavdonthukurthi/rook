@@ -8,11 +8,11 @@ import {
   type TimesheetFilters,
 } from "../../api/timesheets";
 import { leavesApi } from "../../api/leaves";
-import {
-  findWriteRecovery,
-  weekRecoveryKey,
-} from "../employee-finance/recovery";
+import { findWriteRecovery } from "../../api/write-recovery";
 import { weekDates } from "./model";
+
+export const weekRecoveryKey = (employeeId: number, week: string) =>
+  `week:${employeeId}:${week}`;
 export function useTimesheets(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();

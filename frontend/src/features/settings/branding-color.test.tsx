@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
 import { chooseOption, optionLabels, shownOption } from "../../test/select";
-import { pdfLayoutLabels } from "../documents/templates/pdf-layouts";
+import { pdfLayoutLabels } from "../documents/public";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());

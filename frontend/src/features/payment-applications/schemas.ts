@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requiredText, decimal, integer } from "../settings/schemas";
+import { requiredText, decimal, integer } from "../settings/public";
 import { dateOnlySchema } from "../../domain/dates";
 import { normalizeCurrency } from "../../domain/money";
 import type { CreatePaymentApplicationPayload } from "../../api/payment-applications";

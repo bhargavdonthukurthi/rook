@@ -104,7 +104,7 @@ export function MonthlyReviewTable({
     ),
   ];
   return (
-    <div className="timesheets-monthly-table table-surface">
+    <div className="timesheets-monthly-table">
     <DataTable
       mode="client"
       label="monthly employees"

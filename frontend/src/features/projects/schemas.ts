@@ -4,7 +4,7 @@ import type {
   MilestonePayload,
   ExpensePayload,
 } from "../../api/generated";
-import { requiredText, decimal, integer } from "../settings/schemas";
+import { requiredText, decimal, integer } from "../settings/public";
 import { dateOnlySchema } from "../../domain/dates";
 export const projectFormSchema = z.object({
   name: requiredText,

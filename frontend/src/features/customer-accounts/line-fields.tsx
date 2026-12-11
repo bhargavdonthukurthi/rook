@@ -38,7 +38,7 @@ import { formatQuantity, quantityText } from "../../domain/quantity";
 import { rateMilliOf } from "../../domain/sales-tax";
 import { calculateLineDiscount } from "../../domain/discount-math";
 import { unitOptions } from "../../domain/units";
-import { ItemPicker, type PickedItem } from "../price-book/item-picker";
+import { ItemPicker, type PickedItem } from "../price-book/public";
 import {
   DEFAULT_QUANTITY_MILLI,
   emptyLine,

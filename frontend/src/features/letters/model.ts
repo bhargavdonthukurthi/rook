@@ -3,7 +3,7 @@ import { idSchema } from "../../api/contracts";
 import { metadataSchema, rowText } from "../../api/resource-schemas";
 import { localCalendarDate, dateOnlySchema } from "../../domain/dates";
 import { formatMoney, toMinor, exponentForCurrency } from "../../domain/money";
-import { piiHidden, type Employee } from "../employees/model";
+import { piiHidden, type Employee } from "../employees/public";
 import { customTable } from "../../domain/custom-table";
 import type { PdfDocumentSpec, PdfBlock } from "../../document-engine";
 export const letterTypes = [

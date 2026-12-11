@@ -41,7 +41,7 @@ import {
 import { importLimits } from "../../import-engine/limits";
 import type { SpreadsheetSheets } from "../../import-engine/parser";
 import type { SheetSectionCheck } from "../../import-engine/table-import";
-import { clientDisplayName } from "../clients/schemas";
+import { clientDisplayName } from "../clients/public";
 import { useInvalidateDocuments } from "./hooks";
 import { useOptionalImportWatcher } from "./import-job-watcher-context";
 import { documentPayload, newDocument } from "./model";

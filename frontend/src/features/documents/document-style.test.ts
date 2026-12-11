@@ -18,16 +18,16 @@ import {
   statementEntries,
   statementResponse,
 } from "../../test/account-fixtures";
-import { buildStatement, statementPdfSpec } from "../clients/statement";
+import { buildStatement, statementPdfSpec } from "../clients/public";
 import {
   cashSaleReceiptPdfSpec,
   paymentReceiptPdfSpec,
-} from "../customer-accounts/receipt-pdf";
-import { accountStatementPdfSpec } from "../customer-accounts/statement-pdf";
-import { letterDefaults, letterSpec } from "../letters/model";
-import { paymentApplicationSpec } from "../payment-applications/payment-application-spec";
-import { payslipSchema } from "../payroll/model";
-import { payslipSpec } from "../payroll/payslip-page";
+} from "../customer-accounts/public";
+import { accountStatementPdfSpec } from "../customer-accounts/public";
+import { letterDefaults, letterSpec } from "../letters/public";
+import { paymentApplicationSpec } from "../payment-applications/public";
+import { payslipSchema } from "../payroll/public";
+import { payslipSpec } from "../payroll/public";
 import {
   NO_DOCUMENT_STYLE,
   hasDocumentStyle,

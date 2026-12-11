@@ -16,7 +16,7 @@ import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
 import { employeePortalApi, type CreatedInvite } from "../../api/employee-portal";
-import { useOwnedAction } from "../employee-finance/hooks";
+import { useOwnedAction } from "../../api/owned-action";
 import type { Employee } from "./model";
 
 const RESOURCES = ["employee-invite", "employees", "employee"] as const;

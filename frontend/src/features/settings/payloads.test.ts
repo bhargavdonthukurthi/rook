@@ -7,8 +7,8 @@ import {
   preferencesSchema,
   apiKeyFormSchema,
 } from "./schemas";
-import { clientPayload, clientFormSchema } from "../clients/schemas";
-import { projectPayload, milestonePayload } from "../projects/schemas";
+import { clientPayload, clientFormSchema } from "../clients/public";
+import { projectPayload, milestonePayload } from "../projects/public";
 const org = orgSchema.parse({
   id: 21,
   name: "Alpha",

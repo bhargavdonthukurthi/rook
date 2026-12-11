@@ -2,7 +2,7 @@ import { beforeAll, afterAll, afterEach, expect, test } from "vitest";
 import { screen } from "@testing-library/react";
 import { server } from "../../test/identity-fixtures";
 import { coreOrg, coreSetup } from "../../test/core-fixtures";
-import { presets } from "../organizations/presets";
+import { presets } from "../organizations/public";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());

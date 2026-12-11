@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { PdfBlock, PdfDocumentSpec } from "../../../document-engine/types";
 import { documentPdfSpec } from "../pdf";
-import { brandingSchema } from "../../settings/schemas";
+import { brandingSchema } from "../../settings/public";
 import { PDF_LAYOUT_IDS, pdfLayoutLabel, pdfLayoutLabels } from "./pdf-layouts";
 import {
   effectivePreviewLayout,

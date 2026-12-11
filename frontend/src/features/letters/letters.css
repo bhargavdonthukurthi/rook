@@ -323,74 +323,51 @@
 }
 
 /* Scrollable, high-density spreadsheet table */
-.worker-table-container {
+.worker-overrides-section .data-table {
   width: 100%;
-  max-height: 400px;
-  overflow: auto;
-  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
 }
 
-.worker-details-table {
-  width: 100%;
+.worker-overrides-section table {
   min-width: 860px;
-  border-collapse: collapse;
-  font-size: var(--font-body-sm);
 }
 
-.worker-details-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: var(--space-8) var(--space-10);
-  background: var(--surface-subtle);
-  border-bottom: 1px solid var(--border);
-  font-size: var(--font-caption);
-  font-weight: var(--weight-bold);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-secondary);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.worker-details-table thead th.th-num {
+.worker-overrides-section thead th.th-num {
   width: 44px;
   text-align: center;
 }
 
-.worker-details-table thead th.th-name {
+.worker-overrides-section thead th.th-name {
   min-width: 180px;
   width: 20%;
 }
 
-.worker-details-table thead th.th-desig {
+.worker-overrides-section thead th.th-desig {
   min-width: 160px;
   width: 20%;
 }
 
-.worker-details-table thead th.th-nat {
+.worker-overrides-section thead th.th-nat {
   min-width: 120px;
   width: 14%;
 }
 
-.worker-details-table thead th.th-eid {
+.worker-overrides-section thead th.th-eid {
   min-width: 160px;
   width: 18%;
 }
 
-.worker-details-table thead th.th-expiry {
+.worker-overrides-section thead th.th-expiry {
   min-width: 130px;
   width: 14%;
 }
 
-.worker-details-table thead th.th-company {
+.worker-overrides-section thead th.th-company {
   min-width: 120px;
   width: 14%;
 }
 
-.worker-details-table thead th.th-action {
+.worker-overrides-section thead th.th-action {
   width: 44px;
   text-align: center;
 }
@@ -424,18 +401,9 @@
   font-size: var(--font-body-sm);
 }
 
-.worker-details-table tbody td {
+.worker-overrides-section tbody td {
   padding: var(--space-4) var(--space-8);
-  border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
-}
-
-.worker-details-table tbody tr:hover td {
-  background: var(--surface-subtle);
-}
-
-.worker-details-table tbody tr:last-child td {
-  border-bottom: none;
 }
 
 .worker-row-index {

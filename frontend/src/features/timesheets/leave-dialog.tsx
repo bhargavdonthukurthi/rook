@@ -13,7 +13,7 @@ import {
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { leavesApi } from "../../api/leaves";
-import { useOwnedAction } from "../employee-finance/hooks";
+import { useOwnedAction } from "../../api/owned-action";
 import { timesheetResources } from "./hooks";
 import {
   PAID_LEAVE,

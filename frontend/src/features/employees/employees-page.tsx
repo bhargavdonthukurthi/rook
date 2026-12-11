@@ -27,6 +27,7 @@ import {
   EmptyState,
   FilterBar,
   FilterField,
+  ListHeader,
   MoneyText,
   RowActions,
   SearchBar,
@@ -420,20 +421,6 @@ export default function EmployeesPage() {
     <ListPage
       title="Employees"
       description="Manage workforce records, roles, compensation, and compliance records."
-      actions={
-        <>
-          {moduleVisible("payroll", modules, role) && (
-            <Link
-              to={`/org/${context.orgId}/payroll`}
-              className={cn(buttonVariants({ variant: "secondary" }))}
-            >
-              <Banknote aria-hidden="true" />
-              Payroll & Payslips
-            </Link>
-          )}
-          {addButton}
-        </>
-      }
       metrics={
         <SummaryStrip>
           <SummaryTile
@@ -480,9 +467,27 @@ export default function EmployeesPage() {
           />
         </SummaryStrip>
       }
+      filters={
+        <ListHeader
+          icon={<Users />}
+          objectLabel="Employees"
+          title="Workforce directory"
+          primaryAction={addButton}
+          actions={
+            moduleVisible("payroll", modules, role) ? (
+              <Link
+                to={`/org/${context.orgId}/payroll`}
+                className={cn(buttonVariants({ variant: "secondary" }))}
+              >
+                <Banknote aria-hidden="true" />
+                Payroll & Payslips
+              </Link>
+            ) : undefined
+          }
+        />
+      }
     >
       {showTable && (
-        <div className="table-surface">
         <DataTable
           mode="client"
           label="Employees"
@@ -509,7 +514,6 @@ export default function EmployeesPage() {
             </>
           }
         />
-        </div>
       )}
 
       {!showTable && (

@@ -4,7 +4,7 @@ import type {
   RichTextSectionBlock,
   TemplateBlock,
   TemplateLayoutSchema,
-} from "../../documents/templates/types/template-schema";
+} from "../../documents/public";
 
 /** Block ids of the letter starters (`documents/templates/letter-starters.ts`); an own template made from a starter keeps them. */
 export const SALUTATION_BLOCK_ID = "rich_text_salutation";

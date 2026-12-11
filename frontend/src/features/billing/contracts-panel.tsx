@@ -41,7 +41,7 @@ import {
 } from "./model";
 import { ContractDialog, ItemDialog, ChangeDialog } from "./contract-dialogs";
 import { ClaimDialog } from "./claim-dialog";
-import "../projects/projects.css";
+import "../projects/public";
 export function ContractsPanel({ projectId }: { projectId: number }) {
   const { role, context } = useWorkspace();
   return (

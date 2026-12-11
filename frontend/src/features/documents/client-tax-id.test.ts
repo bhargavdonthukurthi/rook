@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { documentDraft, draftFromJson, draftToJson } from "../../domain/document";
-import { milestoneInvoiceDraft } from "../billing/model";
+import { milestoneInvoiceDraft } from "../billing/public";
 import { documentPayload, documentRowSchema, toDraft } from "./model";
 import { documentFormSchema, formDefaults, formDraft } from "./schemas";
 

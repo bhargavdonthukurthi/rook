@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import type { Dashboard } from "../../api/dashboard";
-import { formatProjectScope } from "../projects/schemas";
+import { formatProjectScope } from "../projects/public";
 import { ModuleSetupPrompts, NeedsAttentionQueue } from "./action-center";
 
 const baseDashboard: Dashboard = {

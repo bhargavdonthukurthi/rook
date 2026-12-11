@@ -1,4 +1,4 @@
-import { savedMinor, type DocumentRow } from "../documents/model";
+import { savedMinor, type DocumentRow } from "../documents/public";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
 
 export type DashboardInvoiceInput = {

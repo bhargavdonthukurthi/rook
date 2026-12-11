@@ -1,19 +1,19 @@
 import type { Organization } from "../../api/contracts";
 import type { DocumentDraft } from "../../domain/document";
-import { calendarToday, newDocument } from "../documents/model";
-import { documentPdfSpec } from "../documents/pdf";
+import { calendarToday, newDocument } from "../documents/public";
+import { documentPdfSpec } from "../documents/public";
 import {
   LAYOUT_SNAPSHOT_KEY,
   minimalLayout,
-} from "../documents/templates/document-design";
-import { effectivePreviewLayout } from "../documents/templates/sample";
-import { resolveLetterVariables } from "../documents/templates/letter-variables";
-import type { RosterWorkerData } from "../documents/templates/sample-data";
-import type { TemplateRuntimeData } from "../documents/templates/schema-to-pdf";
-import type { TemplateItem } from "../documents/templates/template-model";
-import { templateRequiresWorkerPii } from "../documents/templates/variables";
+} from "../documents/public";
+import { effectivePreviewLayout } from "../documents/public";
+import { resolveLetterVariables } from "../documents/public";
+import type { RosterWorkerData } from "../documents/public";
+import type { TemplateRuntimeData } from "../documents/public";
+import type { TemplateItem } from "../documents/public";
+import { templateRequiresWorkerPii } from "../documents/public";
 import type { PdfDocumentSpec } from "../../document-engine";
-import type { Employee } from "../employees/model";
+import type { Employee } from "../employees/public";
 import {
   defaultCompanyCode,
   documentId,

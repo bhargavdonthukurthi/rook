@@ -15,6 +15,7 @@ import {
   FormDialog,
   InlineAlert,
   Input,
+  ListHeader,
   MoneyText,
   RHFTextarea,
   RowActions,
@@ -56,13 +57,13 @@ import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { formatHours } from "../../domain/number-format";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
-import { useEmployees } from "../employees/hooks";
-import type { Employee } from "../employees/model";
+import { useEmployees } from "../employees/public";
+import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
 import { useProjects } from "../../api/resource-hooks";
 import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
-import { useOwnedAction } from "../employee-finance/hooks";
+import { useOwnedAction } from "../../api/owned-action";
 import {
   useTimesheets,
   useTimesheetSummary,
@@ -443,45 +444,56 @@ function Timesheets({
     <ListPage
       title="Workforce timesheets"
       description="Weekly work hours, overtime and server-calculated billable values."
-      actions={
+      filters={
         <>
-          {role !== "viewer" && (
-            <Button
-              onClick={() =>
-                setEditor({
-                  employee: employee ? Number(employee) : undefined,
-                  project: project ? Number(project) : undefined,
-                })
-              }
-            >
-              <Plus aria-hidden="true" />
-              Log Week Timesheet
-            </Button>
-          )}
-          {canManage(role) && modules.includes("employees") && (
-            <Button
-              variant="secondary"
-              onClick={() => setLeaveEditor({})}
-            >
-              <CalendarDays aria-hidden="true" />
-              Mark leave
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            onClick={() => {
-              void query.refetch();
-              void summary.refetch();
-              void leaves.refetch();
-            }}
-          >
-            <RotateCcw aria-hidden="true" />
-            Refresh
-          </Button>
+          <ListHeader
+            icon={<Clock />}
+            objectLabel="Timesheets"
+            title="Weekly timesheets"
+            primaryAction={
+              role !== "viewer" ? (
+                <Button
+                  onClick={() =>
+                    setEditor({
+                      employee: employee ? Number(employee) : undefined,
+                      project: project ? Number(project) : undefined,
+                    })
+                  }
+                >
+                  <Plus aria-hidden="true" />
+                  Log Week Timesheet
+                </Button>
+              ) : undefined
+            }
+            actions={
+              <>
+                {canManage(role) && modules.includes("employees") && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => setLeaveEditor({})}
+                  >
+                    <CalendarDays aria-hidden="true" />
+                    Mark leave
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    void query.refetch();
+                    void summary.refetch();
+                    void leaves.refetch();
+                  }}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  Refresh
+                </Button>
+              </>
+            }
+          />
+          {viewSwitch}
         </>
       }
     >
-      {viewSwitch}
       <TabsContent value="weekly" className="timesheets-view">
         {metrics && (
           <SummaryStrip>
@@ -760,7 +772,6 @@ function Timesheets({
         ) : (
           <>
         {/* Below 600px the matrix becomes one card per worker (design-system card mode): a labelled row per day. */}
-        <div className="table-surface">
         <DataTable<WeeklyRow>
           mode="client"
           label="Weekly timesheets"
@@ -1042,7 +1053,6 @@ function Timesheets({
             ),
           ]}
         />
-        </div>
 
         {rows.length > 0 && (
           <DataTable<(typeof totals)[number]>
