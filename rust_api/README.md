@@ -2,7 +2,7 @@
 
 This is the Rook backend: a Rust (Axum 0.8, `libsql`/Turso) service. It replaced the former Python/FastAPI backend, which is archived under the git tag `archive/python-flutter-20261201`. Project-wide commands, configuration, multi-tenancy and migration rules are in the repository [`CLAUDE.md`](../CLAUDE.md); the architecture reference is [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 
-Layout: `src/routes/` (HTTP handlers, router in `routes/mod.rs`), `src/db/` (domain and SQL logic), `src/migrations/` (schema migrations, latest is 48), `src/auth.rs` (JWT, `OrgContext`), `src/modules.rs` (module registry and presets), `src/worker/` and `src/bin/worker.rs` (automation and backup daemon), `tests/` (integration tests).
+Layout: `src/routes/` (HTTP handlers, router in `routes/mod.rs`), `src/db/` (domain and SQL logic), `src/migrations/` (schema migrations, latest is 67), `src/auth.rs` (JWT, `OrgContext`), `src/modules.rs` (module registry and presets), `src/worker/` and `src/bin/worker.rs` (automation and backup daemon), `tests/` (integration tests).
 
 ## Local Development
 
@@ -51,6 +51,20 @@ All API routes are defined in [`src/routes/mod.rs`](./src/routes/mod.rs) under `
 * **Documents, Templates & Payments:** `/documents` (`/quotes`, `/invoices`), `/documents/{id}/transitions|convert-to-invoice|pdf`, `/document-templates`, `/document-templates/{id}/versions`, `/clients/{client_id}/template-defaults`, `/invoices/{id}/payments`, `/invoices/{id}/retention-release`, `/payments`
 * **Workforce, Timesheets, Payroll & Letters:** `/employees`, `/employee-financials` (advances, loans, reimbursements), `/timesheets`, `/payroll/runs|payslips|pay-groups|pay-rate-rules`, `/letters`, `/attachments`
 * **Retail Catalog, Stock, Sales, Reports & Exports:** `/items`, `/price-lists`, `/stock`, `/goods-held`, `/sales`, `/reports/...`, `/sales/export|daybook|tally`, `/customer-accounts/export`, `/tax-rates`, `/dashboard`, `/events`, `/workflows/...`
+
+## API-key and deletion compatibility
+
+API keys are restricted to their own organization and explicitly mapped method/route/scope combinations in [`src/db/apikeys.rs`](./src/db/apikeys.rs). Unmapped operations return 403, even if a key has an administrative scope; in particular, account identity and team administration require a user session. The legacy catalogue still lists some scopes with no enabled routes, including `documents:draft`, `sales:write`, `inventory:write`, `inventory:adjust`, `timesheets:write`, and `settings:write`. Existing integrations should check the mapping before deployment. An `org:read` key can discover only its bound organization.
+
+Organization profiles and exports omit private email settings. The owner/admin email-settings endpoint returns only the masked settings.
+
+The worker marks an expired organization as purge-started before removing managed objects; restoration is then refused, including after a failed cleanup. Fix the storage/database error and retry the worker rather than clearing the marker: some objects may already be gone. A purge without configured storage fails when stored keys or file URLs are present. Rows and the organization are deleted in a database transaction only after object cleanup succeeds; user accounts remain shared. Migrations 61–67 must be applied before running the new API or worker. Historical orphans require a separate, reviewed inventory and cleanup.
+
+Recurring invoices reject projects outside their organization. Existing schedules with missing or foreign projects cannot generate invoices; delete and recreate them with an accessible project or no project.
+
+Budget and overdue detection each process at most 200 queued records per worker poll. Initial migration and configuration changes may require multiple polls. The queues and customer-account summary cache are rebuildable and excluded from backups. Customer summaries are refreshed transactionally when accounts change or their overdue date advances; the first request after migration or a large batch of changes may be expensive.
+
+The worker writes snapshot-based v2 streaming backups; v1 backups remain restorable. See the [backup and historical inventory runbook](../docs/OPERATIONS.md#2-backups-and-the-restore-drill) before deploying or restoring.
 
 ## Database Connection & Statement Lifecycle Rules
 

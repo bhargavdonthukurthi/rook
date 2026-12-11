@@ -34,6 +34,16 @@ const DASHBOARD_DOCUMENT_COLUMNS: &str = "id, org_id, client_id, project_id, kin
     total, total_minor, balance_due, balance_due_minor, subtotal_minor, discount_amount_minor, \
     tax_amount_minor, created_at, updated_at";
 
+const PROFITABILITY_SQL: &str = "SELECT p.id, p.name, p.contract_value_minor, p.status, \
+    COALESCE(inv.revenue, 0) AS revenue_minor, \
+    COALESCE((SELECT SUM(e.amount_minor) FROM project_expenses e WHERE e.project_id = p.id), 0) AS cost_minor FROM projects p \
+    LEFT JOIN (SELECT project_id, SUM(total_minor) AS revenue FROM documents \
+               WHERE org_id = ? AND kind = 'invoice' \
+               AND currency = COALESCE((SELECT currency FROM orgs WHERE id = ?), 'USD') \
+               AND status NOT IN ('draft', 'void') \
+               GROUP BY project_id) inv ON inv.project_id = p.id \
+    WHERE p.org_id = ? ORDER BY p.name";
+
 async fn table_exists(conn: &Connection, table: &str) -> Result<bool, AppError> {
     let mut rows = conn
         .query(
@@ -159,17 +169,7 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     let profitability_fut = async {
         let mut prof_rows = conn
             .query(
-                "SELECT p.id, p.name, p.contract_value_minor, p.status, \
-                 COALESCE(inv.revenue, 0) AS revenue_minor, \
-                 COALESCE(exp.cost, 0) AS cost_minor FROM projects p \
-                 LEFT JOIN (SELECT project_id, SUM(total_minor) AS revenue FROM documents \
-                            WHERE org_id = ? AND kind = 'invoice' \
-                            AND currency = COALESCE((SELECT currency FROM orgs WHERE id = ?), 'USD') \
-                            AND status NOT IN ('draft', 'void') \
-                            GROUP BY project_id) inv ON inv.project_id = p.id \
-                 LEFT JOIN (SELECT project_id, SUM(amount_minor) AS cost FROM project_expenses \
-                            GROUP BY project_id) exp ON exp.project_id = p.id \
-                 WHERE p.org_id = ? ORDER BY p.name",
+                PROFITABILITY_SQL,
                 [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(org_id),
@@ -793,4 +793,45 @@ pub async fn list_events(
         out.push(row_to_json(&r)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod profitability_plan_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn uses_tenant_project_and_expense_indexes() {
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        crate::migrations::migrate(&conn).await.unwrap();
+        let mut rows = conn
+            .query(
+                &format!("EXPLAIN QUERY PLAN {PROFITABILITY_SQL}"),
+                [
+                    LibsqlValue::Integer(1),
+                    LibsqlValue::Integer(1),
+                    LibsqlValue::Integer(1),
+                ],
+            )
+            .await
+            .unwrap();
+        let mut plan = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            plan.push(row.get::<String>(3).unwrap());
+        }
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("idx_projects_org_name")),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("idx_project_expenses_project")),
+            "{plan:?}"
+        );
+        assert!(!plan.iter().any(|line| line.contains("SCAN e")), "{plan:?}");
+    }
 }

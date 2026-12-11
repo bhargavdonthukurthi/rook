@@ -34,6 +34,70 @@ async fn test_dashboard_retention_locked_uses_minor_units() {
 }
 
 #[tokio::test]
+async fn dashboard_profitability_ignores_other_organizations_expenses() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute("INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'one', 'One', 'USD'), (2, 'two', 'Two', 'USD')", ()).await.unwrap();
+    conn.execute("INSERT INTO projects (id, org_id, name, start_date) VALUES (1, 1, 'Alpha', '2026-01-01'), (2, 1, 'Empty', '2026-01-01'), (3, 2, 'Other', '2026-01-01')", ()).await.unwrap();
+    conn.execute(
+        "INSERT INTO project_expenses (project_id, amount_minor) VALUES (1, 1234), (3, 99999)",
+        (),
+    )
+    .await
+    .unwrap();
+    let dashboard = analytics::dashboard(&conn, 1).await.unwrap();
+    let projects = dashboard["projects_profitability"].as_array().unwrap();
+    assert_eq!(projects.len(), 2);
+    assert_eq!(projects[0]["cost"], 12.34);
+    assert_eq!(projects[1]["cost"], 0.0);
+}
+
+#[tokio::test]
+async fn payment_listing_batches_client_histories_without_changing_settlements() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'one', 'One', 'USD'), (2, 'two', 'Two', 'USD')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name) VALUES (1, 1, 'First'), (2, 1, 'Second'), (3, 2, 'Other')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO account_entries (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, related_entry_id, status) VALUES \
+         (1, 1, 1, 'SALE', 'DEBIT', 1000, 'USD', '2026-01-01', NULL, 'active'), \
+         (2, 1, 1, 'PAYMENT', 'CREDIT', 300, 'USD', '2026-01-02', 1, 'active'), \
+         (3, 1, 2, 'SALE', 'DEBIT', 900, 'USD', '2026-01-01', NULL, 'active'), \
+         (4, 1, 2, 'PAYMENT', 'CREDIT', 400, 'USD', '2026-01-03', NULL, 'active'), \
+         (5, 2, 3, 'PAYMENT', 'CREDIT', 500, 'USD', '2026-01-04', NULL, 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    let page = customer_accounts::list_account_payments(&conn, 1, 10, 0, None, None, None, None)
+        .await
+        .unwrap();
+    let payments = page["data"].as_array().unwrap();
+    assert_eq!(payments.len(), 2);
+    for payment in payments {
+        let client_id = payment["client_id"].as_i64().unwrap();
+        let id = payment["id"].as_i64().unwrap();
+        let entries = customer_accounts::client_entries(&conn, 1, client_id)
+            .await
+            .unwrap();
+        let statement = customer_accounts::compute_statement(&entries, "2026-12-11");
+        let expected = statement.entries.iter().find(|e| e["id"] == id).unwrap();
+        assert_eq!(payment["settles"], expected["settles"]);
+    }
+}
+
+#[tokio::test]
 async fn test_reports_sales_by_and_tax_summary_handle_camel_case_and_sqlite_bools() {
     let conn = create_memory_db().await;
     migrate(&conn).await.unwrap();

@@ -22,7 +22,9 @@ pub async fn export_org(
     let org = org_rows.next().await?.ok_or_else(|| AppError::NotFound)?;
 
     let mut data = serde_json::Map::new();
-    data.insert("organization".to_string(), row_to_json(&org)?);
+    let mut organization = row_to_json(&org)?;
+    crate::db::organizations::public_org_fields(&mut organization);
+    data.insert("organization".to_string(), organization);
 
     let tables = [
         "org_modules",
@@ -285,12 +287,17 @@ pub async fn restore_org(
         return Err(AppError::NotFound);
     }
 
-    conn.execute(
+    let updated = conn.execute(
         "UPDATE orgs SET status = 'active', deletion_requested_at = NULL, \
-         deletion_requested_by = NULL, updated_at = datetime('now') WHERE id = ?",
+         deletion_requested_by = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'pending_deletion' AND purge_started_at IS NULL",
         [LibsqlValue::Integer(deleted_org_id)],
     )
     .await?;
+    if updated == 0 {
+        return Err(AppError::Conflict(
+            "Organization purge has already started".to_string(),
+        ));
+    }
 
     emit_event_full(
         conn,

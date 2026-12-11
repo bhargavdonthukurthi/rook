@@ -185,6 +185,21 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
 
+    // This fixture defines a minimal schema by hand; install only the cache migration.
+    conn.execute(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 67) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
+
     // Seed test org, owner, cashier
     conn.execute(
         "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'retail-org', 'Retail Org', 'USD')",

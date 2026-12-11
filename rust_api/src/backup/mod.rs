@@ -4,16 +4,28 @@ use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use libsql::{Connection, Value as LibsqlValue};
 use serde_json::{Value as JsonValue, json};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 
 use crate::db::row::row_to_json;
 use crate::error::AppError;
 use crate::storage::ObjectStorage;
 
+mod streaming;
+#[allow(unused_imports)]
+pub use streaming::{
+    STREAM_FORMAT, restore_legacy_backup, restore_stream_backup, write_stream_backup,
+};
+
 pub const FORMAT: &str = "rook-backup-v1";
 pub const SKIP_TABLES: &[&str] = &[
     "schema_migrations",
     "worker_leases",
+    "worker_budget_pending",
+    "worker_budget_state",
+    "worker_invoice_pending",
+    "worker_invoice_state",
+    "customer_account_summary",
+    "customer_account_dirty",
     "idempotency_keys",
     "auth_otps",
     "oauth_codes",
@@ -37,12 +49,9 @@ pub async fn list_tables(conn: &Connection) -> Result<Vec<String>, AppError> {
 
     let mut names = Vec::new();
     while let Some(r) = rows.next().await? {
-        if let Ok(v) = r.get_value(0) {
-            if let Some(name) = v.as_text() {
-                if !SKIP_TABLES.contains(&name.as_str()) {
-                    names.push(name.to_string());
-                }
-            }
+        let name = r.get::<String>(0)?;
+        if !SKIP_TABLES.contains(&name.as_str()) {
+            names.push(name);
         }
     }
     Ok(names)
@@ -175,16 +184,18 @@ pub async fn run_backup(
     retention_days: i64,
 ) -> Result<JsonValue, AppError> {
     let key = format!(
-        "backups/{}/{}/rook-{}.json.gz.enc",
+        "backups/{}/{}/rook-{}.ndjson.gz.age",
         now.format("%Y"),
         now.format("%m"),
         now.format("%Y%m%dT%H%M%SZ")
     );
 
-    let dump = match dump_database(conn, now).await {
-        Ok(d) => d,
+    let mut file = tempfile::tempfile()
+        .map_err(|error| AppError::Internal(format!("Backup temporary file failed: {error}")))?;
+    let row_counts = match write_stream_backup(conn, &mut file, backup_key, now).await {
+        Ok(counts) => counts,
         Err(err) => {
-            let _ = conn
+            if let Err(record_error) = conn
                 .execute(
                     "INSERT INTO backup_runs (object_key, status, error, created_at) VALUES (?, 'failed', ?, ?)",
                     [
@@ -193,33 +204,33 @@ pub async fn run_backup(
                         LibsqlValue::Text(db_time(now)),
                     ],
                 )
-                .await;
+                .await
+            {
+                return Err(AppError::Internal(format!(
+                    "Backup failed: {err}; recording the failure also failed: {record_error}"
+                )));
+            }
             return Err(err);
         }
     };
 
-    let blob = match seal(&dump, backup_key) {
-        Ok(b) => b,
-        Err(err) => {
-            let _ = conn
-                .execute(
-                    "INSERT INTO backup_runs (object_key, status, error, created_at) VALUES (?, 'failed', ?, ?)",
-                    [
-                        LibsqlValue::Text(key),
-                        LibsqlValue::Text(format!("{:?}", err)),
-                        LibsqlValue::Text(db_time(now)),
-                    ],
-                )
-                .await;
-            return Err(err);
-        }
-    };
+    let size_bytes = file
+        .metadata()
+        .map_err(|error| AppError::Internal(format!("Backup file metadata failed: {error}")))?
+        .len();
+    let row_counts_str = serde_json::to_string(&row_counts).map_err(|error| {
+        AppError::Internal(format!("Backup counts serialization failed: {error}"))
+    })?;
+    let size = i64::try_from(size_bytes)
+        .map_err(|_| AppError::Internal("Backup file exceeds supported size".to_string()))?;
+    file.rewind()
+        .map_err(|error| AppError::Internal(format!("Backup file seek failed: {error}")))?;
 
     if let Err(err) = storage
-        .upload(&key, blob.clone(), "application/octet-stream")
+        .upload_file(&key, file, size_bytes, "application/octet-stream")
         .await
     {
-        let _ = conn
+        if let Err(record_error) = conn
             .execute(
                 "INSERT INTO backup_runs (object_key, status, error, created_at) VALUES (?, 'failed', ?, ?)",
                 [
@@ -228,17 +239,20 @@ pub async fn run_backup(
                     LibsqlValue::Text(db_time(now)),
                 ],
             )
-            .await;
+            .await
+        {
+            return Err(AppError::Internal(format!(
+                "Backup failed: {err}; recording the failure also failed: {record_error}"
+            )));
+        }
         return Err(err);
     }
 
-    let row_counts_str =
-        serde_json::to_string(&dump["row_counts"]).unwrap_or_else(|_| "{}".to_string());
     conn.execute(
         "INSERT INTO backup_runs (object_key, size_bytes, row_counts_json, status, created_at) VALUES (?, ?, ?, 'ok', ?)",
         [
             LibsqlValue::Text(key.clone()),
-            LibsqlValue::Integer(blob.len() as i64),
+            LibsqlValue::Integer(size),
             LibsqlValue::Text(row_counts_str),
             LibsqlValue::Text(db_time(now)),
         ],
@@ -249,8 +263,8 @@ pub async fn run_backup(
 
     Ok(json!({
         "object_key": key,
-        "size_bytes": blob.len(),
-        "row_counts": dump["row_counts"],
+        "size_bytes": size_bytes,
+        "row_counts": row_counts,
         "pruned": pruned
     }))
 }

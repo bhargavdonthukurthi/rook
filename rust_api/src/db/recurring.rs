@@ -122,6 +122,9 @@ pub async fn create_recurring(
             "Client not found".to_string(),
         ));
     }
+    if let Some(project_id) = payload.project_id {
+        crate::db::verify_child(db, org_id, "projects", project_id).await?;
+    }
 
     let lines_json: Vec<Value> = payload
         .lines
@@ -215,6 +218,9 @@ pub async fn generate_invoice_now(
 
     let client_id = sched["client_id"].as_i64().unwrap_or(0);
     let project_id = sched["project_id"].as_i64();
+    if let Some(project_id) = project_id {
+        crate::db::verify_child(db, org_id, "projects", project_id).await?;
+    }
     let title = sched["title"].as_str().unwrap_or("Retainer Invoice");
     let freq = sched["frequency"].as_str().unwrap_or("monthly");
     let run_date = sched["next_run_date"]

@@ -16,29 +16,29 @@ Companion to `ARCHITECTURE.md` §10.6 and §11. Everything here is something the
 
 ## 2. Backups and the restore drill
 
-**What runs.** Turso point-in-time recovery is the primary safety net (check the retention window on your Turso plan). As a second, independent copy the worker takes a full logical backup every `BACKUP_INTERVAL_HOURS` (24), gzip-compressed and encrypted with `BACKUP_ENCRYPTION_KEY`, to object storage under `backups/YYYY/MM/`, and deletes copies older than `BACKUP_RETENTION_DAYS` (30). It is off until both `BACKUP_ENCRYPTION_KEY` and `OCI_PAR_URL` are set; the worker logs a warning at startup when it is off.
+**What runs.** Turso point-in-time recovery is the primary safety net. When `BACKUP_ENCRYPTION_KEY` and `OCI_PAR_URL` are set, the Rust worker creates an encrypted logical backup every `BACKUP_INTERVAL_HOURS` (default 24) and prunes copies older than `BACKUP_RETENTION_DAYS` (default 30). Monitor `backup_runs` and worker logs; verify successful uploads and restores in staging. Database backups do not include files stored separately in object storage.
+
+New `.ndjson.gz.age` files use the `rook-backup-v2` format: a consistent database snapshot, paged reads, gzip, and authenticated age encryption. The existing Fernet key derives the age identity; retain that key securely. An encrypted temporary file is used during upload, so provision enough temporary disk space. For standalone local databases, the worker enables SQLite WAL mode when backups are configured, allowing lease renewal during snapshot reads. Legacy `.json.gz.enc` Fernet backups remain readable, but their old JSON serialization may already have normalized or replaced malformed JSON fields.
 
 **Turn it on.**
-1. Generate a key and store it somewhere other than the server (a password manager): `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. **Losing this key makes every backup unreadable.**
-2. Put it in `backend/.env` as `BACKUP_ENCRYPTION_KEY=...` and `docker compose up -d --build worker`.
-3. Take one now to prove it works: `python scripts/run_backup.py`. `backup.completed` appears in the events table and a row in `backup_runs`.
-4. Make sure the bucket behind `OCI_PAR_URL` is private. A backup holds password hashes and every tenant's data (it is encrypted, but the bucket is the second lock).
+1. Generate a Fernet key using your approved secret-management process and store a recovery copy separately. Losing it makes the backups unreadable.
+2. Set `BACKUP_ENCRYPTION_KEY` and `OCI_PAR_URL` in the worker's secure environment; restart the worker and check `backup_runs` after a pass.
+3. Keep the bucket private. Backups contain password hashes and tenant data.
 
 **Targets.** RPO 1 hour (Turso PITR), RTO 4 hours. The nightly copy covers the case where PITR is unavailable or the damage was noticed outside its window; its RPO is 24 hours.
 
 **Restore drill: quarterly, into a scratch database.**
-1. Create a scratch database: `turso db create rook-restore-drill`; create a token for it.
-2. Download the latest backup object from the bucket (`backup_runs` lists the keys: `SELECT object_key FROM backup_runs WHERE status='ok' ORDER BY id DESC LIMIT 1`).
-3. Dry run: `python scripts/restore_backup.py --file <file> --target-url libsql://rook-restore-drill-<org>.turso.io --target-token <token> --key <BACKUP_ENCRYPTION_KEY>`
-4. Real run: the same command with `--yes`. It applies the migrations, loads every table and compares row counts. The script refuses to run against the URL in `TURSO_URL`.
-5. Point a local API at the scratch database and sign in; open one organization, one invoice PDF and one employee (their PII needs the production `PII_ENCRYPTION_KEY`).
-6. Record the result below, then delete the scratch database.
+1. Create a **blank, isolated** scratch database and a token for it. Never select a live database as the restore target.
+2. Download a backup object (`backup_runs` lists successful keys). Supply `ROOK_RESTORE_DATABASE_URL`, `ROOK_RESTORE_AUTH_TOKEN` for a remote database, and the original `BACKUP_ENCRYPTION_KEY` through a secure environment, not command-line arguments.
+3. From `rust_api/`, run `cargo run --bin restore_backup -- v2 <backup-file> --confirm-empty-target`. Use `v1` for legacy `.json.gz.enc` files. The command refuses databases containing tables, applies migrations, and restores in a transaction. If a restore fails, discard the scratch database and start with a new blank target; migrations may already have been applied. V1 restoration loads the legacy archive into memory.
+4. Compare counts and representative raw JSON, binary attachments and financial records. Separately verify files in object storage. Test sign-in and employee PII only in an appropriately secured drill environment.
+5. Record the result below and dispose of the scratch database according to policy. No real Turso or OCI restore drill has yet been verified by the local tests.
 
 | Date | Backup used | Rows restored | Count check | Sign-in / spot check | Time taken | By |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | _first drill: pending_ | | | | | | |
 
-**Real disaster, in order.** (1) Stop the API and worker. (2) Try Turso PITR to a point before the damage. (3) If that is not possible, create a new database, restore the newest good backup into it with the script above, and point `TURSO_URL` / `TURSO_AUTH_TOKEN` at it. (4) Start the API (migrations are a no-op on a restored current schema), then the worker. (5) Tell users how much was lost (the RPO above).
+**Real disaster, in order.** Stop the API and worker, try Turso PITR, and if necessary restore a verified backup into a new isolated database using the procedure above. Validate database and object-storage data before changing application connections.
 
 ## 3. Secrets and rotation
 
@@ -56,7 +56,7 @@ The deployment workflows (`deploy.yml` and `deploy-staging.yml`) use `scripts/ge
 | `TURSO_AUTH_TOKEN` | suspected leak; when staff leave | none if done in this order | `turso db tokens create <db>` -> update `TURSO_AUTH_TOKEN` secret / `backend/.env` -> redeploy api and worker -> `turso db tokens invalidate <db>` (revokes older tokens, so do it last). |
 | `OCI_PAR_URL` | expiry date; suspected leak | uploads/downloads fail until updated | Create a new pre-authenticated request on the bucket, update `OCI_PAR_URL` secret, redeploy. |
 | `PII_ENCRYPTION_KEY` | yearly; suspected leak | none | Set `PII_ENCRYPTION_KEY=<new>,<old>` (new first), restart, run `python scripts/encrypt_employee_pii.py --yes` (re-seals everything with the new key), confirm the dry run reports `rotated=0`, then drop `<old>`. |
-| `BACKUP_ENCRYPTION_KEY` | yearly; suspected leak | old backups need the old key | Keep the old key until the last backup made with it has aged out (30 days), then discard it. There is no multi-key restore: pass `--key <old>` to the restore script for older files. |
+| `BACKUP_ENCRYPTION_KEY` | yearly; suspected leak | old backups need the old key | Keep the old key until the last backup made with it has aged out. Set the appropriate old key in the secure restore environment when restoring older files. |
 | Agent API keys (`rk_live_...`) | per agent; suspected leak | that agent stops working | Revoke in the app (or `DELETE .../api-keys/{id}`) and create a new one. Deleting an organization revokes its keys. |
 | Firebase project / Google sign-in | rarely | | Update `FIREBASE_PROJECT_ID` secret; `FIREBASE_PROJECT_ID` is not secret. |
 | Axiom Logging (`AXIOM_*`) | suspected leak | logs stop shipping | Update `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_EDGE_URL` secrets in GitHub, redeploy. |
@@ -80,9 +80,10 @@ If a record cannot be decrypted (wrong key) the API returns it with `pii_unavail
 
 - **Export:** an owner calls `GET /api/v1/organizations/{id}/export` (add `?include_files=true` for attachment contents). It returns one JSON document with everything the organization owns, decrypted PII included, without password hashes or API-key hashes. Each export is audited.
 - **Delete:** `DELETE /api/v1/organizations/{id}?confirm=<the org slug>` (owner only). The organization disappears immediately (every request answers 404, API keys are revoked, the worker ignores it) and is **purged `ORG_DELETION_GRACE_DAYS` (30) days later** by the worker, which also deletes the stored invoice and letter PDFs. Suggest an export first.
-- **Restore within the grace period:** `GET /api/v1/deleted-organizations` lists the organizations the caller owns that are pending deletion, and `POST /api/v1/deleted-organizations/{id}/restore` brings one back. Revoked API keys stay revoked.
-- A purge keeps a single `org.purged` event (no organization attached) recording the slug and the row counts. User accounts are never deleted, since they may belong to other organizations.
+- **Restore within the grace period:** `GET /api/v1/deleted-organizations` lists the organizations the caller owns that are pending deletion, and `POST /api/v1/deleted-organizations/{id}/restore` brings one back until the worker starts purging it. Once cleanup starts, restoration is refused even if the purge fails; resolve the error and retry the worker because some objects may already have been deleted. Revoked API keys stay revoked.
+- The Rust worker removes the organization's events along with its other tenant rows. User accounts are never deleted, since they may belong to other organizations.
 - Attachments' files stored only in the database go with the rows. The purge also deletes the stored invoice, letter and attachment files and the organization's current branding images; replacing a branding image or an invoice PDF deletes the previous file at once. Files orphaned before this behaviour existed can only be found by listing the bucket's `<org id>/` prefix by hand.
+- **Historical inventory:** against an approved snapshot or staging copy, provide `ROOK_AUDIT_DATABASE_URL` and, for remote access, a read-only `ROOK_AUDIT_AUTH_TOKEN` through the secure environment. From `rust_api/`, run `cargo run --bin audit_orphans`. It reports aggregate missing-organization and selected invalid-reference counts without modifying data; it does not inspect object storage. Review the counts and plan any repair separately. No production inventory has been run.
 
 ## 6. The worker
 

@@ -65,10 +65,7 @@ async fn security_headers_middleware(request: Request<Body>, next: Next) -> Resp
         HeaderValue::from_static("strict-origin-when-cross-origin"),
     );
     if is_api_path && !headers.contains_key(header::CACHE_CONTROL) {
-        headers.insert(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        );
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     response
 }

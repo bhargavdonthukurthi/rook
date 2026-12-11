@@ -69,7 +69,8 @@ async fn setup_domain6_test_db() -> AppState {
             enabled_modules TEXT NOT NULL DEFAULT '["customer_accounts", "clients", "sales", "price_book", "inventory", "goods_ledger", "dashboard", "invoices", "quotes"]',
             plan_id TEXT NOT NULL DEFAULT 'trial',
             deletion_requested_at TEXT,
-            deletion_requested_by INTEGER
+            deletion_requested_by INTEGER,
+            purge_started_at TEXT
         )"#,
         (),
     )
@@ -358,6 +359,21 @@ async fn setup_domain6_test_db() -> AppState {
     )
     .await
     .unwrap();
+
+    // This fixture defines a minimal schema by hand; install only the cache migration.
+    conn.execute(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 67) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
 
     // Seed test org, users, members
     conn.execute(
@@ -1035,6 +1051,73 @@ async fn test_analytics_and_events() {
 // -----------------------------------------------------------------------------
 // Test 7: API Keys, Tenant Lifecycle & Soft Deletion / Restore
 // -----------------------------------------------------------------------------
+#[tokio::test]
+async fn api_key_actions_and_organization_discovery_are_scoped() {
+    let state = setup_domain6_test_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status) VALUES (2, 'other-org', 'Other Org', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (2, 1, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+    let key = "rk_live_scoped_test_key";
+    conn.execute(
+        "INSERT INTO api_keys (org_id, name, key_prefix, key_hash, scopes_json, created_by_user_id) VALUES (1, 'scoped', 'rk_live_', ?, ?, 1)",
+        [
+            libsql::Value::Text(rust_api::db::apikeys::hash_key(key)),
+            libsql::Value::Text(r#"["org:read","clients:read","documents:manage"]"#.to_string()),
+        ],
+    )
+    .await
+    .unwrap();
+    let app = create_router(state);
+    for (method, path, expected) in [
+        ("GET", "/api/v1/organizations/1/clients", StatusCode::OK),
+        (
+            "POST",
+            "/api/v1/organizations/1/clients",
+            StatusCode::FORBIDDEN,
+        ),
+        ("GET", "/api/v1/organizations/2", StatusCode::FORBIDDEN),
+        (
+            "POST",
+            "/api/v1/organizations/1/members",
+            StatusCode::FORBIDDEN,
+        ),
+        ("GET", "/api/v1/auth/me", StatusCode::FORBIDDEN),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            expected,
+            "{method} {path}"
+        );
+    }
+
+    let req = Request::builder()
+        .uri("/api/v1/organizations")
+        .header("authorization", format!("Bearer {key}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, organizations) = read_json(app.oneshot(req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(organizations.as_array().unwrap().len(), 1);
+    assert_eq!(organizations[0]["id"], 1);
+}
+
 #[tokio::test]
 async fn test_tenant_lifecycle_and_api_keys() {
     let state = setup_domain6_test_db().await;

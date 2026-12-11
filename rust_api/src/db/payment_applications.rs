@@ -449,7 +449,9 @@ pub async fn get_next_payment_application_baseline(
         None
     };
 
-    let org_stmt = db.prepare("SELECT * FROM orgs WHERE id = ?").await?;
+    let org_stmt = db
+        .prepare("SELECT bank_details FROM orgs WHERE id = ?")
+        .await?;
     let mut org_rows = org_stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let org = if let Some(r) = org_rows.next().await? {
         row_to_json(&r)?

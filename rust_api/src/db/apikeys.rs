@@ -11,6 +11,134 @@ use crate::error::AppError;
 pub const KEY_PREFIX: &str = "rk_live_";
 pub const MAX_ACTIVE_KEYS_PER_ORG: usize = 20;
 
+/// API keys are denied on routes that have not been explicitly mapped.
+pub fn required_route_scope(method: &axum::http::Method, route: &str) -> Option<&'static str> {
+    use axum::http::Method;
+
+    if route == "/api/v1/organizations" {
+        return (method == Method::GET).then_some("org:read");
+    }
+    let path = route.strip_prefix("/api/v1/organizations/{org_id}")?;
+    match (method, path) {
+        (&Method::GET, "" | "/modules" | "/agent-tools") => Some("org:read"),
+        (&Method::GET, "/members") => Some("team:read"),
+        (&Method::GET, "/dashboard") => Some("dashboard:read"),
+        (&Method::GET, "/clients" | "/clients/{client_id}/overview") => Some("clients:read"),
+        (&Method::POST, "/clients") | (&Method::PUT, "/clients/{client_id}") => {
+            Some("clients:write")
+        }
+        (
+            &Method::GET,
+            "/projects"
+            | "/projects/profitability-summary"
+            | "/projects/{project_id}"
+            | "/projects/{project_id}/profitability"
+            | "/projects/{project_id}/expenses"
+            | "/projects/{project_id}/milestones",
+        ) => Some("projects:read"),
+        (
+            &Method::POST,
+            "/projects" | "/projects/{project_id}/expenses" | "/projects/{project_id}/milestones",
+        )
+        | (
+            &Method::PUT,
+            "/projects/{project_id}"
+            | "/projects/{project_id}/expenses/{expense_id}"
+            | "/projects/{project_id}/milestones/{milestone_id}",
+        ) => Some("projects:write"),
+        (
+            &Method::GET,
+            "/documents" | "/documents/{document_id}" | "/documents/{document_id}/transitions",
+        ) => Some("documents:read"),
+        (&Method::PATCH | &Method::PUT, "/documents/{document_id}/status")
+        | (
+            &Method::POST,
+            "/quotes/{quote_id}/convert-to-invoice" | "/documents/{quote_id}/convert-to-invoice",
+        ) => Some("documents:manage"),
+        (
+            &Method::GET,
+            "/invoices/{invoice_id}/payments" | "/payments" | "/payments/{payment_id}/allocations",
+        ) => Some("payments:read"),
+        (&Method::POST, "/invoices/{invoice_id}/payments") => Some("payments:record"),
+        (&Method::GET, "/employees" | "/employees/{employee_id}") => Some("employees:read"),
+        (&Method::POST, "/employees") | (&Method::PUT, "/employees/{employee_id}") => {
+            Some("employees:write")
+        }
+        (&Method::GET, "/timesheets" | "/timesheets/summary" | "/timesheets/{timesheet_id}") => {
+            Some("timesheets:read")
+        }
+        (
+            &Method::GET,
+            "/payroll-runs" | "/payroll-runs/{run_id}" | "/pay-groups" | "/pay-groups/{group_id}",
+        ) => Some("payroll:read"),
+        (
+            &Method::GET,
+            "/customer-accounts"
+            | "/customer-accounts/overview"
+            | "/customer-accounts/payments"
+            | "/customer-accounts/{client_id}/statement"
+            | "/customer-accounts/{client_id}/settlement-preview"
+            | "/customer-accounts/{client_id}/credit-check",
+        ) => Some("customer_accounts:read"),
+        (
+            &Method::POST,
+            "/customer-accounts/{client_id}/sales"
+            | "/customer-accounts/{client_id}/payments"
+            | "/customer-accounts/{client_id}/returns",
+        ) => Some("customer_accounts:write"),
+        (
+            &Method::POST,
+            "/customer-accounts/{client_id}/adjustments"
+            | "/customer-accounts/{client_id}/refunds"
+            | "/customer-accounts/entries/{account_entry_id}/void",
+        )
+        | (&Method::PUT, "/customer-accounts/{client_id}/credit-terms") => {
+            Some("customer_accounts:manage")
+        }
+        (&Method::GET, "/sales" | "/sales/summary" | "/sales/{entry_id}") => Some("sales:read"),
+        (&Method::GET, "/stock-movements" | "/stock/summary") => Some("inventory:read"),
+        (&Method::GET, "/goods-ledger" | "/goods-ledger/summary") => Some("goods_ledger:read"),
+        (&Method::POST, "/goods-ledger/receipts" | "/goods-ledger/{goods_entry_id}/releases") => {
+            Some("goods_ledger:write")
+        }
+        (
+            &Method::GET,
+            "/items"
+            | "/items/categories"
+            | "/items/suggest-sku"
+            | "/items/{item_id}"
+            | "/price-lists"
+            | "/price-lists/assignments"
+            | "/price-lists/{price_list_id}"
+            | "/price-lists/{price_list_id}/items",
+        ) => Some("price_book:read"),
+        (
+            &Method::POST,
+            "/items"
+            | "/items/import"
+            | "/items/{item_id}/archive"
+            | "/items/{item_id}/restore"
+            | "/price-lists",
+        )
+        | (&Method::PUT, "/items/{item_id}" | "/price-lists/{price_list_id}") => {
+            Some("price_book:write")
+        }
+        (&Method::PATCH, "/items/{item_id}/price") => Some("price_book:price"),
+        (&Method::PUT, "/price-lists/{price_list_id}/items") => Some("price_book:price"),
+        (
+            &Method::GET,
+            "/reports/aging"
+            | "/reports/sales-by"
+            | "/reports/profit-margin"
+            | "/reports/stock-valuation"
+            | "/reports/tax-summary"
+            | "/reports/daily-close/history"
+            | "/reports/daily-close",
+        ) => Some("reports:read"),
+        _ => None,
+    }
+}
+
 pub const SCOPES: [(&str, &str); 32] = [
     (
         "org:read",

@@ -88,10 +88,9 @@ async fn setup_pre_v44_db() -> (libsql::Database, libsql::Connection) {
         .unwrap();
     let conn = db.connect().unwrap();
 
-    // Run schema up to v43 by running full migrate first, then rolling back schema_migrations >= 44 and rows created by 44
-    // Wait: to test pre-v44 state cleanly, run migrate, delete version 44 marker and the 3 backfilled module ids.
+    // Replay v44 against the current schema without rerunning later table rebuilds.
     migrate(&conn).await.unwrap();
-    conn.execute("DELETE FROM schema_migrations WHERE version >= 44", ())
+    conn.execute("DELETE FROM schema_migrations WHERE version = 44", ())
         .await
         .unwrap();
     conn.execute(

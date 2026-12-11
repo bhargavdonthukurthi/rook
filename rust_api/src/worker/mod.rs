@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use libsql::{Connection, Value as LibsqlValue};
 use serde_json::{Value as JsonValue, json};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,67 @@ pub const ISSUED_STATUSES: [&str; 5] = [
 ];
 pub const DEFAULT_OVERDUE_THRESHOLDS: [i64; 4] = [1, 7, 14, 30];
 pub const DEFAULT_BUDGET_THRESHOLDS: [i64; 3] = [80, 90, 100];
+
+const ORG_PURGE_TABLES: &[&str] = &[
+    "org_modules",
+    "clients",
+    "customer_account_summary",
+    "customer_account_dirty",
+    "projects",
+    "documents",
+    "invoice_payments",
+    "letters",
+    "tax_rates",
+    "items",
+    "stock_movements",
+    "account_entries",
+    "goods_ledger_entries",
+    "notification_drafts",
+    "attachments",
+    "api_keys",
+    "idempotency_keys",
+    "events",
+    "price_lists",
+    "price_list_items",
+    "day_closes",
+    "document_template_versions",
+    "client_template_defaults",
+    "document_templates",
+    "employees",
+    "employee_compensation",
+    "compensation_components",
+    "timesheets",
+    "contracts",
+    "contract_items",
+    "contract_change_orders",
+    "invoice_line_sources",
+    "employee_advances",
+    "employee_loans",
+    "employee_reimbursements",
+    "employee_ledger",
+    "payroll_runs",
+    "payslips",
+    "employee_assignments",
+    "employee_documents",
+    "departments",
+    "pay_groups",
+    "pay_rate_rules",
+    "employee_leaves",
+    "payment_applications",
+    "org_members",
+    "document_follow_ups",
+    "document_import_jobs",
+    "document_share_links",
+    "email_deliveries",
+    "employee_invites",
+    "online_payment_sessions",
+    "payment_allocations",
+    "pos_shifts",
+    "purchase_entries",
+    "quote_responses",
+    "recurring_schedules",
+    "suppliers",
+];
 
 pub fn default_heartbeat_path() -> PathBuf {
     let p = std::env::var("WORKER_HEARTBEAT_FILE")
@@ -118,6 +179,31 @@ pub async fn release_lease(conn: &Connection, holder: &str) -> Result<(), AppErr
     Ok(())
 }
 
+pub async fn renew_lease(
+    conn: &Connection,
+    holder: &str,
+    now: DateTime<Utc>,
+    ttl_seconds: i64,
+) -> Result<bool, AppError> {
+    let stamp = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let expires = (now + Duration::seconds(ttl_seconds))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let affected = conn
+        .execute(
+            "UPDATE worker_leases SET expires_at = ?, heartbeat_at = ? WHERE name = ? AND holder = ? AND expires_at >= ?",
+            [
+                LibsqlValue::Text(expires),
+                LibsqlValue::Text(stamp.clone()),
+                LibsqlValue::Text(LEASE_NAME.to_string()),
+                LibsqlValue::Text(holder.to_string()),
+                LibsqlValue::Text(stamp),
+            ],
+        )
+        .await?;
+    Ok(affected == 1)
+}
+
 // ---------------------------------------------------------------------- Detectors
 pub async fn emit_system_event(
     conn: &Connection,
@@ -146,7 +232,7 @@ pub async fn emit_system_event(
     let payload_str = serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string());
     let corr_id = uuid::Uuid::new_v4().to_string();
 
-    let res = conn
+    let affected = conn
         .execute(
             "INSERT OR IGNORE INTO events (org_id, event_type, entity_type, entity_id, payload_json, actor_type, correlation_id, idempotency_key) \
              VALUES (?, ?, ?, ?, ?, 'system', ?, ?)",
@@ -160,12 +246,8 @@ pub async fn emit_system_event(
                 LibsqlValue::Text(key.to_string()),
             ],
         )
-        .await;
-
-    match res {
-        Ok(affected) => Ok(affected > 0),
-        Err(_) => Ok(false),
-    }
+        .await?;
+    Ok(affected > 0)
 }
 
 pub async fn detect_overdue_invoices(
@@ -173,53 +255,75 @@ pub async fn detect_overdue_invoices(
     today: NaiveDate,
     thresholds: &[i64],
 ) -> Result<usize, AppError> {
-    let in_clause = OVERDUE_STATUSES
-        .iter()
-        .map(|s| format!("'{}'", s))
-        .collect::<Vec<_>>()
-        .join(",");
-
-    let sql = format!(
-        "SELECT d.id, d.org_id, d.reference, d.due_date, d.balance_due_minor, d.currency, o.meta_json \
-         FROM documents d \
-         JOIN orgs o ON o.id = d.org_id AND o.status = 'active' \
-         JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'invoices' AND m.enabled = 1 \
-         WHERE d.kind = 'invoice' AND d.status IN ({}) \
-           AND d.balance_due_minor > 0 AND COALESCE(d.due_date, '') != ''",
-        in_clause
-    );
-
-    let mut rows = conn.query(&sql, ()).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let key = serde_json::to_string(thresholds)
+        .map_err(|error| AppError::Internal(format!("Invalid reminder thresholds: {error}")))?;
+    let day = i64::from(today.num_days_from_ce());
+    let mut state = tx
+        .query(
+            "SELECT thresholds, last_day FROM worker_invoice_state WHERE id = 1",
+            (),
+        )
+        .await?;
+    let previous = match state.next().await? {
+        Some(row) => Some((row.get::<String>(0)?, row.get::<i64>(1)?)),
+        None => None,
+    };
+    while state.next().await?.is_some() {}
+    drop(state);
+    if previous
+        .as_ref()
+        .is_none_or(|(old, last_day)| old != &key || day < *last_day)
+    {
+        tx.execute(
+            "UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808",
+            (),
+        )
+        .await?;
+    }
+    if previous
+        .as_ref()
+        .is_none_or(|(old, last_day)| old != &key || day != *last_day)
+    {
+        tx.execute(
+            "INSERT INTO worker_invoice_state (id, thresholds, last_day) VALUES (1, ?, ?) \
+             ON CONFLICT(id) DO UPDATE SET thresholds = excluded.thresholds, last_day = excluded.last_day",
+            [LibsqlValue::Text(key), LibsqlValue::Integer(day)],
+        )
+        .await?;
+    }
+    let mut rows = tx
+        .query(
+            "SELECT d.id, d.org_id, d.reference, d.due_date, d.balance_due_minor, d.currency, o.meta_json, d.status, \
+             CASE WHEN o.status = 'active' AND m.enabled = 1 THEN 1 ELSE 0 END \
+             FROM (SELECT document_id FROM worker_invoice_pending WHERE next_check_day <= ? ORDER BY next_check_day, id LIMIT 200) q \
+             JOIN documents d ON d.id = q.document_id LEFT JOIN orgs o ON o.id = d.org_id \
+             LEFT JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'invoices'",
+            [LibsqlValue::Integer(day)],
+        )
+        .await?;
+    let mut pending = Vec::new();
+    while let Some(row) = rows.next().await? {
+        pending.push((
+            row.get::<i64>(0)?,
+            row.get::<i64>(1)?,
+            row.get::<Option<String>>(2)?.unwrap_or_default(),
+            row.get::<Option<String>>(3)?.unwrap_or_default(),
+            row.get::<Option<i64>>(4)?.unwrap_or(0),
+            row.get::<Option<String>>(5)?.unwrap_or_default(),
+            row.get::<Option<String>>(6)?.unwrap_or_default(),
+            row.get::<String>(7)?,
+            row.get::<i64>(8)? != 0,
+        ));
+    }
+    drop(rows);
     let mut count = 0;
-
-    while let Some(r) = rows.next().await? {
-        let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
-        let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
-        let reference = r
-            .get_value(2)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let due_date_str = r
-            .get_value(3)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let balance_minor = r.get_value(4)?.as_integer().copied().unwrap_or(0);
-        let currency = r
-            .get_value(5)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let org_meta: JsonValue = r
-            .get_value(6)?
-            .as_text()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .unwrap_or_else(|| json!({}));
-
-        if org_meta.get("auto_reminders").and_then(|v| v.as_bool()) == Some(false) {
-            continue;
-        }
+    for (id, org_id, reference, due_date_str, balance_minor, currency, meta, status, active) in
+        pending
+    {
+        let org_meta: JsonValue = serde_json::from_str(&meta).unwrap_or_else(|_| json!({}));
         let custom_thresholds: Option<Vec<i64>> = org_meta
             .get("reminder_days")
             .and_then(|v| v.as_array())
@@ -227,18 +331,24 @@ pub async fn detect_overdue_invoices(
             .filter(|v: &Vec<i64>| !v.is_empty());
         let active_thresholds: &[i64] = custom_thresholds.as_deref().unwrap_or(thresholds);
 
-        let date_part = if due_date_str.len() >= 10 {
-            &due_date_str[..10]
-        } else {
-            &due_date_str
-        };
-
-        if let Ok(due) = NaiveDate::parse_from_str(date_part, "%Y-%m-%d") {
+        let date_part = due_date_str.get(..10).unwrap_or(&due_date_str);
+        let mut next_day = None;
+        if active
+            && OVERDUE_STATUSES.contains(&status.as_str())
+            && balance_minor > 0
+            && org_meta.get("auto_reminders").and_then(JsonValue::as_bool) != Some(false)
+            && let Ok(due) = NaiveDate::parse_from_str(date_part, "%Y-%m-%d")
+        {
             let days = (today - due).num_days();
             let mut matched_threshold = None;
             for &t in active_thresholds {
                 if days >= t {
                     matched_threshold = Some(t);
+                } else if let Some(next) = chrono::TimeDelta::try_days(t)
+                    .and_then(|duration| due.checked_add_signed(duration))
+                {
+                    let candidate = i64::from(next.num_days_from_ce());
+                    next_day = Some(next_day.map_or(candidate, |old: i64| old.min(candidate)));
                 }
             }
 
@@ -253,7 +363,7 @@ pub async fn detect_overdue_invoices(
                 });
                 let key = format!("invoice.overdue:{}:{}", id, threshold);
                 if emit_system_event(
-                    conn,
+                    &tx,
                     org_id,
                     "invoice.overdue",
                     "documents",
@@ -267,7 +377,18 @@ pub async fn detect_overdue_invoices(
                 }
             }
         }
+        tx.execute(
+            "UPDATE worker_invoice_pending SET next_check_day = ? WHERE document_id = ?",
+            [
+                next_day
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(id),
+            ],
+        )
+        .await?;
     }
+    tx.commit().await?;
     Ok(count)
 }
 
@@ -349,33 +470,68 @@ pub async fn detect_budget_thresholds(
     conn: &Connection,
     thresholds: &[i64],
 ) -> Result<usize, AppError> {
-    let sql = "\
-        SELECT p.id, p.org_id, p.name, p.contract_value_minor, COALESCE(SUM(e.amount_minor), 0) AS spent_minor \
-        FROM projects p \
-        JOIN orgs o ON o.id = p.org_id AND o.status = 'active' \
-        JOIN org_modules m ON m.org_id = p.org_id AND m.module_id = 'projects' AND m.enabled = 1 \
-        LEFT JOIN project_expenses e ON e.project_id = p.id \
-        WHERE p.status = 'Active' AND p.contract_value_minor > 0 \
-        GROUP BY p.id, p.org_id, p.name, p.contract_value_minor";
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let threshold_key = serde_json::to_string(thresholds)
+        .map_err(|e| AppError::Internal(format!("Invalid budget thresholds: {e}")))?;
+    let mut state = tx
+        .query(
+            "SELECT thresholds FROM worker_budget_state WHERE id = 1",
+            (),
+        )
+        .await?;
+    let previous = match state.next().await? {
+        Some(row) => Some(row.get::<String>(0)?),
+        None => None,
+    };
+    while state.next().await?.is_some() {}
+    drop(state);
+    if previous.as_deref() != Some(threshold_key.as_str()) {
+        tx.execute(
+            "INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO worker_budget_state (id, thresholds) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET thresholds = excluded.thresholds",
+            [LibsqlValue::Text(threshold_key)],
+        )
+        .await?;
+    }
 
-    let mut rows = conn.query(sql, ()).await?;
+    let mut rows = tx
+        .query(
+            "SELECT q.project_id, p.org_id, p.name, COALESCE(p.contract_value_minor, 0), \
+             COALESCE(SUM(e.amount_minor), 0), \
+             CASE WHEN p.status = 'Active' AND p.contract_value_minor > 0 AND o.status = 'active' AND m.enabled = 1 THEN 1 ELSE 0 END \
+             FROM (SELECT id, project_id FROM worker_budget_pending ORDER BY id LIMIT 200) q \
+             JOIN projects p ON p.id = q.project_id \
+             LEFT JOIN orgs o ON o.id = p.org_id \
+             LEFT JOIN org_modules m ON m.org_id = p.org_id AND m.module_id = 'projects' \
+             LEFT JOIN project_expenses e ON e.project_id = p.id \
+             GROUP BY q.id, p.id, p.org_id, p.name, p.contract_value_minor, p.status, o.status, m.enabled ORDER BY q.id",
+            (),
+        )
+        .await?;
+    let mut pending = Vec::new();
+    while let Some(row) = rows.next().await? {
+        pending.push((
+            row.get::<i64>(0)?,
+            row.get::<i64>(1)?,
+            row.get::<String>(2)?,
+            row.get::<i64>(3)?,
+            row.get::<i64>(4)?,
+            row.get::<i64>(5)? != 0,
+        ));
+    }
+    drop(rows);
     let mut count = 0;
-
-    while let Some(r) = rows.next().await? {
-        let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
-        let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
-        let name = r
-            .get_value(2)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let contract_minor = r.get_value(3)?.as_integer().copied().unwrap_or(0);
-        let spent_minor = r.get_value(4)?.as_integer().copied().unwrap_or(0);
-
-        if contract_minor > 0 {
+    for (id, org_id, name, contract_minor, spent_minor, eligible) in pending {
+        if eligible {
             let mut matched_threshold = None;
             for &t in thresholds {
-                if spent_minor * 100 >= t * contract_minor {
+                if i128::from(spent_minor) * 100 >= i128::from(t) * i128::from(contract_minor) {
                     matched_threshold = Some(t);
                 }
             }
@@ -392,7 +548,7 @@ pub async fn detect_budget_thresholds(
                 });
                 let key = format!("budget.threshold_crossed:{}:{}", id, threshold);
                 if emit_system_event(
-                    conn,
+                    &tx,
                     org_id,
                     "budget.threshold_crossed",
                     "projects",
@@ -406,7 +562,13 @@ pub async fn detect_budget_thresholds(
                 }
             }
         }
+        tx.execute(
+            "DELETE FROM worker_budget_pending WHERE project_id = ?",
+            [LibsqlValue::Integer(id)],
+        )
+        .await?;
     }
+    tx.commit().await?;
     Ok(count)
 }
 
@@ -876,7 +1038,7 @@ pub async fn purge_expired_orgs_with_storage(
     let mut rows = conn
         .query(
             "SELECT id FROM orgs WHERE deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
-            [LibsqlValue::Text(cutoff)],
+            [LibsqlValue::Text(cutoff.clone())],
         )
         .await?;
 
@@ -891,168 +1053,137 @@ pub async fn purge_expired_orgs_with_storage(
 
     let mut purged_count = 0usize;
     for org_id in org_ids {
-        let mut storage_failed = false;
+        let claimed = conn.execute(
+            "UPDATE orgs SET purge_started_at = COALESCE(purge_started_at, datetime('now')) WHERE id = ? AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
+        ).await?;
+        if claimed == 0 {
+            continue;
+        }
+        let mut object_keys = std::collections::HashSet::new();
+        for table in [
+            "documents",
+            "attachments",
+            "letters",
+            "payment_applications",
+            "document_import_jobs",
+        ] {
+            let sql = format!(
+                "SELECT storage_key FROM {table} WHERE org_id = ? AND storage_key IS NOT NULL AND storage_key != ''"
+            );
+            let mut rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+            while let Some(row) = rows.next().await? {
+                if let Some(key) = row.get_value(0)?.as_text() {
+                    object_keys.insert(key.to_string());
+                }
+            }
+        }
+        if storage.is_none_or(|s| !s.configured()) {
+            let mut rows = conn.query(
+                "SELECT EXISTS(SELECT 1 FROM orgs WHERE id = ?1 AND (COALESCE(logo_url, '') != '' OR COALESCE(stamp_url, '') != '' OR COALESCE(signature_url, '') != '' OR COALESCE(letterhead_url, '') != '')) OR \
+                 EXISTS(SELECT 1 FROM employee_reimbursements WHERE org_id = ?1 AND receipt_url != '') OR \
+                 EXISTS(SELECT 1 FROM employee_documents WHERE org_id = ?1 AND file_url != '')",
+                [LibsqlValue::Integer(org_id)],
+            ).await?;
+            let has_urls = match rows.next().await? {
+                Some(row) => row.get::<i64>(0)? != 0,
+                None => {
+                    return Err(AppError::Internal(
+                        "Could not inspect tenant object references".to_string(),
+                    ));
+                }
+            };
+            if has_urls || !object_keys.is_empty() {
+                return Err(AppError::ServiceUnavailable(
+                    "Object storage is required to purge this organization".to_string(),
+                ));
+            }
+        }
         if let Some(s) = storage {
             if s.configured() {
-                let mut object_keys = Vec::new();
-
-                if let Ok(mut doc_rows) = conn
-                    .query(
-                        "SELECT storage_key FROM documents WHERE org_id = ? AND storage_key IS NOT NULL",
-                        [LibsqlValue::Integer(org_id)],
-                    )
-                    .await
-                {
-                    while let Ok(Some(r)) = doc_rows.next().await {
-                        if let Ok(val) = r.get_value(0) {
-                            if let Some(k) = val.as_text() {
-                                object_keys.push(k.to_string());
-                            }
-                        }
-                    }
-                }
-
-                if let Ok(mut att_rows) = conn
-                    .query(
-                        "SELECT storage_key FROM attachments WHERE org_id = ? AND storage_key IS NOT NULL",
-                        [LibsqlValue::Integer(org_id)],
-                    )
-                    .await
-                {
-                    while let Ok(Some(r)) = att_rows.next().await {
-                        if let Ok(val) = r.get_value(0) {
-                            if let Some(k) = val.as_text() {
-                                object_keys.push(k.to_string());
-                            }
-                        }
-                    }
-                }
-
-                if let Ok(mut let_rows) = conn
-                    .query(
-                        "SELECT storage_key FROM letters WHERE org_id = ? AND storage_key IS NOT NULL",
-                        [LibsqlValue::Integer(org_id)],
-                    )
-                    .await
-                {
-                    while let Ok(Some(r)) = let_rows.next().await {
-                        if let Ok(val) = r.get_value(0) {
-                            if let Some(k) = val.as_text() {
-                                object_keys.push(k.to_string());
-                            }
-                        }
-                    }
-                }
-
-                if let Ok(mut brand_rows) = conn
+                let mut brand_rows = conn
                     .query(
                         "SELECT logo_url, stamp_url, signature_url, letterhead_url FROM orgs WHERE id = ?",
                         [LibsqlValue::Integer(org_id)],
                     )
-                    .await
-                {
-                    if let Ok(Some(r)) = brand_rows.next().await {
-                        for idx in 0..4 {
-                            if let Ok(val) = r.get_value(idx) {
-                                if let Some(url) = val.as_text() {
-                                    if let Some(k) = s.key_from_url(url) {
-                                        object_keys.push(k);
-                                    }
-                                }
+                    .await?;
+                while let Some(r) = brand_rows.next().await? {
+                    for idx in 0..4 {
+                        if let Some(url) = r.get_value(idx)?.as_text() {
+                            if let Some(k) = s.key_from_url(url) {
+                                object_keys.insert(k);
                             }
                         }
                     }
                 }
-
-                for k in object_keys {
-                    if let Err(err) = s.delete(&k).await {
-                        tracing::warn!(
-                            org_id,
-                            object_key = %k,
-                            error = %err,
-                            "Skipping org purge until object storage cleanup succeeds"
-                        );
-                        storage_failed = true;
-                        break;
+                for sql in [
+                    "SELECT receipt_url FROM employee_reimbursements WHERE org_id = ? AND receipt_url != ''",
+                    "SELECT file_url FROM employee_documents WHERE org_id = ? AND file_url != ''",
+                ] {
+                    let mut rows = conn.query(sql, [LibsqlValue::Integer(org_id)]).await?;
+                    while let Some(row) = rows.next().await? {
+                        if let Some(url) = row.get_value(0)?.as_text() {
+                            if let Some(key) = s.key_from_url(url) {
+                                object_keys.insert(key);
+                            }
+                        }
                     }
+                }
+                for k in &object_keys {
+                    let tenant_prefix = format!("{org_id}/");
+                    let import_prefix = format!("orgs/{org_id}/");
+                    if !(k.starts_with(&tenant_prefix) || k.starts_with(&import_prefix))
+                        || k.split('/').any(|part| part == "." || part == "..")
+                    {
+                        return Err(AppError::Internal(format!(
+                            "Invalid tenant object key for organization {org_id}"
+                        )));
+                    }
+                    s.delete(k).await?;
                 }
             }
         }
 
-        if storage_failed {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let mut eligible = tx.query(
+            "SELECT id FROM orgs WHERE id = ? AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
+        ).await?;
+        let still_eligible = eligible.next().await?.is_some();
+        while eligible.next().await?.is_some() {}
+        drop(eligible);
+        if !still_eligible {
             continue;
         }
-
-        // Delete project-scoped tables lacking org_id before removing projects
-        let _ = conn
+        tx
             .execute(
                 "DELETE FROM project_milestones WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)",
                 [LibsqlValue::Integer(org_id)],
             )
-            .await;
-        let _ = conn
+            .await?;
+        tx
             .execute(
                 "DELETE FROM project_expenses WHERE project_id IN (SELECT id FROM projects WHERE org_id = ?)",
                 [LibsqlValue::Integer(org_id)],
             )
-            .await;
-
-        // Hard delete all org-scoped tables
-        let tables = [
-            "org_modules",
-            "clients",
-            "projects",
-            "documents",
-            "invoice_payments",
-            "letters",
-            "tax_rates",
-            "items",
-            "stock_movements",
-            "account_entries",
-            "goods_ledger_entries",
-            "notification_drafts",
-            "attachments",
-            "api_keys",
-            "idempotency_keys",
-            "events",
-            "price_lists",
-            "price_list_items",
-            "day_closes",
-            "document_template_versions",
-            "client_template_defaults",
-            "document_templates",
-            "employees",
-            "employee_compensation",
-            "compensation_components",
-            "timesheets",
-            "contracts",
-            "contract_items",
-            "contract_change_orders",
-            "invoice_line_sources",
-            "employee_advances",
-            "employee_loans",
-            "employee_reimbursements",
-            "employee_ledger",
-            "payroll_runs",
-            "payslips",
-            "employee_assignments",
-            "employee_documents",
-            "departments",
-            "pay_groups",
-            "pay_rate_rules",
-            "employee_leaves",
-            "payment_applications",
-            "org_members",
-        ];
-        for t in tables {
+            .await?;
+        for t in ORG_PURGE_TABLES {
             let q = format!("DELETE FROM {} WHERE org_id = ?", t);
-            let _ = conn.execute(&q, [LibsqlValue::Integer(org_id)]).await;
+            tx.execute(&q, [LibsqlValue::Integer(org_id)]).await?;
         }
-        conn.execute(
+        tx.execute(
+            "UPDATE users SET default_org_id = NULL WHERE default_org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+        tx.execute(
             "DELETE FROM orgs WHERE id = ?",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
+        tx.commit().await?;
         purged_count += 1;
     }
 
@@ -1138,13 +1269,103 @@ pub async fn run_forever_with_storage(
     holder: &str,
     poll_interval: std::time::Duration,
     lease_ttl_seconds: i64,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), AppError> {
+    run_forever_inner(
+        conn,
+        None,
+        storage,
+        backup_key,
+        backup_interval_hours,
+        backup_retention_days,
+        holder,
+        poll_interval,
+        lease_ttl_seconds,
+        stop_rx,
+    )
+    .await
+}
+
+pub async fn run_forever_with_lease_renewal(
+    conn: &Connection,
+    lease_conn: std::sync::Arc<Connection>,
+    storage: Option<&crate::storage::ObjectStorage>,
+    backup_key: Option<&str>,
+    backup_interval_hours: i64,
+    backup_retention_days: i64,
+    holder: &str,
+    poll_interval: std::time::Duration,
+    lease_ttl_seconds: i64,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<(), AppError> {
+    if lease_ttl_seconds < 3 {
+        return Err(AppError::Internal(
+            "Worker lease must be at least three seconds".to_string(),
+        ));
+    }
+    run_forever_inner(
+        conn,
+        Some(lease_conn),
+        storage,
+        backup_key,
+        backup_interval_hours,
+        backup_retention_days,
+        holder,
+        poll_interval,
+        lease_ttl_seconds,
+        stop_rx,
+    )
+    .await
+}
+
+async fn with_lease_renewal(
+    run: impl std::future::Future<Output = Result<JsonValue, AppError>>,
+    lease_conn: std::sync::Arc<Connection>,
+    holder: &str,
+    lease_ttl_seconds: i64,
+) -> Result<JsonValue, AppError> {
+    let lease_holder = holder.to_string();
+    let interval = std::time::Duration::from_secs((lease_ttl_seconds / 3) as u64);
+    let mut renewal = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(interval).await;
+            if !renew_lease(&lease_conn, &lease_holder, Utc::now(), lease_ttl_seconds).await? {
+                return Err::<(), AppError>(AppError::Internal(
+                    "Worker lease expired or was taken by another worker".to_string(),
+                ));
+            }
+        }
+    });
+    tokio::select! {
+        result = run => {
+            renewal.abort();
+            result
+        }
+        result = &mut renewal => match result {
+            Ok(Err(error)) => Err(error),
+            Ok(Ok(())) => Err(AppError::Internal("Worker lease renewal stopped".to_string())),
+            Err(error) => Err(AppError::Internal(format!("Worker lease renewal failed: {error}"))),
+        }
+    }
+}
+
+async fn run_forever_inner(
+    conn: &Connection,
+    lease_conn: Option<std::sync::Arc<Connection>>,
+    storage: Option<&crate::storage::ObjectStorage>,
+    backup_key: Option<&str>,
+    backup_interval_hours: i64,
+    backup_retention_days: i64,
+    holder: &str,
+    poll_interval: std::time::Duration,
+    lease_ttl_seconds: i64,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), AppError> {
     info!("Starting worker daemon loop for holder: {}", holder);
 
     while !*stop_rx.borrow() {
         let now = Utc::now();
-        match run_once_with_storage(
+        let run = run_once_with_storage(
             conn,
             storage,
             backup_key,
@@ -1153,9 +1374,13 @@ pub async fn run_forever_with_storage(
             holder,
             now,
             lease_ttl_seconds,
-        )
-        .await
-        {
+        );
+        let result = if let Some(lease_conn) = &lease_conn {
+            with_lease_renewal(run, lease_conn.clone(), holder, lease_ttl_seconds).await
+        } else {
+            run.await
+        };
+        match result {
             Ok(summary) => {
                 info!("Worker pass completed: {}", summary);
             }
@@ -1176,4 +1401,86 @@ pub async fn run_forever_with_storage(
     release_lease(conn, holder).await?;
     info!("Worker lease released. Goodbye.");
     Ok(())
+}
+
+#[cfg(test)]
+mod purge_schema_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn long_pass_renews_lease_and_stops_when_ownership_changes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let db = libsql::Builder::new_local(file.path().to_str().unwrap())
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        let mut rows = conn.query("PRAGMA journal_mode = WAL", ()).await.unwrap();
+        while rows.next().await.unwrap().is_some() {}
+        drop(rows);
+        conn.execute(
+            "CREATE TABLE worker_leases (name TEXT PRIMARY KEY, holder TEXT NOT NULL, expires_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL)",
+            (),
+        )
+        .await
+        .unwrap();
+        let lease_conn = std::sync::Arc::new(db.connect().unwrap());
+        assert!(acquire_lease(&conn, "first", Utc::now(), 3).await.unwrap());
+        let snapshot = conn.transaction().await.unwrap();
+        let mut rows = snapshot
+            .query("SELECT COUNT(*) FROM worker_leases", ())
+            .await
+            .unwrap();
+        while rows.next().await.unwrap().is_some() {}
+        drop(rows);
+        let task = tokio::spawn(with_lease_renewal(
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                Ok(json!({}))
+            },
+            lease_conn.clone(),
+            "first",
+            3,
+        ));
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert!(
+            !acquire_lease(&lease_conn, "second", Utc::now(), 3)
+                .await
+                .unwrap()
+        );
+        lease_conn
+            .execute("UPDATE worker_leases SET holder = 'second'", ())
+            .await
+            .unwrap();
+        let result = tokio::time::timeout(std::time::Duration::from_secs(3), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.is_err());
+        snapshot.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_tenant_table_has_an_explicit_purge_policy() {
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        crate::migrations::migrate(&conn).await.unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT m.name FROM sqlite_master m WHERE m.type = 'table' AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'org_id')",
+                (),
+            )
+            .await
+            .unwrap();
+        while let Some(row) = rows.next().await.unwrap() {
+            let name: String = row.get(0).unwrap();
+            assert!(
+                ORG_PURGE_TABLES.contains(&name.as_str()),
+                "Missing purge policy for {name}"
+            );
+        }
+    }
 }

@@ -7,7 +7,10 @@ use jsonwebtoken::{EncodingKey, Header, encode};
 use libsql::Builder;
 use rust_api::{
     auth::Claims,
-    backup::{FORMAT, backup_due, dump_database, prune_backups, seal, unseal},
+    backup::{
+        FORMAT, backup_due, dump_database, prune_backups, restore_legacy_backup,
+        restore_stream_backup, run_backup, seal, unseal, write_stream_backup,
+    },
     config::Config,
     migrations::migrate,
     routes::create_router,
@@ -15,6 +18,7 @@ use rust_api::{
     storage::{ObjectStorage, delete_replaced_object, object_key},
 };
 use serde_json::{Value, json};
+use std::io::Write;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
@@ -277,6 +281,359 @@ async fn test_dump_database() {
     assert!(!dump["tables"]["orgs"].as_array().unwrap().is_empty());
     assert!(!dump["tables"]["users"].as_array().unwrap().is_empty());
     assert!(dump["row_counts"]["orgs"].as_i64().unwrap() >= 1);
+}
+
+#[tokio::test]
+async fn streaming_backup_restores_raw_data_and_rejects_truncation() {
+    let (state, _, _, _) = setup_storage_test_db(None).await;
+    let source = state.conn().unwrap();
+    source.execute(
+        "INSERT INTO clients (id, org_id, name, meta_json) VALUES (10, 1, 'Raw', 'invalid-json')",
+        (),
+    ).await.unwrap();
+    source
+        .execute(
+            "INSERT INTO attachments (id, org_id, filename, bytes) VALUES (10, 1, 'binary', ?)",
+            [libsql::Value::Blob(vec![0, 255, 1, 128])],
+        )
+        .await
+        .unwrap();
+    source
+        .execute(
+            "WITH RECURSIVE n(i) AS (VALUES(11) UNION ALL SELECT i + 1 FROM n WHERE i < 250) \
+         INSERT INTO clients (id, org_id, name) SELECT i, 1, 'client' FROM n",
+            (),
+        )
+        .await
+        .unwrap();
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let mut blob = Vec::new();
+    let counts = write_stream_backup(&source, &mut blob, key, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(counts["clients"], 241);
+    assert!(
+        !blob
+            .windows(b"invalid-json".len())
+            .any(|part| part == b"invalid-json")
+    );
+
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let target = db.connect().unwrap();
+    migrate(&target).await.unwrap();
+    assert_eq!(
+        restore_stream_backup(&target, &blob[..], key)
+            .await
+            .unwrap(),
+        counts
+    );
+    let mut rows = target
+        .query("SELECT meta_json FROM clients WHERE id = 10", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "invalid-json"
+    );
+    drop(rows);
+    let mut rows = target
+        .query("SELECT bytes FROM attachments WHERE id = 10", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get_value(0).unwrap(),
+        libsql::Value::Blob(vec![0, 255, 1, 128])
+    );
+    assert!(
+        restore_stream_backup(&target, &blob[..], key)
+            .await
+            .is_err()
+    );
+
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let target = db.connect().unwrap();
+    migrate(&target).await.unwrap();
+    assert!(
+        restore_stream_backup(&target, &blob[..blob.len() - 12], key)
+            .await
+            .is_err()
+    );
+    let mut rows = target.query("SELECT COUNT(*) FROM orgs", ()).await.unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
+    );
+    assert!(
+        restore_stream_backup(
+            &target,
+            &blob[..],
+            "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streaming_backup_uses_one_database_snapshot() {
+    struct PausingWriter {
+        bytes: Vec<u8>,
+        started: Option<std::sync::mpsc::Sender<()>>,
+        resumed: std::sync::mpsc::Receiver<()>,
+    }
+    impl Write for PausingWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(started) = self.started.take() {
+                started.send(()).map_err(std::io::Error::other)?;
+                self.resumed
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .map_err(std::io::Error::other)?;
+            }
+            self.bytes.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (state, _, _, _) = setup_storage_test_db(None).await;
+    let source = state.conn().unwrap();
+    let mut rows = source.query("PRAGMA journal_mode = WAL", ()).await.unwrap();
+    while rows.next().await.unwrap().is_some() {}
+    drop(rows);
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (resumed_tx, resumed_rx) = std::sync::mpsc::channel();
+    let db = state.db.clone();
+    let update = std::thread::spawn(move || {
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let conn = db.connect().unwrap();
+            conn.execute("UPDATE orgs SET name = 'After snapshot' WHERE id = 1", ())
+                .await
+                .unwrap();
+            conn.execute(
+                "INSERT INTO clients (id, org_id, name) VALUES (10, 1, 'After snapshot')",
+                (),
+            )
+            .await
+            .unwrap();
+        });
+        resumed_tx.send(()).unwrap();
+    });
+    let mut writer = PausingWriter {
+        bytes: Vec::new(),
+        started: Some(started_tx),
+        resumed: resumed_rx,
+    };
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    write_stream_backup(&source, &mut writer, key, chrono::Utc::now())
+        .await
+        .unwrap();
+    update.join().unwrap();
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let target = db.connect().unwrap();
+    migrate(&target).await.unwrap();
+    restore_stream_backup(&target, &writer.bytes[..], key)
+        .await
+        .unwrap();
+    let mut rows = target
+        .query("SELECT name FROM orgs WHERE id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "Storage Org"
+    );
+    drop(rows);
+    let mut rows = target
+        .query("SELECT COUNT(*) FROM clients WHERE id = 10", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn automatic_backup_uploads_streamed_file() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        let mut buf = [0u8; 8192];
+        let body_start = loop {
+            let n = socket.read(&mut buf).await.unwrap();
+            assert_ne!(n, 0);
+            bytes.extend_from_slice(&buf[..n]);
+            if let Some(pos) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = std::str::from_utf8(&bytes[..body_start]).unwrap();
+        let length: usize = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse().unwrap())
+            })
+            .unwrap();
+        while bytes.len() - body_start < length {
+            let n = socket.read(&mut buf).await.unwrap();
+            assert_ne!(n, 0);
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        bytes[body_start..].to_vec()
+    });
+    let (state, _, _, _) = setup_storage_test_db(None).await;
+    let conn = state.conn().unwrap();
+    let storage = ObjectStorage::new(Some(format!("http://{address}")));
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let result = run_backup(&conn, &storage, key, chrono::Utc::now(), 30)
+        .await
+        .unwrap();
+    let blob = server.await.unwrap();
+    assert_eq!(result["size_bytes"].as_u64().unwrap() as usize, blob.len());
+    assert!(
+        result["object_key"]
+            .as_str()
+            .unwrap()
+            .ends_with(".ndjson.gz.age")
+    );
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let target = db.connect().unwrap();
+    migrate(&target).await.unwrap();
+    restore_stream_backup(&target, &blob[..], key)
+        .await
+        .unwrap();
+    let mut rows = target.query("SELECT COUNT(*) FROM orgs", ()).await.unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn streaming_backup_handles_large_file_database() {
+    let rows = match std::env::var("ROOK_BACKUP_BENCH_ROWS") {
+        Ok(value) => value.parse::<i64>().unwrap(),
+        Err(_) => 1000,
+    };
+    assert!(rows > 0);
+    let db_file = tempfile::NamedTempFile::new().unwrap();
+    let db = Builder::new_local(db_file.path().to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?) \
+         INSERT INTO attachments (id, org_id, filename, bytes) SELECT i, 1, 'sample', randomblob(1024) FROM n",
+        [rows],
+    ).await.unwrap();
+    let mut output = tempfile::tempfile().unwrap();
+    let counts = write_stream_backup(
+        &conn,
+        &mut output,
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts["attachments"], rows as u64);
+}
+
+#[tokio::test]
+async fn restore_command_only_accepts_a_blank_target() {
+    let (state, _, _, _) = setup_storage_test_db(None).await;
+    let source = state.conn().unwrap();
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let mut backup = tempfile::NamedTempFile::new().unwrap();
+    write_stream_backup(&source, &mut backup, key, chrono::Utc::now())
+        .await
+        .unwrap();
+    let target = tempfile::NamedTempFile::new().unwrap();
+    let url = format!("file:{}", target.path().display());
+    let invoke = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_restore_backup"))
+            .arg("v2")
+            .arg(backup.path())
+            .arg("--confirm-empty-target")
+            .env("ROOK_RESTORE_DATABASE_URL", &url)
+            .env("BACKUP_ENCRYPTION_KEY", key)
+            .output()
+            .unwrap()
+    };
+    let first = invoke();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let second = invoke();
+    assert!(!second.status.success());
+    let db = Builder::new_local(target.path().to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    let mut rows = conn.query("SELECT COUNT(*) FROM orgs", ()).await.unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn legacy_backup_can_still_be_restored() {
+    let (state, _, _, _) = setup_storage_test_db(None).await;
+    let source = state.conn().unwrap();
+    source
+        .execute(
+            "INSERT INTO attachments (id, org_id, filename, bytes) VALUES (10, 1, 'binary', ?)",
+            [libsql::Value::Blob(vec![0, 255, 1])],
+        )
+        .await
+        .unwrap();
+    let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let dump = dump_database(&source, chrono::Utc::now()).await.unwrap();
+    let blob = seal(&dump, key).unwrap();
+    let db = Builder::new_local(":memory:").build().await.unwrap();
+    let target = db.connect().unwrap();
+    migrate(&target).await.unwrap();
+    restore_legacy_backup(&target, &blob, key).await.unwrap();
+    let mut rows = target
+        .query("SELECT bytes FROM attachments WHERE id = 10", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get_value(0).unwrap(),
+        libsql::Value::Blob(vec![0, 255, 1])
+    );
 }
 
 #[tokio::test]

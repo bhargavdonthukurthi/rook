@@ -16,6 +16,62 @@ use crate::{
 pub const CURRENT_MODULE_IDS: [&str; 19] = CANONICAL_MODULE_IDS;
 pub const DEFAULT_PLAN_ID: &str = "trial";
 
+pub fn public_org_fields(org: &mut JsonValue) {
+    const FIELDS: &[&str] = &[
+        "id",
+        "slug",
+        "name",
+        "tagline",
+        "industry",
+        "address",
+        "phone",
+        "email",
+        "website",
+        "tax_id",
+        "registration_number",
+        "founded_year",
+        "company_size",
+        "logo_url",
+        "bank_details",
+        "currency",
+        "status",
+        "created_by_user_id",
+        "created_at",
+        "updated_at",
+        "stamp_url",
+        "signature_url",
+        "letterhead_url",
+        "name_arabic",
+        "brand_color",
+        "default_pdf_template",
+        "quote_number_prefix",
+        "invoice_number_prefix",
+        "next_quote_number",
+        "next_invoice_number",
+        "default_payment_terms",
+        "default_due_days",
+        "fiscal_year_start_month",
+        "business_type",
+        "plan_id",
+        "meta_json",
+        "enabled_modules",
+        "deletion_requested_at",
+        "deletion_requested_by",
+        "timezone",
+        "account_sales_tax_enabled",
+        "account_sales_prices_include_tax",
+        "account_sales_tax_rate",
+        "account_sales_tax_label",
+        "credit_limit_policy",
+        "account_sale_prefix",
+        "account_receipt_prefix",
+        "account_return_prefix",
+    ];
+    if let Some(fields) = org.as_object_mut() {
+        fields.retain(|name, _| FIELDS.contains(&name.as_str()));
+    }
+}
+
 pub fn role_rank(role: &str) -> i32 {
     match role {
         "viewer" | "employee" => 1,
@@ -34,6 +90,31 @@ pub fn check_role_grant(actor_role: &str, new_role: &str) -> Result<(), AppError
         ));
     }
     Ok(())
+}
+
+async fn current_manager_role(
+    db: &Connection,
+    org_id: i64,
+    actor_id: i64,
+    is_super_admin: bool,
+) -> Result<String, AppError> {
+    if is_super_admin {
+        return Ok("owner".to_string());
+    }
+    let mut rows = db
+        .query(
+            "SELECT role FROM org_members WHERE org_id = ? AND user_id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(actor_id)],
+        )
+        .await?;
+    let role = match rows.next().await? {
+        Some(row) => row.get::<String>(0)?,
+        None => return Err(AppError::Forbidden),
+    };
+    if !matches!(role.as_str(), "owner" | "admin") {
+        return Err(AppError::Forbidden);
+    }
+    Ok(role)
 }
 
 pub async fn check_member_change(
@@ -338,6 +419,7 @@ pub async fn find_by_id(db: &Connection, org_id: i64) -> Result<Option<JsonValue
 
     if let Some(row) = rows.next().await? {
         let mut org = row_to_json(&row)?;
+        public_org_fields(&mut org);
         decorate_org(db, &mut org).await?;
         Ok(Some(org))
     } else {
@@ -607,6 +689,7 @@ pub async fn add_member(
     org_id: i64,
     actor_role: &str,
     invited_by: i64,
+    is_super_admin: bool,
     email: &str,
     display_name: &str,
     role: &str,
@@ -639,31 +722,45 @@ pub async fn add_member(
 
     let user_id = if let Some(u) = existing_user {
         let uid = u.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let target = check_member_change(db, org_id, actor_role, uid, Some(role), false).await?;
-
-        let mut uow = UnitOfWork::new(db, org_id);
+        drop(user_rows);
+        let tx = db
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let live_role = current_manager_role(&tx, org_id, invited_by, is_super_admin).await?;
+        let target = check_member_change(&tx, org_id, &live_role, uid, Some(role), false).await?;
         if target.is_some() {
-            uow.add(
+            tx.execute(
                 "UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?",
-                vec![
+                [
                     LibsqlValue::Text(role.to_string()),
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(uid),
                 ],
-            );
+            )
+            .await?;
         } else {
-            uow.add(
+            tx.execute(
                 "INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)",
-                vec![
+                [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(uid),
                     LibsqlValue::Text(role.to_string()),
                     LibsqlValue::Integer(invited_by),
                 ],
-            );
+            )
+            .await?;
         }
-        uow.event("org.member_added", "users", uid, json!({ "role": role }));
-        uow.commit().await?;
+        crate::db::events::emit_event(
+            &tx,
+            org_id,
+            "org.member_added",
+            "users",
+            uid,
+            Some(&json!({ "role": role })),
+            Some(invited_by),
+        )
+        .await?;
+        tx.commit().await?;
         uid
     } else {
         let base: String = clean_email
@@ -768,28 +865,41 @@ pub async fn add_member(
 pub async fn set_member_role(
     db: &Connection,
     org_id: i64,
-    actor_role: &str,
+    actor_id: i64,
+    is_super_admin: bool,
     user_id: i64,
     new_role: &str,
 ) -> Result<JsonValue, AppError> {
-    check_member_change(db, org_id, actor_role, user_id, Some(new_role), false).await?;
-
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let actor_role = current_manager_role(&tx, org_id, actor_id, is_super_admin).await?;
+    if check_member_change(&tx, org_id, &actor_role, user_id, Some(new_role), false)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::NotFound);
+    }
+    tx.execute(
         "UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?",
-        vec![
+        [
             LibsqlValue::Text(new_role.to_string()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(user_id),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    crate::db::events::emit_event(
+        &tx,
+        org_id,
         "org.role_changed",
         "users",
         user_id,
-        json!({ "role": new_role }),
-    );
-    uow.commit().await?;
+        Some(&json!({ "role": new_role })),
+        Some(actor_id),
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(json!({ "status": "ok", "role": new_role }))
 }
@@ -859,22 +969,40 @@ pub async fn reset_member_password(
 pub async fn remove_member(
     db: &Connection,
     org_id: i64,
-    actor_role: &str,
+    actor_id: i64,
+    is_super_admin: bool,
     user_id: i64,
 ) -> Result<(), AppError> {
-    check_member_change(db, org_id, actor_role, user_id, None, true).await?;
-
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let actor_role = current_manager_role(&tx, org_id, actor_id, is_super_admin).await?;
+    if check_member_change(&tx, org_id, &actor_role, user_id, None, true)
+        .await?
+        .is_none()
+    {
+        return Err(AppError::NotFound);
+    }
+    tx.execute(
         "DELETE FROM org_members WHERE org_id = ? AND user_id = ?",
-        vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(user_id)],
-    );
-    uow.add(
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(user_id)],
+    )
+    .await?;
+    tx.execute(
         "UPDATE api_keys SET revoked_at = datetime('now') WHERE org_id = ? AND created_by_user_id = ? AND revoked_at IS NULL",
-        vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(user_id)],
-    );
-    uow.event("org.member_removed", "users", user_id, json!({}));
-    uow.commit().await?;
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(user_id)],
+    ).await?;
+    crate::db::events::emit_event(
+        &tx,
+        org_id,
+        "org.member_removed",
+        "users",
+        user_id,
+        Some(&json!({})),
+        Some(actor_id),
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(())
 }

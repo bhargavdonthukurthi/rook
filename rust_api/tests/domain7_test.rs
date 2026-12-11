@@ -7,13 +7,80 @@ use rust_api::migrations::{CURRENT_MODULE_IDS, RETAIL_MODULE_IDS, migrate};
 use rust_api::worker::{
     DEFAULT_BUDGET_THRESHOLDS, DEFAULT_OVERDUE_THRESHOLDS, acquire_lease, default_heartbeat_path,
     detect_budget_thresholds, detect_overdue_invoices, detect_retention_due, expire_stale_drafts,
-    format_minor, holder_id, purge_expired_orgs, release_lease, run_consumer, run_once,
-    touch_heartbeat,
+    format_minor, holder_id, purge_expired_orgs, release_lease, renew_lease, run_consumer,
+    run_once, touch_heartbeat,
 };
 
 async fn create_memory_db() -> Connection {
     let db = Builder::new_local(":memory:").build().await.unwrap();
     db.connect().unwrap()
+}
+
+#[tokio::test]
+async fn historical_audit_reports_orphans_without_modifying_database() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let db = Builder::new_local(file.path().to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (1, 'one', 'One'), (2, 'two', 'Two')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name) VALUES (1, 1, 'Own'), (2, 999, 'Orphan')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO projects (id, org_id, name, start_date) VALUES (2, 2, 'Other', '2026-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO recurring_schedules (org_id, client_id, project_id, title, next_run_date) VALUES (1, 1, 2, 'Bad', '2030-01-01')",
+        (),
+    ).await.unwrap();
+    conn.execute(
+        "INSERT INTO project_expenses (project_id, amount_minor) VALUES (999, 100)",
+        (),
+    )
+    .await
+    .unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_audit_orphans"))
+        .env(
+            "ROOK_AUDIT_DATABASE_URL",
+            format!("file:{}", file.path().display()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: JsonValue = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["orphan_org_rows"]["clients"], 1);
+    assert_eq!(
+        report["invalid_references"]["invalid_recurring_projects"],
+        1
+    );
+    assert_eq!(report["invalid_references"]["orphan_project_expenses"], 1);
+    assert_eq!(report["object_storage_checked"], false);
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM clients WHERE id = 2", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
 }
 
 // ---------------------------------------------------------------------- 1. Migrations Tests
@@ -40,7 +107,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count, 60, "All 60 schema migrations must be applied");
+    assert_eq!(count, 67, "All 67 schema migrations must be applied");
 
     // Second run must be completely idempotent (no errors, no duplicates)
     migrate(&conn)
@@ -61,7 +128,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, 60, "Migration count remains 60");
+    assert_eq!(count2, 67, "Migration count remains 67");
 
     // Verify key tables exist
     let tables = [
@@ -217,6 +284,16 @@ async fn test_worker_leases_lifecycle() {
         .await
         .unwrap();
     assert!(renewed, "Worker-A should renew its active lease");
+    assert!(
+        renew_lease(&conn, "worker-A", now + Duration::seconds(25), 600)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !renew_lease(&conn, "worker-B", now + Duration::seconds(25), 600)
+            .await
+            .unwrap()
+    );
 
     // 4. Non-holder "worker-B" attempts to release lease (should have no effect)
     release_lease(&conn, "worker-B").await.unwrap();
@@ -236,6 +313,11 @@ async fn test_worker_leases_lifecycle() {
 
     // 7. Expired lease takeover test
     let expired_now = now + Duration::seconds(1000);
+    assert!(
+        !renew_lease(&conn, "worker-B", expired_now, 600)
+            .await
+            .unwrap()
+    );
     let taken_over = acquire_lease(&conn, "worker-C", expired_now, 600)
         .await
         .unwrap();
@@ -335,6 +417,127 @@ async fn test_detect_overdue_invoices() {
         .await
         .unwrap();
     assert_eq!(detected_dup, 0, "No duplicate events should be emitted");
+}
+
+#[tokio::test]
+async fn overdue_detector_preserves_custom_future_thresholds() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, meta_json) VALUES (1, 'custom', 'Custom', 'active', '{\"reminder_days\":[-3,1]}')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'invoices', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO documents (id, org_id, kind, status, due_date, balance_due_minor) VALUES \
+         (1, 1, 'invoice', 'approved', '2026-03-18T12:00:00', 100), \
+         (2, 1, 'invoice', 'approved', '2026-03-19', 100)",
+        (),
+    )
+    .await
+    .unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &DEFAULT_OVERDUE_THRESHOLDS)
+            .await
+            .unwrap(),
+        1
+    );
+    let mut rows = conn
+        .query(
+            "SELECT entity_id FROM events WHERE event_type = 'invoice.overdue'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    assert!(rows.next().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn overdue_worker_schedules_thresholds_and_bounds_backlog() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status) VALUES (1, 'overdue-batch', 'Batch', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'invoices', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 201) \
+         INSERT INTO documents (id, org_id, kind, status, due_date, balance_due_minor) \
+         SELECT i, 1, 'invoice', 'approved', '2026-03-14', 100 FROM n",
+        (),
+    )
+    .await
+    .unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 3, 15).unwrap();
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &[1, 7])
+            .await
+            .unwrap(),
+        200
+    );
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &[1, 7])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &[1, 7])
+            .await
+            .unwrap(),
+        0
+    );
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM worker_invoice_pending WHERE next_check_day <= ?",
+            [i64::from(chrono::Datelike::num_days_from_ce(&today))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
+    );
+    drop(rows);
+
+    conn.execute(
+        "UPDATE documents SET due_date = '2026-03-01' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &[1, 7])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        detect_overdue_invoices(&conn, today, &[1, 7])
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -458,6 +661,116 @@ async fn test_detect_budget_thresholds() {
         .await
         .unwrap();
     assert_eq!(dup, 0);
+}
+
+#[tokio::test]
+async fn budget_worker_rechecks_changes_and_processes_bounded_batches() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status) VALUES (1, 'batch', 'Batch', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'projects', 0)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 201) \
+         INSERT INTO projects (id, org_id, name, status, start_date, contract_value_minor) \
+         SELECT i, 1, 'Project', 'Active', '2026-01-01', 100 FROM n",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO project_expenses (project_id, amount_minor) VALUES (201, 85)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 0);
+    let mut pending = conn
+        .query("SELECT COUNT(*) FROM worker_budget_pending", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        pending
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap(),
+        1
+    );
+    drop(pending);
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 0);
+    conn.execute(
+        "UPDATE org_modules SET enabled = 1 WHERE org_id = 1 AND module_id = 'projects'",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 0);
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 1);
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 0);
+
+    conn.execute(
+        "UPDATE project_expenses SET amount_minor = 95 WHERE project_id = 201",
+        (),
+    )
+    .await
+    .unwrap();
+    let first = detect_budget_thresholds(&conn, &[80, 90]).await.unwrap();
+    let second = detect_budget_thresholds(&conn, &[80, 90]).await.unwrap();
+    assert_eq!(first + second, 1);
+}
+
+#[tokio::test]
+async fn budget_worker_retries_after_event_write_failure() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status) VALUES (1, 'retry-budget', 'Retry', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, 'projects', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO projects (id, org_id, name, status, start_date, contract_value_minor) VALUES (1, 1, 'Project', 'Active', '2026-01-01', 100)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO project_expenses (project_id, amount_minor) VALUES (1, 90)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "CREATE TRIGGER reject_budget_event BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL, 'test failure'); END",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(detect_budget_thresholds(&conn, &[80]).await.is_err());
+    conn.execute("DROP TRIGGER reject_budget_event", ())
+        .await
+        .unwrap();
+    assert_eq!(detect_budget_thresholds(&conn, &[80]).await.unwrap(), 1);
 }
 
 // ---------------------------------------------------------------------- 4. Consumer & Drafts
@@ -647,6 +960,7 @@ async fn test_purge_expired_orgs() {
     while let Some(r) = rows.next().await.unwrap() {
         remaining.push(r.get_value(0).unwrap().as_integer().copied().unwrap());
     }
+
     assert_eq!(remaining, vec![1, 3]);
 
     // Verify child record was removed
@@ -750,6 +1064,204 @@ async fn test_purge_expired_orgs() {
             .copied()
             .unwrap(),
         0
+    );
+}
+
+#[tokio::test]
+async fn purge_rolls_back_on_delete_failure_and_retries() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, deletion_requested_at) VALUES (1, 'old', 'Old', 'pending_deletion', datetime('now', '-40 days')), (2, 'active', 'Active', 'active', NULL)",
+        (),
+    ).await.unwrap();
+    conn.execute(
+        "INSERT INTO suppliers (id, org_id, name) VALUES (1, 1, 'Old supplier'), (2, 2, 'Active supplier')",
+        (),
+    ).await.unwrap();
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name) VALUES (1, 1, 'Old client')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, password_hash, default_org_id) VALUES (1, 'shared-user', 'hash', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "CREATE TRIGGER reject_supplier_purge BEFORE DELETE ON suppliers BEGIN SELECT RAISE(FAIL, 'test failure'); END",
+        (),
+    ).await.unwrap();
+    assert!(purge_expired_orgs(&conn, Utc::now(), 30).await.is_err());
+    assert!(matches!(
+        rust_api::db::tenant::restore_org(&conn, 1, true, 1).await,
+        Err(rust_api::error::AppError::Conflict(_))
+    ));
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM orgs WHERE id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    drop(rows);
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM clients WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    drop(rows);
+    conn.execute("DROP TRIGGER reject_supplier_purge", ())
+        .await
+        .unwrap();
+    assert_eq!(purge_expired_orgs(&conn, Utc::now(), 30).await.unwrap(), 1);
+    let mut rows = conn
+        .query("SELECT org_id FROM suppliers ORDER BY id", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        2
+    );
+    assert!(rows.next().await.unwrap().is_none());
+    let mut rows = conn
+        .query("SELECT default_org_id FROM users WHERE id = 1", ())
+        .await
+        .unwrap();
+    assert!(matches!(
+        rows.next().await.unwrap().unwrap().get_value(0).unwrap(),
+        libsql::Value::Null
+    ));
+}
+
+#[tokio::test]
+async fn purge_retries_after_storage_failure() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, status, deletion_requested_at) VALUES (1, 'old', 'Old', 'pending_deletion', datetime('now', '-40 days'))",
+        (),
+    ).await.unwrap();
+    conn.execute(
+        "INSERT INTO documents (org_id, kind, reference, storage_key) VALUES (1, 'invoice', 'INV-1', '1/invoice/test.pdf')",
+        (),
+    ).await.unwrap();
+
+    let available = Arc::new(AtomicBool::new(false));
+    let flag = available.clone();
+    let router = axum::Router::new().fallback(move || {
+        let flag = flag.clone();
+        async move {
+            if flag.load(Ordering::SeqCst) {
+                axum::http::StatusCode::NO_CONTENT
+            } else {
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let storage = rust_api::storage::ObjectStorage::new(Some(format!("http://{address}")));
+    assert!(
+        rust_api::worker::purge_expired_orgs_with_storage(&conn, Some(&storage), Utc::now(), 30)
+            .await
+            .is_err()
+    );
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM documents WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    drop(rows);
+    available.store(true, Ordering::SeqCst);
+    assert_eq!(
+        rust_api::worker::purge_expired_orgs_with_storage(&conn, Some(&storage), Utc::now(), 30)
+            .await
+            .unwrap(),
+        1
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn reimbursement_settlement_is_atomic_and_records_reference_once() {
+    let path = std::env::temp_dir().join(format!("rook-claim-{}.db", uuid::Uuid::new_v4()));
+    let db = Builder::new_local(path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO employee_reimbursements (id, org_id, employee_id, claim_number, expense_date, amount_minor, status, currency) VALUES (1, 1, 9, 'C-1', '2026-01-01', 1234, 'APPROVED', 'USD')",
+        (),
+    ).await.unwrap();
+    let first = db.connect().unwrap();
+    let second = db.connect().unwrap();
+    let payload = serde_json::json!({"payment_reference":"bank-ref"});
+    let (a, b) = tokio::join!(
+        rust_api::db::employee_financials::pay_reimbursement(&first, 1, 1, &payload, None),
+        rust_api::db::employee_financials::pay_reimbursement(&second, 1, 1, &payload, None),
+    );
+    assert!(a.is_ok() || b.is_ok());
+    assert!(a.is_err() || b.is_err());
+    let mut rows = conn.query(
+        "SELECT payment_reference, (SELECT COUNT(*) FROM employee_ledger WHERE org_id = 1 AND reference_id = 1 AND entry_type = 'REIMBURSEMENT_PAID') FROM employee_reimbursements WHERE id = 1",
+        (),
+    ).await.unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<String>(0).unwrap(), "bank-ref");
+    assert_eq!(row.get::<i64>(1).unwrap(), 1);
+    drop(row);
+    drop(rows);
+    drop(first);
+    drop(second);
+    drop(conn);
+    drop(db);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn reimbursement_migration_replay_preserves_existing_claims() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO employee_reimbursements (id, org_id, employee_id, claim_number, expense_date, status, payment_reference) VALUES (1, 1, 2, 'C-1', '2026-01-01', 'APPROVED', 'preserved')",
+        (),
+    ).await.unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 61", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT payment_reference FROM employee_reimbursements WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "preserved"
     );
 }
 

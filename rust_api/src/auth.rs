@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::{FromRef, FromRequestParts, Path},
+    extract::{FromRef, FromRequestParts, MatchedPath, Path},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
@@ -968,6 +968,22 @@ where
                     .collect(),
                 _ => HashSet::new(),
             };
+            let route = parts
+                .extensions
+                .get::<MatchedPath>()
+                .map(MatchedPath::as_str)
+                .unwrap_or("");
+            let required = crate::db::apikeys::required_route_scope(&parts.method, route);
+            let path_org = extract_org_id(&HashMap::new(), parts.uri.path());
+            if required.is_none_or(|scope| !scopes.contains(scope))
+                || (route.contains("{org_id}") && path_org != Some(key_org_id))
+            {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({"detail": "API key is not authorized for this operation"})),
+                )
+                    .into_response());
+            }
             let stale_cutoff = (chrono::Utc::now() - chrono::Duration::minutes(5))
                 .format("%Y-%m-%d %H:%M:%S")
                 .to_string();
@@ -1625,21 +1641,24 @@ where
                 .into_response());
         }
 
-        let enabled_modules = active_modules_for_org(&conn, org_id).await.map_err(|err| match err {
-            AppError::NotFound => (
-                StatusCode::NOT_FOUND,
-                Json(json!({"detail": "Organization not found"})),
-            )
-                .into_response(),
-            other => {
-                tracing::error!("Database error loading org modules: {:?}", other);
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"detail": "Internal server error"})),
-                )
-                    .into_response()
-            }
-        })?;
+        let enabled_modules =
+            active_modules_for_org(&conn, org_id)
+                .await
+                .map_err(|err| match err {
+                    AppError::NotFound => (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({"detail": "Organization not found"})),
+                    )
+                        .into_response(),
+                    other => {
+                        tracing::error!("Database error loading org modules: {:?}", other);
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"detail": "Internal server error"})),
+                        )
+                            .into_response()
+                    }
+                })?;
 
         let ctx = if is_super_admin {
             OrgContext {
@@ -1982,7 +2001,10 @@ mod tests {
 
     #[tokio::test]
     async fn require_any_module_enforces_api_key_scopes() {
-        let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
         let conn = db.connect().unwrap();
         let enabled = HashSet::from([
             "clients".to_string(),

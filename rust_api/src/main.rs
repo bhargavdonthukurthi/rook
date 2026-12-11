@@ -311,6 +311,9 @@ mod tests {
             sanitize_trace_path("/api/v1/auth/invites/inv-abc/accept"),
             "/api/v1/auth/invites/{token}/accept"
         );
-        assert_eq!(sanitize_trace_path("/api/v1/auth/login"), "/api/v1/auth/login");
+        assert_eq!(
+            sanitize_trace_path("/api/v1/auth/login"),
+            "/api/v1/auth/login"
+        );
     }
 }

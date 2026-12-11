@@ -157,13 +157,6 @@ pub async fn agent_tools(ctx: OrgContext) -> Result<Json<JsonValue>, AppError> {
                 "method": "GET",
                 "path": "/api/v1/organizations/{org_id}/documents",
                 "scope": "documents:read"
-            },
-            {
-                "name": "create_document",
-                "description": "Create a draft quote or invoice",
-                "method": "POST",
-                "path": "/api/v1/organizations/{org_id}/documents",
-                "scope": "documents:draft"
             }
         ],
         "definitions": {}

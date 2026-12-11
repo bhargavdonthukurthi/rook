@@ -761,6 +761,11 @@ pub const CROSS_REF_ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/recurring-invoices",
+        r#"{"client_id":@OWN_CLIENT@,"project_id":@PROJECT@,"title":"x","next_run_date":"2030-01-01","lines":[{"description":"d","quantity":1,"unit_price_minor":100}]}"#,
+    ),
+    (
+        "POST",
         "/goods-ledger/receipts",
         r#"{"client_id":@CLIENT@,"description":"x","quantity_milli":1000}"#,
     ),

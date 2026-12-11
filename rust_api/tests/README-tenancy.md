@@ -9,7 +9,6 @@ Run it:
 ```bash
 cd rust_api
 cargo test --test tenancy_matrix_test                 # the whole matrix
-cargo test --test tenancy_matrix_test -- --ignored    # also the documented known gaps
 ```
 
 ## What it proves
@@ -45,10 +44,8 @@ from membership or role, never from a disabled module.
 Rows in the sampled tables must also exist in `ORG_ROUTES` (the first test checks this), so a
 typo cannot silently weaken the matrix.
 
-## Known gaps (documented, not enforced in CI)
+## Role-floor notes
 
-* `known_gap_recurring_invoice_accepts_foreign_project_id` (`#[ignore]`): `POST
-  /recurring-invoices` checks `client_id` against the org but stores `project_id` unchecked.
 * The cashier is refused (pinned in `ROLE_FLOOR_ROWS`) on payment reads, payment applications,
   the client overview, projects and their expenses/milestones/profitability, contracts and
   `items/suggest-sku`. It stays allowed on `GET /clients`, items, price lists, stock and the

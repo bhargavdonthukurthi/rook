@@ -1649,9 +1649,12 @@ pub async fn pay_reimbursement(
     org_id: i64,
     claim_id: i64,
     payload: &Value,
-    _user_id: Option<i64>,
+    user_id: Option<i64>,
 ) -> Result<Value, AppError> {
-    let existing = get_reimbursement(db, org_id, claim_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let existing = get_reimbursement(&tx, org_id, claim_id).await?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1693,25 +1696,29 @@ pub async fn pay_reimbursement(
         .map(|s| s.to_string())
         .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    let affected = tx.execute(
         "UPDATE employee_reimbursements SET \
             status = 'PAID', paid_date = ?, payment_method = ?, payment_reference = ?, updated_at = (datetime('now')) \
-         WHERE org_id = ? AND id = ?",
-        vec![
+         WHERE org_id = ? AND id = ? AND status = 'APPROVED'",
+        [
             libsql::Value::Text(dt.clone()),
             libsql::Value::Text(method.to_string()),
             libsql::Value::Text(reference.to_string()),
             libsql::Value::Integer(org_id),
             libsql::Value::Integer(claim_id),
         ],
-    );
-    uow.add(
+    ).await?;
+    if affected != 1 {
+        return Err(AppError::Conflict(
+            "Reimbursement was modified concurrently".to_string(),
+        ));
+    }
+    tx.execute(
         "INSERT INTO employee_ledger ( \
             org_id, employee_id, entry_date, entry_type, amount_minor, \
             direction, reference_type, reference_id, notes, currency \
          ) VALUES (?, ?, ?, 'REIMBURSEMENT_PAID', ?, 'DEBIT', 'reimbursement', ?, ?, ?)",
-        vec![
+        [
             libsql::Value::Integer(org_id),
             libsql::Value::Integer(emp_id),
             libsql::Value::Text(dt),
@@ -1720,19 +1727,24 @@ pub async fn pay_reimbursement(
             libsql::Value::Text(format!("Claim #{} settled via {}", c_num, method)),
             libsql::Value::Text(curr.to_string()),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    crate::db::events::emit_event(
+        &tx,
+        org_id,
         "reimbursement.paid",
         "employee_reimbursements",
         claim_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "claim_number": c_num,
             "amount_minor": amount_minor,
             "payment_method": method
-        }),
-    );
-    uow.commit().await?;
+        })),
+        user_id,
+    )
+    .await?;
+    tx.commit().await?;
 
     get_reimbursement(db, org_id, claim_id).await
 }

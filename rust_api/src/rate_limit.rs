@@ -110,7 +110,11 @@ mod tests {
         let limiter = RateLimiter::new(2, Duration::from_secs(60), false);
         let t0 = Instant::now();
         assert!(limiter.check("203.0.113.5", t0).is_ok());
-        assert!(limiter.check("203.0.113.5", t0 + Duration::from_secs(1)).is_ok());
+        assert!(
+            limiter
+                .check("203.0.113.5", t0 + Duration::from_secs(1))
+                .is_ok()
+        );
         let blocked = limiter.check("203.0.113.5", t0 + Duration::from_secs(2));
         assert!(blocked.is_err());
         assert!(
@@ -131,12 +135,11 @@ mod tests {
             ));
 
         let make_req = || {
-            let mut req = Request::builder()
-                .uri("/test")
-                .body(Body::empty())
-                .unwrap();
-            req.extensions_mut()
-                .insert(ConnectInfo(SocketAddr::from((Ipv4Addr::new(198, 51, 100, 9), 1234))));
+            let mut req = Request::builder().uri("/test").body(Body::empty()).unwrap();
+            req.extensions_mut().insert(ConnectInfo(SocketAddr::from((
+                Ipv4Addr::new(198, 51, 100, 9),
+                1234,
+            ))));
             req
         };
 

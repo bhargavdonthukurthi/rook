@@ -47,7 +47,9 @@ impl IpCidr {
                 if self.prefix == 0 {
                     return true;
                 }
-                let mask = u32::MAX.checked_shl(32 - u32::from(self.prefix)).unwrap_or(0);
+                let mask = u32::MAX
+                    .checked_shl(32 - u32::from(self.prefix))
+                    .unwrap_or(0);
                 (u32::from(net) & mask) == (u32::from(addr) & mask)
             }
             (IpAddr::V6(net), IpAddr::V6(addr)) => {

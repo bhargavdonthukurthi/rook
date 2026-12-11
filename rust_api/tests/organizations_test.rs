@@ -120,6 +120,66 @@ async fn setup_test_app() -> (AppState, i64, i64, String) {
 }
 
 #[tokio::test]
+async fn organization_response_and_export_exclude_smtp_secrets() {
+    let (state, _, _, token) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "UPDATE orgs SET email_settings_json = '{\"mode\":\"smtp\",\"smtp_password_enc\":\"secret-ciphertext\"}' WHERE id = 1",
+        (),
+    ).await.unwrap();
+    let export = rust_api::db::tenant::export_org(&conn, 1, false, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(export["organization"]["id"], 1);
+    assert!(export["organization"].get("email_settings_json").is_none());
+    let app = create_router(state);
+    let request = Request::builder()
+        .uri("/api/v1/organizations/1")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, body) = read_json(app.oneshot(request).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("email_settings_json").is_none());
+}
+
+#[tokio::test]
+async fn competing_owner_removals_keep_an_owner() {
+    let (state, _, _, _) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, password_hash) VALUES (2, 'second_owner', 'hash')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 2, 'owner')",
+        (),
+    )
+    .await
+    .unwrap();
+    let first = state.conn().unwrap();
+    let second = state.conn().unwrap();
+    let (a, b) = tokio::join!(
+        rust_api::db::organizations::remove_member(&first, 1, 1, false, 2),
+        rust_api::db::organizations::remove_member(&second, 1, 2, false, 1),
+    );
+    assert!(a.is_err() || b.is_err());
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM org_members WHERE org_id = 1 AND role = 'owner'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn test_list_organizations() {
     let (state, _, _, token) = setup_test_app().await;
     let app = create_router(state);

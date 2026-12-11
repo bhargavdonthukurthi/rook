@@ -425,26 +425,69 @@ async fn bodies_that_reference_other_tenants_records_are_refused() {
     assert_no_failures("cross-tenant body references", checked, &failures);
 }
 
-/// KNOWN GAP (found while reading the handlers, see README-tenancy.md): `create_recurring`
-/// verifies `client_id` but stores `project_id` without checking it belongs to the org. Run with
-/// `cargo test --test tenancy_matrix_test -- --ignored` to see it; remove `#[ignore]` once fixed.
 #[tokio::test]
-#[ignore = "known gap: recurring-invoice project_id is not ownership-checked"]
-async fn known_gap_recurring_invoice_accepts_foreign_project_id() {
+async fn recurring_invoice_validates_optional_project() {
     let h = Harness::new().await;
     let url = org_url("/recurring-invoices", TENANT_A.org_id, &TENANT_A);
-    let body = format!(
-        r#"{{"client_id":{},"project_id":{},"title":"x","next_run_date":"2030-01-01","lines":[{{"description":"d","quantity":1,"unit_price_minor":100}}]}}"#,
-        TENANT_A.client, TENANT_B.project
+    for (project, expected) in [
+        ("null".to_string(), StatusCode::CREATED),
+        (TENANT_A.project.to_string(), StatusCode::CREATED),
+        (TENANT_B.project.to_string(), StatusCode::NOT_FOUND),
+        ("999999".to_string(), StatusCode::NOT_FOUND),
+    ] {
+        let body = format!(
+            r#"{{"client_id":{},"project_id":{},"title":"x","next_run_date":"2030-01-01","lines":[{{"description":"d","quantity":1,"unit_price_minor":100}}]}}"#,
+            TENANT_A.client, project
+        );
+        let resp = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert_eq!(
+            resp.status,
+            expected,
+            "project {project}: {}",
+            resp.snippet()
+        );
+    }
+    let conn = h.conn();
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM recurring_schedules WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        2
     );
-    let resp = h
-        .call("POST", &url, Some(OWNER_A), Some(body.as_str()))
-        .await;
-    assert!(
-        resp.status.is_client_error(),
-        "org A stored a recurring schedule pointing at org B's project: {} {}",
-        resp.status,
-        resp.snippet()
+}
+
+#[tokio::test]
+async fn recurring_invoice_rejects_legacy_foreign_project_on_generation() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute(
+        "INSERT INTO recurring_schedules (id, org_id, client_id, project_id, title, next_run_date) VALUES (900, 1, 101, 202, 'legacy', '2030-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url(
+        "/recurring-invoices/900/generate",
+        TENANT_A.org_id,
+        &TENANT_A,
+    );
+    let resp = h.call("POST", &url, Some(OWNER_A), None).await;
+    assert_eq!(resp.status, StatusCode::NOT_FOUND, "{}", resp.snippet());
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM documents WHERE org_id = 1 AND project_id = 202",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
     );
 }
 

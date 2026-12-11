@@ -781,7 +781,12 @@ async fn test_role_module_and_membership_changes_apply_with_same_token() {
 #[tokio::test]
 async fn test_api_key_scope_enforced_on_require_any_module_credit_check() {
     let (state, conn) = setup_full_db("{}").await;
-    set_org_caps(&conn, &["dashboard", "clients", "sales", "customer_accounts"], false).await;
+    set_org_caps(
+        &conn,
+        &["dashboard", "clients", "sales", "customer_accounts"],
+        false,
+    )
+    .await;
     conn.execute(
         "INSERT INTO clients (id, org_id, name) VALUES (1, 1, 'Credit Check Client')",
         (),

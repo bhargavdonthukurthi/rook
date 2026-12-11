@@ -239,6 +239,17 @@ pub async fn list_organizations(
     user: CurrentUser,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
+    if let Some(org_id) = user.api_key_org_id {
+        let mut rows = conn.query(
+            "SELECT o.id, o.slug, o.name, COALESCE(m.role, 'viewer') AS role FROM orgs o LEFT JOIN org_members m ON m.org_id = o.id AND m.user_id = ? WHERE o.id = ? AND o.status = 'active'",
+            [libsql::Value::Integer(user.user_id), libsql::Value::Integer(org_id)],
+        ).await?;
+        let mut orgs = Vec::new();
+        while let Some(row) = rows.next().await? {
+            orgs.push(crate::db::row_to_json(&row)?);
+        }
+        return Ok(Json(orgs));
+    }
     let orgs = organizations_for_user(&conn, user.user_id, user.is_super_admin).await?;
     Ok(Json(orgs))
 }
@@ -316,6 +327,7 @@ pub async fn add_member(
         ctx.org_id,
         &ctx.role,
         ctx.user_id,
+        ctx.is_super_admin,
         &payload.email,
         &payload.display_name,
         &payload.role,
@@ -340,7 +352,15 @@ pub async fn update_member_role(
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    let res = db_set_member_role(&conn, ctx.org_id, &ctx.role, user_id, &payload.role).await?;
+    let res = db_set_member_role(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        ctx.is_super_admin,
+        user_id,
+        &payload.role,
+    )
+    .await?;
     crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(Json(res))
 }
@@ -378,7 +398,7 @@ pub async fn remove_member(
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-    db_remove_member(&conn, ctx.org_id, &ctx.role, user_id).await?;
+    db_remove_member(&conn, ctx.org_id, ctx.user_id, ctx.is_super_admin, user_id).await?;
     crate::auth::invalidate_org_context_for_org(ctx.org_id);
     Ok(StatusCode::NO_CONTENT)
 }

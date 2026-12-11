@@ -2663,5 +2663,152 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
     }
 
+    // Migration 61: Persist reimbursement payment references.
+    if !versions.contains(&61) {
+        execute_ignore_dup(
+            conn,
+            "ALTER TABLE employee_reimbursements ADD COLUMN payment_reference TEXT NOT NULL DEFAULT ''",
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (61)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 62: Tenant project and expense lookups for dashboard profitability.
+    if !versions.contains(&62) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_projects_org_name ON projects(org_id, name)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_expenses_project ON project_expenses(project_id)",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (62)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 63: Prevent restoration once irreversible storage cleanup begins.
+    if !versions.contains(&63) {
+        execute_ignore_dup(conn, "ALTER TABLE orgs ADD COLUMN purge_started_at TEXT").await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (63)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 64: Cross-organization worker lookup for outstanding invoice due dates.
+    if !versions.contains(&64) {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_worker_due ON documents(due_date, org_id) WHERE kind = 'invoice' AND balance_due_minor > 0",
+            (),
+        )
+        .await?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (64)",
+            (),
+        )
+        .await?;
+    }
+
+    // Migration 65: Track projects needing budget evaluation between worker polls.
+    if !versions.contains(&65) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS worker_budget_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL UNIQUE)",
+            "CREATE TABLE IF NOT EXISTS worker_budget_state (id INTEGER PRIMARY KEY CHECK(id = 1), thresholds TEXT NOT NULL)",
+            "INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_project_insert AFTER INSERT ON projects BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) VALUES (NEW.id); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_project_update AFTER UPDATE OF org_id, name, status, contract_value_minor ON projects BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) VALUES (NEW.id); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_project_delete AFTER DELETE ON projects BEGIN DELETE FROM worker_budget_pending WHERE project_id = OLD.id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_expense_insert AFTER INSERT ON project_expenses BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE id = NEW.project_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_expense_update AFTER UPDATE OF project_id, amount_minor ON project_expenses BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE id = OLD.project_id OR id = NEW.project_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_expense_delete AFTER DELETE ON project_expenses BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE id = OLD.project_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_module_insert AFTER INSERT ON org_modules WHEN NEW.module_id = 'projects' BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE org_id = NEW.org_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_module_update AFTER UPDATE OF org_id, module_id, enabled ON org_modules WHEN OLD.module_id = 'projects' OR NEW.module_id = 'projects' BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE org_id = OLD.org_id OR org_id = NEW.org_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_module_delete AFTER DELETE ON org_modules WHEN OLD.module_id = 'projects' BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE org_id = OLD.org_id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_org_insert AFTER INSERT ON orgs BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE org_id = NEW.id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_budget_org_update AFTER UPDATE OF status ON orgs BEGIN INSERT OR IGNORE INTO worker_budget_pending (project_id) SELECT id FROM projects WHERE org_id = NEW.id; END",
+        ] {
+            tx.execute(sql, ()).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (65)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 66: Rebuildable customer-account summaries and invalidation queue.
+    if !versions.contains(&66) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS customer_account_summary (org_id INTEGER NOT NULL, client_id INTEGER NOT NULL, computed_date TEXT NOT NULL, next_due_date TEXT, balance_minor INTEGER NOT NULL, overdue_minor INTEGER NOT NULL, over_limit INTEGER NOT NULL, walk_in INTEGER NOT NULL, search_text TEXT NOT NULL, name_lower TEXT NOT NULL, data_json TEXT NOT NULL, PRIMARY KEY (org_id, client_id))",
+            "CREATE TABLE IF NOT EXISTS customer_account_dirty (org_id INTEGER NOT NULL, client_id INTEGER NOT NULL, PRIMARY KEY (org_id, client_id))",
+            "CREATE INDEX IF NOT EXISTS idx_customer_summary_order ON customer_account_summary(org_id, balance_minor DESC, name_lower, client_id)",
+            "CREATE INDEX IF NOT EXISTS idx_customer_summary_next_due ON customer_account_summary(org_id, next_due_date)",
+            "CREATE INDEX IF NOT EXISTS idx_customer_summary_overdue ON customer_account_summary(org_id, computed_date) WHERE overdue_minor > 0",
+            "INSERT OR IGNORE INTO customer_account_dirty SELECT org_id, id FROM clients",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_client_insert AFTER INSERT ON clients BEGIN INSERT OR IGNORE INTO customer_account_dirty VALUES (NEW.org_id, NEW.id); END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_client_update AFTER UPDATE ON clients BEGIN DELETE FROM customer_account_summary WHERE org_id = OLD.org_id AND client_id = OLD.id; DELETE FROM customer_account_dirty WHERE org_id = OLD.org_id AND client_id = OLD.id; INSERT OR IGNORE INTO customer_account_dirty VALUES (NEW.org_id, NEW.id); END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_client_delete AFTER DELETE ON clients BEGIN DELETE FROM customer_account_summary WHERE org_id = OLD.org_id AND client_id = OLD.id; DELETE FROM customer_account_dirty WHERE org_id = OLD.org_id AND client_id = OLD.id; END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_entry_insert AFTER INSERT ON account_entries BEGIN INSERT OR IGNORE INTO customer_account_dirty SELECT org_id, id FROM clients WHERE org_id = NEW.org_id AND id = NEW.client_id; END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_entry_update AFTER UPDATE ON account_entries BEGIN INSERT OR IGNORE INTO customer_account_dirty SELECT org_id, id FROM clients WHERE (org_id = OLD.org_id AND id = OLD.client_id) OR (org_id = NEW.org_id AND id = NEW.client_id); END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_entry_delete AFTER DELETE ON account_entries BEGIN INSERT OR IGNORE INTO customer_account_dirty SELECT org_id, id FROM clients WHERE org_id = OLD.org_id AND id = OLD.client_id; END",
+            "CREATE TRIGGER IF NOT EXISTS customer_summary_currency_update AFTER UPDATE OF currency ON orgs WHEN OLD.currency IS NOT NEW.currency BEGIN INSERT OR IGNORE INTO customer_account_dirty SELECT org_id, id FROM clients WHERE org_id = NEW.id; END",
+        ] {
+            tx.execute(sql, ()).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (66)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 67: Schedule only invoice reminder thresholds that can become due.
+    if !versions.contains(&67) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS worker_invoice_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, document_id INTEGER NOT NULL UNIQUE, next_check_day INTEGER)",
+            "CREATE TABLE IF NOT EXISTS worker_invoice_state (id INTEGER PRIMARY KEY CHECK(id = 1), thresholds TEXT NOT NULL, last_day INTEGER NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS idx_worker_invoice_next ON worker_invoice_pending(next_check_day, id)",
+            "INSERT OR IGNORE INTO worker_invoice_pending (document_id, next_check_day) SELECT id, -9223372036854775808 FROM documents WHERE kind = 'invoice'",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_insert AFTER INSERT ON documents WHEN NEW.kind = 'invoice' BEGIN INSERT OR IGNORE INTO worker_invoice_pending (document_id, next_check_day) VALUES (NEW.id, -9223372036854775808); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_update AFTER UPDATE OF id, org_id, kind, status, due_date, balance_due_minor, currency, reference ON documents BEGIN DELETE FROM worker_invoice_pending WHERE document_id = OLD.id; INSERT OR IGNORE INTO worker_invoice_pending (document_id, next_check_day) SELECT NEW.id, -9223372036854775808 WHERE NEW.kind = 'invoice'; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_delete AFTER DELETE ON documents BEGIN DELETE FROM worker_invoice_pending WHERE document_id = OLD.id; END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_org_insert AFTER INSERT ON orgs BEGIN UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808 WHERE document_id IN (SELECT id FROM documents WHERE org_id = NEW.id AND kind = 'invoice'); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_org_update AFTER UPDATE OF status, meta_json ON orgs BEGIN UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808 WHERE document_id IN (SELECT id FROM documents WHERE org_id = NEW.id AND kind = 'invoice'); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_module_insert AFTER INSERT ON org_modules WHEN NEW.module_id = 'invoices' BEGIN UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808 WHERE document_id IN (SELECT id FROM documents WHERE org_id = NEW.org_id AND kind = 'invoice'); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_module_update AFTER UPDATE OF org_id, module_id, enabled ON org_modules WHEN OLD.module_id = 'invoices' OR NEW.module_id = 'invoices' BEGIN UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808 WHERE document_id IN (SELECT id FROM documents WHERE (org_id = OLD.org_id OR org_id = NEW.org_id) AND kind = 'invoice'); END",
+            "CREATE TRIGGER IF NOT EXISTS worker_invoice_module_delete AFTER DELETE ON org_modules WHEN OLD.module_id = 'invoices' BEGIN UPDATE worker_invoice_pending SET next_check_day = -9223372036854775808 WHERE document_id IN (SELECT id FROM documents WHERE org_id = OLD.org_id AND kind = 'invoice'); END",
+        ] {
+            tx.execute(sql, ()).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (67)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }

@@ -122,6 +122,40 @@ impl ObjectStorage {
         Ok(())
     }
 
+    pub async fn upload_file(
+        &self,
+        key: &str,
+        file: std::fs::File,
+        size: u64,
+        content_type: &str,
+    ) -> Result<(), AppError> {
+        if !self.configured() {
+            return Err(AppError::ServiceUnavailable(
+                "Object storage is not configured".to_string(),
+            ));
+        }
+        let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+        let response = self
+            .client
+            .put(self.url_for(key))
+            .timeout(Duration::from_secs(3600))
+            .header("Content-Type", content_type)
+            .header("Content-Length", size)
+            .body(reqwest::Body::wrap_stream(stream))
+            .send()
+            .await
+            .map_err(|error| {
+                AppError::Internal(format!("Storage upload failed: {}", error.without_url()))
+            })?;
+        if !response.status().is_success() {
+            return Err(AppError::Internal(format!(
+                "Storage upload HTTP error: status {}",
+                response.status()
+            )));
+        }
+        Ok(())
+    }
+
     pub async fn download(&self, key: &str) -> Result<(Vec<u8>, String), AppError> {
         if !self.configured() {
             return Err(AppError::ServiceUnavailable(

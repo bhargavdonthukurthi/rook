@@ -91,11 +91,7 @@ pub async fn list_account_payments(
     let mut rows = stmt.query(query_params).await?;
     let mut list = Vec::new();
 
-    let today = org_today(db, org_id).await?;
-    let mut settles_by_client: std::collections::HashMap<
-        i64,
-        std::collections::HashMap<i64, Value>,
-    > = std::collections::HashMap::new();
+    let mut client_ids = std::collections::BTreeSet::new();
     while let Some(r) = rows.next().await? {
         let id: i64 = r.get(0)?;
         let client_id: i64 = r.get(1)?;
@@ -108,26 +104,7 @@ pub async fn list_account_payments(
         let note: Option<String> = r.get(8)?;
         let related_id: Option<i64> = r.get(9)?;
 
-        // Compute FIFO settlement once per client on this page rather than per payment row.
-        if let std::collections::hash_map::Entry::Vacant(slot) = settles_by_client.entry(client_id)
-        {
-            let c_entries = client_entries(db, org_id, client_id).await?;
-            let comp = compute_statement(&c_entries, &today);
-            let mut by_id = std::collections::HashMap::new();
-            for e in comp.entries {
-                if let Some(eid) = e.get("id").and_then(|v| v.as_i64())
-                    && let Some(s) = e.get("settles")
-                {
-                    by_id.insert(eid, s.clone());
-                }
-            }
-            slot.insert(by_id);
-        }
-        let settles = settles_by_client
-            .get(&client_id)
-            .and_then(|m| m.get(&id))
-            .cloned()
-            .unwrap_or(json!([]));
+        client_ids.insert(client_id);
 
         list.push(json!({
             "id": id,
@@ -140,8 +117,47 @@ pub async fn list_account_payments(
             "reference_no": ref_no.unwrap_or_default(),
             "note": note.unwrap_or_default(),
             "related_entry_id": related_id,
-            "settles": settles,
+            "settles": [],
         }));
+    }
+
+    let today = org_today(db, org_id).await?;
+    let client_ids: Vec<i64> = client_ids.into_iter().collect();
+    let mut settles_by_id = std::collections::HashMap::new();
+    for batch in client_ids.chunks(200) {
+        let placeholders = vec!["?"; batch.len()].join(", ");
+        let sql = format!(
+            "SELECT * FROM account_entries WHERE org_id = ? AND client_id IN ({placeholders}) ORDER BY client_id, entry_date, id"
+        );
+        let mut batch_params = vec![LibsqlValue::Integer(org_id)];
+        batch_params.extend(batch.iter().copied().map(LibsqlValue::Integer));
+        let mut entry_rows = db.query(&sql, batch_params).await?;
+        let mut by_client: std::collections::HashMap<i64, Vec<Value>> =
+            std::collections::HashMap::new();
+        while let Some(row) = entry_rows.next().await? {
+            let entry = row_to_entry(&row_to_json(&row)?);
+            let client_id = entry["client_id"].as_i64().ok_or_else(|| {
+                AppError::Internal("Account entry is missing its client ID".to_string())
+            })?;
+            by_client.entry(client_id).or_default().push(entry);
+        }
+        for entries in by_client.values() {
+            for entry in compute_statement(entries, &today).entries {
+                if let Some(id) = entry.get("id").and_then(Value::as_i64)
+                    && let Some(settles) = entry.get("settles")
+                {
+                    settles_by_id.insert(id, settles.clone());
+                }
+            }
+        }
+    }
+    for payment in &mut list {
+        if let Some(settles) = payment["id"]
+            .as_i64()
+            .and_then(|id| settles_by_id.remove(&id))
+        {
+            payment["settles"] = settles;
+        }
     }
 
     Ok(json!({
@@ -170,8 +186,251 @@ pub(super) fn row_to_summary_entry(row: &Value) -> Value {
     })
 }
 
+async fn refresh_account_summary(
+    db: &Connection,
+    org_id: i64,
+    client_id: i64,
+    currency: &str,
+    today: &str,
+) -> Result<(), AppError> {
+    let mut clients = db
+        .query(
+            "SELECT id, name, phone, contact_name, meta_json, credit_days, credit_limit_minor FROM clients WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+        )
+        .await?;
+    let client = match clients.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => {
+            db.execute(
+                "DELETE FROM customer_account_dirty WHERE org_id = ? AND client_id = ?",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(client_id),
+                ],
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    while clients.next().await?.is_some() {}
+    drop(clients);
+
+    let mut rows = db
+        .query(
+            "SELECT id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, reference_no, related_entry_id, status FROM account_entries WHERE org_id = ? AND client_id = ? AND status = 'active'",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id)],
+        )
+        .await?;
+    let mut entries = Vec::new();
+    while let Some(row) = rows.next().await? {
+        entries.push(row_to_summary_entry(&row_to_json(&row)?));
+    }
+    drop(rows);
+    let statement = compute_statement(&entries, today);
+    let next_due = statement
+        .entries
+        .iter()
+        .filter(|entry| {
+            entry["currency"].as_str() == Some(currency)
+                && entry["remaining_minor"].as_i64().unwrap_or(0) > 0
+        })
+        .filter_map(|entry| entry["due_date"].as_str())
+        .filter(|due| !due.is_empty() && *due >= today)
+        .min()
+        .map(str::to_string);
+    let totals = statement
+        .currencies
+        .get(currency)
+        .cloned()
+        .unwrap_or(json!({
+            "balance_minor": 0, "overdue_minor": 0, "oldest_overdue_days": 0,
+            "last_payment_date": Value::Null, "last_entry_date": Value::Null
+        }));
+    let balance = totals["balance_minor"].as_i64().unwrap_or(0);
+    let overdue = totals["overdue_minor"].as_i64().unwrap_or(0);
+    let name = client["name"].as_str().unwrap_or("");
+    let phone = client["phone"].as_str().unwrap_or("");
+    let contact = client["contact_name"].as_str().unwrap_or("");
+    let meta = parse_json_value(client.get("meta_json"), json!({}));
+    let walk_in = meta
+        .get("walk_in")
+        .and_then(|v| v.as_bool().or_else(|| v.as_i64().map(|n| n != 0)))
+        .unwrap_or(false);
+    let credit_limit = client["credit_limit_minor"].as_i64();
+    let over_limit = credit_limit.map(|limit| balance > limit).unwrap_or(false);
+    let code = format_account_code(client_id);
+    let search = format!("{code} {name} {phone} {contact}").to_lowercase();
+    let data = json!({
+        "client_id": client_id,
+        "account_code": code,
+        "name": name,
+        "phone": phone,
+        "balance_minor": balance,
+        "overdue_minor": overdue,
+        "oldest_overdue_days": totals["oldest_overdue_days"].as_i64().unwrap_or(0),
+        "last_payment_date": totals["last_payment_date"].as_str(),
+        "last_entry_date": totals["last_entry_date"].as_str(),
+        "credit_days": client["credit_days"].as_i64(),
+        "credit_limit_minor": credit_limit,
+        "credit_used_minor": balance.max(0),
+        "credit_available_minor": credit_limit.map(|limit| limit - balance),
+        "over_limit": over_limit,
+    });
+    let serialized = serde_json::to_string(&data).map_err(|error| {
+        AppError::Internal(format!("Account summary serialization failed: {error}"))
+    })?;
+    db.execute(
+        "INSERT INTO customer_account_summary (org_id, client_id, computed_date, next_due_date, balance_minor, overdue_minor, over_limit, walk_in, search_text, name_lower, data_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(org_id, client_id) DO UPDATE SET computed_date = excluded.computed_date, next_due_date = excluded.next_due_date, balance_minor = excluded.balance_minor, overdue_minor = excluded.overdue_minor, over_limit = excluded.over_limit, walk_in = excluded.walk_in, search_text = excluded.search_text, name_lower = excluded.name_lower, data_json = excluded.data_json",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+            LibsqlValue::Text(today.to_string()),
+            next_due.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(balance),
+            LibsqlValue::Integer(overdue),
+            LibsqlValue::Integer(i64::from(over_limit)),
+            LibsqlValue::Integer(i64::from(walk_in)),
+            LibsqlValue::Text(search),
+            LibsqlValue::Text(name.to_lowercase()),
+            LibsqlValue::Text(serialized),
+        ],
+    )
+    .await?;
+    db.execute(
+        "DELETE FROM customer_account_dirty WHERE org_id = ? AND client_id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(client_id),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn list_customer_accounts(
+    db: &Connection,
+    org_id: i64,
+    q: Option<&str>,
+    only_owing: bool,
+    overdue: bool,
+    include_walk_in: bool,
+    limit: i64,
+    offset: i64,
+    over_limit: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let (currency, _) = org_settings(&tx, org_id).await?;
+    let today = org_today(&tx, org_id).await?;
+
+    loop {
+        let mut rows = tx
+            .query(
+                "SELECT client_id FROM customer_account_dirty WHERE org_id = ? \
+                 UNION SELECT client_id FROM customer_account_summary \
+                 WHERE org_id = ? AND (computed_date > ? OR (computed_date < ? AND (overdue_minor > 0 OR next_due_date < ?))) LIMIT 200",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(today.clone()),
+                    LibsqlValue::Text(today.clone()),
+                    LibsqlValue::Text(today.clone()),
+                ],
+            )
+            .await?;
+        let mut pending = Vec::new();
+        while let Some(row) = rows.next().await? {
+            pending.push(row.get::<i64>(0)?);
+        }
+        drop(rows);
+        if pending.is_empty() {
+            break;
+        }
+        for id in pending {
+            refresh_account_summary(&tx, org_id, id, &currency, &today).await?;
+        }
+    }
+
+    let mut summary_rows = tx
+        .query(
+            "SELECT COALESCE(SUM(MAX(balance_minor, 0)), 0), COUNT(*) FILTER (WHERE balance_minor > 0), \
+             COALESCE(SUM(overdue_minor), 0), COUNT(*) FILTER (WHERE overdue_minor > 0), COUNT(*) FILTER (WHERE over_limit = 1) \
+             FROM customer_account_summary WHERE org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let summary = summary_rows.next().await?.ok_or_else(|| {
+        AppError::Internal("Customer account summary query returned no row".to_string())
+    })?;
+    let summary = json!({
+        "total_owed_minor": summary.get::<i64>(0)?,
+        "customers_owing": summary.get::<i64>(1)?,
+        "overdue_minor": summary.get::<i64>(2)?,
+        "overdue_accounts_count": summary.get::<i64>(3)?,
+        "customers_over_limit": summary.get::<i64>(4)?,
+    });
+    while summary_rows.next().await?.is_some() {}
+    drop(summary_rows);
+
+    let condition = "org_id = ? AND (? = 1 OR walk_in = 0 OR balance_minor != 0 OR overdue_minor != 0) \
+                     AND (? = 0 OR balance_minor > 0) AND (? = 0 OR overdue_minor > 0) \
+                     AND (? = 0 OR over_limit = 1) AND (? = '' OR INSTR(search_text, ?) > 0)";
+    let search = q.unwrap_or("").trim().to_lowercase();
+    let params = vec![
+        LibsqlValue::Integer(org_id),
+        LibsqlValue::Integer(i64::from(include_walk_in)),
+        LibsqlValue::Integer(i64::from(only_owing)),
+        LibsqlValue::Integer(i64::from(overdue)),
+        LibsqlValue::Integer(i64::from(over_limit)),
+        LibsqlValue::Text(search.clone()),
+        LibsqlValue::Text(search),
+    ];
+    let mut count_rows = tx
+        .query(
+            &format!("SELECT COUNT(*) FROM customer_account_summary WHERE {condition}"),
+            params.clone(),
+        )
+        .await?;
+    let total = count_rows
+        .next()
+        .await?
+        .ok_or_else(|| {
+            AppError::Internal("Customer account count query returned no row".to_string())
+        })?
+        .get::<i64>(0)?;
+    while count_rows.next().await?.is_some() {}
+    drop(count_rows);
+    let mut page_params = params;
+    page_params.push(LibsqlValue::Integer(limit.max(1)));
+    page_params.push(LibsqlValue::Integer(offset.max(0)));
+    let mut rows = tx
+        .query(
+            &format!("SELECT data_json FROM customer_account_summary WHERE {condition} ORDER BY balance_minor DESC, name_lower, client_id LIMIT ? OFFSET ?"),
+            page_params,
+        )
+        .await?;
+    let mut page = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let data = row.get::<String>(0)?;
+        page.push(serde_json::from_str::<Value>(&data).map_err(|error| {
+            AppError::Internal(format!("Invalid cached account summary: {error}"))
+        })?);
+    }
+    drop(rows);
+    tx.commit().await?;
+    Ok(
+        json!({ "data": page, "total": total, "limit": limit, "offset": offset, "summary": summary }),
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments, dead_code)]
+async fn list_customer_accounts_reference(
     db: &Connection,
     org_id: i64,
     q: Option<&str>,
@@ -383,8 +642,8 @@ pub async fn get_customer_accounts_overview(
     let next_ym: String = add_days(&month_start, 31).chars().take(7).collect();
     let next_month_start = format!("{}-01", next_ym);
 
-    let accounts_fut =
-        list_customer_accounts(db, org_id, None, false, false, true, 10000, 0, false);
+    let list_res =
+        list_customer_accounts(db, org_id, None, false, false, true, 5, 0, false).await?;
 
     let trend_fut = async {
         let trend_sql = r#"
@@ -508,12 +767,8 @@ pub async fn get_customer_accounts_overview(
         Ok::<Vec<Value>, AppError>(recent)
     };
 
-    let (
-        list_res,
-        trend_by_day,
-        (month_sales, month_sales_count, month_received, month_pay_count),
-        recent,
-    ) = tokio::try_join!(accounts_fut, trend_fut, month_fut, recent_fut)?;
+    let (trend_by_day, (month_sales, month_sales_count, month_received, month_pay_count), recent) =
+        tokio::try_join!(trend_fut, month_fut, recent_fut)?;
 
     let summary = list_res["summary"].clone();
     let accounts = list_res["data"].as_array().cloned().unwrap_or_default();
@@ -574,4 +829,127 @@ pub async fn get_customer_accounts_overview(
         "top_debtors": top_debtors,
         "recent": recent,
     }))
+}
+
+#[cfg(test)]
+mod summary_cache_tests {
+    use super::*;
+
+    async fn assert_matches_reference(conn: &Connection) {
+        for (q, owing, overdue, walk_in, over_limit, limit, offset) in [
+            (None, false, false, false, false, 50, 0),
+            (None, false, false, true, false, 1, 1),
+            (None, true, false, true, false, 20, 0),
+            (None, false, true, true, false, 20, 0),
+            (None, false, false, true, true, 20, 0),
+            (Some("ÉCOLE"), false, false, true, false, 20, 0),
+            (Some("100002"), false, false, true, false, 20, 0),
+        ] {
+            let expected = list_customer_accounts_reference(
+                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit,
+            )
+            .await
+            .unwrap();
+            let actual = list_customer_accounts(
+                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit,
+            )
+            .await
+            .unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_pages_match_fifo_summaries_and_refresh_on_changes() {
+        let db = libsql::Builder::new_local(":memory:")
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
+        crate::migrations::migrate(&conn).await.unwrap();
+        conn.execute(
+            "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'one', 'One', 'USD'), (2, 'two', 'Two', 'USD')",
+            (),
+        ).await.unwrap();
+        conn.execute(
+            "INSERT INTO clients (id, org_id, name, meta_json, credit_limit_minor) VALUES \
+             (1, 1, 'École', '{}', 200), (2, 1, 'Beta', '{}', 1000), \
+             (3, 1, 'Walk in', '{\"walk_in\":true}', NULL), (4, 2, 'Other', '{}', NULL)",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO account_entries (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, due_date, related_entry_id, status) VALUES \
+             (1, 1, 1, 'SALE', 'DEBIT', 500, 'USD', '2020-01-01', '2020-01-10', NULL, 'active'), \
+             (2, 1, 1, 'PAYMENT', 'CREDIT', 100, 'USD', '2020-01-02', NULL, 1, 'active'), \
+             (3, 1, 1, 'RETURN', 'CREDIT', 50, 'USD', '2020-01-03', NULL, NULL, 'active'), \
+             (4, 1, 2, 'SALE', 'DEBIT', 150, 'USD', '2020-01-01', '2099-01-01', NULL, 'active'), \
+             (5, 1, 2, 'SALE', 'DEBIT', 999, 'EUR', '2020-01-01', '2020-01-01', NULL, 'active'), \
+             (6, 2, 4, 'SALE', 'DEBIT', 900, 'USD', '2020-01-01', '2020-01-01', NULL, 'active')",
+            (),
+        ).await.unwrap();
+        assert_matches_reference(&conn).await;
+        conn.execute(
+            "UPDATE account_entries SET amount_minor = 400 WHERE id = 2",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE clients SET name = 'Changed', credit_limit_minor = 5 WHERE id = 2",
+            (),
+        )
+        .await
+        .unwrap();
+        assert_matches_reference(&conn).await;
+        conn.execute(
+            "UPDATE customer_account_summary SET computed_date = '2000-01-01' WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+        assert_matches_reference(&conn).await;
+        conn.execute("UPDATE orgs SET currency = 'EUR' WHERE id = 1", ())
+            .await
+            .unwrap();
+        assert_matches_reference(&conn).await;
+        conn.execute("DELETE FROM clients WHERE id = 2", ())
+            .await
+            .unwrap();
+        assert_matches_reference(&conn).await;
+
+        conn.execute(
+            "CREATE TRIGGER forbid_unchanged_summary_refresh BEFORE UPDATE ON customer_account_summary \
+             WHEN OLD.org_id = 1 BEGIN SELECT RAISE(FAIL, 'unexpected refresh'); END",
+            (),
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO account_entries (org_id, client_id, entry_type, direction, amount_minor, currency, entry_date) \
+             VALUES (2, 4, 'SALE', 'DEBIT', 100, 'USD', '2020-01-01')",
+            (),
+        )
+        .await
+        .unwrap();
+        assert_matches_reference(&conn).await;
+        let mut plan = conn
+            .query(
+                "EXPLAIN QUERY PLAN SELECT data_json FROM customer_account_summary WHERE org_id = 1 ORDER BY balance_minor DESC, name_lower, client_id LIMIT 5",
+                (),
+            )
+            .await
+            .unwrap();
+        let mut details = Vec::new();
+        while let Some(row) = plan.next().await.unwrap() {
+            details.push(row.get::<String>(3).unwrap());
+        }
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("idx_customer_summary_order")),
+            "{details:?}"
+        );
+    }
 }
