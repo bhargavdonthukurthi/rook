@@ -13,12 +13,14 @@ import {
   type UseFormReturn,
 } from "react-hook-form";
 import {
+  AutoGrowTextarea,
   Button,
   ButtonGroup,
   FormField,
   IconButton,
   InlineAlert,
   Input,
+  Popover,
   RHFTextarea,
   Select,
 } from "../../design-system";
@@ -34,6 +36,7 @@ import { defaultTable, type CustomTable } from "../../domain/custom-table";
 import {
   ArrowDown,
   ArrowUp,
+  Columns3,
   Copy,
   Plus,
   Trash2,
@@ -111,6 +114,15 @@ export function EditorFields({
     2 * documentPageMargins(pdfLayout).margin;
   const ratesOnly =
     kind === "quote" && form.watch("quotePricingMode") === "rates_only";
+  const hiddenColumns = form.watch("hiddenColumns") ?? [];
+  const hiddenSet = new Set(hiddenColumns);
+  const showColumn = (key: string) => !hiddenSet.has(key);
+  const toggleColumn = (key: string) => {
+    const next = hiddenSet.has(key)
+      ? hiddenColumns.filter((k) => k !== key)
+      : [...hiddenColumns, key];
+    form.setValue("hiddenColumns", next, { shouldDirty: true });
+  };
 
   const tableRef = useRef<HTMLTableElement>(null);
   // Runs once after the next render so focus lands on rows that did not exist (or were re-ordered) yet.
@@ -208,7 +220,7 @@ export function EditorFields({
 
   /** Spreadsheet-style Enter: next row, same column; Enter in the very last cell appends a row. */
   function onCellKeyDown(
-    event: KeyboardEvent<HTMLInputElement>,
+    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
     index: number,
     cell: LineCell,
   ) {
@@ -223,7 +235,9 @@ export function EditorFields({
     const cells = Array.from(
       input
         .closest("tr")
-        ?.querySelectorAll<HTMLInputElement>("input[data-line-cell]") ?? [],
+        ?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+          "[data-line-cell]",
+        ) ?? [],
     );
     const lastRow = index === items.fields.length - 1;
     const position = cells.indexOf(input);
@@ -233,11 +247,11 @@ export function EditorFields({
       return;
     }
     const next =
-      tableRef.current?.querySelector<HTMLInputElement>(
-        `input[data-line-row="${index + 1}"][data-line-cell="${cell}"]`,
+      tableRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        `[data-line-row="${index + 1}"][data-line-cell="${cell}"]`,
       ) ??
-      tableRef.current?.querySelector<HTMLInputElement>(
-        `input[data-line-row="${index + 1}"][data-line-cell="description"]`,
+      tableRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        `[data-line-row="${index + 1}"][data-line-cell="description"]`,
       );
     next?.focus();
   }
@@ -291,37 +305,102 @@ export function EditorFields({
             </div>
           </div>
 
-          {/* Mode switcher; the second mode is the multi-column BOQ grid (gated to progressive billing, or historical docs already using it). */}
-          {showBoqMode && (
-            <ButtonGroup label="Table format">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                aria-pressed={!isCustomTable}
-                disabled={locked}
-                onClick={() =>
-                  form.setValue("isCustomTable", false, { shouldDirty: true })
+          {/* Mode switcher + quick column visibility */}
+          <div className="flex flex-wrap items-center gap-2">
+            {!isCustomTable && (
+              <Popover
+                label="Visible columns"
+                trigger={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={locked}
+                  >
+                    <Columns3 aria-hidden="true" />
+                    <span>
+                      Columns
+                      {hiddenColumns.length > 0
+                        ? ` (${hiddenColumns.length} hidden)`
+                        : ""}
+                    </span>
+                  </Button>
                 }
               >
-                <Rows aria-hidden="true" />
-                <span>Simple Items</span>
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                aria-pressed={isCustomTable}
-                disabled={locked}
-                onClick={() =>
-                  form.setValue("isCustomTable", true, { shouldDirty: true })
-                }
-              >
-                <FileSpreadsheet aria-hidden="true" />
-                <span>Multi-Column BOQ</span>
-              </Button>
-            </ButtonGroup>
-          )}
+                <div className="p-2 space-y-1.5 min-w-48 text-xs">
+                  <p className="font-semibold text-foreground pb-1 border-b border-border">
+                    Show table columns
+                  </p>
+                  {(
+                    [
+                      ["sn", "# (Line number)"],
+                      ["type", "Type & VAT"],
+                      ["quantity", "Quantity"],
+                      ["rate", "Rate"],
+                      ...(!ratesOnly ? [["amount", "Amount"]] : []),
+                    ] as const
+                  ).map(([colKey, colLabel]) => (
+                    <label
+                      key={colKey}
+                      className="flex items-center gap-2 cursor-pointer py-0.5"
+                    >
+                      <Input
+                        type="checkbox"
+                        className="w-4 h-4 min-h-0"
+                        checked={showColumn(colKey)}
+                        disabled={locked}
+                        onChange={() => toggleColumn(colKey)}
+                      />
+                      <span>{colLabel}</span>
+                    </label>
+                  ))}
+                  {hiddenColumns.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={locked}
+                      onClick={() =>
+                        form.setValue("hiddenColumns", [], { shouldDirty: true })
+                      }
+                    >
+                      Show all columns
+                    </Button>
+                  )}
+                </div>
+              </Popover>
+            )}
+            {showBoqMode && (
+              <ButtonGroup label="Table format">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-pressed={!isCustomTable}
+                  disabled={locked}
+                  onClick={() =>
+                    form.setValue("isCustomTable", false, { shouldDirty: true })
+                  }
+                >
+                  <Rows aria-hidden="true" />
+                  <span>Simple Items</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-pressed={isCustomTable}
+                  disabled={locked}
+                  onClick={() =>
+                    form.setValue("isCustomTable", true, { shouldDirty: true })
+                  }
+                >
+                  <FileSpreadsheet aria-hidden="true" />
+                  <span>Multi-Column BOQ</span>
+                </Button>
+              </ButtonGroup>
+            )}
+          </div>
         </div>
 
         {/* MODE A: Standard Line Items Table */}
@@ -354,37 +433,45 @@ export function EditorFields({
                 <caption className="sr-only">Line items</caption>
                 <thead>
                   <tr className="bg-surface-subtle/80 text-muted-foreground uppercase tracking-wider text-xs font-semibold">
-                    <th
-                      scope="col"
-                      className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs"
-                    >
-                      #
-                    </th>
+                    {showColumn("sn") && (
+                      <th
+                        scope="col"
+                        className="py-2.5 px-2 w-10 text-center border border-border/80 font-mono text-xs"
+                      >
+                        #
+                      </th>
+                    )}
                     <th
                       scope="col"
                       className="py-2.5 px-3 border border-border/80"
                     >
                       ITEM DESCRIPTION
                     </th>
-                    <th
-                      scope="col"
-                      className="py-2.5 px-2 w-32 border border-border/80"
-                    >
-                      TYPE
-                    </th>
-                    <th
-                      scope="col"
-                      className="py-2.5 px-2 w-24 text-right border border-border/80"
-                    >
-                      QUANTITY
-                    </th>
-                    <th
-                      scope="col"
-                      className="py-2.5 px-2 w-28 text-right border border-border/80"
-                    >
-                      RATE
-                    </th>
-                    {!ratesOnly && (
+                    {showColumn("type") && (
+                      <th
+                        scope="col"
+                        className="py-2.5 px-2 w-32 border border-border/80"
+                      >
+                        TYPE
+                      </th>
+                    )}
+                    {showColumn("quantity") && (
+                      <th
+                        scope="col"
+                        className="py-2.5 px-2 w-24 text-right border border-border/80"
+                      >
+                        QUANTITY
+                      </th>
+                    )}
+                    {showColumn("rate") && (
+                      <th
+                        scope="col"
+                        className="py-2.5 px-2 w-28 text-right border border-border/80"
+                      >
+                        RATE
+                      </th>
+                    )}
+                    {!ratesOnly && showColumn("amount") && (
                       <th
                         scope="col"
                         className="py-2.5 px-2 w-28 text-right border border-border/80"
@@ -438,14 +525,17 @@ export function EditorFields({
                         className="group hover:bg-surface-subtle/30 transition-colors"
                       >
                         {/* Index # */}
-                        <td className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
-                          {number}
-                        </td>
+                        {showColumn("sn") && (
+                          <td className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
+                            {number}
+                          </td>
+                        )}
 
                         {/* Description */}
                         <td className="py-1 px-1 border border-border/80 align-top">
                           {hasPriceBook ? (
                             <ItemPicker
+                              multiline
                               label={`Item ${number} description`}
                               value={row?.description ?? ""}
                               disabled={locked}
@@ -477,9 +567,10 @@ export function EditorFields({
                               }}
                             />
                           ) : (
-                            <Input
+                            <AutoGrowTextarea
                               {...form.register(`items.${index}.description`)}
                               disabled={locked}
+                              value={row?.description ?? ""}
                               data-line-cell="description"
                               data-line-row={index}
                               aria-label={`Item ${number} description`}
@@ -499,123 +590,129 @@ export function EditorFields({
                         </td>
 
                         {/* Type & Tax Category */}
-                        <td className="py-1 px-1 border border-border/80 align-top space-y-1">
-                          <Controller
-                            control={form.control}
-                            name={`items.${index}.type`}
-                            render={({ field }) => (
-                              <Select
-                                name={field.name}
-                                value={field.value ?? "standard"}
-                                disabled={locked}
-                                aria-label={`Item ${number} type`}
-                                aria-invalid={invalid("type")}
-                                aria-describedby={describedBy("type")}
-                                className="document-editor-cell-input"
-                                onBlur={field.onBlur}
-                                onChange={(event) =>
-                                  field.onChange(event.target.value)
-                                }
-                              >
-                                <option value="standard">Qty × Rate</option>
-                                <option value="flatFee">Flat fee</option>
-                                <option value="descriptionOnly">
-                                  Text only
-                                </option>
-                              </Select>
-                            )}
-                          />
-                          {itemType !== "descriptionOnly" && (
+                        {showColumn("type") && (
+                          <td className="py-1 px-1 border border-border/80 align-top space-y-1">
                             <Controller
                               control={form.control}
-                              name={`items.${index}.taxCategory`}
+                              name={`items.${index}.type`}
                               render={({ field }) => (
                                 <Select
                                   name={field.name}
                                   value={field.value ?? "standard"}
                                   disabled={locked}
-                                  aria-label={`Item ${number} VAT category`}
-                                  className="document-editor-cell-input text-xs"
+                                  aria-label={`Item ${number} type`}
+                                  aria-invalid={invalid("type")}
+                                  aria-describedby={describedBy("type")}
+                                  className="document-editor-cell-input"
+                                  onBlur={field.onBlur}
                                   onChange={(event) =>
                                     field.onChange(event.target.value)
                                   }
                                 >
-                                  <option value="standard">Std VAT</option>
-                                  <option value="zero_rated">Zero-rated</option>
-                                  <option value="exempt">Exempt</option>
-                                  <option value="reverse_charge">Reverse chg</option>
+                                  <option value="standard">Qty × Rate</option>
+                                  <option value="flatFee">Flat fee</option>
+                                  <option value="descriptionOnly">
+                                    Text only
+                                  </option>
                                 </Select>
                               )}
                             />
-                          )}
-                          <CellError
-                            id={errorId("type")}
-                            message={rowErrors?.type?.message}
-                          />
-                        </td>
+                            {itemType !== "descriptionOnly" && (
+                              <Controller
+                                control={form.control}
+                                name={`items.${index}.taxCategory`}
+                                render={({ field }) => (
+                                  <Select
+                                    name={field.name}
+                                    value={field.value ?? "standard"}
+                                    disabled={locked}
+                                    aria-label={`Item ${number} VAT category`}
+                                    className="document-editor-cell-input text-xs"
+                                    onChange={(event) =>
+                                      field.onChange(event.target.value)
+                                    }
+                                  >
+                                    <option value="standard">Std VAT</option>
+                                    <option value="zero_rated">Zero-rated</option>
+                                    <option value="exempt">Exempt</option>
+                                    <option value="reverse_charge">Reverse chg</option>
+                                  </Select>
+                                )}
+                              />
+                            )}
+                            <CellError
+                              id={errorId("type")}
+                              message={rowErrors?.type?.message}
+                            />
+                          </td>
+                        )}
 
                         {/* Quantity */}
-                        <td className="py-1 px-1 text-right border border-border/80 align-top">
-                          {itemType === "standard" ? (
-                            <>
-                              <Input
-                                {...form.register(`items.${index}.quantity`)}
-                                disabled={locked}
-                                inputMode="decimal"
-                                data-line-cell="quantity"
-                                data-line-row={index}
-                                aria-label={`Item ${number} quantity`}
-                                aria-invalid={invalid("quantity")}
-                                aria-describedby={describedBy("quantity")}
-                                className="document-editor-cell-input document-editor-cell-number"
-                                onKeyDown={(event) =>
-                                  onCellKeyDown(event, index, "quantity")
-                                }
-                              />
-                              <CellError
-                                id={errorId("quantity")}
-                                message={rowErrors?.quantity?.message}
-                              />
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground font-mono pr-2">
-                              —
-                            </span>
-                          )}
-                        </td>
+                        {showColumn("quantity") && (
+                          <td className="py-1 px-1 text-right border border-border/80 align-top">
+                            {itemType === "standard" ? (
+                              <>
+                                <Input
+                                  {...form.register(`items.${index}.quantity`)}
+                                  disabled={locked}
+                                  inputMode="decimal"
+                                  data-line-cell="quantity"
+                                  data-line-row={index}
+                                  aria-label={`Item ${number} quantity`}
+                                  aria-invalid={invalid("quantity")}
+                                  aria-describedby={describedBy("quantity")}
+                                  className="document-editor-cell-input document-editor-cell-number"
+                                  onKeyDown={(event) =>
+                                    onCellKeyDown(event, index, "quantity")
+                                  }
+                                />
+                                <CellError
+                                  id={errorId("quantity")}
+                                  message={rowErrors?.quantity?.message}
+                                />
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground font-mono pr-2">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Rate */}
-                        <td className="py-1 px-1 text-right border border-border/80 align-top">
-                          {itemType !== "descriptionOnly" ? (
-                            <>
-                              <Input
-                                {...form.register(`items.${index}.unitPrice`)}
-                                disabled={locked}
-                                inputMode="decimal"
-                                data-line-cell="rate"
-                                data-line-row={index}
-                                aria-label={`Item ${number} rate`}
-                                aria-invalid={invalid("unitPrice")}
-                                aria-describedby={describedBy("unitPrice")}
-                                className="document-editor-cell-input document-editor-cell-number"
-                                onKeyDown={(event) =>
-                                  onCellKeyDown(event, index, "rate")
-                                }
-                              />
-                              <CellError
-                                id={errorId("unitPrice")}
-                                message={rowErrors?.unitPrice?.message}
-                              />
-                            </>
-                          ) : (
-                            <span className="text-muted-foreground font-mono pr-2">
-                              —
-                            </span>
-                          )}
-                        </td>
+                        {showColumn("rate") && (
+                          <td className="py-1 px-1 text-right border border-border/80 align-top">
+                            {itemType !== "descriptionOnly" ? (
+                              <>
+                                <Input
+                                  {...form.register(`items.${index}.unitPrice`)}
+                                  disabled={locked}
+                                  inputMode="decimal"
+                                  data-line-cell="rate"
+                                  data-line-row={index}
+                                  aria-label={`Item ${number} rate`}
+                                  aria-invalid={invalid("unitPrice")}
+                                  aria-describedby={describedBy("unitPrice")}
+                                  className="document-editor-cell-input document-editor-cell-number"
+                                  onKeyDown={(event) =>
+                                    onCellKeyDown(event, index, "rate")
+                                  }
+                                />
+                                <CellError
+                                  id={errorId("unitPrice")}
+                                  message={rowErrors?.unitPrice?.message}
+                                />
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground font-mono pr-2">
+                                —
+                              </span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Amount */}
-                        {!ratesOnly && (
+                        {!ratesOnly && showColumn("amount") && (
                           <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80 align-top">
                             {lineAmount}
                           </td>

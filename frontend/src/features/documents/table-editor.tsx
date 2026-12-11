@@ -594,6 +594,11 @@ export function DocumentTableEditor({
           t[key] = v + 1;
         }
       }
+      if (t.hiddenColumns?.length) {
+        t.hiddenColumns = t.hiddenColumns.map((i) =>
+          i >= insertIdx ? i + 1 : i,
+        );
+      }
     });
   }
 
@@ -639,6 +644,14 @@ export function DocumentTableEditor({
         else if (v !== null && from < to && v > from && v <= to) t[key] = v - 1;
         else if (v !== null && from > to && v >= to && v < from) t[key] = v + 1;
       }
+      if (t.hiddenColumns?.length) {
+        t.hiddenColumns = t.hiddenColumns.map((v) => {
+          if (v === from) return to;
+          if (from < to && v > from && v <= to) return v - 1;
+          if (from > to && v >= to && v < from) return v + 1;
+          return v;
+        });
+      }
     });
   }
 
@@ -675,6 +688,26 @@ export function DocumentTableEditor({
           t[key] = v - 1;
         }
       }
+      if (t.hiddenColumns?.length) {
+        t.hiddenColumns = t.hiddenColumns
+          .filter((v) => v !== index)
+          .map((v) => (v > index ? v - 1 : v));
+      }
+    });
+  }
+
+  function toggleColumnHidden(index: number) {
+    change((t) => {
+      const hidden = new Set(t.hiddenColumns ?? []);
+      if (hidden.has(index)) {
+        hidden.delete(index);
+      } else {
+        if (t.headers.length - hidden.size <= 1) {
+          throw Error("At least one column must stay visible");
+        }
+        hidden.add(index);
+      }
+      t.hiddenColumns = Array.from(hidden).sort((a, b) => a - b);
     });
   }
 
@@ -1162,7 +1195,9 @@ export function DocumentTableEditor({
             onClick={() => setSettingsOpen(true)}
           >
             <Settings2 />
-            Columns
+            {(table.hiddenColumns?.length ?? 0) > 0
+              ? `Columns (${table.hiddenColumns!.length} hidden)`
+              : "Columns"}
           </Button>
           <Button
             type="button"
@@ -1284,8 +1319,14 @@ export function DocumentTableEditor({
               {table.headers.map((header, ci) => {
                 const { thAlign } = getColumnAlignment(table, ci, false);
                 const allowed = canMergeColumn(table, ci);
+                const isHidden = table.hiddenColumns?.includes(ci) ?? false;
                 return (
-                  <th key={ci} scope="col" className={thAlign}>
+                  <th
+                    key={ci}
+                    scope="col"
+                    className={cn(thAlign, isHidden && "opacity-50")}
+                    title={isHidden ? "Hidden in PDF & view" : undefined}
+                  >
                     {/* design-standard §7 exemption: spreadsheet column header textarea */}
                     {/* eslint-disable-next-line local/feature-policy */}
                     <textarea
@@ -1344,6 +1385,20 @@ export function DocumentTableEditor({
                             onSelect={() => removeColumn(ci)}
                           >
                             Remove {header || `Column ${ci + 1}`} column
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={
+                              disabled ||
+                              (!isHidden &&
+                                table.headers.length -
+                                  (table.hiddenColumns?.length ?? 0) <=
+                                  1)
+                            }
+                            onSelect={() => toggleColumnHidden(ci)}
+                          >
+                            {isHidden
+                              ? "Show in PDF & view"
+                              : "Hide in PDF & view"}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           {!allowed && (
@@ -1630,10 +1685,15 @@ export function DocumentTableEditor({
               </button>
             </div>
             <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-              {table.headers.map((h, i) => (
+              {table.headers.map((h, i) => {
+                const isHidden = table.hiddenColumns?.includes(i) ?? false;
+                return (
                 <div
                   key={i}
-                  className="flex items-center gap-2 bg-surface-subtle/50 p-1.5 border border-border/60"
+                  className={cn(
+                    "flex items-center gap-2 bg-surface-subtle/50 p-1.5 border border-border/60",
+                    isHidden && "opacity-60",
+                  )}
                 >
                   <span className="text-muted-foreground font-mono text-xs w-5 text-center">
                     {i + 1}
@@ -1652,6 +1712,36 @@ export function DocumentTableEditor({
                     className="flex-1 min-h-7 px-2 text-xs border border-border bg-surface text-foreground font-medium"
                   />
                   <div className="flex items-center gap-1">
+                    {/* eslint-disable-next-line local/feature-policy */}
+                    <button
+                      type="button"
+                      disabled={
+                        disabled ||
+                        (!isHidden &&
+                          table.headers.length -
+                            (table.hiddenColumns?.length ?? 0) <=
+                            1)
+                      }
+                      onClick={() => toggleColumnHidden(i)}
+                      aria-label={isHidden ? `Show column ${i + 1}` : `Hide column ${i + 1}`}
+                      title={
+                        isHidden
+                          ? "Hidden in PDF & view — click to show"
+                          : "Visible in PDF & view — click to hide"
+                      }
+                      className={cn(
+                        "h-6 w-6 inline-flex items-center justify-center cursor-pointer disabled:opacity-20",
+                        isHidden
+                          ? "text-brand"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {isHidden ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
                     {/* eslint-disable-next-line local/feature-policy */}
                     <button
                       type="button"
@@ -1684,7 +1774,7 @@ export function DocumentTableEditor({
                     </button>
                   </div>
                 </div>
-              ))}
+              );})}
             </div>
           </div>
 

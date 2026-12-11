@@ -18,6 +18,7 @@ export const customTableSchema = z.object({
   orientation: z.enum(["portrait", "landscape"]).nullable().optional(),
   centerMergedCells: z.boolean().default(true),
   hideHeaders: z.boolean().default(false),
+  hiddenColumns: z.array(z.number().int().nonnegative()).optional(),
 });
 export type CustomTable = z.infer<typeof customTableSchema>;
 export function customTable(value: unknown): CustomTable {
@@ -185,6 +186,42 @@ export function parseClipboardGrid(text: string): string[][] {
   }
   if (cell || row.length || started) endRow();
   return rows;
+}
+export function visibleCustomTable(t: CustomTable): CustomTable {
+  const hidden = new Set(t.hiddenColumns ?? []);
+  if (hidden.size === 0) return t;
+  const kept = t.headers.map((_, i) => i).filter((i) => !hidden.has(i));
+  if (kept.length === 0 || kept.length === t.headers.length) return t;
+  const remap = (idx: number | null) => {
+    if (idx === null) return null;
+    const pos = kept.indexOf(idx);
+    return pos < 0 ? null : pos;
+  };
+  return {
+    ...t,
+    headers: kept.map((i) => t.headers[i]!),
+    rows: t.rows.map((row) => {
+      const cells = kept.map((i) => row[i] ?? "");
+      if (cells[0] === "<<") {
+        // If column 0 was merged into later columns and hidden, promote its label to the first visible column.
+        for (let src = kept[0]! - 1; src >= 0; src--) {
+          const val = row[src];
+          if (val !== undefined && val !== "<<") {
+            cells[0] = val;
+            break;
+          }
+        }
+      }
+      return cells;
+    }),
+    ...(t.columnWidths && t.columnWidths.length === t.headers.length
+      ? { columnWidths: kept.map((i) => t.columnWidths![i]!) }
+      : {}),
+    amountColumnIndex: remap(t.amountColumnIndex),
+    quantityColumnIndex: remap(t.quantityColumnIndex),
+    rateColumnIndex: remap(t.rateColumnIndex),
+    hiddenColumns: undefined,
+  };
 }
 export function isEditable(t: CustomTable, r: number, c: number): boolean {
   return (

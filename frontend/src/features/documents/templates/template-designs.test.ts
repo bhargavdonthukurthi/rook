@@ -256,13 +256,13 @@ describe("tax invoice design", () => {
     const all = lines.join("\n");
     expect(spec.title).toBe("TAX INVOICE");
     expect(spec.reference).toContain("DOC-1");
-    // supplier name, address and tax registration number
+    // supplier name, address and tax registration number (printed once in header branding)
     expect(spec.branding.name).toBe("Alpha Supplies");
-    expect(all).toContain("Supplier");
-    expect(all).toContain("Alpha Supplies");
-    expect(all).toContain("12 Main Road");
-    expect(all).toContain("Tax registration no.: 100200300");
+    const brandingDetails = (spec.branding.details ?? []).join("\n");
+    expect(brandingDetails).toContain("12 Main Road");
+    expect(brandingDetails).toContain("Tax registration no.: 100200300");
     // recipient name and address
+    expect(all).toContain("Recipient");
     expect(all).toContain("Client Co");
     expect(all).toContain("Client Street 5");
     // dates, line items with quantity and unit price, tax %, tax amount, total payable, terms, bank
@@ -389,5 +389,55 @@ describe("the title strip of the built-in designs on the standard page", () => {
     const spec = documentPdfSpec(org, d);
     expect("titleStrip" in spec).toBe(false);
     expect(spec.reference).toContain("DOC-1");
+  });
+});
+
+describe("classic invoice totals & non-zero charge safeguard", () => {
+  it("prints non-zero tax, discount, shipping, adjustment, round off and retention on classic_invoice", () => {
+    const design = DESIGNS.find((d) => d.id === "classic_invoice")!;
+    const d = documentFor(design, designSchema(design));
+    d.kind = "invoice";
+    d.discountIsPercent = false;
+    d.discountValue = 2;
+    d.shippingCharges = 3;
+    d.adjustment = 1.5;
+    d.roundOff = -0.5;
+    d.retentionPercent = 10;
+    const spec = documentPdfSpec(org, d);
+    const labels = printed(spec);
+    expect(labels.some((l) => l.startsWith("Subtotal"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Discount"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Tax (5%)"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Shipping Charges"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Adjustment"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Round Off"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Retention (10%)"))).toBe(true);
+    expect(labels.some((l) => l.startsWith("Balance Due"))).toBe(true);
+  });
+
+  it("auto-inserts non-zero shipping & round off even when a saved template only defines subtotal/tax/total", () => {
+    const design = DESIGNS.find((d) => d.id === "tax_invoice")!;
+    const minimalSchema = designSchema(design);
+    for (const r of minimalSchema.rows) {
+      for (const c of r.columns) {
+        if (c.block.type === "waterfall_totals") {
+          c.block.items = [
+            { id: "sub", label: "Subtotal", kind: "subtotal", visible: true },
+            { id: "tax", label: "Tax", kind: "tax", visible: true },
+            { id: "bal", label: "Balance due", kind: "balance_due", visible: true },
+          ];
+        }
+      }
+    }
+    const d = documentFor(design, minimalSchema);
+    d.kind = "invoice";
+    d.shippingCharges = 5;
+    d.roundOff = 0.25;
+    d.retentionPercent = 0;
+    const spec = documentPdfSpec(org, d);
+    const labels = printed(spec);
+    expect(labels.indexOf("Shipping")).toBeGreaterThan(labels.indexOf("Tax (5%)"));
+    expect(labels.indexOf("Round off")).toBeGreaterThan(labels.indexOf("Shipping"));
+    expect(labels.indexOf("Balance due")).toBeGreaterThan(labels.indexOf("Round off"));
   });
 });

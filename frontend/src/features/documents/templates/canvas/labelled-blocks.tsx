@@ -30,11 +30,13 @@ export const BulletLines: FC<{ lines: string[]; className?: string }> = ({
   </ul>
 );
 
-/** The rows of a box-style bank block: its own fields (as the PDF prints them), else the document's bank text. */
+/** The rows of a box-style bank block: live document/org bank text first, else legacy block fields. */
 export function bankBoxRows(
   block: BankDetailsBlock,
-  documentText: string,
+  documentText = "",
 ): BankRow[] {
+  const fromDoc = bankRowsOf((documentText ?? "").split(/\r?\n/));
+  if (fromDoc.length > 0) return fromDoc;
   const fields: [string, string][] = [
     [fixedText("en", "account_name"), block.accountName],
     [fixedText("en", "account_number"), block.accountNumber],
@@ -43,10 +45,9 @@ export function bankBoxRows(
     [fixedText("en", "branch"), block.branch ?? ""],
     [fixedText("en", "swift"), block.swiftCode ?? ""],
   ];
-  const own = fields
+  return fields
     .filter(([, value]) => value.trim())
     .map(([label, value]) => ({ label, value: value.trim() }));
-  return own.length > 0 ? own : bankRowsOf(documentText.split(/\r?\n/));
 }
 
 /** The Flutter bank box: a 1 pt frame, an intro sentence (editable, none when empty) and label : value rows. */

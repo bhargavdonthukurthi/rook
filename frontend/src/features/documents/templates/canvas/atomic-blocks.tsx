@@ -58,7 +58,7 @@ import {
   initialsOf,
 } from "./classic-metrics";
 import { sanitizeRichText } from "./sanitize-html";
-import { BankBoxView, BulletLines } from "./labelled-blocks";
+import { BankBoxView, bankBoxRows, BulletLines } from "./labelled-blocks";
 import {
   SAMPLE_BANK_TEXT,
   SAMPLE_BANNER,
@@ -1642,44 +1642,53 @@ export const BankDetailsBlockView: FC<{
   context: BlockRenderContext;
 }> = ({ block, context }) => {
   const r = useResolver(context);
-  // The box prints the document's bank text, as the preview does: the organization's own, else the shared sample text
-  // (`Label: value` lines, `sample-data.ts`).
   const orgBank = (context.organization as Record<string, unknown> | undefined)?.bank_details;
-  const bankText =
-    typeof orgBank === "string" && orgBank.trim() ? orgBank : SAMPLE_BANK_TEXT;
+  const hasOrgBank = typeof orgBank === "string" && orgBank.trim() !== "";
+  const hasLegacyFields = Boolean(
+    block.accountName.trim() ||
+      block.accountNumber.trim() ||
+      block.iban.trim() ||
+      block.bankName.trim() ||
+      block.branch?.trim() ||
+      block.swiftCode?.trim(),
+  );
+  const resolvedBankText = hasOrgBank
+    ? (orgBank as string)
+    : hasLegacyFields
+      ? ""
+      : SAMPLE_BANK_TEXT;
   if (block.style === "box")
-    return <BankBoxView block={block} resolve={r} documentText={bankText} />;
+    return <BankBoxView block={block} resolve={r} documentText={resolvedBankText} />;
+
+  // Plain lines: pull live Org Settings bank_details first; fall back to legacy block fields or sample text when empty.
+  const rows =
+    resolvedBankText !== ""
+      ? bankBoxRows(block, resolvedBankText)
+      : [
+          block.accountName.trim() && { label: "Account Name", value: block.accountName.trim() },
+          block.accountNumber.trim() && { label: "Account No", value: block.accountNumber.trim() },
+          block.iban.trim() && { label: "IBAN", value: block.iban.trim() },
+          block.bankName.trim() && { label: "Bank Name", value: block.bankName.trim() },
+          block.branch?.trim() && { label: "Branch", value: block.branch.trim() },
+          block.swiftCode?.trim() && { label: "SWIFT CODE", value: block.swiftCode.trim() },
+        ].filter((row): row is { label: string; value: string } => Boolean(row));
+
   return (
     <div className="doc-bank-card">
-      {block.title && <div className="bank-card-title">{block.title}</div>}
-      {(!block.title ||
-        block.title !==
-          "Direct Transfer of funds can also be made to our account which is furnished below.") && (
-        <div className="bank-intro-note">
-          Direct Transfer of funds can also be made to our account which is furnished below.
-        </div>
-      )}
+      {block.title && <div className="bank-card-title">{r(block.title)}</div>}
       <div className="bank-grid">
-        <span className="bank-label">Account Name:</span>
-        <span className="bank-value">{block.accountName}</span>
-        <span className="bank-label">Account No:</span>
-        <span className="bank-value">{block.accountNumber}</span>
-        <span className="bank-label">IBAN:</span>
-        <span className="bank-value">{block.iban}</span>
-        <span className="bank-label">Bank Name:</span>
-        <span className="bank-value">{block.bankName}</span>
-        {block.branch ? (
-          <>
-            <span className="bank-label">Branch:</span>
-            <span className="bank-value">{block.branch}</span>
-          </>
-        ) : null}
-        {block.swiftCode ? (
-          <>
-            <span className="bank-label">SWIFT CODE:</span>
-            <span className="bank-value">{block.swiftCode}</span>
-          </>
-        ) : null}
+        {rows.map((row, idx) =>
+          row.label ? (
+            <div key={idx} className="contents">
+              <span className="bank-label">{row.label}:</span>
+              <span className="bank-value">{row.value}</span>
+            </div>
+          ) : (
+            <span key={idx} className="bank-value col-span-2">
+              {row.value}
+            </span>
+          ),
+        )}
       </div>
     </div>
   );

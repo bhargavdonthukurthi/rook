@@ -74,7 +74,7 @@ const kindPlural = (k: DocKind) =>
 const kindNoun = (k: DocKind) =>
   k === "quote" ? "Quote" : k === "credit_note" ? "Credit note" : "Invoice";
 
-const DOCUMENT_TABS = ["details", "related"] as const;
+const DOCUMENT_TABS = ["details", "related", "follow_ups"] as const;
 type DocumentTab = (typeof DOCUMENT_TABS)[number];
 
 export default function DocumentPage() {
@@ -359,7 +359,12 @@ function DocumentDetail({
     // Quotes show the currency in the highlights panel; invoices carry it in the money values.
     ...(kind === "invoice" ? [{ label: "Currency", value: currency }] : []),
   ];
-  const bankFields = parseBankDetails(row.bank_details ?? "");
+  const effectiveBankDetails =
+    row.bank_details?.trim() ||
+    (kind === "invoice" && typeof organization.bank_details === "string"
+      ? organization.bank_details
+      : "");
+  const bankFields = parseBankDetails(effectiveBankDetails);
   const mayRevealBank = canManage(role);
   const hasSensitiveBank = bankFields.some((f) => f.sensitive);
   const bankItems: DetailGridItem[] = bankFields.map((field) => {
@@ -562,6 +567,7 @@ function DocumentDetail({
           <TabsList label={`${noun} sections`}>
             <TabsTrigger value="details">Details</TabsTrigger>
             <TabsTrigger value="related">Related</TabsTrigger>
+            <TabsTrigger value="follow_ups">Follow-ups</TabsTrigger>
           </TabsList>
         }
       >
@@ -700,6 +706,8 @@ function DocumentDetail({
               <DetailGrid items={additionalItems} />
             </DetailPanel>
           )}
+        </TabsContent>
+        <TabsContent value="follow_ups" className="page-content document-record">
           <DocumentActivityTimelinePanel documentId={id} canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="related" className="page-content">

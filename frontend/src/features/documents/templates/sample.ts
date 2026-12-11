@@ -207,6 +207,9 @@ export function effectivePreviewLayout(
   );
 }
 
+/** What record fixture the Studio PDF preview uses. */
+export type PreviewDataPreset = "sample" | "full_charges" | "sparse";
+
 /** The sample draft carrying a template's design and page layout, ready for `documentPdfSpec(org, draft)`. */
 export function previewDraft(
   org: SampleOrg,
@@ -218,6 +221,7 @@ export function previewDraft(
     layoutSchemaV2?: TemplateLayoutSchema;
   },
   today?: string,
+  preset: PreviewDataPreset = "sample",
 ): DocumentDraft {
   const base = sampleDraft(org, kind, today);
   const layout = minimalLayout(template.layoutSchemaV2);
@@ -244,6 +248,8 @@ export function previewDraft(
         (block.type === "rich_text_section" && sectionOfBlock(block) === "terms"),
     );
   const hasBank = filled && blocks.some((block) => block.type === "bank_details");
+  const orgBankRaw = (org as Record<string, unknown>).bank_details;
+  const orgBank = typeof orgBankRaw === "string" ? orgBankRaw.trim() : "";
   const tableBlock = blocks.find(
     (block): block is DynamicTableBlock => block.type === "dynamic_table",
   );
@@ -251,8 +257,29 @@ export function previewDraft(
     tableBlock?.bannerRows === true
       ? bannerSampleTable(tableBlock, base.currencyCode, config.hideTableHeaders)
       : null;
+  const presetPatch: Partial<DocumentDraft> =
+    preset === "full_charges"
+      ? {
+          discountIsPercent: true,
+          discountValue: 5,
+          shippingCharges: 150,
+          adjustment: -25,
+          roundOff: 0.5,
+        }
+      : preset === "sparse"
+        ? {
+            clientEmail: "",
+            clientTaxId: "",
+            project: "",
+            subject: "",
+            notes: "",
+            taxPercent: 0,
+            retentionPercent: 0,
+          }
+        : {};
   return {
     ...base,
+    ...presetPatch,
     pdfLayout: effectivePreviewLayout(org, template, base.pdfLayout),
     hideTableHeaders: config.hideTableHeaders,
     // A preview of a canvas design prints ONLY that design's own blocks: the sample note, the terms (the organization's,
@@ -260,9 +287,16 @@ export function previewDraft(
     // design without such a block prints none of them. A block with its own text still prints it.
     ...(layout
       ? {
-          notes: hasNotes ? base.notes : "",
+          notes:
+            preset === "sparse"
+              ? ""
+              : hasNotes
+                ? base.notes
+                : "",
           paymentTerms: hasTerms ? base.paymentTerms.trim() || SAMPLE_TERMS : "",
-          bankDetails: hasBank ? base.bankDetails.trim() || SAMPLE_BANK_TEXT : base.bankDetails,
+          bankDetails: hasBank
+            ? base.bankDetails.trim() || orgBank || SAMPLE_BANK_TEXT
+            : base.bankDetails,
         }
       : {}),
     // A table with section banners cannot be the standard item table: the sample opens with a banner row.

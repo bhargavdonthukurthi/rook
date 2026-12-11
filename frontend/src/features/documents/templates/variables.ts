@@ -30,6 +30,7 @@ export interface TemplateVariable {
     | "Letter"
     | "Organization"
     | "Pay and role"
+    | "Undertaking"
     | "Custom fields";
   /**
    * Still resolved (old templates use it) but left out of the "Insert variable" list: no editor field fills it, so it
@@ -142,6 +143,7 @@ export const TEMPLATE_VARIABLES: readonly TemplateVariable[] = [
   { key: "company.email", label: "Company email", group: "Company" },
   { key: "company.phone", label: "Company phone", group: "Company" },
   { key: "company.tax_id", label: "Company tax number", group: "Company" },
+  { key: "company.bank_details", label: "Company bank details", group: "Company" },
   { key: "totals.subtotal", label: "Subtotal", group: "Totals" },
   { key: "totals.tax", label: "Tax", group: "Totals" },
   { key: "totals.total", label: "Total", group: "Totals" },
@@ -289,6 +291,7 @@ function companyContext(org: OrgLike): VariableContext {
     "company.email": str(org.email),
     "company.phone": str(org.phone),
     "company.tax_id": str(org.tax_id),
+    "company.bank_details": str(org.bank_details),
   };
 }
 
@@ -348,7 +351,7 @@ export function buildVariableContext(
     "doc.settlement_status": str(meta.settlement_status),
     "doc.notes": draft.notes,
     "doc.payment_terms": draft.paymentTerms,
-    "doc.bank_details": draft.bankDetails,
+    "doc.bank_details": draft.bankDetails.trim() || str(org.bank_details),
     "doc.salutation": draft.salutation,
     "client.name": draft.clientName,
     "client.short_name": str(meta.client_short_name) || deriveShortName(draft.clientName),
@@ -408,7 +411,16 @@ function collectTexts(block: TemplateBlock): string[] {
     case "payment_terms":
       return [block.title ?? "", ...block.terms];
     case "bank_details":
-      return [block.title ?? "", block.intro ?? "", block.accountName, block.accountNumber, block.iban, block.bankName];
+      return [
+        block.title ?? "",
+        block.intro ?? "",
+        block.accountName,
+        block.accountNumber,
+        block.iban,
+        block.bankName,
+        block.branch ?? "",
+        block.swiftCode ?? "",
+      ];
     case "waterfall_totals":
       return block.items.map((i) => i.label);
     default:
@@ -592,7 +604,9 @@ export function sampleVariableContext(
     "doc.settlement_status": "Paid in full",
     "doc.notes": "Sample note for the customer.",
     "doc.payment_terms": "Payment due within 30 days of invoice date.",
-    "doc.bank_details": "Sample Bank, Account 0000000000",
+    "doc.bank_details":
+      (real["company.bank_details"] as string | undefined) ||
+      "Sample Bank, Account 0000000000",
     "doc.salutation": "Dear Sir/Madam,",
     "client.name": "Sample Client",
     "client.short_name": "SC",
@@ -613,6 +627,7 @@ export function sampleVariableContext(
     "company.email": "info@example.com",
     "company.phone": "+000 000 0000",
     "company.tax_id": "000000000000000",
+    "company.bank_details": "Sample Bank, Account 0000000000",
     ...real,
     "totals.subtotal": "6,800.00",
     "totals.tax": "340.00",

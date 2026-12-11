@@ -54,6 +54,7 @@ export const documentFormSchema = z.object({
   roundOff: decimal,
   showSubtotal: z.boolean(),
   hideTableHeaders: z.boolean(),
+  hiddenColumns: z.array(z.string()).optional(),
   isCustomTable: z.boolean(),
   items: z.array(
     z.object({
@@ -152,6 +153,11 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     hideTableHeaders: Boolean(
       d.hideTableHeaders || d.metaJson.hide_table_headers,
     ),
+    hiddenColumns: Array.isArray(d.metaJson.hidden_columns)
+      ? d.metaJson.hidden_columns.filter(
+          (col): col is string => typeof col === "string",
+        )
+      : [],
     items: (d.items.length
       ? d.items
       : [
@@ -220,6 +226,11 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
   // A design copied into the document is written as is; a form that holds none removes any stored one.
   if (v.templateLayoutV2) metaJson.template_layout_v2 = v.templateLayoutV2;
   else delete metaJson.template_layout_v2;
+  const hiddenColumns = (v.hiddenColumns ?? []).filter(
+    (col): col is string => typeof col === "string" && col.trim() !== "",
+  );
+  if (hiddenColumns.length > 0) metaJson.hidden_columns = hiddenColumns;
+  else delete metaJson.hidden_columns;
   return documentDraft({
     ...base,
     ...v,

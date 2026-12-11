@@ -282,8 +282,8 @@ test("Insert variable offers only letter fields with no label twice, and a saved
     .map((option) => option.textContent ?? "")
     .filter((text) => !text.startsWith("Insert variable"));
   await user.keyboard("{Escape}");
-  const labels = entries.map((text) => text.replace(/(Person|Letter|Organization|Pay and role|Custom fields)$/, ""));
-  expect(entries.every((text) => /(Person|Letter|Organization|Pay and role|Custom fields)$/.test(text))).toBe(true);
+  const labels = entries.map((text) => text.replace(/(Person|Letter|Organization|Pay and role|Undertaking|Custom fields)$/, ""));
+  expect(entries.every((text) => /(Person|Letter|Organization|Pay and role|Undertaking|Custom fields)$/.test(text))).toBe(true);
   for (const gone of ["Subtotal", "Tax", "Total", "Retention", "Balance due", "Payment terms", "Bank details", "Client tax number", "Due / valid until date"])
     expect(labels, gone).not.toContain(gone);
   expect(labels).toEqual(expect.arrayContaining(["Letter subject", "Letter reference", "Offer currency", "Employee name"]));

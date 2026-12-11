@@ -6,6 +6,7 @@ import {
   isHeaderRow,
   computedAmountForRow,
   subtotalMinor,
+  visibleCustomTable,
 } from "../../domain/custom-table";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
@@ -43,12 +44,13 @@ function formatNumericAmountCell(raw: string, currency: string): string | null {
 
 /** Specialized merged document table, shared by authoring details. No entity list chrome. */
 export function DocumentTableView({
-  table,
+  table: rawTable,
   currency,
 }: {
   table: CustomTable;
   currency: string;
 }) {
+  const table = visibleCustomTable(rawTable);
   const colWidths = table.headers.map((_, i) =>
     resolveDisplayColumnWidth(table, i),
   );

@@ -507,7 +507,7 @@ describe("letter variables", () => {
     // the picker of a letter offers only the letter groups, with no label twice
     const offered = variablesForSchemaKind("offer_letter");
     expect(offered).toBe(LETTER_VARIABLES);
-    expect([...new Set(offered.map((v) => v.group))]).toEqual(["Person", "Letter", "Organization", "Pay and role", "Custom fields"]);
+    expect([...new Set(offered.map((v) => v.group))]).toEqual(["Person", "Letter", "Organization", "Pay and role", "Undertaking", "Custom fields"]);
     expect(new Set(offered.map((v) => v.label)).size).toBe(offered.length);
     for (const hidden of ["totals.total", "doc.payment_terms", "doc.bank_details", "doc.due_date", "client.tax_id"])
       expect(offered.some((v) => v.key === hidden), hidden).toBe(false);

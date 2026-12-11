@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
+  Button,
   Input,
   RHFField,
   RHFTextarea,
@@ -8,6 +9,7 @@ import {
   RHFSelect,
   InlineAlert,
 } from "../../design-system";
+import { parseBankDetails } from "./bank-details";
 import type { TaxRate } from "../../api/resource-schemas";
 import type { MoneyBreakdown } from "../../domain/document";
 import { currencyExponents } from "../../domain/money";
@@ -257,11 +259,19 @@ export function DocumentTermsAndNotes({
   form,
   locked,
   kind,
+  sharedBankDetails = "",
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
   kind: "quote" | "invoice";
+  sharedBankDetails?: string;
 }) {
+  const bankDetails = form.watch("bankDetails") || "";
+  const hasShared = Boolean(sharedBankDetails.trim());
+  const isOverridden = Boolean(bankDetails.trim());
+  const [editingOverride, setEditingOverride] = useState(isOverridden);
+  const sharedFields = hasShared ? parseBankDetails(sharedBankDetails) : [];
+
   return (
     <div className="space-y-4">
       {/* Customer Notes */}
@@ -309,16 +319,74 @@ export function DocumentTermsAndNotes({
         </div>
 
         {kind === "invoice" && (
-          <details className="document-editor-options mt-3 pt-3 border-t border-border/60">
+          <details
+            className="document-editor-options mt-3 pt-3 border-t border-border/60"
+            open={isOverridden || editingOverride}
+          >
             <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
-              Bank details
+              Bank details{" "}
+              {!isOverridden && hasShared ? "(Inherited from Organization Settings)" : ""}
             </summary>
-            <div className="document-editor-options-body space-y-4 pt-3">
-              <RHFBankDetails
-                control={form.control}
-                name="bankDetails"
-                disabled={locked}
-              />
+            <div className="document-editor-options-body space-y-3 pt-3">
+              {!isOverridden && !editingOverride && hasShared ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    Using shared Organization Settings bank details automatically.
+                  </p>
+                  <div className="border border-border bg-surface-subtle p-3 space-y-1 text-xs">
+                    {sharedFields.map((f, idx) => (
+                      <div key={idx} className="flex justify-between gap-3">
+                        <span className="text-muted-foreground">{f.label}</span>
+                        <span className="font-mono text-foreground">{f.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {!locked && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        form.setValue("bankDetails", sharedBankDetails, {
+                          shouldDirty: true,
+                        });
+                        setEditingOverride(true);
+                      }}
+                    >
+                      Override for this invoice
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {hasShared && !locked && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-muted-foreground">
+                        Custom bank details for this invoice
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          form.setValue("bankDetails", "", {
+                            shouldDirty: true,
+                          });
+                          setEditingOverride(false);
+                        }}
+                      >
+                        Reset to shared bank details
+                      </Button>
+                    </div>
+                  )}
+                  <RHFBankDetails
+                    key={isOverridden ? "override" : "empty"}
+                    control={form.control}
+                    name="bankDetails"
+                    disabled={locked}
+                  />
+                </div>
+              )}
             </div>
           </details>
         )}

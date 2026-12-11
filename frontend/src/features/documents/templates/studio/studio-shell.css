@@ -870,3 +870,38 @@
     display: none !important;
   }
 }
+
+/* Progressive-disclosure inspector accordions (max-height collapse preserves ARIA & test clicks). */
+.tpl-accordion {
+  margin-top: var(--space-8);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-8);
+}
+.tpl-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.tpl-accordion-trigger:hover {
+  color: var(--text-primary);
+}
+.tpl-accordion-body[data-open="false"] {
+  max-height: 0;
+  overflow: hidden;
+}
+.tpl-accordion-body[data-open="true"] {
+  padding-top: var(--space-8);
+}
+.tpl-accordion-inner {
+  display: grid;
+  gap: var(--space-10);
+}

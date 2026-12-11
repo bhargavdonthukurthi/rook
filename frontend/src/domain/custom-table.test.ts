@@ -13,6 +13,7 @@ import {
   addHeaderRow,
   computedAmountForRow,
   normalizeBannerRows,
+  visibleCustomTable,
 } from "./custom-table";
 it("preserves defaults and rounds each row once with headers excluded", () => {
   const t = defaultTable();
@@ -148,4 +149,26 @@ it("a heading row whose calculated amount cell is empty counts as a heading row;
   // a table whose amount is typed (not calculated) keeps today's rule
   const typed = customTable({ ...t, quantityColumnIndex: null, rateColumnIndex: null });
   expect(isHeaderRow(typed, 0)).toBe(false);
+});
+it("visibleCustomTable filters hidden columns and preserves amounts and section headings", () => {
+  const t = customTable({
+    headers: ["SN", "Item", "Qty", "Rate", "Amount"],
+    rows: [
+      ["PHASE 1", "<<", "<<", "<<", "<<"],
+      ["1", "Cabling", "2", "50", "100"],
+    ],
+    columnWidths: [40, 200, 60, 80, 100],
+    quantityColumnIndex: 2,
+    rateColumnIndex: 3,
+    amountColumnIndex: 4,
+    hiddenColumns: [0, 3],
+  });
+  const vis = visibleCustomTable(t);
+  expect(vis.headers).toEqual(["Item", "Qty", "Amount"]);
+  expect(vis.rows[0]).toEqual(["PHASE 1", "<<", "<<"]);
+  expect(vis.rows[1]).toEqual(["Cabling", "2", "100"]);
+  expect(vis.quantityColumnIndex).toBe(1);
+  expect(vis.rateColumnIndex).toBeNull();
+  expect(vis.amountColumnIndex).toBe(2);
+  expect(subtotalMinor(vis, 2)).toBe(10000);
 });

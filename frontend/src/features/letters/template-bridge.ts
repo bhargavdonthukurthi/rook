@@ -106,15 +106,21 @@ export function letterTemplateDraftAndContext(
   runtimeData: TemplateRuntimeData;
 } {
   const isUndertaking = v.type === "undertaking";
+  const showField = (key: string) =>
+    !isUndertaking || v.undertaking_visible_fields?.[key] !== false;
   const orgRecord = org as unknown as Record<string, unknown>;
   const companyName = cleanText(v.company_name) || cleanText(org.name);
   const clientName = cleanText(v.client_name);
+  const rawClientShort = showField("client_short_name") ? cleanText(v.client_short_name) : "";
   const clientShort =
-    cleanText(v.client_short_name) ||
-    clientName.split(/\s+/)[0] ||
-    clientName;
-  const projectName = cleanText(v.project);
-  const projectSite = cleanText(v.project_site) || projectName;
+    rawClientShort || clientName.split(/\s+/)[0] || clientName;
+  const projectName = showField("project") ? cleanText(v.project) : "";
+  const projectSite = (showField("project_site") ? cleanText(v.project_site) : "") || projectName;
+  const clientAddress = showField("client_address") ? cleanText(v.client_address) : "";
+  const clientPoBox = showField("po_box") ? cleanText(v.po_box) : "";
+  const clientAttn = showField("attn") ? cleanText(v.attn) : "";
+  const hrName = showField("hr_name") ? cleanText(v.hr_name) : "";
+  const detailsText = showField("details") ? cleanText(v.details) : "";
 
   const base = newDocument(
     {
@@ -139,12 +145,48 @@ export function letterTemplateDraftAndContext(
     base.pdfLayout,
   );
 
-  const minimal = minimalLayout(schema) ?? schema;
+  const rawMinimal = minimalLayout(schema) ?? schema;
+  const minimal =
+    isUndertaking && v.undertaking_columns?.length
+      ? {
+          ...rawMinimal,
+          rows: rawMinimal.rows.map((r) => ({
+            ...r,
+            columns: r.columns.map((c) => {
+              if (c.block.type !== "roster_table") return c;
+              const existingByKey = new Map(
+                c.block.columns.map((rc) => [rc.key, rc] as const),
+              );
+              return {
+                ...c,
+                block: {
+                  ...c.block,
+                  columns: v.undertaking_columns!.map((uc, idx) => {
+                    const prev = existingByKey.get(uc.key);
+                    return {
+                      id: prev?.id ?? `uc_${uc.key}_${idx}`,
+                      key: uc.key,
+                      label: uc.label,
+                      widthPct: prev?.widthPct ?? (uc.key === "row_number" ? 7 : 16),
+                      align: prev?.align ?? (uc.key === "row_number" ? "center" : "left"),
+                      visible: uc.visible,
+                      uppercase: prev?.uppercase ?? true,
+                      ...(uc.key === "row_number"
+                        ? { numberFormat: prev?.numberFormat ?? "plain" }
+                        : {}),
+                    };
+                  }),
+                },
+              };
+            }),
+          })),
+        }
+      : rawMinimal;
 
   const draft: DocumentDraft = {
     ...base,
     clientName: isUndertaking ? clientName : v.employee_name,
-    clientAddress: isUndertaking ? cleanText(v.client_address) : "",
+    clientAddress: isUndertaking ? clientAddress : "",
     project: projectName,
     subject: subjects[v.type],
     notes: "",
@@ -160,8 +202,8 @@ export function letterTemplateDraftAndContext(
       ...base.metaJson,
       [LAYOUT_SNAPSHOT_KEY]: minimal,
       ...(clientShort ? { client_short_name: clientShort } : {}),
-      ...(cleanText(v.po_box) ? { client_po_box: cleanText(v.po_box) } : {}),
-      ...(cleanText(v.attn) ? { client_attn: cleanText(v.attn) } : {}),
+      ...(clientPoBox ? { client_po_box: clientPoBox } : {}),
+      ...(clientAttn ? { client_attn: clientAttn } : {}),
       ...(projectSite ? { site_address: projectSite } : {}),
       custom_values: {
         "1": clientShort || clientName,
@@ -184,9 +226,9 @@ export function letterTemplateDraftAndContext(
     exitDate: v.last_working_day,
     letterDate: v.issue_date,
     subject: subjects[v.type],
-    signatoryName: v.hr_name,
+    signatoryName: hrName,
     signatoryTitle: isUndertaking ? "Authorised Signatory" : "Human Resources",
-    details: v.details,
+    details: detailsText,
     orgName: companyName,
     orgAddress: cleanText(org.address),
     orgEmail: cleanText(org.email),
@@ -196,6 +238,18 @@ export function letterTemplateDraftAndContext(
     promotionNewRole: v.new_role,
     salaryNewAmount: v.new_salary ? Number(v.new_salary) || undefined : undefined,
     salaryEffectiveDate: v.last_working_day,
+    ...(isUndertaking
+      ? {
+          undertakingClientName: clientName,
+          undertakingClientShortName: clientShort,
+          undertakingClientAddress: clientAddress,
+          undertakingAttn: clientAttn,
+          undertakingPoBox: clientPoBox,
+          undertakingProject: projectName,
+          undertakingProjectSite: projectSite,
+          undertakingWorkerCount: workers.length,
+        }
+      : {}),
     custom: [clientShort || clientName, projectName, projectSite],
   });
 
@@ -206,9 +260,9 @@ export function letterTemplateDraftAndContext(
       ? {
           "client.name": clientName,
           "client.short_name": clientShort || clientName,
-          "client.address": cleanText(v.client_address),
-          "client.po_box": cleanText(v.po_box),
-          "client.attn": cleanText(v.attn),
+          "client.address": clientAddress,
+          "client.po_box": clientPoBox,
+          "client.attn": clientAttn,
           "project.name": projectName,
           "project.site_address": projectSite,
         }

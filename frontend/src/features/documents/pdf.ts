@@ -195,7 +195,13 @@ export function documentPdfSpec(
             { type: "text" as const, text: d.paymentTerms },
           ]
         : []),
-      ...(d.kind === "invoice" && tmpl.showBankDetails && d.bankDetails
+      ...(d.kind === "invoice" &&
+      tmpl.showBankDetails &&
+      (d.bankDetails.trim() ||
+        (typeof (org as Record<string, unknown> | undefined)?.bank_details ===
+        "string"
+          ? ((org as Record<string, unknown>).bank_details as string).trim()
+          : ""))
         ? [
             {
               type: "text" as const,
@@ -203,7 +209,17 @@ export function documentPdfSpec(
               bold: true,
               keepWithNext: true,
             },
-            { type: "text" as const, text: d.bankDetails },
+            {
+              type: "text" as const,
+              text:
+                d.bankDetails.trim() ||
+                (
+                  (org as Record<string, unknown> | undefined)?.bank_details as
+                    | string
+                    | undefined
+                )?.trim() ||
+                "",
+            },
           ]
         : []),
     ],

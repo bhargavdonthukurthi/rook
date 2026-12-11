@@ -1,9 +1,18 @@
-import { useContext, useRef, type ChangeEvent } from "react";
-import { FormField, Input, Select, Textarea } from "../../../design-system";
+import { useContext, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { Search, Sparkles } from "lucide-react";
+import {
+  Button,
+  FormField,
+  Input,
+  Popover,
+  Select,
+  Textarea,
+} from "../../../design-system";
 import { WorkspaceContext } from "../../../app/workspace-context";
 import {
   PICKER_VARIABLES,
   filterVariablesByCapabilities,
+  sampleVariableContext,
   type TemplateVariable,
 } from "./variables";
 
@@ -19,7 +28,7 @@ export function insertVariable(
   return `${text.slice(0, from)}{{${key}}}${text.slice(to)}`;
 }
 
-/** The "Insert variable" dropdown: choosing a merge field calls `onPick` with its key. */
+/** The "Insert variable" dropdown + searchable data field popover: choosing a merge field calls `onPick` with its key. */
 export function VariablePicker({
   label,
   onPick,
@@ -32,6 +41,8 @@ export function VariablePicker({
   variables?: readonly TemplateVariable[];
 }) {
   const workspace = useContext(WorkspaceContext);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const variables =
     suppliedVariables ??
     filterVariablesByCapabilities(
@@ -45,28 +56,135 @@ export function VariablePicker({
         : undefined,
     );
   const groups = Array.from(new Set(variables.map((v) => v.group)));
+  const sampleCtx = useMemo(
+    () => sampleVariableContext("invoice", workspace?.organization),
+    [workspace?.organization],
+  );
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return variables;
+    return variables.filter(
+      (v) =>
+        v.label.toLowerCase().includes(q) ||
+        v.key.toLowerCase().includes(q) ||
+        v.group.toLowerCase().includes(q),
+    );
+  }, [variables, query]);
+  const filteredGroups = useMemo(
+    () => Array.from(new Set(filtered.map((v) => v.group))),
+    [filtered],
+  );
+
   return (
-    <Select
-      aria-label={`Insert variable into ${label}`}
-      value=""
-      disabled={disabled}
-      onChange={(event) => {
-        if (event.target.value) onPick(event.target.value);
-      }}
-    >
-      <option value="">Insert variable...</option>
-      {groups.map((group) => (
-        <optgroup key={group} label={group}>
-          {variables
-            .filter((v) => v.group === group)
-            .map((v) => (
-              <option key={v.key} value={v.key}>
-                {v.label}
-              </option>
-            ))}
-        </optgroup>
-      ))}
-    </Select>
+    <div className="flex items-center gap-1.5">
+      <div className="min-w-0 flex-1">
+        <Select
+          aria-label={`Insert variable into ${label}`}
+          value=""
+          disabled={disabled}
+          onChange={(event) => {
+            if (event.target.value) onPick(event.target.value);
+          }}
+        >
+          <option value="">Insert variable...</option>
+          {groups.map((group) => (
+            <optgroup key={group} label={group}>
+              {variables
+                .filter((v) => v.group === group)
+                .map((v) => (
+                  <option key={v.key} value={v.key}>
+                    {v.label}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </Select>
+      </div>
+      <Popover
+        open={browseOpen}
+        onOpenChange={(next) => {
+          setBrowseOpen(next);
+          if (!next) setQuery("");
+        }}
+        label={`Browse data fields for ${label}`}
+        trigger={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            aria-label={`Browse data fields for ${label}`}
+            title="Search & preview data fields"
+            onClick={() => setBrowseOpen((o) => !o)}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Fields</span>
+          </Button>
+        }
+      >
+        <div className="w-72 max-w-[90vw] p-2 space-y-2">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2 top-2.5 h-3.5 w-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search fields (e.g. bank, project, eid)…"
+              aria-label={`Search data fields for ${label}`}
+              className="pl-7 text-xs"
+            />
+          </div>
+          <div className="max-h-60 overflow-y-auto space-y-2 pr-0.5">
+            {filteredGroups.length === 0 ? (
+              <p className="px-2 py-3 text-xs text-muted-foreground">
+                No matching data fields.
+              </p>
+            ) : (
+              filteredGroups.map((group) => (
+                <div key={group} className="space-y-1">
+                  <p className="px-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {group}
+                  </p>
+                  {filtered
+                    .filter((v) => v.group === group)
+                    .map((v) => {
+                      const preview = sampleCtx[v.key] ?? "";
+                      return (
+                        /* eslint-disable-next-line local/feature-policy */
+                        <button
+                          key={v.key}
+                          type="button"
+                          onClick={() => {
+                            onPick(v.key);
+                            setBrowseOpen(false);
+                            setQuery("");
+                          }}
+                          className="w-full text-left px-2 py-1.5 hover:bg-surface-subtle border border-transparent hover:border-border transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
+                            <span>{v.label}</span>
+                            <code className="text-xs text-primary font-mono">
+                              {`{{${v.key}}}`}
+                            </code>
+                          </div>
+                          {preview && (
+                            <p className="text-xs text-muted-foreground truncate mt-0.5">
+                              e.g. {preview}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Popover>
+    </div>
   );
 }
 

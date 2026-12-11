@@ -286,4 +286,13 @@ test("hides Retention status Held on zero-retention invoice, structures & masks 
 
   const table10 = screen.getByRole("region", { name: "10. RATES SCHEDULE" });
   expect(within(table10).queryByText(/Table subtotal:/)).toBeNull();
+
+  // Follow-ups live in their own top-level tab rather than buried under Details.
+  await user.click(screen.getByRole("tab", { name: "Follow-ups" }));
+  const panel = screen.getByRole("tabpanel");
+  expect(
+    await within(panel).findByRole("heading", {
+      name: "Deliveries, customer responses & follow-ups",
+    }),
+  ).toBeVisible();
 });

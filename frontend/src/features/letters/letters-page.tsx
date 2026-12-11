@@ -5,21 +5,26 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "react-router-dom";
 import {
+  ArrowDown,
+  ArrowUp,
   Download,
   Eye,
   FilePen,
   FileText,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
 import {
   Button,
   buttonVariants,
+  Checkbox,
   DataTable,
   InlineAlert,
   ConfirmDialog,
   Dialog,
+  IconButton,
   RHFField,
   RHFTextarea,
   RHFSelect,
@@ -64,9 +69,14 @@ import {
   letterSpec,
   undertakingSpec,
   defaultCompanyCode,
+  defaultUndertakingColumns,
   documentId,
+  UNDERTAKING_OPTIONAL_FIELDS,
   type LetterForm,
   type LetterRecord,
+  type UndertakingColumnConfig,
+  type UndertakingOptionalFieldKey,
+  type UndertakingTableColumnKey,
 } from "./model";
 import { useDocumentTemplates } from "../../api/document-templates";
 import { defaultIdFor } from "../documents/public";
@@ -101,169 +111,208 @@ type WorkerTableRow = {
   onRemove: (workerId: number) => void;
 };
 
-const WORKER_TABLE_COLUMNS: ColumnDef<WorkerTableRow>[] = [
-  {
-    id: "index",
-    header: "#",
-    enableSorting: false,
-    meta: {
-      align: "center",
-      headerClassName: "th-num",
-      cellClassName: "worker-row-index",
-    },
-    cell: ({ row }) => row.index + 1,
+function buildWorkerColumnDef(
+  key: UndertakingTableColumnKey,
+  headerLabel: string,
+): ColumnDef<WorkerTableRow> {
+  switch (key) {
+    case "row_number":
+      return {
+        id: "index",
+        header: headerLabel,
+        enableSorting: false,
+        meta: {
+          align: "center",
+          headerClassName: "th-num",
+          cellClassName: "worker-row-index",
+        },
+        cell: ({ row }) => row.index + 1,
+      };
+    case "name":
+      return {
+        id: "name",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-name" },
+        cell: ({ row }) => {
+          const { employee: e, overrides, onOverride } = row.original;
+          return (
+            <Input
+              className="worker-table-input"
+              aria-label={`Worker ${e.name} name`}
+              value={overrides.name ?? e.name}
+              placeholder={e.name}
+              onChange={(ev) => onOverride(e.id, "name", ev.target.value)}
+            />
+          );
+        },
+      };
+    case "designation":
+      return {
+        id: "designation",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-desig" },
+        cell: ({ row }) => {
+          const { employee: e, overrides, onOverride } = row.original;
+          const defaultRole = e.role || "";
+          return (
+            <Input
+              className={cn(
+                "worker-table-input",
+                overrides.designation && "worker-table-input--modified",
+              )}
+              aria-label={`Worker ${e.name} designation`}
+              value={overrides.designation ?? defaultRole}
+              placeholder={defaultRole || "Designation"}
+              onChange={(ev) => onOverride(e.id, "designation", ev.target.value)}
+            />
+          );
+        },
+      };
+    case "nationality":
+      return {
+        id: "nationality",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-nat" },
+        cell: ({ row }) => {
+          const { employee: e, overrides, onOverride } = row.original;
+          const defaultNat = e.nationality || "INDIAN";
+          return (
+            <Input
+              className="worker-table-input"
+              aria-label={`Worker ${e.name} nationality`}
+              value={overrides.nationality ?? defaultNat}
+              placeholder={defaultNat}
+              onChange={(ev) => onOverride(e.id, "nationality", ev.target.value)}
+            />
+          );
+        },
+      };
+    case "document_id":
+      return {
+        id: "national_id",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-eid" },
+        cell: ({ row }) => {
+          const { employee: e, overrides, onOverride } = row.original;
+          const defaultDoc =
+            documentId(e) || e.national_id || e.passport_number || "";
+          return (
+            <Input
+              className="worker-table-input"
+              aria-label={`Worker ${e.name} Emirates ID`}
+              value={overrides.national_id ?? defaultDoc}
+              placeholder="Emirates ID"
+              onChange={(ev) => onOverride(e.id, "national_id", ev.target.value)}
+            />
+          );
+        },
+      };
+    case "eid_expiry":
+      return {
+        id: "eid_expiry",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-expiry" },
+        cell: ({ row }) => {
+          const { employee: e, overrides, onOverride } = row.original;
+          const defaultExpiry = e.passport_expiry
+            ? e.passport_expiry.includes("-")
+              ? e.passport_expiry.split("-").reverse().join("/")
+              : e.passport_expiry
+            : "";
+          return (
+            <Input
+              className="worker-table-input"
+              aria-label={`Worker ${e.name} EID expiry`}
+              value={overrides.eid_expiry ?? defaultExpiry}
+              placeholder="DD/MM/YYYY"
+              onChange={(ev) => onOverride(e.id, "eid_expiry", ev.target.value)}
+            />
+          );
+        },
+      };
+    case "department":
+      return {
+        id: "department",
+        header: headerLabel,
+        enableSorting: false,
+        cell: ({ row }) => row.original.employee.department || "—",
+      };
+    case "joining_date":
+      return {
+        id: "joining_date",
+        header: headerLabel,
+        enableSorting: false,
+        cell: ({ row }) => row.original.employee.joining_date || "—",
+      };
+    case "company_code":
+      return {
+        id: "company_name",
+        header: headerLabel,
+        enableSorting: false,
+        meta: { headerClassName: "th-company" },
+        cell: ({ row }) => {
+          const {
+            employee: e,
+            overrides,
+            defaultCompany,
+            onOverride,
+          } = row.original;
+          return (
+            <Input
+              className="worker-table-input"
+              aria-label={`Worker ${e.name} company name`}
+              value={overrides.company_name ?? defaultCompany}
+              placeholder={defaultCompany}
+              onChange={(ev) => onOverride(e.id, "company_name", ev.target.value)}
+            />
+          );
+        },
+      };
+  }
+}
+
+const WORKER_ACTION_COLUMN: ColumnDef<WorkerTableRow> = {
+  id: "actions",
+  header: () => <span title="Remove worker from letter">✕</span>,
+  enableSorting: false,
+  meta: {
+    align: "center",
+    headerClassName: "th-action",
+    cellClassName: "worker-row-action",
   },
-  {
-    id: "name",
-    header: "Worker Name",
-    enableSorting: false,
-    meta: { headerClassName: "th-name" },
-    cell: ({ row }) => {
-      const { employee: e, overrides, onOverride } = row.original;
-      return (
-        <Input
-          className="worker-table-input"
-          aria-label={`Worker ${e.name} name`}
-          value={overrides.name ?? e.name}
-          placeholder={e.name}
-          onChange={(ev) => onOverride(e.id, "name", ev.target.value)}
-        />
-      );
-    },
+  cell: ({ row }) => {
+    const { employee: e, onRemove } = row.original;
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="worker-action-remove-btn"
+        title={`Remove ${e.name} from letter`}
+        aria-label={`Remove ${e.name} from letter`}
+        onClick={() => onRemove(e.id)}
+      >
+        <X size={14} aria-hidden="true" />
+      </Button>
+    );
   },
-  {
-    id: "designation",
-    header: "Designation",
-    enableSorting: false,
-    meta: { headerClassName: "th-desig" },
-    cell: ({ row }) => {
-      const { employee: e, overrides, onOverride } = row.original;
-      const defaultRole = e.role || "";
-      return (
-        <Input
-          className={cn(
-            "worker-table-input",
-            overrides.designation && "worker-table-input--modified",
-          )}
-          aria-label={`Worker ${e.name} designation`}
-          value={overrides.designation ?? defaultRole}
-          placeholder={defaultRole || "Designation"}
-          onChange={(ev) => onOverride(e.id, "designation", ev.target.value)}
-        />
-      );
-    },
-  },
-  {
-    id: "nationality",
-    header: "Nationality",
-    enableSorting: false,
-    meta: { headerClassName: "th-nat" },
-    cell: ({ row }) => {
-      const { employee: e, overrides, onOverride } = row.original;
-      const defaultNat = e.nationality || "INDIAN";
-      return (
-        <Input
-          className="worker-table-input"
-          aria-label={`Worker ${e.name} nationality`}
-          value={overrides.nationality ?? defaultNat}
-          placeholder={defaultNat}
-          onChange={(ev) => onOverride(e.id, "nationality", ev.target.value)}
-        />
-      );
-    },
-  },
-  {
-    id: "national_id",
-    header: "Emirates ID (EID)",
-    enableSorting: false,
-    meta: { headerClassName: "th-eid" },
-    cell: ({ row }) => {
-      const { employee: e, overrides, onOverride } = row.original;
-      const defaultDoc =
-        documentId(e) || e.national_id || e.passport_number || "";
-      return (
-        <Input
-          className="worker-table-input"
-          aria-label={`Worker ${e.name} Emirates ID`}
-          value={overrides.national_id ?? defaultDoc}
-          placeholder="Emirates ID"
-          onChange={(ev) => onOverride(e.id, "national_id", ev.target.value)}
-        />
-      );
-    },
-  },
-  {
-    id: "eid_expiry",
-    header: "EID Expiry",
-    enableSorting: false,
-    meta: { headerClassName: "th-expiry" },
-    cell: ({ row }) => {
-      const { employee: e, overrides, onOverride } = row.original;
-      const defaultExpiry = e.passport_expiry
-        ? e.passport_expiry.includes("-")
-          ? e.passport_expiry.split("-").reverse().join("/")
-          : e.passport_expiry
-        : "";
-      return (
-        <Input
-          className="worker-table-input"
-          aria-label={`Worker ${e.name} EID expiry`}
-          value={overrides.eid_expiry ?? defaultExpiry}
-          placeholder="DD/MM/YYYY"
-          onChange={(ev) => onOverride(e.id, "eid_expiry", ev.target.value)}
-        />
-      );
-    },
-  },
-  {
-    id: "company_name",
-    header: "Company",
-    enableSorting: false,
-    meta: { headerClassName: "th-company" },
-    cell: ({ row }) => {
-      const {
-        employee: e,
-        overrides,
-        defaultCompany,
-        onOverride,
-      } = row.original;
-      return (
-        <Input
-          className="worker-table-input"
-          aria-label={`Worker ${e.name} company name`}
-          value={overrides.company_name ?? defaultCompany}
-          placeholder={defaultCompany}
-          onChange={(ev) => onOverride(e.id, "company_name", ev.target.value)}
-        />
-      );
-    },
-  },
-  {
-    id: "actions",
-    header: () => <span title="Remove worker from letter">✕</span>,
-    enableSorting: false,
-    meta: {
-      align: "center",
-      headerClassName: "th-action",
-      cellClassName: "worker-row-action",
-    },
-    cell: ({ row }) => {
-      const { employee: e, onRemove } = row.original;
-      return (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="worker-action-remove-btn"
-          title={`Remove ${e.name} from letter`}
-          aria-label={`Remove ${e.name} from letter`}
-          onClick={() => onRemove(e.id)}
-        >
-          <X size={14} aria-hidden="true" />
-        </Button>
-      );
-    },
-  },
-];
+};
+
+const UNDERTAKING_KEY_SET = new Set<string>([
+  "row_number",
+  "name",
+  "designation",
+  "nationality",
+  "document_id",
+  "eid_expiry",
+  "department",
+  "joining_date",
+  "company_code",
+]);
 /** A letter saved from the composer carries its text (`has_body`) and the template it was written on. */
 const composed = (letter: LetterRow) =>
   letter.has_body === true || letter.has_body === 1 || !!letter.body_html;
@@ -593,10 +642,67 @@ function Generator() {
     [viewMode, setViewMode] = useState<"all" | "selected">("all"),
     [displayLimit, setDisplayLimit] = useState(60),
     [tableSearch, setTableSearch] = useState(""),
+    [undertakingControlsOpen, setUndertakingControlsOpen] = useState(false),
     [preview, setPreview] = useState<{
       spec: PdfDocumentSpec;
       values: LetterForm;
     }>();
+
+  const templateBaseColumns = useMemo<UndertakingColumnConfig[]>(() => {
+    if (selectedTemplate) {
+      for (const row of selectedTemplate.layoutSchemaV2.rows) {
+        if (row.visible === false) continue;
+        for (const col of row.columns) {
+          if (col.block.type === "roster_table") {
+            const seen = new Set<string>();
+            const mapped: UndertakingColumnConfig[] = [];
+            for (const rc of col.block.columns) {
+              if (UNDERTAKING_KEY_SET.has(rc.key) && !seen.has(rc.key)) {
+                seen.add(rc.key);
+                mapped.push({
+                  key: rc.key as UndertakingTableColumnKey,
+                  label: rc.label,
+                  visible: rc.visible !== false,
+                });
+              }
+            }
+            for (const def of defaultUndertakingColumns("standard")) {
+              if (!seen.has(def.key)) {
+                mapped.push({ ...def, visible: false });
+              }
+            }
+            if (mapped.length > 0) return mapped;
+          }
+        }
+      }
+    }
+    return defaultUndertakingColumns(
+      v.undertaking_template === "inline_table" ? "inline_table" : "standard",
+    );
+  }, [selectedTemplate, v.undertaking_template]);
+
+  const activeUndertakingColumns = useMemo<UndertakingColumnConfig[]>(
+    () =>
+      v.undertaking_columns?.length
+        ? v.undertaking_columns
+        : templateBaseColumns,
+    [v.undertaking_columns, templateBaseColumns],
+  );
+
+  const showUndertakingField = useCallback(
+    (key: UndertakingOptionalFieldKey) =>
+      v.undertaking_visible_fields?.[key] !== false,
+    [v.undertaking_visible_fields],
+  );
+
+  const workerTableColumns = useMemo<ColumnDef<WorkerTableRow>[]>(() => {
+    const visible = activeUndertakingColumns.filter((c) => c.visible !== false);
+    const cols = visible.length > 0 ? visible : [activeUndertakingColumns[0]!];
+    return [
+      ...cols.map((c) => buildWorkerColumnDef(c.key, c.label)),
+      WORKER_ACTION_COLUMN,
+    ];
+  }, [activeUndertakingColumns]);
   const dirty = form.formState.isDirty && stage === "editing";
   const owner = useRef({ active: true }),
     controller = useRef<AbortController | undefined>(undefined),
@@ -1208,43 +1314,201 @@ function Generator() {
           </FormSection>
           {v.type === "undertaking" ? (
             <FormSection title="Undertaking details">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-expanded={undertakingControlsOpen}
+                  onClick={() => setUndertakingControlsOpen((prev) => !prev)}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Fields &amp; table columns</span>
+                </Button>
+                {(v.undertaking_visible_fields || v.undertaking_columns) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      form.setValue("undertaking_visible_fields", undefined, {
+                        shouldDirty: true,
+                      });
+                      form.setValue("undertaking_columns", undefined, {
+                        shouldDirty: true,
+                      });
+                    }}
+                  >
+                    Reset defaults
+                  </Button>
+                )}
+              </div>
+              {undertakingControlsOpen && (
+                <div
+                  className="border border-border bg-surface-subtle/50 p-3 space-y-4"
+                  role="region"
+                  aria-label="Undertaking field and table column controls"
+                >
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Include fields in letter &amp; PDF
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+                      {UNDERTAKING_OPTIONAL_FIELDS.map((field) => (
+                        <Checkbox
+                          key={field.key}
+                          label={field.label}
+                          checked={showUndertakingField(field.key)}
+                          onCheckedChange={(checked) =>
+                            form.setValue(
+                              "undertaking_visible_fields",
+                              {
+                                ...(form.getValues("undertaking_visible_fields") ?? {}),
+                                [field.key]: checked,
+                              },
+                              { shouldDirty: true },
+                            )
+                          }
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Worker table columns (order, heading &amp; visibility)
+                    </p>
+                    <div className="space-y-1.5">
+                      {activeUndertakingColumns.map((col, idx) => {
+                        const visibleCount = activeUndertakingColumns.filter(
+                          (c) => c.visible !== false,
+                        ).length;
+                        const updateColumns = (next: UndertakingColumnConfig[]) =>
+                          form.setValue("undertaking_columns", next, {
+                            shouldDirty: true,
+                          });
+                        return (
+                          <div
+                            key={col.key}
+                            className="flex flex-wrap items-center gap-2 border border-border/70 bg-surface p-2"
+                          >
+                            <Checkbox
+                              label={col.key.replace(/_/g, " ")}
+                              checked={col.visible !== false}
+                              disabled={col.visible !== false && visibleCount <= 1}
+                              onCheckedChange={(checked) =>
+                                updateColumns(
+                                  activeUndertakingColumns.map((c, j) =>
+                                    j === idx ? { ...c, visible: checked } : c,
+                                  ),
+                                )
+                              }
+                            />
+                            <Input
+                              value={col.label}
+                              aria-label={`${col.key} column heading`}
+                              onChange={(e) =>
+                                updateColumns(
+                                  activeUndertakingColumns.map((c, j) =>
+                                    j === idx
+                                      ? { ...c, label: e.target.value }
+                                      : c,
+                                  ),
+                                )
+                              }
+                              className="flex-1 min-w-32 text-xs"
+                            />
+                            <div className="flex items-center gap-1">
+                              <IconButton
+                                label={`Move ${col.label} column up`}
+                                size="sm"
+                                disabled={idx === 0}
+                                onClick={() => {
+                                  const next = [...activeUndertakingColumns];
+                                  const [moved] = next.splice(idx, 1);
+                                  next.splice(idx - 1, 0, moved!);
+                                  updateColumns(next);
+                                }}
+                              >
+                                <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                              </IconButton>
+                              <IconButton
+                                label={`Move ${col.label} column down`}
+                                size="sm"
+                                disabled={idx === activeUndertakingColumns.length - 1}
+                                onClick={() => {
+                                  const next = [...activeUndertakingColumns];
+                                  const [moved] = next.splice(idx, 1);
+                                  next.splice(idx + 1, 0, moved!);
+                                  updateColumns(next);
+                                }}
+                              >
+                                <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                              </IconButton>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
               <RHFField
                 control={form.control}
                 name="client_name"
                 label="Contractor / Client name"
                 required
               />
-              <RHFField
-                control={form.control}
-                name="client_short_name"
-                label="Client short name (e.g. AGEPC)"
-              />
-              <RHFTextarea
-                control={form.control}
-                name="client_address"
-                label="Client address"
-                inputProps={{
-                  rows: 3,
-                  autoComplete: "street-address",
-                  placeholder: "e.g. Plot 42, Dubai South\nDubai, AE",
-                }}
-              />
-              <RHFField
-                control={form.control}
-                name="project"
-                label="Project name"
-              />
-              <RHFField
-                control={form.control}
-                name="project_site"
-                label="Project site location (e.g. AZIZI DCP DUBAI SOUTH)"
-              />
-              <RHFField
-                control={form.control}
-                name="po_box"
-                label="P.O. Box No"
-              />
-              <RHFField control={form.control} name="attn" label="Attention" />
+              {showUndertakingField("client_short_name") && (
+                <RHFField
+                  control={form.control}
+                  name="client_short_name"
+                  label="Client short name (e.g. AGEPC)"
+                />
+              )}
+              {showUndertakingField("client_address") && (
+                <RHFTextarea
+                  control={form.control}
+                  name="client_address"
+                  label="Client address"
+                  inputProps={{
+                    rows: 3,
+                    autoComplete: "street-address",
+                    placeholder: "e.g. Plot 42, Dubai South\nDubai, AE",
+                  }}
+                />
+              )}
+              {showUndertakingField("project") && (
+                <RHFField
+                  control={form.control}
+                  name="project"
+                  label="Project name"
+                />
+              )}
+              {showUndertakingField("project_site") && (
+                <RHFField
+                  control={form.control}
+                  name="project_site"
+                  label="Project site location (e.g. AZIZI DCP DUBAI SOUTH)"
+                />
+              )}
+              {showUndertakingField("po_box") && (
+                <RHFField
+                  control={form.control}
+                  name="po_box"
+                  label="P.O. Box No"
+                />
+              )}
+              {showUndertakingField("attn") && (
+                <RHFField control={form.control} name="attn" label="Attention" />
+              )}
+              {showUndertakingField("details") && (
+                <RHFTextarea
+                  control={form.control}
+                  name="details"
+                  label="Scope / additional notes (optional)"
+                  inputProps={{ rows: 2 }}
+                />
+              )}
               <p>Select workers</p>
               {employees.isError && (
                 <InlineAlert tone="error">
@@ -1543,7 +1807,7 @@ function Generator() {
                     mobileCards={false}
                     isFiltered={Boolean(tableSearch.trim())}
                     onResetFilters={() => setTableSearch("")}
-                    columns={WORKER_TABLE_COLUMNS}
+                    columns={workerTableColumns}
                   />
                 </div>
               )}
@@ -1647,11 +1911,13 @@ function Generator() {
               name="company_name"
               label="Company name"
             />
-            <RHFField
-              control={form.control}
-              name="hr_name"
-              label="HR / signatory name"
-            />
+            {(v.type !== "undertaking" || showUndertakingField("hr_name")) && (
+              <RHFField
+                control={form.control}
+                name="hr_name"
+                label="HR / signatory name"
+              />
+            )}
           </FormSection>
         </fieldset>
         {receipt && (

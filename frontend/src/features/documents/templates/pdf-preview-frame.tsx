@@ -12,7 +12,7 @@ import type { Organization } from "../../../api/contracts";
 import { isAbort } from "../../../api/errors";
 import { shutdownRenderWorker } from "../../../document-engine/render-client";
 import { DocumentEngineError } from "../../../document-engine/types";
-import { previewDraft } from "./sample";
+import { previewDraft, type PreviewDataPreset } from "./sample";
 import type { TemplateKind } from "./template-model";
 import type { TemplateValue } from "./template-value";
 import "./templates.css";
@@ -44,6 +44,7 @@ export interface UseTemplatePreviewOptions {
   /** Draw only while the preview can be seen (a hidden preview does no work). */
   active?: boolean;
   debounceMs?: number;
+  previewPreset?: PreviewDataPreset;
 }
 
 type Outcome = {
@@ -94,24 +95,25 @@ export function useTemplatePreview({
   value,
   active = true,
   debounceMs = PREVIEW_DEBOUNCE_MS,
+  previewPreset = "sample",
 }: UseTemplatePreviewOptions): TemplatePreview {
   const { store } = useAuth();
   const { context } = useWorkspace();
   const [url, setUrl] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const latest = useRef({ org, kind, value });
+  const latest = useRef({ org, kind, value, previewPreset });
   const finished = useRef<string | null>(null);
   const drawn = useRef(false);
   const retried = useRef(false);
   useEffect(() => {
-    latest.current = { org, kind, value };
+    latest.current = { org, kind, value, previewPreset };
   });
   // The organization is identified by id only: saving a template refreshes the organization object, which must not redraw.
   const key = useMemo(
     // The canvas is the design; `value.config` is derived from it, so it adds nothing to the key.
-    () => JSON.stringify([org.id, kind, value.pdfLayout, value.layoutSchemaV2]),
-    [org.id, kind, value],
+    () => JSON.stringify([org.id, kind, value.pdfLayout, value.layoutSchemaV2, previewPreset]),
+    [org.id, kind, value, previewPreset],
   );
   const token = `${key}#${attempt}`;
 
@@ -123,13 +125,13 @@ export function useTemplatePreview({
         void (async () => {
           try {
             retried.current = false;
-            const { org, kind, value } = latest.current;
+            const { org, kind, value, previewPreset } = latest.current;
             let warning = "";
             // Lazy: the PDF builder and engine load only when a preview is first needed (AGENTS rule 16).
             const { createDocumentPdf } = await import("../pdf");
             const blob = await createDocumentPdf(
               org,
-              previewDraft(org, kind, value),
+              previewDraft(org, kind, value, undefined, previewPreset),
               context,
               (current) => store.isCurrent(current),
               owner.signal,

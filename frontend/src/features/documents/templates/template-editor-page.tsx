@@ -10,6 +10,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   ErrorState,
   FormField,
@@ -34,7 +35,7 @@ import {
 } from "./pdf-preview-frame";
 import { LETTER_TYPE_OPTIONS, letterTypeLabel } from "./letter-types";
 import { KIND_LABEL } from "./template-labels";
-import { effectivePreviewLayout } from "./sample";
+import { effectivePreviewLayout, type PreviewDataPreset } from "./sample";
 import { TemplateProblemAlert } from "./template-problem-alert";
 import { TemplateSizeMeter } from "./template-size-meter";
 import { VersionHistoryButton } from "./version-history-panel";
@@ -223,6 +224,7 @@ function TemplateEditor({
   const [pane, setPane] = useState<Pane>("canvas");
   const [leftTab, setLeftTab] = useState<LeftTab>("add");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewPreset, setPreviewPreset] = useState<PreviewDataPreset>("sample");
   const [studioMode, setStudioMode] = useState<"edit" | "preview">("edit");
   const [selection, setSelection] = useState<StudioSelection>(NO_SELECTION);
   const [insertAt, setInsertAt] = useState<number | null>(null);
@@ -296,6 +298,7 @@ function TemplateEditor({
     kind,
     value,
     active: previewOpen || !schema || showLive || studioMode === "preview",
+    previewPreset,
   });
   const hasLogo =
     typeof organization.logo_url === "string" && organization.logo_url !== "";
@@ -982,6 +985,37 @@ function TemplateEditor({
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={openDocumentSettings}>
                     Page &amp; Letterhead settings
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    description={
+                      previewPreset === "sample"
+                        ? "Active. Standard sample invoice/quote."
+                        : "Switch preview record to standard sample."
+                    }
+                    onSelect={() => setPreviewPreset("sample")}
+                  >
+                    Preview data: Standard sample
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    description={
+                      previewPreset === "full_charges"
+                        ? "Active. Sample with discount, tax, shipping & round off."
+                        : "Test totals with discount, shipping & round off."
+                    }
+                    onSelect={() => setPreviewPreset("full_charges")}
+                  >
+                    Preview data: Full charges
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    description={
+                      previewPreset === "sparse"
+                        ? "Active. Tests empty optional fields collapse cleanly."
+                        : "Test sparse record with empty optional fields."
+                    }
+                    onSelect={() => setPreviewPreset("sparse")}
+                  >
+                    Preview data: Sparse record
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

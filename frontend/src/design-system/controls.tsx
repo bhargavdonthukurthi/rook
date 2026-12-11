@@ -1,7 +1,10 @@
 import {
   Children,
   cloneElement,
+  useCallback,
   useId,
+  useLayoutEffect,
+  useRef,
   type ReactElement,
   type ReactNode,
   type ComponentProps,
@@ -157,6 +160,47 @@ export function Input({ className, ...props }: ComponentProps<"input">) {
 }
 export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
   return <textarea {...props} className={cn("input textarea", className)} />;
+}
+export function AutoGrowTextarea({
+  className,
+  rows = 1,
+  ref,
+  onInput,
+  value,
+  ...props
+}: ComponentProps<"textarea">) {
+  const innerRef = useRef<HTMLTextAreaElement | null>(null);
+  const syncHeight = useCallback(() => {
+    const el = innerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
+  }, []);
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, syncHeight]);
+  const assignRef = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      innerRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref && typeof ref === "object") ref.current = node;
+      if (node) syncHeight();
+    },
+    [ref, syncHeight],
+  );
+  return (
+    <textarea
+      {...props}
+      ref={assignRef}
+      rows={rows}
+      value={value}
+      onInput={(event) => {
+        syncHeight();
+        onInput?.(event);
+      }}
+      className={cn("input textarea resize-none overflow-hidden", className)}
+    />
+  );
 }
 export type FormFieldProps = {
   id?: string;

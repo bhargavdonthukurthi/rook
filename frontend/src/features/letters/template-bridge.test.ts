@@ -6,7 +6,7 @@ import type { Organization } from "../../api/contracts";
 import { employeeSchema } from "../employees/public";
 import { letterStarterById } from "../documents/public";
 import type { TemplateItem } from "../documents/public";
-import { letterDefaults } from "./model";
+import { letterDefaults, undertakingSpec } from "./model";
 import { templateLetterSpec, workersToRosterData } from "./template-bridge";
 
 const fonts = {
@@ -121,4 +121,87 @@ describe("letters template bridge", () => {
     const bytes = await renderPdfBytes({ ...spec, fonts });
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
   }, 30_000);
+
+  it("gates disabled undertaking fields and reorders/hides roster columns in both built-in and saved templates", () => {
+    const hseStarter = letterStarterById("starter-letter-undertaking-hse")!;
+    const worker = employeeSchema.parse({
+      id: 101,
+      org_id: 21,
+      name: "Vishal Kumar",
+      role: "Electrician",
+      nationality: "Indian",
+      department: "MEP",
+      national_id: "7841992907177455",
+      pii_masked: false,
+    });
+    const formValues = {
+      ...letterDefaults("Alpha Contracting LLC", "2026-10-30"),
+      type: "undertaking" as const,
+      undertaking_template: "inline_table" as const,
+      client_name: "Carawan Engineering",
+      client_short_name: "Carawan",
+      client_address: "Plot 12, Dubai South",
+      po_box: "54321",
+      attn: "Safety Manager",
+      project: "District Cooling Plant",
+      project_site: "AZIZI DCP",
+      details: "Custom mobilization clause.",
+      hr_name: "Site Director",
+      worker_ids: [101],
+      undertaking_visible_fields: {
+        po_box: false,
+        attn: false,
+        details: false,
+        hr_name: false,
+      },
+      undertaking_columns: [
+        { key: "row_number" as const, label: "#", visible: true },
+        { key: "name" as const, label: "Worker Name", visible: true },
+        { key: "department" as const, label: "Trade Dept", visible: true },
+        { key: "nationality" as const, label: "Nationality", visible: false },
+        { key: "designation" as const, label: "Role", visible: true },
+      ],
+    };
+
+    const builtInSpec = undertakingSpec(org, formValues, [worker]);
+    const builtInText = JSON.stringify(builtInSpec.blocks);
+    expect(builtInText).not.toContain("54321");
+    expect(builtInText).not.toContain("Safety Manager");
+    expect(builtInText).not.toContain("Custom mobilization clause.");
+    expect(builtInText).not.toContain("Site Director");
+    const builtInTable = builtInSpec.blocks.find((b) => b.type === "table");
+    expect(builtInTable?.type === "table" && builtInTable.table.headers).toEqual([
+      "#",
+      "Worker Name",
+      "Trade Dept",
+      "Role",
+    ]);
+    expect(builtInTable?.type === "table" && builtInTable.table.rows[0]).toEqual([
+      "1.",
+      "VISHAL KUMAR",
+      "MEP",
+      "ELECTRICIAN",
+    ]);
+
+    const item: TemplateItem = {
+      id: "t-hse-custom",
+      name: hseStarter.name,
+      kind: "letter",
+      category: hseStarter.category,
+      layoutSchemaV2: hseStarter.schema,
+      updatedAt: "2026-10-30T00:00:00Z",
+    };
+    const customSpec = templateLetterSpec(org, formValues, item, [worker]);
+    const customTable = customSpec.blocks.find((b) => b.type === "table");
+    expect(customTable?.type === "table" && customTable.table.headers).toEqual([
+      "#",
+      "Worker Name",
+      "Trade Dept",
+      "Role",
+    ]);
+    const customText = JSON.stringify(customSpec.blocks);
+    expect(customText).not.toContain("54321");
+    expect(customText).not.toContain("Safety Manager");
+    expect(customText).not.toContain("Custom mobilization clause.");
+  });
 });

@@ -1,6 +1,6 @@
 import type { DocumentDraft, MoneyBreakdown } from "../../domain/document";
 import { documentBreakdown } from "../../domain/document";
-import { customTable, type CustomTable } from "../../domain/custom-table";
+import { customTable, visibleCustomTable, type CustomTable } from "../../domain/custom-table";
 import { ratesOnlyTable } from "../../domain/quote-pricing";
 import {
   decimalMoney,
@@ -51,15 +51,36 @@ export function documentTables(
   const docHideHeaders = Boolean(
     d.hideTableHeaders || d.metaJson.hide_table_headers,
   );
-  const resolveCustomTable = (t: CustomTable) => ({
-    ...t,
-    columnWidths:
-      t.columnWidths?.length === t.headers.length &&
-      t.columnWidths.every((w) => Number.isFinite(w) && w > 0)
-        ? t.columnWidths
-        : t.headers.map((_, i) => getColumnWidth(t, i)),
-    hideHeaders: Boolean(t.hideHeaders || docHideHeaders),
-  });
+  const resolveCustomTable = (raw: CustomTable) => {
+    const t = visibleCustomTable(raw);
+    return {
+      ...t,
+      columnWidths:
+        t.columnWidths?.length === t.headers.length &&
+        t.columnWidths.every((w) => Number.isFinite(w) && w > 0)
+          ? t.columnWidths
+          : t.headers.map((_, i) => getColumnWidth(t, i)),
+      hideHeaders: Boolean(t.hideHeaders || docHideHeaders),
+    };
+  };
+  const hiddenStandard = new Set(
+    Array.isArray(d.metaJson.hidden_columns)
+      ? d.metaJson.hidden_columns.filter(
+          (c): c is string => typeof c === "string",
+        )
+      : [],
+  );
+  const standardSpec = [
+    { key: "sn", header: "#" },
+    { key: "description", header: "Description" },
+    { key: "quantity", header: "Quantity" },
+    { key: "rate", header: "Rate" },
+    { key: "amount", header: "Amount" },
+  ].filter((c) => c.key === "description" || !hiddenStandard.has(c.key));
+  const amountPos = standardSpec.findIndex((c) => c.key === "amount");
+  const filteredItems = d.items.filter(
+    (i) => i.description.trim() || i.unitPrice > 0,
+  );
   const sourceTables =
     d.isCustomTable && d.customTable
       ? [d.customTable, ...(d.additionalTables ?? [])].map(resolveCustomTable)
@@ -69,30 +90,31 @@ export function documentTables(
               typeof d.metaJson.table_label === "string"
                 ? d.metaJson.table_label
                 : null,
-            headers: ["#", "Description", "Quantity", "Rate", "Amount"],
-            amountColumnIndex: ratesOnly ? 4 : null,
-            rows: d.items
-              .filter((i) => i.description.trim() || i.unitPrice > 0)
-              .map((i, n) => [
-                String(n + 1),
-                i.description,
-                i.type === "descriptionOnly"
-                  ? ""
-                  : i.type === "flatFee"
-                    ? "—"
-                    : String(i.quantity),
-                i.type === "descriptionOnly"
-                  ? ""
-                  : decimalMoney(
-                      lineTotalMinor(
-                        "flatFee",
-                        1,
-                        i.unitPrice,
+            headers: standardSpec.map((c) => c.header),
+            amountColumnIndex: ratesOnly && amountPos >= 0 ? amountPos : null,
+            rows: filteredItems.map((i, n) =>
+              standardSpec.map((c) => {
+                if (c.key === "sn") return String(n + 1);
+                if (c.key === "description") return i.description;
+                if (c.key === "quantity")
+                  return i.type === "descriptionOnly"
+                    ? ""
+                    : i.type === "flatFee"
+                      ? "—"
+                      : String(i.quantity);
+                if (c.key === "rate")
+                  return i.type === "descriptionOnly"
+                    ? ""
+                    : decimalMoney(
+                        lineTotalMinor(
+                          "flatFee",
+                          1,
+                          i.unitPrice,
+                          exponentForCurrency(currency),
+                        ),
                         exponentForCurrency(currency),
-                      ),
-                      exponentForCurrency(currency),
-                    ),
-                i.type === "descriptionOnly"
+                      );
+                return i.type === "descriptionOnly"
                   ? ""
                   : decimalMoney(
                       lineTotalMinor(
@@ -102,8 +124,9 @@ export function documentTables(
                         exponentForCurrency(currency),
                       ),
                       exponentForCurrency(currency),
-                    ),
-              ]),
+                    );
+              }),
+            ),
             showSubtotal: false,
             showTotal: false,
             hideHeaders: docHideHeaders,

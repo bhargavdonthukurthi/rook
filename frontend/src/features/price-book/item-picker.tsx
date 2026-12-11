@@ -7,7 +7,12 @@ import {
   type ComponentProps,
   type KeyboardEvent,
 } from "react";
-import { Input, MoneyText, usePopupPlacement } from "../../design-system";
+import {
+  AutoGrowTextarea,
+  Input,
+  MoneyText,
+  usePopupPlacement,
+} from "../../design-system";
 import {
   itemsApi,
   useItemCatalog,
@@ -47,9 +52,26 @@ export type PickedItem = {
 /** Extra attributes for the text field (data-* hooks, validation state, placeholder, key handling). */
 type PickerInputProps = Omit<
   ComponentProps<"input">,
-  "value" | "defaultValue" | "onChange" | "disabled" | "role" | "aria-label"
-> &
-  Partial<Record<`data-${string}`, string | number | undefined>>;
+  | "value"
+  | "defaultValue"
+  | "onChange"
+  | "disabled"
+  | "role"
+  | "aria-label"
+  | "onKeyDown"
+  | "onFocus"
+  | "onBlur"
+> & {
+  onKeyDown?: (
+    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
+  onFocus?: (
+    event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
+  onBlur?: (
+    event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
+} & Partial<Record<`data-${string}`, string | number | undefined>>;
 
 export type ItemPickerProps = {
   /** Accessible name, for example "Item description". */
@@ -78,6 +100,8 @@ export type ItemPickerProps = {
   searchMode?: "all" | "code";
   /** Alias for `searchMode="code"`. */
   exactCode?: boolean;
+  /** Render an auto-growing multiline textarea instead of a single-line input. */
+  multiline?: boolean;
 };
 
 const SEARCH_DELAY_MS = 120;
@@ -184,6 +208,20 @@ function rankAllItems(
 export function ItemPicker(props: ItemPickerProps) {
   const { modules } = useWorkspace();
   if (!modules.includes("price_book")) {
+    if (props.multiline) {
+      return (
+        <AutoGrowTextarea
+          {...(props.inputProps as Omit<
+            ComponentProps<"textarea">,
+            "value" | "defaultValue" | "onChange" | "disabled" | "role" | "aria-label"
+          >)}
+          aria-label={props.label}
+          value={props.value}
+          disabled={props.disabled}
+          onChange={(event) => props.onTextChange(event.target.value)}
+        />
+      );
+    }
     return (
       <Input
         {...props.inputProps}
@@ -209,6 +247,7 @@ function PriceBookPicker({
   inputProps,
   searchMode,
   exactCode,
+  multiline = false,
 }: ItemPickerProps) {
   const effectiveMode = searchMode ?? (exactCode ? "code" : "all");
   const isCodeMode = effectiveMode === "code";
@@ -397,7 +436,12 @@ function PriceBookPicker({
     }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function handleKeyDown(
+    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) {
+    if (multiline && event.key === "Enter" && event.shiftKey) {
+      return;
+    }
     if (!disabled && !event.nativeEvent.isComposing) {
       if (event.key === "ArrowDown" && showList) {
         event.preventDefault();
@@ -480,38 +524,81 @@ function PriceBookPicker({
       data-combobox-open={open ? "true" : undefined}
       data-disabled={disabled || undefined}
     >
-      <Input
-        {...passthrough}
-        role="combobox"
-        className={`combobox-input ${passthrough.className ?? ""}`.trim()}
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={label}
-        aria-autocomplete="list"
-        aria-expanded={showList}
-        aria-controls={showList ? listboxId : undefined}
-        aria-activedescendant={
-          showList && activeIndex >= 0 ? optionId(activeIndex) : undefined
-        }
-        value={value}
-        disabled={disabled}
-        onChange={(event) => {
-          lookup.current?.abort();
-          onTextChange(event.target.value);
-          setOpen(true);
-          setActiveIndex(-1);
-          setNotice("");
-        }}
-        onFocus={(event) => {
-          onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          setOpen(false);
-          setActiveIndex(-1);
-          onBlur?.(event);
-        }}
-        onKeyDown={handleKeyDown}
-      />
+      {multiline ? (
+        <AutoGrowTextarea
+          {...(passthrough as Omit<
+            ComponentProps<"textarea">,
+            | "value"
+            | "defaultValue"
+            | "onChange"
+            | "disabled"
+            | "role"
+            | "aria-label"
+          >)}
+          role="combobox"
+          className={`combobox-input ${passthrough.className ?? ""}`.trim()}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={label}
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={showList ? listboxId : undefined}
+          aria-activedescendant={
+            showList && activeIndex >= 0 ? optionId(activeIndex) : undefined
+          }
+          value={value}
+          disabled={disabled}
+          onChange={(event) => {
+            lookup.current?.abort();
+            onTextChange(event.target.value);
+            setOpen(true);
+            setActiveIndex(-1);
+            setNotice("");
+          }}
+          onFocus={(event) => {
+            onFocus?.(event);
+          }}
+          onBlur={(event) => {
+            setOpen(false);
+            setActiveIndex(-1);
+            onBlur?.(event);
+          }}
+          onKeyDown={handleKeyDown}
+        />
+      ) : (
+        <Input
+          {...passthrough}
+          role="combobox"
+          className={`combobox-input ${passthrough.className ?? ""}`.trim()}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={label}
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={showList ? listboxId : undefined}
+          aria-activedescendant={
+            showList && activeIndex >= 0 ? optionId(activeIndex) : undefined
+          }
+          value={value}
+          disabled={disabled}
+          onChange={(event) => {
+            lookup.current?.abort();
+            onTextChange(event.target.value);
+            setOpen(true);
+            setActiveIndex(-1);
+            setNotice("");
+          }}
+          onFocus={(event) => {
+            onFocus?.(event);
+          }}
+          onBlur={(event) => {
+            setOpen(false);
+            setActiveIndex(-1);
+            onBlur?.(event);
+          }}
+          onKeyDown={handleKeyDown}
+        />
+      )}
       <div className="sr-only" role="status" aria-live="polite">
         {isSearching
           ? "Searching items..."

@@ -41,6 +41,16 @@ export const LETTER_VARIABLES: readonly TemplateVariable[] = [
   { key: "promotion.new_salary", label: "New salary (promotion)", group: "Pay and role" },
   { key: "salary.new_amount", label: "New annual salary", group: "Pay and role" },
   { key: "salary.effective_date", label: "Effective date of the change", group: "Pay and role" },
+  { key: "undertaking.client_name", label: "Undertaking contractor / client name", group: "Undertaking" },
+  { key: "undertaking.client_short_name", label: "Undertaking client short name", group: "Undertaking" },
+  { key: "undertaking.client_address", label: "Undertaking client address", group: "Undertaking" },
+  { key: "undertaking.attn", label: "Undertaking attention / contact", group: "Undertaking" },
+  { key: "undertaking.po_box", label: "Undertaking P.O. Box", group: "Undertaking" },
+  { key: "undertaking.project", label: "Undertaking project name", group: "Undertaking" },
+  { key: "undertaking.project_site", label: "Undertaking project site", group: "Undertaking" },
+  { key: "undertaking.details", label: "Undertaking scope / additional notes", group: "Undertaking" },
+  { key: "undertaking.hr_name", label: "Undertaking HR / signatory name", group: "Undertaking" },
+  { key: "undertaking.worker_count", label: "Undertaking worker count", group: "Undertaking" },
   { key: "custom.1", label: "Custom field", group: "Custom fields" },
   { key: "custom.2", label: "Custom field (second)", group: "Custom fields" },
   { key: "custom.3", label: "Custom field (third)", group: "Custom fields" },
@@ -90,6 +100,14 @@ export interface LetterValues {
   promotionNewSalary?: number;
   salaryNewAmount?: number;
   salaryEffectiveDate?: string;
+  undertakingClientName?: string;
+  undertakingClientShortName?: string;
+  undertakingClientAddress?: string;
+  undertakingAttn?: string;
+  undertakingPoBox?: string;
+  undertakingProject?: string;
+  undertakingProjectSite?: string;
+  undertakingWorkerCount?: number;
   /** The three free fields, in order. */
   custom?: readonly string[];
 }
@@ -191,6 +209,19 @@ export function resolveLetterVariables(
     "promotion.new_salary": moneyText(values.promotionNewSalary, currency),
     "salary.new_amount": moneyText(values.salaryNewAmount, currency),
     "salary.effective_date": dateText(values.salaryEffectiveDate),
+    "undertaking.client_name": text(values.undertakingClientName),
+    "undertaking.client_short_name": text(values.undertakingClientShortName),
+    "undertaking.client_address": text(values.undertakingClientAddress),
+    "undertaking.attn": text(values.undertakingAttn),
+    "undertaking.po_box": text(values.undertakingPoBox),
+    "undertaking.project": text(values.undertakingProject),
+    "undertaking.project_site": text(values.undertakingProjectSite),
+    "undertaking.details": text(values.details),
+    "undertaking.hr_name": text(values.signatoryName),
+    "undertaking.worker_count":
+      values.undertakingWorkerCount !== undefined
+        ? String(values.undertakingWorkerCount)
+        : "",
     "custom.1": text(custom[0]),
     "custom.2": text(custom[1]),
     "custom.3": text(custom[2]),
@@ -261,6 +292,14 @@ export function letterSampleValues(
     promotionNewSalary: 150000,
     salaryNewAmount: 150000,
     salaryEffectiveDate: "2026-12-01",
+    undertakingClientName: "Sample Contractor LLC",
+    undertakingClientShortName: "SCL",
+    undertakingClientAddress: "Plot 42, Industrial Area\nDubai, UAE",
+    undertakingAttn: "Mr. Project Manager",
+    undertakingPoBox: "12345",
+    undertakingProject: "Sample Project",
+    undertakingProjectSite: "Sample Work Site",
+    undertakingWorkerCount: 3,
     custom: ["Sample detail", "Sample detail", "Sample detail"],
   });
   // The company.* spellings are already part of the common sample context.

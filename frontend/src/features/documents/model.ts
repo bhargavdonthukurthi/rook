@@ -203,7 +203,7 @@ export function newDocument(
     retentionPercent: retention,
     retentionReleaseDate: retention > 0 ? addDays(today, 365) : null,
     paymentTerms: terms || suggestedTerms(days, retention),
-    bankDetails: typeof org.bank_details === "string" ? org.bank_details : "",
+    bankDetails: "",
     items: [{ description: "", quantity: 1, unitPrice: 0, type: "standard" }],
   });
 }

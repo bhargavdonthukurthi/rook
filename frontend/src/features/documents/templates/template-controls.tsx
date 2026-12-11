@@ -48,10 +48,10 @@ export function Revealed({ children }: { children: ReactNode }) {
 }
 
 /** The settings pages the editor points people to when company details or the letterhead are missing. */
-export type SettingsSection = "profile" | "branding";
+export type SettingsSection = "profile" | "branding" | "preferences";
 
 /**
- * A link to one of the organization's settings pages (Organization Profile, Branding & Assets). Plain text where there
+ * A link to one of the organization's settings pages (Organization Profile, Preferences, Branding & Assets). Plain text where there
  * is no router, so a panel can be shown on its own.
  */
 export function SettingsLink({

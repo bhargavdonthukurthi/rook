@@ -69,6 +69,73 @@ export const letterSchema = z.object({
   created_at: rowText,
 });
 export type LetterRecord = z.infer<typeof letterSchema>;
+export const UNDERTAKING_OPTIONAL_FIELDS = [
+  { key: "client_short_name", label: "Short name" },
+  { key: "client_address", label: "Client address" },
+  { key: "po_box", label: "P.O. Box" },
+  { key: "attn", label: "Attention" },
+  { key: "project", label: "Project name" },
+  { key: "project_site", label: "Project site" },
+  { key: "details", label: "Scope / additional notes" },
+  { key: "hr_name", label: "HR / signatory name" },
+] as const;
+export type UndertakingOptionalFieldKey =
+  (typeof UNDERTAKING_OPTIONAL_FIELDS)[number]["key"];
+
+export const UNDERTAKING_COLUMN_KEYS = [
+  "row_number",
+  "name",
+  "designation",
+  "nationality",
+  "document_id",
+  "eid_expiry",
+  "department",
+  "joining_date",
+  "company_code",
+] as const;
+export type UndertakingTableColumnKey =
+  (typeof UNDERTAKING_COLUMN_KEYS)[number];
+
+const undertakingColumnSchema = z.object({
+  key: z.enum(UNDERTAKING_COLUMN_KEYS),
+  label: z.string(),
+  visible: z.boolean().default(true),
+});
+export type UndertakingColumnConfig = {
+  key: UndertakingTableColumnKey;
+  label: string;
+  visible?: boolean;
+};
+
+export function defaultUndertakingColumns(
+  layout: "inline_table" | "standard" = "standard",
+): UndertakingColumnConfig[] {
+  if (layout === "inline_table") {
+    return [
+      { key: "row_number", label: "Sr. No.", visible: true },
+      { key: "name", label: "Name", visible: true },
+      { key: "nationality", label: "Nationality", visible: true },
+      { key: "designation", label: "Designation", visible: true },
+      { key: "document_id", label: "Passport No. / EID", visible: true },
+      { key: "eid_expiry", label: "EID Expiry", visible: false },
+      { key: "department", label: "Department", visible: false },
+      { key: "joining_date", label: "Joining Date", visible: false },
+      { key: "company_code", label: "Company Name", visible: true },
+    ];
+  }
+  return [
+    { key: "row_number", label: "S.No", visible: true },
+    { key: "name", label: "Name", visible: true },
+    { key: "designation", label: "Designation", visible: true },
+    { key: "nationality", label: "Nationality", visible: true },
+    { key: "document_id", label: "Emirates ID. No (EID)", visible: true },
+    { key: "eid_expiry", label: "EID (Expiry Date)", visible: true },
+    { key: "department", label: "Department", visible: false },
+    { key: "joining_date", label: "Joining Date", visible: false },
+    { key: "company_code", label: "Company Name", visible: true },
+  ];
+}
+
 export const letterFormSchema = z
   .object({
     type: z.enum(letterTypes),
@@ -97,6 +164,8 @@ export const letterFormSchema = z
     worker_overrides: z
       .record(z.string(), undertakingWorkerOverrideSchema)
       .default({}),
+    undertaking_visible_fields: z.record(z.string(), z.boolean()).optional(),
+    undertaking_columns: z.array(undertakingColumnSchema).optional(),
   })
   .superRefine((v, c) => {
     if (["experience", "relieving", "termination"].includes(v.type)) {
@@ -433,29 +502,112 @@ export function defaultCompanyCode(name: string): string {
 const cleanUndertakingText = (value: string) =>
   value.replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\t+/g, " ").trim();
 
+const cleanUpper = (value: string) => cleanUndertakingText(value).toUpperCase();
+
+const COLUMN_WEIGHT_BY_KEY: Record<UndertakingTableColumnKey, number> = {
+  row_number: 36,
+  name: 118,
+  designation: 76,
+  nationality: 68,
+  document_id: 108,
+  eid_expiry: 72,
+  department: 74,
+  joining_date: 72,
+  company_code: 66,
+};
+
+function buildCustomUndertakingTable(
+  columns: readonly UndertakingColumnConfig[],
+  workers: readonly Employee[],
+  overrides: LetterForm["worker_overrides"],
+  orgName: string,
+  totalPtWidth: number,
+  dotRowNumber: boolean,
+) {
+  const active = columns.filter((c) => c.visible !== false);
+  const cols = active.length > 0 ? active : [columns[0]!];
+  const totalWeight =
+    cols.reduce((s, c) => s + (COLUMN_WEIGHT_BY_KEY[c.key] ?? 75), 0) || 1;
+  const columnWidths = cols.map((c) =>
+    Math.max(28, Math.round(((COLUMN_WEIGHT_BY_KEY[c.key] ?? 75) / totalWeight) * totalPtWidth)),
+  );
+  const defaultCode = defaultCompanyCode(orgName);
+
+  const cellValue = (e: Employee, i: number, key: UndertakingTableColumnKey): string => {
+    const override = overrides?.[String(e.id)] ?? {};
+    const empExtra = e as Employee & {
+      passport_expiry?: string;
+      visa_expiry?: string;
+    };
+    switch (key) {
+      case "row_number":
+        return dotRowNumber ? `${i + 1}.` : String(i + 1);
+      case "name":
+        return cleanUpper(override.name?.trim() || e.name);
+      case "designation":
+        return cleanUpper(override.designation?.trim() || e.role || "WORKER");
+      case "nationality":
+        return cleanUpper(override.nationality?.trim() || e.nationality || "INDIAN");
+      case "document_id":
+        return cleanUpper(override.national_id?.trim() || documentId(e));
+      case "eid_expiry": {
+        const rawExpiry = cleanUndertakingText(
+          override.eid_expiry?.trim() ||
+            empExtra.passport_expiry ||
+            empExtra.visa_expiry ||
+            "",
+        );
+        const formatted = rawExpiry.includes("-")
+          ? rawExpiry.split("-").reverse().join("/")
+          : rawExpiry;
+        return formatted.toUpperCase();
+      }
+      case "department":
+        return cleanUpper(e.department ?? "");
+      case "joining_date":
+        return cleanUpper(e.joining_date ?? "");
+      case "company_code":
+        return cleanUpper(override.company_name?.trim() || defaultCode);
+    }
+  };
+
+  return customTable({
+    headers: cols.map((c) => c.label.trim() || c.key),
+    columnWidths,
+    rows: workers.map((e, i) => cols.map((c) => cellValue(e, i, c.key))),
+    showSubtotal: false,
+    showTotal: false,
+  });
+}
+
 export function undertakingSpec(
   org: Org,
   v: LetterForm,
   workers: Employee[],
 ): PdfDocumentSpec {
+  const showField = (key: UndertakingOptionalFieldKey) =>
+    v.undertaking_visible_fields?.[key] !== false;
   const issueDateFormatted = v.issue_date.includes("-")
     ? v.issue_date.split("-").reverse().join("/")
     : v.issue_date;
   const issueDateDot = issueDateFormatted.replaceAll("/", ".");
   const cleanClientName = cleanUndertakingText(v.client_name);
+  const rawClientShort = showField("client_short_name")
+    ? cleanUndertakingText(v.client_short_name ?? "")
+    : "";
   const clientShort =
-    cleanUndertakingText(v.client_short_name ?? "") ||
-    cleanClientName.split(/\s+/)[0] ||
-    cleanClientName;
+    rawClientShort || cleanClientName.split(/\s+/)[0] || cleanClientName;
   const companyName = cleanUndertakingText(v.company_name ?? "") || cleanUndertakingText(org.name);
-  const cleanProject = cleanUndertakingText(v.project ?? "");
+  const cleanProject = showField("project") ? cleanUndertakingText(v.project ?? "") : "";
   const projectSite =
-    cleanUndertakingText(v.project_site ?? "") || cleanProject || "project";
-  const cleanAttn = cleanUndertakingText(v.attn ?? "");
-  const cleanAddress = cleanUndertakingText(v.client_address ?? "");
-  const cleanPoBox = cleanUndertakingText(v.po_box ?? "");
-  const cleanHrName = cleanUndertakingText(v.hr_name ?? "");
-  const cleanDetails = cleanUndertakingText(v.details ?? "");
+    (showField("project_site") ? cleanUndertakingText(v.project_site ?? "") : "") ||
+    cleanProject ||
+    "project";
+  const cleanAttn = showField("attn") ? cleanUndertakingText(v.attn ?? "") : "";
+  const cleanAddress = showField("client_address") ? cleanUndertakingText(v.client_address ?? "") : "";
+  const cleanPoBox = showField("po_box") ? cleanUndertakingText(v.po_box ?? "") : "";
+  const cleanHrName = showField("hr_name") ? cleanUndertakingText(v.hr_name ?? "") : "";
+  const cleanDetails = showField("details") ? cleanUndertakingText(v.details ?? "") : "";
 
   const withPageOneTitle = (
     spec: PdfDocumentSpec,
@@ -471,11 +623,11 @@ export function undertakingSpec(
     return spec;
   };
 
-  const cleanUpper = (value: string) => cleanUndertakingText(value).toUpperCase();
-
   const useInlineTemplate =
     v.pdf_layout === "undertaking_inline" ||
     v.undertaking_template === "inline_table";
+
+  const configuredCols = v.undertaking_columns?.length ? v.undertaking_columns : null;
 
   if (useInlineTemplate) {
     const attentionLine = cleanAttn
@@ -511,43 +663,52 @@ export function undertakingSpec(
       {
         type: "table",
         currency: org.currency,
-        table: customTable({
-          headers: [
-            "Sr. No.",
-            "Name",
-            "Nationality",
-            "Designation",
-            "Passport No. / EID",
-            "Company Name",
-          ],
-          columnWidths: [38, 122, 75, 85, 105, 70],
-          rows: workers.map((e, i) => {
-            const override = v.worker_overrides?.[String(e.id)] ?? {};
-            const name = cleanUpper(override.name?.trim() || e.name);
-            const designation = cleanUpper(
-              override.designation?.trim() || e.role || "WORKER",
-            );
-            const nationality = cleanUpper(
-              override.nationality?.trim() || e.nationality || "INDIAN",
-            );
-            const eidOrPassport = cleanUpper(
-              override.national_id?.trim() || documentId(e),
-            );
-            const company = cleanUpper(
-              override.company_name?.trim() || defaultCompanyCode(org.name),
-            );
-            return [
-              `${i + 1}.`,
-              name,
-              nationality,
-              designation,
-              eidOrPassport,
-              company,
-            ];
-          }),
-          showSubtotal: false,
-          showTotal: false,
-        }),
+        table: configuredCols
+          ? buildCustomUndertakingTable(
+              configuredCols,
+              workers,
+              v.worker_overrides,
+              org.name,
+              495,
+              true,
+            )
+          : customTable({
+              headers: [
+                "Sr. No.",
+                "Name",
+                "Nationality",
+                "Designation",
+                "Passport No. / EID",
+                "Company Name",
+              ],
+              columnWidths: [38, 122, 75, 85, 105, 70],
+              rows: workers.map((e, i) => {
+                const override = v.worker_overrides?.[String(e.id)] ?? {};
+                const name = cleanUpper(override.name?.trim() || e.name);
+                const designation = cleanUpper(
+                  override.designation?.trim() || e.role || "WORKER",
+                );
+                const nationality = cleanUpper(
+                  override.nationality?.trim() || e.nationality || "INDIAN",
+                );
+                const eidOrPassport = cleanUpper(
+                  override.national_id?.trim() || documentId(e),
+                );
+                const company = cleanUpper(
+                  override.company_name?.trim() || defaultCompanyCode(org.name),
+                );
+                return [
+                  `${i + 1}.`,
+                  name,
+                  nationality,
+                  designation,
+                  eidOrPassport,
+                  company,
+                ];
+              }),
+              showSubtotal: false,
+              showTotal: false,
+            }),
       },
       { type: "spacer", height: 8 },
       text(
@@ -587,6 +748,7 @@ export function undertakingSpec(
     text(
       `I would like the following workers of our organization (M/s ${companyName}) to work with your company (M/s. ${clientShort}) for the above-mentioned project.`,
     ),
+    ...(cleanDetails ? [text(cleanDetails)] : []),
     text("Our scope of works for this project entails the following:", true),
     text(
       "As we embark on this project, during carrying out the above-mentioned scope of work, we commit to the following responsibilities:",
@@ -608,56 +770,65 @@ export function undertakingSpec(
     {
       type: "table",
       currency: org.currency,
-      table: customTable({
-        headers: [
-          "S.No",
-          "Name",
-          "Designation",
-          "Nationality",
-          "Emirates ID. No (EID)",
-          "EID (Expiry Date)",
-          "Company Name",
-        ],
-        columnWidths: [35, 105, 65, 60, 110, 70, 60],
-        rows: workers.map((e, i) => {
-          const override = v.worker_overrides?.[String(e.id)] ?? {};
-          const name = cleanUpper(override.name?.trim() || e.name);
-          const designation = cleanUpper(
-            override.designation?.trim() || e.role || "WORKER",
-          );
-          const nationality = cleanUpper(
-            override.nationality?.trim() || e.nationality || "INDIAN",
-          );
-          const eid = cleanUpper(
-            override.national_id?.trim() || documentId(e),
-          );
-          const rawExpiry = cleanUndertakingText(
-            override.eid_expiry?.trim() ||
-              (e as { passport_expiry?: string; visa_expiry?: string })
-                .passport_expiry ||
-              (e as { passport_expiry?: string; visa_expiry?: string })
-                .visa_expiry ||
-              "",
-          );
-          const formattedExpiry = rawExpiry.includes("-")
-            ? rawExpiry.split("-").reverse().join("/")
-            : rawExpiry;
-          const company = cleanUpper(
-            override.company_name?.trim() || defaultCompanyCode(org.name),
-          );
-          return [
-            String(i + 1),
-            name,
-            designation,
-            nationality,
-            eid,
-            formattedExpiry.toUpperCase(),
-            company,
-          ];
-        }),
-        showSubtotal: false,
-        showTotal: false,
-      }),
+      table: configuredCols
+        ? buildCustomUndertakingTable(
+            configuredCols,
+            workers,
+            v.worker_overrides,
+            org.name,
+            505,
+            false,
+          )
+        : customTable({
+            headers: [
+              "S.No",
+              "Name",
+              "Designation",
+              "Nationality",
+              "Emirates ID. No (EID)",
+              "EID (Expiry Date)",
+              "Company Name",
+            ],
+            columnWidths: [35, 105, 65, 60, 110, 70, 60],
+            rows: workers.map((e, i) => {
+              const override = v.worker_overrides?.[String(e.id)] ?? {};
+              const name = cleanUpper(override.name?.trim() || e.name);
+              const designation = cleanUpper(
+                override.designation?.trim() || e.role || "WORKER",
+              );
+              const nationality = cleanUpper(
+                override.nationality?.trim() || e.nationality || "INDIAN",
+              );
+              const eid = cleanUpper(
+                override.national_id?.trim() || documentId(e),
+              );
+              const rawExpiry = cleanUndertakingText(
+                override.eid_expiry?.trim() ||
+                  (e as { passport_expiry?: string; visa_expiry?: string })
+                    .passport_expiry ||
+                  (e as { passport_expiry?: string; visa_expiry?: string })
+                    .visa_expiry ||
+                  "",
+              );
+              const formattedExpiry = rawExpiry.includes("-")
+                ? rawExpiry.split("-").reverse().join("/")
+                : rawExpiry;
+              const company = cleanUpper(
+                override.company_name?.trim() || defaultCompanyCode(org.name),
+              );
+              return [
+                String(i + 1),
+                name,
+                designation,
+                nationality,
+                eid,
+                formattedExpiry.toUpperCase(),
+                company,
+              ];
+            }),
+            showSubtotal: false,
+            showTotal: false,
+          }),
     },
   ];
 
@@ -726,6 +897,12 @@ export function letterMetadata(
           worker_overrides: v.worker_overrides,
           pdf_layout: v.pdf_layout,
           undertaking_template: v.undertaking_template ?? "standard",
+          ...(v.undertaking_visible_fields
+            ? { undertaking_visible_fields: v.undertaking_visible_fields }
+            : {}),
+          ...(v.undertaking_columns?.length
+            ? { undertaking_columns: v.undertaking_columns }
+            : {}),
           ...(template ? { template_id: template.id, template_name: template.name } : {}),
         }
       : {

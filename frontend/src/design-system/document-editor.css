@@ -971,15 +971,21 @@
   border-radius: var(--radius-panel);
   background: var(--surface);
 }
-.document-editor-standard-table .document-editor-cell-input.input {
+.document-editor-standard-table .document-editor-cell-input.input,
+.document-editor-standard-table .document-editor-cell-input.textarea {
   min-block-size: var(--control-sm);
   padding: var(--space-4) var(--space-8);
   border-color: transparent;
   background: transparent;
   font-size: var(--font-small);
+  line-height: 1.4;
 }
 .document-editor-standard-table
   .document-editor-cell-input.input:not(:disabled):not(
+    [aria-invalid="true"]
+  ):hover,
+.document-editor-standard-table
+  .document-editor-cell-input.textarea:not(:disabled):not(
     [aria-invalid="true"]
   ):hover {
   border-color: var(--border);
@@ -987,12 +993,18 @@
 .document-editor-standard-table
   .document-editor-cell-input.input:not(:disabled):not(
     [aria-invalid="true"]
+  ):focus-visible,
+.document-editor-standard-table
+  .document-editor-cell-input.textarea:not(:disabled):not(
+    [aria-invalid="true"]
   ):focus-visible {
   border-color: var(--focus-ring);
   background: var(--surface);
 }
 .document-editor-standard-table
-  .document-editor-cell-input.input[aria-invalid="true"] {
+  .document-editor-cell-input.input[aria-invalid="true"],
+.document-editor-standard-table
+  .document-editor-cell-input.textarea[aria-invalid="true"] {
   border-color: var(--danger-fg);
 }
 .document-editor-cell-number.input {

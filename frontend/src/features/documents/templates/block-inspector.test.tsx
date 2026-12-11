@@ -318,7 +318,7 @@ describe("BlockInspector", () => {
     expect(sig.columns[1]?.stamp).toBe(true);
   });
 
-  it("edits bank details, payment terms and company header settings", async () => {
+  it("edits bank details layout, payment terms and company header settings", async () => {
     const user = userEvent.setup();
     const bank = render(
       <Harness
@@ -333,8 +333,8 @@ describe("BlockInspector", () => {
         })}
       />,
     );
-    fireEvent.change(screen.getByLabelText("IBAN"), { target: { value: "AE00" } });
-    expect(findBlock(current(), "b")).toMatchObject({ iban: "AE00" });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Wire Instructions" } });
+    expect(findBlock(current(), "b")).toMatchObject({ title: "Wire Instructions" });
     bank.unmount();
 
     const terms = render(

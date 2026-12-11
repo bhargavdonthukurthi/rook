@@ -41,6 +41,7 @@ describe("source financial contracts", () => {
     expect(d.dueDate).toBe("2026-10-10");
     expect(d.retentionReleaseDate).toBe("2027-10-10");
     expect(d.paymentTerms).toBe("Own wording");
+    expect(d.bankDetails).toBe("");
     expect(newDocument(org, "quote", "2026-10-10").showSubtotal).toBe(false);
   });
   it("reads server currency and preserves conflicting metadata in exact payload", () => {

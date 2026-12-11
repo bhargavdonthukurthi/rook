@@ -546,6 +546,31 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     const totalRows: number[] = [];
     /** Position in `out` of the retention line, when one printed. */
     let retentionAt: number | undefined;
+    let firstSummaryIdx: number | null = null;
+    let firstBalanceIdx: number | null = null;
+    const markSummary = (kind: WaterfallTotalsBlock["items"][number]["kind"]) => {
+      if (
+        firstSummaryIdx === null &&
+        (kind === "gross_total" ||
+          kind === "grand_total" ||
+          kind === "retention" ||
+          kind === "balance_due")
+      ) {
+        firstSummaryIdx = out.length;
+      }
+      if (firstBalanceIdx === null && kind === "balance_due") {
+        firstBalanceIdx = out.length;
+      }
+    };
+    const insertMoney = (idx: number, row: PdfMoney) => {
+      out.splice(idx, 0, row);
+      for (let i = 0; i < totalRows.length; i++) {
+        if (totalRows[i]! >= idx) totalRows[i] = totalRows[i]! + 1;
+      }
+      if (retentionAt !== undefined && retentionAt >= idx) retentionAt += 1;
+      if (firstSummaryIdx !== null && firstSummaryIdx >= idx) firstSummaryIdx += 1;
+      if (firstBalanceIdx !== null && firstBalanceIdx >= idx) firstBalanceIdx += 1;
+    };
     const done = new Set<string>();
     const once = (kind: string) => {
       if (done.has(kind)) return false;
@@ -643,10 +668,14 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             )
           )
             break;
-          if (once("total")) money(label, b.total, boxTotal, true);
+          if (once("total")) {
+            markSummary(item.kind);
+            money(label, b.total, boxTotal, true);
+          }
           break;
         case "retention":
           if (d.retentionPercent && once("retention")) {
+            markSummary("retention");
             // The ruled look prints the amount before retention first, as the Flutter summary does.
             if (ruled && !done.has("total"))
               money(fixedText(lang, "gross_total"), b.total);
@@ -670,8 +699,10 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           }
           break;
         case "balance_due":
-          if ((d.kind === "invoice" || schema.kind === "sales_receipt") && once("balance"))
+          if ((d.kind === "invoice" || schema.kind === "sales_receipt") && once("balance")) {
+            markSummary("balance_due");
             money(label, b.balance, isCorporate || isSubcontractor || boxTotal, true);
+          }
           break;
         case "custom":
           if (item.customValue !== undefined && once(`custom:${item.id}`))
@@ -681,6 +712,27 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           // advance_recovery, previously_certified: a document holds no such amounts.
           break;
       }
+    }
+    // Safeguard: never silently drop non-zero shipping, adjustment, or round off charges when a saved or legacy
+    // template omitted or hid that waterfall row while Total / Balance Due still includes it.
+    const missingCharges: PdfMoney[] = [];
+    const queueMissing = (label: string, minor: number) => {
+      missingCharges.push({
+        type: "money",
+        label,
+        minor,
+        currency,
+        boxed: false,
+        ...(ruled ? { ruled: "row" as const } : {}),
+      });
+    };
+    if (b.shipping && once("shipping")) queueMissing("Shipping", b.shipping);
+    if (b.adjustment && once("adjustment")) queueMissing("Adjustment", b.adjustment);
+    if (b.roundOff && once("round_off")) queueMissing("Round off", b.roundOff);
+    let chargeInsertAt = firstSummaryIdx ?? out.length;
+    for (const row of missingCharges) {
+      insertMoney(chargeInsertAt, row);
+      chargeInsertAt += 1;
     }
     if (ruled) closeRuledTotals();
     // The document's total (saved server amount when there is one) in words, under the totals; nothing for a total that
@@ -1100,6 +1152,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
       case "bank_details": {
         // The settings panel's Bank details switch has no block of its own: off hides every bank block.
         if (tmpl.showBankDetails === false) return [];
+        const orgBankRaw = (org as Record<string, unknown> | undefined)?.bank_details;
+        const orgBank = typeof orgBankRaw === "string" ? orgBankRaw.trim() : "";
         const fields = [
           [fixedText(lang, "account_name"), block.accountName],
           [fixedText(lang, "account_number"), block.accountNumber],
@@ -1109,7 +1163,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           [fixedText(lang, "swift"), block.swiftCode ?? ""],
         ].filter(([, v]) => v?.trim());
         const own = fields.map(([k, v]) => `${k}: ${v}`).join("\n");
-        const body = d.bankDetails.trim() || own;
+        const resolvedText = d.bankDetails.trim() || orgBank;
+        const body = resolvedText || own;
         if (!body) return [];
         // The Flutter box: an intro sentence and a label : value table in a 1 pt frame. Inside a side-by-side cell
         // (which cannot hold a box) the block prints as plain lines.
@@ -1126,8 +1181,8 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
             {
               type: "box",
               ...(intro ? { intro } : {}),
-              rows: d.bankDetails.trim()
-                ? bankRowsOf(d.bankDetails.split(/\r?\n/))
+              rows: resolvedText
+                ? bankRowsOf(resolvedText.split(/\r?\n/))
                 : fields.map(([label, value]) => ({ label: label!, value: value!.trim() })),
             },
           ];

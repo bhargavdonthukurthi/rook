@@ -351,14 +351,26 @@ export function DocumentEditor({
       setNotice("");
       setFailure(null);
       try {
+        const draft = composed(v);
+        const orgBank =
+          typeof organization.bank_details === "string"
+            ? organization.bank_details.trim()
+            : "";
+        const finalizedDraft =
+          mode === "issue" &&
+          base.kind === "invoice" &&
+          !draft.bankDetails.trim() &&
+          orgBank
+            ? { ...draft, bankDetails: orgBank }
+            : draft;
         await adopt(
-          await workflow.save(composed(v), version, mode, canManage(role)),
+          await workflow.save(finalizedDraft, version, mode, canManage(role)),
         );
       } finally {
         if (active()) setPending(false);
       }
     },
-    [pending, adopt, workflow, composed, version, role, active],
+    [pending, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind],
   );
   async function previewPdf() {
     if (pending) return;
@@ -926,6 +938,11 @@ export function DocumentEditor({
               form={form}
               locked={fieldsLocked}
               kind={initial.kind}
+              sharedBankDetails={
+                typeof organization.bank_details === "string"
+                  ? organization.bank_details
+                  : ""
+              }
             />
           </fieldset>
           {saved?.storage_key && (
