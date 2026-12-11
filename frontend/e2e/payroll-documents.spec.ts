@@ -9,7 +9,7 @@ import { chooseOption } from "./fixtures/select";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, StandardFonts, degrees, rgb } from "pdf-lib";
 import { chooseOrganization } from "./fixtures/org-switcher";
 const api = "http://127.0.0.1:4185";
 const artifacts =
@@ -399,10 +399,9 @@ test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboar
   await expect(
     page.getByRole("img", { name: "Document page 2", exact: true }),
   ).toBeVisible();
-  // Multi-page documents get an "Apply to" scope; the default stamps only the previewed page,
-  // which is what the unchanged-pages hashes below rely on.
-  await expect(page.getByLabel("Apply to", { exact: true })).toHaveValue(
-    "This page (page 2)",
+  // Both marks default to the previewed page.
+  await expect(page.getByLabel("Company stamp pages", { exact: true })).toHaveValue(
+    "Current page (2)",
   );
   await openCoordinates(page);
   await page.getByLabel("Show stamp", { exact: true }).check();
@@ -433,15 +432,10 @@ test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboar
   expect(
     Number(await page.getByLabel("stamp x (%)", { exact: true }).inputValue()),
   ).toBeCloseTo(61, 0);
-  const resize = page.getByRole("button", {
-    name: "Resize stamp",
-    exact: true,
-  });
-  await resize.focus();
-  await page.keyboard.press("ArrowRight");
   await expect(page.getByLabel("stamp width (%)", { exact: true })).toHaveValue(
-    "21",
+    "20",
   );
+  await expect(page.getByRole("button", { name: "Resize stamp", exact: true })).toHaveCount(0);
   await downloadPdf(
     page,
     "Export stamped PDF",
@@ -466,6 +460,54 @@ test("built stamper accepts bounded SVG, selected rotated PDF page, drag keyboar
   expect(await hash("selected", 2)).not.toBe(await hash("baseline", 2));
   await visual(page, `stamper-${info.project.name}`);
   expect(errors).toEqual([]);
+});
+
+test("stamper independently applies linked marks and moves without resizing on mobile and desktop", async ({ page, request }) => {
+  test.setTimeout(120000);
+  await login(page, request);
+  await page.goto("/org/21/doc_stamper");
+  const source = await PDFDocument.create();
+  source.addPage([300, 400]);
+  source.addPage([400, 300]).setRotation(degrees(90));
+  source.addPage([350, 500]);
+  await page.getByLabel("Upload document", { exact: true }).setInputFiles({
+    name: "multi-page.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await source.save()),
+  });
+  await expect(page.getByRole("img", { name: "Document page 1" })).toBeVisible();
+  await chooseOption(page.getByLabel("Company stamp pages"), "All pages (3)");
+  await chooseOption(page.getByLabel("Signature pages"), "Selected pages");
+  const selection = page.getByLabel("Signature selected pages");
+  await selection.fill("2-3");
+  await expect(page.getByText("SIGNATURE · PREVIEW ONLY")).toBeVisible();
+
+  for (const width of [375, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openCoordinates(page);
+    const move = page.getByRole("button", { name: "Move stamp", exact: true });
+    await move.scrollIntoViewIfNeeded();
+    const box = await move.boundingBox();
+    if (!box) throw Error("Placement geometry unavailable");
+    const beforeWidth = await page.getByLabel("stamp width (%)").inputValue();
+    const beforeHeight = await page.getByLabel("stamp height (%)").inputValue();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 - 12, box.y + box.height / 2 - 8, { steps: 3 });
+    await page.mouse.up();
+    await expect(page.getByLabel("stamp width (%)")).toHaveValue(beforeWidth);
+    await expect(page.getByLabel("stamp height (%)")).toHaveValue(beforeHeight);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect((await new AxeBuilder({ page }).include(".stamper-split-layout").analyze()).violations).toEqual([]);
+  }
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByRole("img", { name: "Document page 2" })).toBeVisible();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export stamped PDF" }).click();
+  const path = await (await pending).path();
+  if (!path) throw Error("Export download unavailable");
+  const output = await PDFDocument.load(await readFile(path));
+  expect(output.getPages().map((p) => p.node.Resources()?.lookupMaybe(PDFName.of("XObject"), PDFDict)?.keys().length ?? 0)).toEqual([1, 2, 2]);
 });
 test("built viewer/module denial and late payroll response after organization switch", async ({
   page,

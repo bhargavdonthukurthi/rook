@@ -10,11 +10,33 @@
 }
 
 .stamper-empty-container {
-  max-width: 860px;
-  margin: var(--space-24) auto var(--space-48);
+  max-width: 960px;
+  margin: 0 auto var(--space-48);
   display: flex;
   flex-direction: column;
   gap: var(--space-24);
+}
+
+.stamper-workflow-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding-bottom: var(--space-16);
+  border-bottom: 1px solid var(--border);
+}
+.stamper-workflow-intro h2 {
+  font-size: var(--font-h2);
+  line-height: var(--line-h2);
+  margin: var(--space-4) 0;
+}
+.stamper-privacy-note {
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-badge);
+  color: var(--text-secondary);
+  font-size: var(--font-small);
 }
 
 /* Drag & drop zone. The file input covers the whole zone and is the keyboard control. */
@@ -56,7 +78,7 @@
   gap: var(--space-8);
   pointer-events: none;
 }
-.stamper-dropzone-body h2 {
+.stamper-dropzone-body h3 {
   font-size: var(--font-h2);
   line-height: var(--line-h2);
 }
@@ -205,17 +227,20 @@
 .stamper-split-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "preview" "controls";
   gap: var(--space-16);
   align-items: start;
 }
 @media (min-width: 1024px) {
   .stamper-split-layout {
-    grid-template-columns: 360px minmax(0, 1fr);
+    grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
+    grid-template-areas: "controls preview";
   }
 }
 .stamper-sidebar {
+  grid-area: controls;
   display: grid;
-  gap: var(--space-16);
+  gap: var(--space-8);
   min-width: 0;
 }
 .stamper-sidebar .detail-panel {
@@ -241,12 +266,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.stamper-pager {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
 }
 .stamper-pager-buttons {
   display: flex;
@@ -344,6 +363,26 @@
 }
 
 /* Canvas area (specialised region). */
+.stamper-preview {
+  grid-area: preview;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--surface);
+}
+.stamper-preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--border);
+}
+.stamper-preview-heading h2 {
+  font-size: var(--font-body);
+  font-weight: 600;
+}
 .stamp-canvas-wrapper {
   display: flex;
   justify-content: center;
@@ -351,8 +390,6 @@
   min-height: 540px;
   min-width: 0;
   background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
   padding: var(--space-16);
   overflow-x: auto;
 }
@@ -395,6 +432,9 @@
 .stamp-mark-signature:hover,
 .stamp-mark-signature:focus-within {
   background: color-mix(in srgb, var(--success-fg) 4%, transparent);
+}
+.stamp-mark.is-preview-only {
+  border-style: dotted;
 }
 .stamp-handle-badge {
   position: absolute;
@@ -454,36 +494,6 @@
   object-fit: contain;
   pointer-events: none;
   transition: opacity var(--motion-fast) ease-out;
-}
-.stamp-resize {
-  position: absolute;
-  right: calc(var(--space-8) * -1);
-  bottom: calc(var(--space-8) * -1);
-  width: var(--space-24);
-  height: var(--space-24);
-  min-width: var(--space-24);
-  min-height: var(--space-24);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--control-border);
-  border-radius: 50%;
-  color: var(--text-primary);
-  background: var(--surface);
-  box-shadow: var(--shadow-control);
-  cursor: nwse-resize;
-  touch-action: none;
-  font-size: var(--font-small);
-  font-weight: 600;
-  z-index: 3;
-}
-@media (pointer: coarse) {
-  .stamp-resize {
-    width: var(--touch-target);
-    height: var(--touch-target);
-    min-width: var(--touch-target);
-    min-height: var(--touch-target);
-  }
 }
 .stamp-mark button:focus-visible {
   outline: 2px solid var(--focus-ring);

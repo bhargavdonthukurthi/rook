@@ -2,27 +2,24 @@ import { beforeAll, afterAll, afterEach, test, expect, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
-import { chooseOption, optionLabels, shownOption } from "../../test/select";
+import { chooseOption, shownOption } from "../../test/select";
 import * as files from "./files";
 import * as exporter from "./export";
 import type { PdfImage } from "../../document-engine";
 
-// The native browser suite verifies real PDF bytes; here only the operating-system save boundary is replaced.
 const saved = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("../../api/render-branded", () => ({
-  renderBrandedPdf: async () => new Blob(["pdf"], { type: "application/pdf" }),
-  saveLocalPdf: saved,
-}));
+vi.mock("../../api/render-branded", () => ({ saveLocalPdf: saved }));
 const image: PdfImage = { format: "png", bytes: new Uint8Array([1]) };
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterAll(() => server.close());
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   saved.mockClear();
 });
 async function setup(pages: number) {
-  vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:scope");
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:scope");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   vi.spyOn(files, "readMark").mockResolvedValue(image);
   vi.spyOn(files, "readLocalDocument").mockResolvedValue({
@@ -49,111 +46,165 @@ async function setup(pages: number) {
   );
   return { user, stamp };
 }
-test("single-page documents have no page scope control", async () => {
-  await setup(1);
-  expect(screen.queryByLabelText("Apply to")).toBeNull();
-});
-test("apply-to defaults to this page, offers all and last pages, and exports with the chosen scope", async () => {
+
+test("separate linked scopes export only their own target pages and reset on document replacement", async () => {
   const { user, stamp } = await setup(3);
-  const scope = screen.getByLabelText("Apply to");
-  expect(shownOption(scope)).toBe("This page (page 1)");
-  expect(await optionLabels(user, scope)).toEqual([
-    "This page (page 1)",
-    "Custom pages",
-    "Per-page placement",
-    "All pages (3)",
-    "Last page (page 3)",
-  ]);
-
-  // Default scope keeps the previous behaviour: only the previewed page is stamped.
-  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
-  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
-  expect(stamp.mock.calls[0]![3]).toBe("selected");
-  expect(
-    await screen.findByText(/Marks were applied to page 1\./),
-  ).toBeVisible();
-
-  await chooseOption(user, scope, "All pages (3)");
-  expect(screen.getAllByText("Applied on all 3 pages")).toHaveLength(2);
-  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
-  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(2));
-  expect(stamp.mock.calls[1]![3]).toBe("all");
-  // Success feedback sits in the action bar next to the Export button, not at the end of the page.
-  const notice = await screen.findByText(/Marks were applied to all 3 pages\./);
-  expect(notice.closest(".form-actions")).toContainElement(
-    screen.getByRole("button", { name: "Export stamped PDF" }),
-  );
-
-  await chooseOption(user, scope, "Last page (page 3)");
-  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
-  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(3));
-  expect(stamp.mock.calls[2]![3]).toBe("last");
-  expect(
-    await screen.findByText(/applied to the last page \(page 3\)\./),
-  ).toBeVisible();
-  expect(saved).toHaveBeenCalledTimes(3);
-});
-test("loading another document resets the scope to this page", async () => {
-  const { user } = await setup(3);
-  await chooseOption(user, screen.getByLabelText("Apply to"), "All pages (3)");
-  await user.upload(
-    screen.getByLabelText("Upload document"),
-    new File(["pdf"], "second.pdf", { type: "application/pdf" }),
-  );
-  expect(shownOption(await screen.findByLabelText("Apply to"))).toBe(
-    "This page (page 1)",
-  );
-});
-test("canvas marks keep their keyboard alternatives", async () => {
-  const { user } = await setup(1);
-  const move = await screen.findByRole("button", { name: "Move stamp" });
-  expect(move).toHaveAccessibleDescription(/arrow keys to move/i);
-  move.focus();
-  await user.keyboard("{ArrowRight}");
-  await user.click(screen.getByText("Fine-tune coordinates & sizing (%)"));
-  expect(screen.getByLabelText("stamp x (%)")).toHaveValue(56);
-  expect(screen.getByRole("button", { name: "Resize stamp" })).toBeVisible();
-});
-
-test("custom pages and per-page placement export multiple chosen pages and preserve independent placements", async () => {
-  const { user, stamp } = await setup(3);
-  const scope = screen.getByLabelText("Apply to");
-
-  await chooseOption(user, scope, "Custom pages");
-  const pagesInput = screen.getByLabelText("Selected pages");
-  await user.clear(pagesInput);
-  await user.type(pagesInput, "1, 3");
-  expect(screen.getAllByText("Applied on 2 pages (1, 3)")).toHaveLength(2);
-  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
-  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
-  expect(stamp.mock.calls[0]![3]).toBe("custom");
-  expect(stamp.mock.calls[0]![4]).toEqual({ customPages: [0, 2] });
-  expect(
-    await screen.findByText(/Marks were applied to pages 1, 3\./),
-  ).toBeVisible();
-
-  await chooseOption(user, scope, "Per-page placement");
-  expect(screen.getByText("Stamped pages: 1")).toBeVisible();
+  const stampScope = screen.getByLabelText("Company stamp pages");
+  const signatureScope = screen.getByLabelText("Signature pages");
+  expect(shownOption(stampScope)).toBe("Current page (1)");
+  await chooseOption(user, stampScope, "All pages (3)");
+  await chooseOption(user, signatureScope, "Selected pages");
+  const range = screen.getByLabelText("Signature selected pages");
+  await user.clear(range);
+  await user.type(range, "2-3");
   await user.click(screen.getByRole("button", { name: "Next page" }));
   await screen.findByRole("img", { name: "Document page 2" });
-  // Page 2 starts with marks hidden until toggled on.
-  expect(screen.getByLabelText("Show stamp")).not.toBeChecked();
-  await user.click(screen.getByLabelText("Show signature"));
-  expect(screen.getByText("Stamped pages: 1-2")).toBeVisible();
-
+  const move = screen.getByRole("button", { name: "Move stamp" });
+  move.focus();
+  await user.keyboard("{ArrowRight}");
   await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
-  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(2));
-  expect(stamp.mock.calls[1]![3]).toBe("perPage");
-  expect(
-    await screen.findByText(/Marks were applied to pages 1-2\./),
-  ).toBeVisible();
+  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
+  const perPage = stamp.mock.calls[0]![4]!.perPage!;
+  expect([0, 1, 2].map((i) => perPage[i]!.stamp.show)).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  expect([0, 1, 2].map((i) => perPage[i]!.signature.show)).toEqual([
+    false,
+    true,
+    true,
+  ]);
+  expect([0, 1, 2].map((i) => perPage[i]!.stamp.x)).toEqual([0.56, 0.56, 0.56]);
+  await user.upload(
+    screen.getByLabelText("Upload document"),
+    new File(["pdf"], "other.pdf", { type: "application/pdf" }),
+  );
+  expect(shownOption(await screen.findByLabelText("Company stamp pages"))).toBe(
+    "Current page (1)",
+  );
+  expect(shownOption(screen.getByLabelText("Signature pages"))).toBe(
+    "Current page (1)",
+  );
 });
 
-test("mark opacity updates preview translucency", async () => {
-  await setup(1);
-  const slider = screen.getByLabelText("Stamp opacity");
-  fireEvent.change(slider, { target: { value: "55" } });
+test("per-page drafts are seeded, independently editable and retained across mode changes", async () => {
+  const { user, stamp } = await setup(3);
+  const scope = screen.getByLabelText("Company stamp pages");
+  await chooseOption(user, scope, "All pages (3)");
+  await chooseOption(user, scope, "Independent per-page placement");
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("img", { name: "Document page 2" });
+  expect(screen.getByLabelText("Show stamp")).toBeChecked();
+  screen.getByRole("button", { name: "Move stamp" }).focus();
+  await user.keyboard("{ArrowRight}");
+  await chooseOption(user, scope, "All pages (3)");
+  await chooseOption(user, scope, "Independent per-page placement");
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
+  const perPage = stamp.mock.calls[0]![4]!.perPage!;
+  expect([0, 1, 2].map((i) => perPage[i]!.stamp.x)).toEqual([0.55, 0.56, 0.55]);
+  expect([0, 1, 2].map((i) => perPage[i]!.signature.show)).toEqual([
+    false,
+    true,
+    false,
+  ]);
+});
+
+test("custom page selection seeds only those pages and copying a stamp leaves signature targets unchanged", async () => {
+  const { user, stamp } = await setup(3);
+  const scope = screen.getByLabelText("Company stamp pages");
+  await chooseOption(user, scope, "Selected pages");
+  const range = screen.getByLabelText("Company stamp selected pages");
+  await user.clear(range);
+  await user.type(range, "1, 3");
+  await chooseOption(user, scope, "Independent per-page placement");
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("img", { name: "Document page 2" });
+  expect(screen.getByLabelText("Show stamp")).not.toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByRole("img", { name: "Document page 3" });
+  expect(screen.getByLabelText("Show stamp")).toBeChecked();
+  await user.click(
+    screen.getByRole("button", { name: "Copy stamp on page 3 to all pages" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  await waitFor(() => expect(stamp).toHaveBeenCalledTimes(1));
+  const perPage = stamp.mock.calls[0]![4]!.perPage!;
+  expect([0, 1, 2].map((i) => perPage[i]!.stamp.show)).toEqual([
+    true,
+    true,
+    true,
+  ]);
+  expect([0, 1, 2].map((i) => perPage[i]!.signature.show)).toEqual([
+    false,
+    false,
+    true,
+  ]);
+});
+
+test("invalid and empty custom ranges block export for an enabled mark", async () => {
+  const { user, stamp } = await setup(3);
+  await chooseOption(
+    user,
+    screen.getByLabelText("Company stamp pages"),
+    "Selected pages",
+  );
+  const range = screen.getByLabelText("Company stamp selected pages");
+  await user.clear(range);
+  await user.type(range, "1, 9");
+  expect(screen.getByText(/Invalid page entry/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  expect(screen.getByText(/Correct the stamp page selection/)).toBeVisible();
+  expect(stamp).not.toHaveBeenCalled();
+  await user.clear(range);
+  await user.click(screen.getByRole("button", { name: "Export stamped PDF" }));
+  expect(stamp).not.toHaveBeenCalled();
+});
+
+test("marks have keyboard move and resize controls but no canvas resize handles", async () => {
+  const { user } = await setup(1);
+  const move = screen.getByRole("button", { name: "Move stamp" });
+  expect(move).toHaveAccessibleDescription(/arrow keys to move/i);
+  move.focus();
+  await user.keyboard("{ArrowRight}+");
+  await user.click(screen.getByText("Fine-tune coordinates & sizing (%)"));
+  expect(screen.getByLabelText("stamp x (%)")).toHaveValue(56);
+  expect(screen.getByLabelText("stamp width (%)")).toHaveValue(20);
+  expect(
+    screen.queryByRole("button", { name: /Resize (stamp|signature)/ }),
+  ).toBeNull();
+  fireEvent.change(screen.getByLabelText("Stamp opacity"), {
+    target: { value: "55" },
+  });
   expect(screen.getByRole("img", { name: "stamp" })).toHaveStyle({
     opacity: "0.55",
   });
+});
+
+test("pointer dragging changes position without changing mark dimensions", async () => {
+  vi.stubGlobal(
+    "PointerEvent",
+    class extends MouseEvent {
+      pointerId = 1;
+    },
+  );
+  const { user } = await setup(1);
+  const move = screen.getByRole("button", { name: "Move stamp" });
+  const canvas = screen.getByRole("group", {
+    name: "Stamp placement on page 1",
+  });
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 100),
+  );
+  move.setPointerCapture = vi.fn();
+  move.hasPointerCapture = vi.fn(() => true);
+  fireEvent.pointerDown(move, { pointerId: 1, clientX: 20, clientY: 20 });
+  fireEvent.pointerMove(move, { pointerId: 1, clientX: 60, clientY: 30 });
+  fireEvent.pointerUp(move, { pointerId: 1, clientX: 60, clientY: 30 });
+  await user.click(screen.getByText("Fine-tune coordinates & sizing (%)"));
+  expect(screen.getByLabelText("stamp x (%)")).toHaveValue(75);
+  expect(screen.getByLabelText("stamp y (%)")).toHaveValue(75);
+  expect(screen.getByLabelText("stamp width (%)")).toHaveValue(19);
+  expect(screen.getByLabelText("stamp height (%)")).toHaveValue(13.57);
 });

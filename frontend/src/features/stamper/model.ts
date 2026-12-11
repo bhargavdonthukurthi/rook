@@ -10,6 +10,79 @@ export type Mark = {
 export type PageMarks = { stamp: Mark; signature: Mark };
 export type Placement = PageMarks & { pageIndex: number };
 export type PerPagePlacements = Record<number, PageMarks>;
+export type MarkKey = "stamp" | "signature";
+export type MarkScope = "selected" | "custom" | "perPage" | "all" | "last";
+export type MarkPageSettings = {
+  scope: MarkScope;
+  customPages: number[];
+  pageRangeText: string;
+  pageRangeError: string;
+  perPage: Record<number, Mark>;
+  seeded: boolean;
+  customInitialized: boolean;
+};
+export type MarkSettings = Record<MarkKey, MarkPageSettings>;
+
+export function defaultMarkSettings(): MarkSettings {
+  const create = (): MarkPageSettings => ({
+    scope: "selected",
+    customPages: [0],
+    pageRangeText: "1",
+    pageRangeError: "",
+    perPage: {},
+    seeded: false,
+    customInitialized: false,
+  });
+  return { stamp: create(), signature: create() };
+}
+
+export function markTargetPages(
+  settings: MarkPageSettings,
+  pageCount: number,
+  pageIndex: number,
+): number[] {
+  switch (settings.scope) {
+    case "all":
+      return Array.from({ length: pageCount }, (_, i) => i);
+    case "last":
+      return pageCount ? [pageCount - 1] : [];
+    case "custom":
+      return settings.customPages.filter((i) => i >= 0 && i < pageCount);
+    case "perPage":
+      return Array.from({ length: pageCount }, (_, i) => i).filter(
+        (i) => settings.perPage[i]?.show,
+      );
+    case "selected":
+      return pageIndex >= 0 && pageIndex < pageCount ? [pageIndex] : [];
+  }
+}
+
+export function resolveMarkPlacements(
+  settings: MarkSettings,
+  placement: Placement,
+  pageCount: number,
+): PerPagePlacements {
+  const result: PerPagePlacements = {};
+  const targets = {
+    stamp: new Set(
+      markTargetPages(settings.stamp, pageCount, placement.pageIndex),
+    ),
+    signature: new Set(
+      markTargetPages(settings.signature, pageCount, placement.pageIndex),
+    ),
+  };
+  for (let i = 0; i < pageCount; i++) {
+    const resolve = (key: MarkKey): Mark => {
+      const mark =
+        settings[key].scope === "perPage"
+          ? (settings[key].perPage[i] ?? { ...placement[key], show: false })
+          : placement[key];
+      return { ...clampMark(mark), show: mark.show && targets[key].has(i) };
+    };
+    result[i] = { stamp: resolve("stamp"), signature: resolve("signature") };
+  }
+  return result;
+}
 export const defaultPlacement: Placement = {
   pageIndex: 0,
   stamp: {
@@ -106,9 +179,9 @@ export function parsePageSelection(
 }
 /** Format sorted 0-based page indexes as compact 1-based ranges (e.g. "1, 3, 5-7"). */
 export function formatPageSelection(indices: number[]): string {
-  const unique = [...new Set(indices.filter((n) => Number.isInteger(n) && n >= 0))].sort(
-    (a, b) => a - b,
-  );
+  const unique = [
+    ...new Set(indices.filter((n) => Number.isInteger(n) && n >= 0)),
+  ].sort((a, b) => a - b);
   if (!unique.length) return "";
   const parts: string[] = [];
   let start = unique[0]!;

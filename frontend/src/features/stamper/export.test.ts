@@ -1,7 +1,11 @@
 import { test, expect } from "vitest";
 import { PDFDocument, PDFName, PDFDict, degrees, StandardFonts } from "pdf-lib";
 import { stampPdfDocument, stampRasterPages, stampedPages } from "./export";
-import { defaultPlacement } from "./model";
+import {
+  defaultMarkSettings,
+  defaultPlacement,
+  resolveMarkPlacements,
+} from "./model";
 const png = {
   format: "png" as const,
   bytes: Uint8Array.from(
@@ -11,6 +15,49 @@ const png = {
     (c) => c.charCodeAt(0),
   ),
 };
+test("independent mark selections are honored by vector and raster exports", async () => {
+  const settings = defaultMarkSettings();
+  settings.stamp.scope = "all";
+  settings.signature.scope = "custom";
+  settings.signature.customPages = [1, 2];
+  const options = {
+    perPage: resolveMarkPlacements(settings, defaultPlacement, 3),
+  };
+  const source = await PDFDocument.create();
+  source.addPage([400, 600]);
+  source.addPage([700, 300]).setRotation(degrees(90));
+  source.addPage([500, 700]);
+  const vector = await stampPdfDocument(
+    new Uint8Array(await source.save()),
+    defaultPlacement,
+    { stamp: png, signature: png },
+    "perPage",
+    options,
+  );
+  const raster = await stampRasterPages(
+    [
+      { image: png, width: 400, height: 600 },
+      { image: png, width: 700, height: 300 },
+      { image: png, width: 500, height: 700 },
+    ],
+    defaultPlacement,
+    { stamp: png, signature: png },
+    "perPage",
+    options,
+  );
+  const counts = async (blob: Blob) =>
+    (await PDFDocument.load(await blob.arrayBuffer()))
+      .getPages()
+      .map(
+        (p) =>
+          p.node
+            .Resources()
+            ?.lookupMaybe(PDFName.of("XObject"), PDFDict)
+            ?.keys().length ?? 0,
+      );
+  expect(await counts(vector)).toEqual([1, 2, 2]);
+  expect(await counts(raster)).toEqual([2, 3, 3]);
+});
 test("raster export draws overlays only on selected page and preserves every page image and rotated visual dimensions", async () => {
   const blob = await stampRasterPages(
     [
@@ -144,7 +191,10 @@ test("vector PDF export preserves source pages, deduplicates embedded marks, and
   expect(ref3).toEqual(ref0);
   // Translucent opacity creates an ExtGState entry on stamped pages.
   expect(
-    customPdf.getPage(0).node.Resources()?.lookupMaybe(PDFName.of("ExtGState"), PDFDict)
+    customPdf
+      .getPage(0)
+      .node.Resources()
+      ?.lookupMaybe(PDFName.of("ExtGState"), PDFDict)
       ?.keys().length,
   ).toBeGreaterThan(0);
 
@@ -182,9 +232,9 @@ test("vector PDF export preserves source pages, deduplicates embedded marks, and
 });
 
 test("stampedPages resolves custom and perPage scopes accurately", () => {
-  expect(
-    stampedPages(5, 0, "custom", { customPages: [3, 1, 9, 1] }),
-  ).toEqual([1, 3]);
+  expect(stampedPages(5, 0, "custom", { customPages: [3, 1, 9, 1] })).toEqual([
+    1, 3,
+  ]);
   expect(
     stampedPages(4, 0, "perPage", {
       perPage: {

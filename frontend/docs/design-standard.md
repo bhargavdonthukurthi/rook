@@ -199,7 +199,7 @@ Template: L = List, R = Record, F = Form, D = Dashboard, X = documented speciali
 | `…/payroll/:runId` | R | period, pay date, status, workers, gross, net | Path (Draft→Calculated→Approved→Disbursed); Details; Roster; Exceptions | n/a | **review step before Approve** (totals, headcount, blockers vs acknowledgeable warnings, variance vs previous run), readable override rows (employee + date), reject reason, remove `text-white`/`bg-primary` overrides, localised copy |
 | payslip | R | employee, status, period, hours | Details; Trace; Notes | n/a | on-screen payslip preview, formatted dates/hours in PDF, prev/next, heading order, download error near action |
 | `…/letters` | L/F | n/a | `Tabs` Generator / History | Download, Delete | preview before archive, readable letter type labels, real error text, viewer lands on History |
-| `…/doc_stamper` | X | n/a | n/a | n/a | page scope all/last/selected, tokenise red/emerald, ≥12px type, toast on export, keep keyboard parity |
+| `…/doc_stamper` | X | n/a | n/a | n/a | Independent stamp/signature page scopes; linked and per-page placement, tokenised semantic tones, keyboard move/resize and export feedback |
 | `…/settings[/:s]` | F | n/a | grouped nav | n/a | hide or annotate denied sections, section search, confirm hiding modules, small tables use `embedded` variant |
 | `…/team`, `settings/team` | L | name, username, email, role, joined | n/a | Change role, Reset password, Remove | `aria-label` on kebab, disabled-reason tooltips, role as `StatusBadge`, `DateText`, role filter, toast |
 | `PendingFeature`/`UnknownPage`/`RouteError` | Auth-like | n/a | n/a | n/a | distinct 403 / 404 / offline / error pages inside `AppShell` with `id="main-content"` |
