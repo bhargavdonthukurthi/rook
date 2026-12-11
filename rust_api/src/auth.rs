@@ -1191,7 +1191,7 @@ impl OrgContext {
 
     /// Enforces that a module is enabled. Returns 403 Forbidden with
     /// `{"detail": "Module '<module>' is not enabled"}` if not enabled.
-    fn module_scope_prefix(module_name: &str) -> &'static str {
+    fn module_scope_prefix(module_name: &str) -> &str {
         let canonical = crate::modules::normalize_module_id(module_name);
         match canonical {
             "quotes" | "invoices" => "documents",
