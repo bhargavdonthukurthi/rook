@@ -80,6 +80,15 @@ export const payrollApi = {
       schema: payrollRunSchema,
       refresh: false,
     }),
+  reversePayment: (a: ApiClient, c: RequestContext, id: number, reason: string) =>
+    a.request(`${path(c, id)}/reverse-payment`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body: { no_payment_sent: true, reason },
+      schema: payrollRunSchema,
+      refresh: false,
+    }),
   cancel: (a: ApiClient, c: RequestContext, id: number) =>
     a.request(`${path(c, id)}/cancel`, {
       context: c,

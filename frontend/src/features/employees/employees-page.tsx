@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
+import { canManage } from "../../auth/permissions";
+import { financeApi } from "../../api/employee-finance";
 import {
   Plus,
   Users,
@@ -13,7 +18,6 @@ import {
   Phone,
   Calendar,
   Eye,
-  ArrowRight,
 } from "lucide-react";
 import {
   Badge,
@@ -23,7 +27,6 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
-  Dialog,
   EmptyState,
   FilterBar,
   FilterField,
@@ -50,6 +53,7 @@ import { moduleVisible } from "../../app/module-registry";
 import { canEditNonRetail } from "../../auth/permissions";
 import { safeMessage } from "../../api/errors";
 import { exponentForCurrency, toMinor } from "../../domain/money";
+import { localCalendarDate } from "../../domain/dates";
 import {
   workforceObligation,
   employeeDisplayName,
@@ -59,8 +63,8 @@ import {
   type Employee,
 } from "./model";
 import { useEmployees } from "./hooks";
+import { useMonthlyTimesheets } from "../timesheets/public";
 import { EmployeeDialog, QuickAddEmployeeDialog } from "./employee-dialog";
-import { EmployeeOverview } from "./employee-page";
 import { useEmployeeActions } from "./employee-actions";
 import { WorkerAvatar } from "./worker-avatar";
 import "./employees.css";
@@ -123,12 +127,33 @@ function SalaryCell({ row, fallback }: { row: Employee; fallback: string }) {
 }
 
 export default function EmployeesPage() {
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
+  const { store } = useAuth();
+  const currentMonth = localCalendarDate(
+    new Date(),
+    organization.timezone,
+  ).slice(0, 7);
+  const [year, month] = currentMonth.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year!, month!, 0)).getUTCDate();
+  const submittedTime = useMonthlyTimesheets(
+    {
+      status: "SUBMITTED",
+      start_date: `${currentMonth}-01`,
+      end_date: `${currentMonth}-${lastDay}`,
+    },
+    canManage(role) && moduleVisible("timesheets", modules, role),
+  );
+  const claims = useQuery({
+    queryKey: queryKey(context, "employee-finance", "all-reimbursements"),
+    queryFn: ({ signal }) =>
+      financeApi.list(store.api, context, "reimbursements", undefined, signal),
+    enabled: canManage(role),
+    retry: false,
+  });
   const query = useEmployees();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
-  const [overview, setOverview] = useState<Employee>();
   const actions = useEmployeeActions();
 
   // react-router's setSearchParams is not queued like setState; one tick can change several
@@ -137,7 +162,9 @@ export default function EmployeesPage() {
   useEffect(() => {
     latest.current = params;
   }, [params]);
-  const commit = (mutate: (next: URLSearchParams) => URLSearchParams | void) => {
+  const commit = (
+    mutate: (next: URLSearchParams) => URLSearchParams | void,
+  ) => {
     const draft = new URLSearchParams(latest.current);
     const next = mutate(draft) ?? draft;
     latest.current = next;
@@ -185,6 +212,9 @@ export default function EmployeesPage() {
     commit((next) => writeTableState(next, state));
 
   const all = query.data ?? [];
+  const pendingClaims = (claims.data ?? []).filter(
+    (claim) => claim.status === "SUBMITTED" || claim.status === "APPROVED",
+  );
   const obligation = workforceObligation(all, organization.currency);
 
   const activeCount = all.filter((r) => r.status === "Active").length;
@@ -310,7 +340,9 @@ export default function EmployeesPage() {
                 <WorkerBadge worker={emp.worker_type} />
               </span>
               {emp.employee_code && (
-                <span className="worker-identity-code">{emp.employee_code}</span>
+                <span className="worker-identity-code">
+                  {emp.employee_code}
+                </span>
               )}
             </div>
           </div>
@@ -391,9 +423,9 @@ export default function EmployeesPage() {
           <RowActions
             subject={employeeDisplayName(row.original)}
             primary={{
-              label: "Overview",
+              label: "View profile",
               icon: <Eye />,
-              onSelect: () => setOverview(row.original),
+              onSelect: () => navigate(workerPath(row.original)),
             }}
             items={actions.rowItems(row.original)}
           />
@@ -415,57 +447,60 @@ export default function EmployeesPage() {
     </Button>
   ) : undefined;
   const showTable = view === "table" || query.isPending || query.isError;
-  const { modules } = useWorkspace();
-
   return (
     <ListPage
+      className="employee-directory"
       title="Employees"
       description="Manage workforce records, roles, compensation, and compliance records."
       metrics={
-        <SummaryStrip>
-          <SummaryTile
-            label="Total workforce"
-            pending={query.isPending}
-            icon={Users}
-            tone="info"
-            value={all.length}
-            scope={`${activeCount} active · ${onLeaveCount} on leave · ${noticeCount} notice`}
-          />
-          <SummaryTile
-            label="Direct staff"
-            pending={query.isPending}
-            icon={Briefcase}
-            tone="success"
-            value={directStaff.length}
-            scope={`${activeDirectCount} active full-time/part-time`}
-          />
-          <SummaryTile
-            label="Contractors & Subs"
-            pending={query.isPending}
-            icon={UserCheck}
-            tone="neutral"
-            value={contractorStaff.length}
-            scope={`${activeContractorCount} active external contractors`}
-          />
-          <SummaryTile
-            label="Monthly base obligation"
-            pending={query.isPending}
-            icon={Banknote}
-            tone="warning"
-            value={
-              obligation.amounts.length ? (
-                obligation.amounts.map((a) => (
-                  <div key={a.currency}>
-                    <MoneyText minor={a.minor} currency={a.currency} />
-                  </div>
-                ))
-              ) : (
-                <span className="summary-tile-empty">No visible fixed pay</span>
-              )
-            }
-            scope={`${obligation.variable} variable/hourly · ${obligation.hidden} hidden PII`}
-          />
-        </SummaryStrip>
+        <div className="employee-directory-summary">
+          <SummaryStrip>
+            <SummaryTile
+              label="Total workforce"
+              pending={query.isPending}
+              icon={Users}
+              tone="info"
+              value={all.length}
+              scope={`${activeCount} active · ${onLeaveCount} on leave · ${noticeCount} notice`}
+            />
+            <SummaryTile
+              label="Direct staff"
+              pending={query.isPending}
+              icon={Briefcase}
+              tone="success"
+              value={directStaff.length}
+              scope={`${activeDirectCount} active full-time/part-time`}
+            />
+            <SummaryTile
+              label="Contractors & Subs"
+              pending={query.isPending}
+              icon={UserCheck}
+              tone="neutral"
+              value={contractorStaff.length}
+              scope={`${activeContractorCount} active external contractors`}
+            />
+            <SummaryTile
+              label="Monthly base obligation"
+              pending={query.isPending}
+              icon={Banknote}
+              tone="warning"
+              value={
+                obligation.amounts.length ? (
+                  obligation.amounts.map((a) => (
+                    <div key={a.currency}>
+                      <MoneyText minor={a.minor} currency={a.currency} />
+                    </div>
+                  ))
+                ) : (
+                    <span className="summary-tile-empty">
+                      No visible fixed pay
+                    </span>
+                )
+              }
+              scope={`${obligation.variable} variable/hourly · ${obligation.hidden} hidden PII`}
+            />
+          </SummaryStrip>
+        </div>
       }
       filters={
         <ListHeader
@@ -487,6 +522,84 @@ export default function EmployeesPage() {
         />
       }
     >
+      {canManage(role) && (
+        <details
+          aria-label="Employee items needing attention"
+          className="employee-attention"
+        >
+          <summary>
+            Needs attention
+            {claims.isSuccess && ` · ${pendingClaims.length} reimbursements`}
+          </summary>
+          {claims.isError ? (
+            <p>
+              Could not load reimbursements.{" "}
+              <Button variant="ghost" onClick={() => void claims.refetch()}>
+                Retry
+              </Button>
+            </p>
+          ) : claims.isPending ? (
+            <p>Loading reimbursements…</p>
+          ) : (
+            <ul>
+              {pendingClaims.map((claim) => (
+                <li key={claim.id}>
+                  <Link
+                    to={`/org/${context.orgId}/employees/${claim.employee_id}?tab=finance&section=reimbursements`}
+                  >
+                    {all.find((employee) => employee.id === claim.employee_id)
+                      ?.name || `Employee #${claim.employee_id}`}{" "}
+                    ·{" "}
+                    {"claim_number" in claim
+                      ? claim.claim_number
+                      : `Claim #${claim.id}`}{" "}
+                    ·{" "}
+                    {claim.status === "SUBMITTED"
+                      ? "Awaiting approval"
+                      : "Approved, awaiting payment"}
+                  </Link>
+                </li>
+              ))}
+              {pendingClaims.length === 0 && (
+                <li>No reimbursements need attention.</li>
+              )}
+            </ul>
+          )}
+          {all
+            .filter((employee) => employee.expiring_docs_count > 0)
+            .map((employee) => (
+              <p key={employee.id}>
+                <Link
+                  to={`/org/${context.orgId}/employees/${employee.id}?tab=documents`}
+                >
+                  {employeeDisplayName(employee)} ·{" "}
+                  {employee.expiring_docs_count} expiring documents
+                </Link>
+              </p>
+            ))}
+          {moduleVisible("timesheets", modules, role) && (
+            <p>
+              {submittedTime.isError ? (
+                <>
+                  Could not load submitted hours.{" "}
+                  <Button
+                    variant="ghost"
+                    onClick={() => void submittedTime.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <Link to={`/org/${context.orgId}/timesheets?view=monthly&month=${currentMonth}`}>
+                  {submittedTime.isPending
+                    ? "Loading submitted hours…"
+                    : `${submittedTime.data.length} submitted time entries to review this month`}
+                </Link>
+              )}
+            </p>
+          )}
+        </details>
+      )}
       {showTable && (
         <DataTable
           mode="client"
@@ -603,22 +716,12 @@ export default function EmployeesPage() {
                       <RowActions
                         subject={displayName}
                         primary={{
-                          label: "Overview",
+                          label: "View profile",
                           icon: <Eye />,
-                          onSelect: () => setOverview(r),
+                          onSelect: () => navigate(workerPath(r)),
                         }}
                         items={actions.rowItems(r)}
                       />
-                      <Link
-                        to={workerPath(r)}
-                        className={cn(
-                          buttonVariants({ variant: "ghost", size: "sm" }),
-                        )}
-                      >
-                        View profile
-                        <ArrowRight aria-hidden="true" />
-                        <span className="sr-only">for {displayName}</span>
-                      </Link>
                     </div>
                   </article>
                 );
@@ -638,29 +741,6 @@ export default function EmployeesPage() {
       )}
       {adding === "full" && (
         <EmployeeDialog close={() => setAdding(null)} onSaved={save} />
-      )}
-      {overview && (
-        <Dialog
-          open
-          size="lg"
-          title="Quick overview"
-          description={employeeDisplayName(overview)}
-          onOpenChange={(open) => {
-            if (!open) setOverview(undefined);
-          }}
-          footer={
-            <Link
-              to={`/org/${context.orgId}/employees/${overview.id}`}
-              onClick={() => setOverview(undefined)}
-              className={cn(buttonVariants({ variant: "primary" }))}
-            >
-              Open full profile
-              <ArrowRight aria-hidden="true" />
-            </Link>
-          }
-        >
-          <EmployeeOverview key={overview.id} employee={overview} />
-        </Dialog>
       )}
     </ListPage>
   );

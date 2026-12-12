@@ -127,17 +127,23 @@
   gap: var(--space-12);
   min-width: 0;
 }
+.path-steps-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
 .path-steps {
   display: flex;
-  flex: 1 1 auto;
+  width: max-content;
+  min-width: 100%;
   gap: var(--space-4);
   min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-x: auto;
 }
 .path-step {
+  position: relative;
   display: inline-flex;
   flex: 1 0 auto;
   align-items: center;

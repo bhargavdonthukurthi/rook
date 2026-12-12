@@ -77,6 +77,25 @@ function handlers(status = "APPROVED") {
     ),
   );
 }
+test("owner must confirm no payment was sent before reversing a payroll record", async () => {
+  handlers("PAID");
+  let body: unknown;
+  server.use(http.post(`${base}/organizations/21/payroll-runs/1/reverse-payment`, async ({ request }) => {
+    body = await request.json();
+    return HttpResponse.json({ ...run, status: "REVERSED" });
+  }));
+  const { user } = await coreSetup("/org/21/payroll/1", "owner", ["employees", "payroll"]);
+  await user.click(await screen.findByRole("button", { name: "Actions for October Payroll" }));
+  await user.click(screen.getByRole("menuitem", { name: "Reverse payment record" }));
+  const dialog = screen.getByRole("dialog", { name: "Reverse payment record" });
+  const submit = within(dialog).getByRole("button", { name: "Reverse payment record" });
+  expect(submit).toBeDisabled();
+  await user.type(within(dialog).getByLabelText("Reason for reversal"), "Recorded by mistake");
+  expect(submit).toBeDisabled();
+  await user.click(within(dialog).getByRole("checkbox", { name: /no payment was sent/i }));
+  await user.click(submit);
+  await waitFor(() => expect(body).toEqual({ no_payment_sent: true, reason: "Recorded by mistake" }));
+});
 test("uncertain payout cannot be submitted twice or reopened through remount while server still shows approved", async () => {
   handlers();
   let calls = 0;
@@ -90,16 +109,16 @@ test("uncertain payout cannot be submitted twice or reopened through remount whi
     "employees", "payroll",
   ]);
   await user.click(
-    await screen.findByRole("button", { name: "Disburse payroll" }),
+    await screen.findByRole("button", { name: "Record payment" }),
   );
-  await user.click(screen.getByRole("button", { name: "Confirm payout" }));
+  await user.click(screen.getByRole("button", { name: "Confirm payment" }));
   await screen.findByText(/could not confirm whether the payout went through/i);
   expect(calls).toBe(1);
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   await user.click(screen.getByRole("button", { name: "Check saved pay run" }));
   await screen.findByText(/payout is still blocked/i);
   expect(
-    screen.queryByRole("button", { name: "Disburse payroll" }),
+    screen.queryByRole("button", { name: "Record payment" }),
   ).not.toBeInTheDocument();
   await router.navigate("/org/21/payroll");
   await user.click(
@@ -176,7 +195,7 @@ test("payroll list summarizes paid amounts separately for each currency and refr
   );
   const { user } = await coreSetup("/org/21/payroll", "owner", ["employees", "payroll"]);
   const summary = await screen.findByRole("region", {
-    name: "Disbursed net pay (YTD)",
+    name: "Recorded net pay (YTD)",
   });
   expect(within(summary).getByText(/12\.345/)).toBeVisible();
   expect(within(summary).getByText(/25/)).toBeVisible();
@@ -205,9 +224,9 @@ test("an idempotent command still processing on server keeps payout blocked thro
   );
   const { user } = await coreSetup("/org/21/payroll/1", "owner", ["employees", "payroll"]);
   await user.click(
-    await screen.findByRole("button", { name: "Disburse payroll" }),
+    await screen.findByRole("button", { name: "Record payment" }),
   );
-  await user.click(screen.getByRole("button", { name: "Confirm payout" }));
+  await user.click(screen.getByRole("button", { name: "Confirm payment" }));
   expect(
     await screen.findByText(
       /could not confirm whether the payout went through/,
@@ -215,7 +234,7 @@ test("an idempotent command still processing on server keeps payout blocked thro
   ).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
   expect(
-    screen.queryByRole("button", { name: "Disburse payroll" }),
+    screen.queryByRole("button", { name: "Record payment" }),
   ).not.toBeInTheDocument();
 });
 
@@ -288,9 +307,9 @@ test("payroll refresh exposes partially repaid advance remaining while preservin
   await screen.findByText("Advances balance");
   await router.navigate("/org/21/payroll/1");
   await user.click(
-    await screen.findByRole("button", { name: "Disburse payroll" }),
+    await screen.findByRole("button", { name: "Record payment" }),
   );
-  await user.click(screen.getByRole("button", { name: "Confirm payout" }));
+  await user.click(screen.getByRole("button", { name: "Confirm payment" }));
   await screen.findByText("Paid");
   await router.navigate("/org/21/employees/7");
   await user.click(await screen.findByText("Financial Hub"));
@@ -607,7 +626,7 @@ test("run page shows highlights, a progress path and no nested interactive contr
   await coreSetup("/org/21/payroll/1", "owner", ["employees", "payroll"]);
   await screen.findByRole("heading", { level: 1, name: "October Payroll" });
   const path = screen.getByRole("list", { name: "Pay run progress" });
-  expect(within(path).getByText("Disbursed")).toBeVisible();
+  expect(within(path).getByText("Recorded paid")).toBeVisible();
   expect(within(path).getByText("Approved").closest("li")).toHaveAttribute(
     "aria-current",
     "step",
@@ -677,7 +696,7 @@ test("payroll list shows a currency-formatted zero when nothing was disbursed th
   );
   const first = await coreSetup("/org/21/payroll", "owner", ["employees", "payroll"]);
   const summary = await screen.findByRole("region", {
-    name: "Disbursed net pay (YTD)",
+    name: "Recorded net pay (YTD)",
   });
   expect(within(summary).getByText(/0\.000/)).toBeVisible();
   expect(within(summary).queryByText("0.00")).toBeNull();
@@ -762,7 +781,7 @@ test("payslip page is a record with a readable statement, an audit trace tab, co
   ]);
   await screen.findByRole("heading", { level: 1, name: "PS-9" });
   expect(screen.queryByText(/Net Disbursed/i)).toBeNull();
-  expect(screen.getByText("Not yet disbursed")).toBeVisible();
+  expect(screen.getByText("Not yet recorded paid")).toBeVisible();
   expect(screen.getByText("7.25 h regular · 1 h overtime")).toBeVisible();
   expect(screen.getByRole("table", { name: "Earnings" })).toBeVisible();
   expect(screen.getByRole("table", { name: "Deductions" })).toBeVisible();
@@ -792,7 +811,7 @@ test("a paid payslip says disbursed, and a failed PDF shows its error next to th
     "employees", "payroll",
   ]);
   await screen.findByRole("heading", { level: 1, name: "PS-9" });
-  expect(screen.getByText("Disbursed")).toBeVisible();
+  expect(screen.getByText("Recorded paid")).toBeVisible();
   await user.click(
     screen.getByRole("button", { name: "Download payslip PDF" }),
   );

@@ -570,3 +570,32 @@ async fn a_team_lead_reviews_only_their_own_reports() {
     let res = h.call("GET", &list, Some(lead), None).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn terminated_worker_cannot_access_portal() {
+    let h = Harness::new().await;
+    let worker = onboard(&h, "terminated@example.com").await;
+    let termination = json!({
+        "leaving_date": "2026-12-01",
+        "termination_reason": "End of employment"
+    })
+    .to_string();
+    let result = h
+        .call(
+            "POST",
+            &format!("{ORG}/employees/{}/terminate", TENANT_A.employee),
+            Some(OWNER_A),
+            Some(&termination),
+        )
+        .await;
+    assert_eq!(result.status, StatusCode::OK, "{}", result.text);
+    let response = h
+        .call(
+            "GET",
+            &format!("{ORG}/me/timesheets?start_date=2026-12-01&end_date=2026-12-07"),
+            Some(worker),
+            None,
+        )
+        .await;
+    assert_ne!(response.status, StatusCode::OK);
+}

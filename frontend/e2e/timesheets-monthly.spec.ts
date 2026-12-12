@@ -19,7 +19,7 @@ async function openMonthly(
   await page.getByRole("button", { name: "Open Alpha", exact: true }).click();
   // Monthly review is a tab of the timesheets page (?view=monthly&month=YYYY-MM).
   await page.goto("/org/21/timesheets?view=monthly");
-  await page.getByLabel("Month", { exact: true }).fill("2026-10");
+  await page.locator('input[type="month"]').fill("2026-10");
   await expect(
     page.getByRole("table", { name: /monthly employees/i }),
   ).toContainText("Aisha Khan");
@@ -146,7 +146,7 @@ test("period changes clear selection and old backends cannot receive selected pa
   await page
     .getByRole("checkbox", { name: "Select Aisha Khan", exact: true })
     .check();
-  await page.getByLabel("Month", { exact: true }).fill("2026-11");
+  await page.locator('input[type="month"]').fill("2026-11");
   await expect(
     page.getByRole("checkbox", { name: "Select Aisha Khan", exact: true }),
   ).not.toBeChecked();
@@ -188,7 +188,7 @@ test("employee review opens the correct weekly editor and tenant changes clear e
     .click();
   expect((await state(request)).writes).toEqual([]);
   await page.goto("/org/22/timesheets");
-  await page.getByRole("tab", { name: "Monthly review", exact: true }).click();
+  await page.getByRole("tab", { name: "Month", exact: true }).click();
   await expect(
     page.getByRole("checkbox", { name: "Select Aisha Khan", exact: true }),
   ).toHaveCount(0);

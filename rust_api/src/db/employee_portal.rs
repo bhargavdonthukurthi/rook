@@ -47,7 +47,7 @@ pub async fn linked_employee(
     let mut rows = db
         .query(
             "SELECT id, name, email, role, department, status, joining_date FROM employees \
-             WHERE org_id = ? AND user_id = ? LIMIT 1",
+             WHERE org_id = ? AND user_id = ? AND COALESCE(status, 'Active') NOT IN ('Terminated', 'Archived') LIMIT 1",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(user_id)],
         )
         .await?;
@@ -66,6 +66,11 @@ pub async fn create_invite(
     email_override: Option<&str>,
 ) -> Result<JsonValue, AppError> {
     let employee = verify_child(db, org_id, "employees", employee_id).await?;
+    if matches!(text(&employee, "status"), "Terminated" | "Archived") {
+        return Err(AppError::BadRequest(
+            "Restore the employee before creating a worker login.".to_string(),
+        ));
+    }
     if has_login(&employee) {
         return Err(AppError::Conflict(
             "This worker already has a login".to_string(),
@@ -213,7 +218,7 @@ async fn open_invite(db: &Connection, token: &str) -> Result<OpenInvite, AppErro
              JOIN orgs o ON o.id = i.org_id \
              JOIN employees e ON e.id = i.employee_id AND e.org_id = i.org_id \
              WHERE i.token_hash = ? AND i.accepted_at IS NULL AND i.revoked_at IS NULL \
-               AND i.expires_at >= datetime('now') AND o.status = 'active' AND e.user_id IS NULL",
+               AND i.expires_at >= datetime('now') AND o.status = 'active' AND e.user_id IS NULL AND COALESCE(e.status, 'Active') NOT IN ('Terminated', 'Archived')",
             [LibsqlValue::Text(hash_token(token))],
         )
         .await?;

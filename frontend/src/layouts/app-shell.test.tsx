@@ -210,10 +210,10 @@ test("account menu exposes identity with a role label, theme and sign out, close
     within(header).getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("href", "/org/21/settings/notifications");
   expect(screen.queryByRole("menuitem", { name: "Sign out" })).toBeNull();
-  const trigger = within(header).getByRole("button", { name: "Account menu" });
+  const trigger = within(header).getByRole("button", { name: /Account menu/ });
   expect(trigger).toHaveAttribute("aria-haspopup", "menu");
   await user.click(trigger);
-  const menu = await screen.findByRole("menu", { name: "Account menu" });
+  const menu = await screen.findByRole("menu", { name: /Account menu/ });
   expect(within(menu).getByText("A User")).toBeVisible();
   expect(within(menu).getByText("Owner")).toBeVisible();
   expect(within(menu).queryByText("owner")).toBeNull();
@@ -267,10 +267,10 @@ test("account menu is operable with the keyboard only: Enter opens, arrows move,
       </ThemeProvider>
     </MemoryRouter>,
   );
-  const trigger = screen.getByRole("button", { name: "Account menu" });
+  const trigger = screen.getByRole("button", { name: /Account menu/ });
   trigger.focus();
   await user.keyboard("{Enter}");
-  const menu = await screen.findByRole("menu", { name: "Account menu" });
+  const menu = await screen.findByRole("menu", { name: /Account menu/ });
   expect(within(menu).getByText("Viewer")).toBeVisible();
   const first = within(menu).getByRole("menuitem", {
     name: "All organizations",

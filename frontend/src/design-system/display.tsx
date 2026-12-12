@@ -119,6 +119,7 @@ export const statusRegistry: Readonly<
     APPROVED: status("Approved", "success", CircleCheck),
     PAID: status("Paid", "success", CircleCheck),
     CANCELLED: status("Cancelled", "neutral", CircleHelp),
+    REVERSED: status("Payment reversed", "warning", TriangleAlert),
   },
   timesheet: {
     DRAFT: status("Draft", "neutral", Clock),
@@ -144,12 +145,15 @@ export const statusRegistry: Readonly<
     REIMBURSEMENT_PAID: status("Claim paid", "success", CircleCheck),
     PAYROLL_NET_PAY: status("Payroll net pay", "info", Info),
     PAYROLL_DEDUCTION: status("Payroll deduction", "info", Info),
+    PAYROLL_REVERSAL: status("Payroll adjustment reversed", "warning", TriangleAlert),
+    PAYROLL_PAYMENT_REVERSED: status("Payroll payment reversed", "warning", TriangleAlert),
     OTHER: status("Other", "neutral", CircleHelp),
   },
   ledger_direction: {
     DEBIT: status("Disbursement (+)", "warning", Info),
     CREDIT: status("Repayment (−)", "success", CircleCheck),
     PAYOUT: status("Salary payout", "info", Info),
+    PAYOUT_REVERSAL: status("Salary payout reversed", "warning", TriangleAlert),
   },
   advance: {
     REQUESTED: status("Requested", "warning", Clock),

@@ -174,6 +174,8 @@ export function overridePayload(
 /** Display names for the exception types the payroll engine emits; unknown types read as sentence case. */
 const EXCEPTION_LABELS: Readonly<Record<string, string>> = {
   UNAPPROVED_HOURS: "Unapproved hours",
+  PARTIAL_PERIOD_PAY: "Partial-period pay",
+  DEDUCTION_CAPPED: "Deduction reduced",
   PENDING_OVERTIME: "Overtime awaiting approval",
   MISSING_TIMESHEET_HOURS: "Missing timesheet hours",
   PROJECT_FEE_NO_END_DATE: "Project fee has no end date",

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { Clock, KeyRound, Pencil, User } from "lucide-react";
+import { Clock, KeyRound, Pencil } from "lucide-react";
 import type { RowActionItem } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
@@ -42,13 +42,8 @@ export function useEmployeeActions() {
       onSelect: () => setLifecycle({ employee, kind }),
     }));
 
-  /** Every row action except the primary Overview. */
+  /** Actions alongside the primary profile link. */
   const rowItems = (employee: Employee): RowActionItem[] => [
-    {
-      label: "Profile",
-      icon: <User />,
-      href: `${base}/employees/${employee.id}`,
-    },
     ...(moduleVisible("timesheets", modules, role)
       ? [
           {

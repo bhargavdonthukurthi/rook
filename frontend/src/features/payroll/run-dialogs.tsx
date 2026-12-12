@@ -233,9 +233,9 @@ export function PayDialog({
   return (
     <FormDialog
       open
-      title="Disburse payroll"
-      description="Marking this pay run as paid also records advance repayments, loan deductions, paid reimbursements and each employee's ledger entries together."
-      submitLabel="Confirm payout"
+      title="Record payment"
+      description="Record a payment you have sent outside Rook. This also records advance repayments, loan deductions, reimbursements and employee ledger entries."
+      submitLabel="Confirm payment"
       pending={cmd.pending}
       submitDisabled={cmd.state.required}
       error={cmd.error || undefined}
@@ -257,7 +257,7 @@ export function PayDialog({
     >
       <DetailGrid
         columns={1}
-        aria-label="Payout summary"
+        aria-label="Payment summary"
         items={[
           { label: "Pay run", value: run.title },
           {
@@ -265,7 +265,7 @@ export function PayDialog({
             value: run.employees_count,
           },
           {
-            label: "Net pay to disburse",
+            label: "Net pay recorded",
             value: <MoneyText minor={run.total_net_minor} currency={run.currency} />,
           },
         ]}

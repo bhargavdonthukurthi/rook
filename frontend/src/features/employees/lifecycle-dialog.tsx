@@ -107,7 +107,7 @@ export function LifecycleDialog({
           kind === "delete"
             ? `Permanently delete ${employee.name}? History or direct reports can prevent deletion; archive or terminate to preserve history.`
             : kind === "restore"
-              ? `Restore ${employee.name} to Active? Existing leaving and termination dates are retained by the server.`
+              ? `Restore ${employee.name} to Active? Clear any leaving date in the employee record first.`
               : `Archive ${employee.name}? Historical records remain available.`
         }
         confirmLabel={`Confirm ${kind}`}
@@ -126,7 +126,7 @@ export function LifecycleDialog({
     <FormDialog
       open
       title="Terminate employment"
-      description={`Close employment for ${employee.name} while preserving history.`}
+      description={`Close employment for ${employee.name} while preserving history. Worker self-service is suspended; manage any other organization access in Team & Accounts.`}
       dirty={form.formState.isDirty}
       submitLabel="Confirm termination"
       destructive

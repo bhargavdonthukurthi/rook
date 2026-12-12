@@ -25,7 +25,7 @@ export function PeriodNav({
   return (
     <div className="timesheets-nav">
       <Button variant="secondary" size="sm" onClick={onPrevious} aria-label={`Previous ${unit}`}>
-        <ChevronLeft aria-hidden="true" /> Prev
+        <ChevronLeft aria-hidden="true" /> Previous
       </Button>
       <span className="timesheets-period">
         <CalendarDays aria-hidden="true" />

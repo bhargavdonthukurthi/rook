@@ -45,7 +45,12 @@ import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../../api/write-recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
 import { standards, sumHours, weekDates, type Timesheet } from "./model";
-import { LAYOUT_PARAM, MONTH_PARAM, parseMonthParam, patchParams } from "./url-state";
+import {
+  LAYOUT_PARAM,
+  MONTH_PARAM,
+  parseMonthParam,
+  patchParams,
+} from "./url-state";
 import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import {
   monthRange,
@@ -90,7 +95,9 @@ export function MonthlyTimesheets({
   const setLayout = (next: "list" | "calendar") =>
     setParams(
       (current) =>
-        patchParams(current, { [LAYOUT_PARAM]: next === "calendar" ? next : null }),
+        patchParams(current, {
+          [LAYOUT_PARAM]: next === "calendar" ? next : null,
+        }),
       { replace: true },
     );
   const [project, setProject] = useState("");
@@ -127,7 +134,10 @@ export function MonthlyTimesheets({
   const query = useMonthlyTimesheets(filter);
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
-  const leaves = useLeaves({ start_date: range.start, end_date: range.end }, rosterEnabled);
+  const leaves = useLeaves(
+    { start_date: range.start, end_date: range.end },
+    rosterEnabled,
+  );
   const projects = useProjects(modules.includes("projects"));
   const ready =
     !query.isPending &&
@@ -255,11 +265,19 @@ export function MonthlyTimesheets({
         </>
       }
     >
-      <TabsContent value="monthly" className="timesheets-view">
+      <TabsContent
+        value="monthly"
+        className="timesheets-view monthly-owner-review"
+      >
         <div className="timesheets-toolbar">
           <PeriodNav
             unit="month"
-            period={<><DateText value={range.start} /> – <DateText value={range.end} /></>}
+            period={
+              <>
+                <DateText value={range.start} /> –{" "}
+                <DateText value={range.end} />
+              </>
+            }
             onPrevious={() => {
               setMonth(shiftMonth(month, -1));
               resetScope();
@@ -322,6 +340,7 @@ export function MonthlyTimesheets({
             </FilterField>
           </div>
         </div>
+        <div className="monthly-totals">
         <SummaryStrip label="Filtered monthly totals">
           <SummaryTile
             label="Recorded hours"
@@ -352,6 +371,7 @@ export function MonthlyTimesheets({
             scope="Awaiting review"
           />
         </SummaryStrip>
+        </div>
         {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
         {!rosterEnabled && (
           <InlineAlert tone="error">

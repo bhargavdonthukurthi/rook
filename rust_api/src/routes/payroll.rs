@@ -13,7 +13,8 @@ use crate::{
         approve_payroll_run, calculate_payroll_run, cancel_payroll_run, delete_pay_group,
         delete_pay_rate_rule, delete_payroll_run, get_pay_group, get_payroll_run, get_payslip,
         list_pay_groups, list_pay_rate_rules, list_payroll_runs_paginated, list_payslips,
-        pay_payroll_run, save_pay_group, save_pay_rate_rule, save_payroll_run, update_payslip,
+        pay_payroll_run, reverse_payroll_payment, save_pay_group, save_pay_rate_rule,
+        save_payroll_run, update_payslip,
     },
     error::AppError,
     state::AppState,
@@ -174,6 +175,20 @@ pub async fn cancel_payroll_run_handler(
     ctx.require_payroll(&conn).await?;
     let run = cancel_payroll_run(&conn, ctx.org_id, run_id, Some(ctx.user_id)).await?;
     Ok(Json(run))
+}
+
+pub async fn reverse_payroll_payment_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner"])?;
+    ctx.require_payroll(&conn).await?;
+    Ok(Json(
+        reverse_payroll_payment(&conn, ctx.org_id, run_id, &payload, ctx.user_id).await?,
+    ))
 }
 
 // -------------------------------------------------------------------------

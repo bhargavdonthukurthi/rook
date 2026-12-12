@@ -30,7 +30,7 @@ async function login(
 }
 /** The signed-in role is shown as a capitalised label inside the account menu. */
 async function expectRole(page: Page, role: string) {
-  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("button", { name: /Account menu/ }).click();
   await expect(
     page
       .getByRole("menu")
@@ -178,10 +178,10 @@ test("built payroll calculate selected override notes trace approve uncertain pa
     .click();
   await request.post(`${api}/testing/options`, { data: { dropPay: true } });
   await page
-    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .getByRole("button", { name: "Record payment", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Confirm payout", exact: true })
+    .getByRole("button", { name: "Confirm payment", exact: true })
     .click();
   await expect(
     page.getByText(/could not confirm whether the payout went through/),
@@ -527,15 +527,15 @@ test("built viewer/module denial and late payroll response after organization sw
   await expect(
     page.getByText("This page is unavailable in your workspace."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("button", { name: /Account menu/ }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await login(page, request, "owner", { status: "APPROVED", holdPay: true });
   await page.goto("/org/21/payroll/1");
   await page
-    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .getByRole("button", { name: "Record payment", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Confirm payout", exact: true })
+    .getByRole("button", { name: "Confirm payment", exact: true })
     .click();
   await chooseOrganization(page, "Beta");
   await request.post(`${api}/testing/release-pay`);
@@ -564,10 +564,10 @@ test("built before-header transport replay uses one opaque command identity and 
   });
   await page.goto("/org/21/payroll/1");
   await page
-    .getByRole("button", { name: "Disburse payroll", exact: true })
+    .getByRole("button", { name: "Record payment", exact: true })
     .click();
   await page
-    .getByRole("button", { name: "Confirm payout", exact: true })
+    .getByRole("button", { name: "Confirm payment", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const persisted = await state(request);
