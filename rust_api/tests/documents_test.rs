@@ -1833,10 +1833,15 @@ async fn test_draft_invoice_status_issue_snapshots_org_bank_details() {
         .oneshot(
             Request::builder()
                 .method("PATCH")
-                .uri(format!("/api/v1/organizations/1/documents/{}/status", doc_id))
+                .uri(format!(
+                    "/api/v1/organizations/1/documents/{}/status",
+                    doc_id
+                ))
                 .header("Authorization", format!("Bearer {}", token))
                 .header("Content-Type", "application/json")
-                .body(Body::from(serde_json::to_vec(&json!({"status": "approved"})).unwrap()))
+                .body(Body::from(
+                    serde_json::to_vec(&json!({"status": "approved"})).unwrap(),
+                ))
                 .unwrap(),
         )
         .await

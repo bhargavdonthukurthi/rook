@@ -433,7 +433,7 @@ test("the due date is retargeted when the customer's credit days arrive, and whe
       addDays(today(), 45),
     ),
   );
-  await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
+  await user.click(within(dialog).getByRole("button", { name: /^Edit sale date:/ }));
   fireEvent.change(within(dialog).getByLabelText(/^Sale date/), {
     target: { value: "2026-03-01" },
   });
@@ -472,7 +472,7 @@ test("quick due-date chips set the date from the sale date and stop the automati
   await user.click(chips.getByRole("button", { name: "Today" }));
   expect(within(dialog).getByLabelText("Due date")).toHaveValue(today());
   // A date chosen by hand is not moved by a later change of the sale date.
-  await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
+  await user.click(within(dialog).getByRole("button", { name: /^Edit sale date:/ }));
   fireEvent.change(within(dialog).getByLabelText(/^Sale date/), {
     target: { value: "2026-03-01" },
   });
@@ -484,7 +484,7 @@ test("the due date follows the sale date while it has not been touched", async (
   await user.click(
     within(dialog).getByRole("button", { name: "Credit" }),
   );
-  await user.click(within(dialog).getByRole("button", { name: "Edit sale date" }));
+  await user.click(within(dialog).getByRole("button", { name: /^Edit sale date:/ }));
   fireEvent.change(within(dialog).getByLabelText(/^Sale date/), {
     target: { value: "2026-03-01" },
   });

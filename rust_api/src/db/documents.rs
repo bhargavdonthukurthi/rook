@@ -1455,7 +1455,10 @@ pub async fn save_document(
     save_document_with_opts(db, org_id, payload, document_id, user_id, true).await
 }
 
-pub(crate) async fn fetch_org_bank_details(db: &Connection, org_id: i64) -> Result<String, AppError> {
+pub(crate) async fn fetch_org_bank_details(
+    db: &Connection,
+    org_id: i64,
+) -> Result<String, AppError> {
     let stmt = db
         .prepare("SELECT COALESCE(bank_details, '') FROM orgs WHERE id = ?")
         .await?;

@@ -1855,7 +1855,7 @@ export function SalePosEditor({
                   size="xs"
                   className="pos-meta-pill"
                   aria-expanded={dateOpen}
-                  aria-label="Edit sale date"
+                  aria-label={`Edit sale date: ${formatChipDate(entryDate)}`}
                   onClick={() => {
                     setDateOpen((prev) => !prev);
                     setStaffOpen(false);
@@ -1894,7 +1894,7 @@ export function SalePosEditor({
                   size="xs"
                   className="pos-meta-pill"
                   aria-expanded={staffOpen}
-                  aria-label="Edit counter and salesperson"
+                  aria-label={`Edit counter and salesperson: ${currentOutlet || "Default counter"} ${currentSalesperson || "Staff"}${currentVehicle ? ` ${currentVehicle}` : ""}`}
                   onClick={() => {
                     setStaffOpen((prev) => !prev);
                     setDateOpen(false);
@@ -2006,7 +2006,7 @@ export function SalePosEditor({
                   size="xs"
                   className="pos-meta-pill"
                   aria-expanded={billOpen}
-                  aria-label="Edit bill number"
+                  aria-label={`Edit bill number: ${referenceNo?.trim() ? `Bill #${referenceNo.trim()}` : "Bill: Auto"}`}
                   onClick={() => {
                     setBillOpen((prev) => !prev);
                     setDateOpen(false);

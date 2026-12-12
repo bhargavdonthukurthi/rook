@@ -79,7 +79,7 @@ const screens: {
     path: "/org/21/settings/modules",
     ready: async (page) => {
       await expect(
-        page.getByRole("heading", { name: "Modules & Features", level: 1, exact: true }),
+        page.getByRole("heading", { name: "Apps & Features", level: 1, exact: true }),
       ).toBeVisible();
     },
   },
