@@ -20,6 +20,7 @@ import type { Client } from "../../../api/resource-schemas";
 import {
   knownVariablesForTemplate,
   variablesForSchemaKind,
+  type TemplateCapabilityContext,
   type TemplateVariable,
 } from "../../documents/public";
 import type { TemplateInputRequirements } from "../../documents/public";
@@ -51,6 +52,7 @@ export interface ComposeFormProps {
   onPickRecipientKind: (kind: RecipientKind) => void;
   onPickEmployee: (id: string | null) => void;
   onPickClient: (id: string | null) => void;
+  capabilityContext?: TemplateCapabilityContext;
   unfilled: { key: string; label: string }[];
   galleryHref: string;
 }
@@ -66,7 +68,7 @@ export function ComposeFormPane(props: ComposeFormProps) {
   const { form, patch, template, introspection } = props;
   const groups = fieldGroups(template.type, template.schema);
   const variables: readonly TemplateVariable[] = [
-    ...variablesForSchemaKind(template.schema.kind),
+    ...variablesForSchemaKind(template.schema.kind, props.capabilityContext),
     ...(template.schema.customFields ?? []).map((f) => ({
       key: `custom.${f.key}`,
       label: f.label,

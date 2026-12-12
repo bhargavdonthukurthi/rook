@@ -1,3 +1,4 @@
+import type { CapabilitySpec } from "../../../app/capabilities";
 import { DEFAULT_CALLOUT_BG, DEFAULT_CALLOUT_BORDER } from "./page-settings";
 import type {
   GridColumn,
@@ -383,6 +384,7 @@ export interface BlockCatalogEntry {
   label: string;
   description: string;
   group: BlockCatalogGroup;
+  requiredCapabilities?: CapabilitySpec;
 }
 
 export const BLOCK_CATALOG: readonly BlockCatalogEntry[] = [
@@ -396,7 +398,13 @@ export const BLOCK_CATALOG: readonly BlockCatalogEntry[] = [
   { type: "image", label: "Image", description: "Your logo, letterhead, stamp or signature", group: "Content" },
   { type: "dynamic_table", label: "Item table", description: "The document's line items with chosen columns", group: "Tables and totals" },
   { type: "custom_table", label: "Custom table", description: "Any table with custom columns, rows and subtotal", group: "Tables and totals" },
-  { type: "roster_table", label: "Worker roster table", description: "Repeating table filled from selected workers", group: "Tables and totals" },
+  {
+    type: "roster_table",
+    label: "Worker roster table",
+    description: "Repeating table filled from selected workers",
+    group: "Tables and totals",
+    requiredCapabilities: { anyOf: ["employees", "projects"] },
+  },
   { type: "waterfall_totals", label: "Totals", description: "Subtotal, discount, tax and grand total", group: "Tables and totals" },
   { type: "payment_terms", label: "Payment terms", description: "A list of payment conditions", group: "Payment and sign-off" },
   { type: "bank_details", label: "Bank details", description: "Account name, number, IBAN and SWIFT", group: "Payment and sign-off" },

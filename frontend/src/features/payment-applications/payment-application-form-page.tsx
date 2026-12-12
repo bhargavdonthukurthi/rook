@@ -39,6 +39,7 @@ import {
 } from "./schemas";
 import { today as shopToday } from "../../domain/dates";
 import { paymentApplicationSpec } from "./payment-application-spec";
+import { parseBankDetails } from "../../domain/bank-details";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
@@ -105,13 +106,11 @@ export default function PaymentApplicationFormPage() {
 
 function defaultValues(options: {
   initial?: PaymentApplicationRecord;
-  orgBankDetails: string;
   orgPaymentTerms: string;
   orgCurrency: string;
   today: string;
 }): PaymentApplicationFormValues {
-  const { initial, orgBankDetails, orgPaymentTerms, orgCurrency, today } =
-    options;
+  const { initial, orgPaymentTerms, orgCurrency, today } = options;
   return {
     clientId: "",
     projectId: initial?.project_id ? String(initial.project_id) : "",
@@ -128,7 +127,7 @@ function defaultValues(options: {
     taxPercent: String(initial?.tax_percent ?? 5),
     currency: initial?.currency ?? orgCurrency,
     paymentTerms: initial?.payment_terms ?? orgPaymentTerms,
-    bankDetails: initial?.bank_details ?? orgBankDetails,
+    bankDetails: initial?.bank_details ?? "",
   };
 }
 
@@ -178,6 +177,9 @@ function PaymentApplicationFormContent({
     () => initial?.lines ?? [],
   );
   const [linesDirty, setLinesDirty] = useState(false);
+  const [editingBankOverride, setEditingBankOverride] = useState(
+    Boolean(initial?.bank_details?.trim()),
+  );
   // Set only on the post-save navigation: the guard reads it at block time, so the
   // navigate call does not have to wait for a re-render to see clean state.
   const allowNavigation = useRef(false);
@@ -224,7 +226,6 @@ function PaymentApplicationFormContent({
     resolver: zodResolver(paymentApplicationFormSchema),
     defaultValues: defaultValues({
       initial,
-      orgBankDetails,
       orgPaymentTerms,
       orgCurrency: organization.currency ?? "USD",
       today: formToday,
@@ -755,13 +756,84 @@ function PaymentApplicationFormContent({
                   inputProps={{ rows: 3 }}
                 />
               </div>
-              <div className="payment-apps-field-wide">
-                <RHFTextarea
-                  control={form.control}
-                  name="bankDetails"
-                  label="Bank Wire Details"
-                  inputProps={{ rows: 4 }}
-                />
+              <div className="payment-apps-field-wide space-y-3">
+                {(() => {
+                  const currentBank = form.watch("bankDetails") ?? "";
+                  const isOverridden = currentBank.trim().length > 0;
+                  const hasShared = orgBankDetails.trim().length > 0;
+                  const sharedFields = parseBankDetails(orgBankDetails);
+
+                  if (!isOverridden && !editingBankOverride && hasShared) {
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium text-foreground">
+                              Bank Wire Details
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              Using shared Organization Settings bank details automatically.
+                            </p>
+                          </div>
+                          {!locked && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                form.setValue("bankDetails", orgBankDetails, {
+                                  shouldDirty: true,
+                                });
+                                setEditingBankOverride(true);
+                              }}
+                            >
+                              Override for this application
+                            </Button>
+                          )}
+                        </div>
+                        <div className="border border-border bg-surface-subtle p-3 space-y-1 text-xs">
+                          {sharedFields.map((field, idx) => (
+                            <div key={idx} className="flex justify-between gap-3">
+                              <span className="text-muted-foreground">{field.label}</span>
+                              <span className="font-mono text-foreground">{field.value}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-2">
+                      {hasShared && !locked && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs text-muted-foreground">
+                            Custom bank details for this payment application
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              form.setValue("bankDetails", "", {
+                                shouldDirty: true,
+                              });
+                              setEditingBankOverride(false);
+                            }}
+                          >
+                            Reset to shared bank details
+                          </Button>
+                        </div>
+                      )}
+                      <RHFTextarea
+                        control={form.control}
+                        name="bankDetails"
+                        label="Bank Wire Details"
+                        inputProps={{ rows: 4 }}
+                      />
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </FormSection>

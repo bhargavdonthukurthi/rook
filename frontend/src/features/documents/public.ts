@@ -53,6 +53,7 @@ export {
   type TemplateKind,
   type TemplateLibrary,
 } from "./templates/template-model";
+export { LETTER_TYPE_CAPABILITIES } from "./templates/letter-starters";
 export type {
   CustomTableRow,
   DocumentTitleBlock,

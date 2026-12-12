@@ -22,6 +22,9 @@ async function openModules(initial: string[]) {
     }),
   );
   await queryClient.invalidateQueries();
+  await user.click(
+    await screen.findByText(/Advanced: Industry presets & individual modules/i),
+  );
   await screen.findByRole("switch", { name: "Inventory" });
   return { user };
 }
@@ -31,21 +34,17 @@ const names = (group: HTMLElement) =>
     .getAllByRole("switch")
     .map((row) => row.getAttribute("aria-label"));
 
-test("modules are grouped, with retail first and each module in its own group", async () => {
+test("modules are grouped, with billing first and each module in its own group", async () => {
   await openModules(["dashboard", "team", "clients"]);
-  const retail = screen.getByRole("region", { name: "Retail" });
-  expect(names(retail)).toEqual([
-    "Price book",
-    "Customer accounts",
-    "Sales",
-    "Inventory",
-    "Goods held",
-    "Suppliers",
-  ]);
   expect(names(screen.getByRole("region", { name: "Billing" }))).toEqual([
     "Quotes",
     "Invoices",
     "Payments Received",
+  ]);
+  expect(names(screen.getByRole("region", { name: "Projects" }))).toEqual([
+    "Projects",
+    "Clients",
+    "Payment Applications",
   ]);
   expect(names(screen.getByRole("region", { name: "People" }))).toEqual([
     "Team & Accounts",
@@ -57,10 +56,14 @@ test("modules are grouped, with retail first and each module in its own group", 
     "Letters",
     "Doc Stamper",
   ]);
-  expect(names(screen.getByRole("region", { name: "Projects" }))).toEqual([
-    "Projects",
-    "Clients",
-    "Payment Applications",
+  const retail = screen.getByRole("region", { name: "Retail" });
+  expect(names(retail)).toEqual([
+    "Price book",
+    "Customer accounts",
+    "Sales",
+    "Inventory",
+    "Goods held",
+    "Suppliers",
   ]);
   // Anything the groups do not name is still shown, under Other.
   expect(names(screen.getByRole("region", { name: "Other" }))).toEqual([

@@ -29,11 +29,9 @@ import { orgTaxJurisdiction } from "../../domain/sales-tax";
 export type SettingsScope = "common" | "module";
 
 export type SettingsGroupKey =
-  | "organization"
+  | "business"
   | "operations"
-  | "workspace"
-  | "administration"
-  | "developer";
+  | "workspace";
 
 export const RETAIL_MODULES = [
   "sales",
@@ -109,17 +107,17 @@ export function isSettingAvailable(
 
 /** Full declarative registry of all SoloHQ Settings sections. */
 export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
-  // Group: Organization
+  // Group: Business
   {
     id: "profile",
     label: "Organization Profile",
     subtitle: "Legal identity, commercial registration, tax ID & address",
     icon: Building2,
     scope: "common",
-    group: "organization",
-    groupTitle: "Organization",
+    group: "business",
+    groupTitle: "Business",
     keywords:
-      "legal company name registration trn vat gst headquarters address country timezone identity structure cr licence commercial register",
+      "legal company name registration trn vat gst headquarters address country timezone identity structure cr licence commercial register organization",
   },
   {
     id: "branding",
@@ -127,8 +125,8 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     subtitle: "Logos, official seals, signatures & PDF templates",
     icon: Palette,
     scope: "common",
-    group: "organization",
-    groupTitle: "Organization",
+    group: "business",
+    groupTitle: "Business",
     keywords:
       "branding logo stamp seal signature theme color brand assets pdf document template accent arabic letterhead preview styling",
   },
@@ -138,8 +136,8 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     subtitle: "Document numbering, work week & settlement bank details",
     icon: SlidersHorizontal,
     scope: "common",
-    group: "organization",
-    groupTitle: "Organization",
+    group: "business",
+    groupTitle: "Business",
     keywords:
       "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift email smtp",
   },
@@ -149,14 +147,14 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     subtitle: "Sender identity, reply-to address & custom SMTP relay",
     icon: Mail,
     scope: "common",
-    group: "organization",
-    groupTitle: "Organization",
+    group: "business",
+    groupTitle: "Business",
     allowed: canManage,
     keywords:
       "email smtp sender identity reply-to outbound mail resend postmark custom server port tls notifications",
   },
 
-  // Group: Sales & Operations
+  // Group: Operations
   {
     id: "outlets",
     label: "Outlets & Staff",
@@ -164,7 +162,7 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     icon: Store,
     scope: "module",
     group: "operations",
-    groupTitle: "Sales & Operations",
+    groupTitle: "Operations",
     requiredModules: RETAIL_MODULES,
     requiredCapabilities: { anyOf: RETAIL_MODULES },
     keywords:
@@ -177,7 +175,7 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     icon: CreditCard,
     scope: "module",
     group: "operations",
-    groupTitle: "Sales & Operations",
+    groupTitle: "Operations",
     requiredModules: ["sales", "customer_accounts"],
     requiredCapabilities: { anyOf: ["sales", "customer_accounts"] },
     keywords:
@@ -190,7 +188,7 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     icon: Receipt,
     scope: "module",
     group: "operations",
-    groupTitle: "Sales & Operations",
+    groupTitle: "Operations",
     requiredModules: ["invoices", "quotes", "sales", "customer_accounts"],
     requiredCapabilities: {
       anyOf: ["invoices", "quotes", "sales", "customer_accounts"],
@@ -202,14 +200,14 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
   // Group: Workspace
   {
     id: "modules",
-    label: "Modules & Features",
-    subtitle: "Industry preset bundles & modular capabilities",
+    label: "Apps & Features",
+    subtitle: "Business workflows, optional features & modular capabilities",
     icon: LayoutGrid,
     scope: "common",
     group: "workspace",
     groupTitle: "Workspace",
     keywords:
-      "modules features enable disable presets toggle capabilities retail agency subcontracting custom services add-ons",
+      "apps modules features enable disable presets toggle capabilities retail agency subcontracting custom services add-ons",
   },
   {
     id: "accounting",
@@ -228,30 +226,26 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     keywords:
       "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
   },
-
-  // Group: Administration
   {
     id: "security",
     label: "Security & Access",
     subtitle: "Tamper-evident audit trail & compliance activity log",
     icon: ShieldCheck,
     scope: "common",
-    group: "administration",
-    groupTitle: "Administration",
+    group: "workspace",
+    groupTitle: "Workspace",
     allowed: canManage,
     keywords:
       "security access audit log sessions activity tamper-evident compliance trace logs actors",
   },
-
-  // Group: Developer tools
   {
     id: "api",
     label: "Integrations & API",
     subtitle: "Scoped programmatic API tokens & developer access",
     icon: KeyRound,
     scope: "common",
-    group: "developer",
-    groupTitle: "Developer tools",
+    group: "workspace",
+    groupTitle: "Workspace",
     allowed: canManage,
     keywords:
       "api tokens integrations keys developer webhooks endpoints rest programmatic access secret",
@@ -262,8 +256,8 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     subtitle: "Full workspace JSON export & organization lifecycle",
     icon: Database,
     scope: "common",
-    group: "developer",
-    groupTitle: "Developer tools",
+    group: "workspace",
+    groupTitle: "Workspace",
     allowed: (role) => role === "owner",
     keywords:
       "data export json backup download lifecycle offboarding archive purge wipe danger",

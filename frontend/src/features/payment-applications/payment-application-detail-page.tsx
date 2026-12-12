@@ -278,7 +278,14 @@ export function PaymentApplicationDetailPage() {
       : []),
   ];
 
-  const bankFields = parseBankDetails(app.bank_details ?? "");
+  const explicitBankText = app.bank_details?.trim() ?? "";
+  const orgBankText =
+    typeof organization.bank_details === "string"
+      ? organization.bank_details.trim()
+      : "";
+  const inheritedFromOrg = !explicitBankText && Boolean(orgBankText);
+  const effectiveBankText = explicitBankText || orgBankText;
+  const bankFields = parseBankDetails(effectiveBankText);
   const mayRevealBank = canManage(role);
   const hasSensitiveBank = bankFields.some((f) => f.sensitive);
   const bankItems: DetailGridItem[] = bankFields.map((field) => {
@@ -515,6 +522,11 @@ export function PaymentApplicationDetailPage() {
               }
             >
               <DetailGrid aria-label="Bank details" items={bankItems} />
+              {inheritedFromOrg && (
+                <p className="payment-apps-text-muted">
+                  Inherited dynamically from Organization Settings → Settlement account.
+                </p>
+              )}
               {hasSensitiveBank && !mayRevealBank && (
                 <p className="payment-apps-text-muted">
                   Bank account details are masked. Only owners and admins can reveal them.

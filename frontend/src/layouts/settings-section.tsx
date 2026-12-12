@@ -36,13 +36,18 @@ export function SettingsSection({
 
 export function SettingsFormActions({
   status,
+  dirty = false,
   children,
 }: {
   status?: ReactNode;
+  dirty?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="settings-form-actions">
+    <div
+      className="settings-form-actions"
+      data-dirty={dirty ? "true" : undefined}
+    >
       {status && (
         <div
           className="settings-save-status"
@@ -85,7 +90,7 @@ export function SettingsCard({
   return (
     <section
       className={cn(
-        "settings-card w-full rounded-xl border border-border bg-card text-card-foreground shadow-xs p-4 sm:p-6 space-y-5",
+        "settings-card w-full bg-card text-card-foreground",
         className,
       )}
       aria-labelledby={headingId}

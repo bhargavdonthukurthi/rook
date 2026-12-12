@@ -235,11 +235,26 @@ describe("PaymentApplicationFormPage", () => {
     expect(screen.getByRole("button", { name: /Preview PDF/i })).toBeInTheDocument();
   });
 
-  test("loads organization default payment terms and bank wire details", async () => {
-    await renderWithProviders(<PaymentApplicationFormPage />);
+  test("loads organization default payment terms and inherits bank wire details dynamically", async () => {
+    const { user } = await renderWithProviders(<PaymentApplicationFormPage />);
     expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
-    expect(screen.getByDisplayValue(/Org Default Wire: CityBank IBAN12345/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Using shared Organization Settings bank details automatically/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Org Default Wire: CityBank IBAN12345/i)).toBeInTheDocument();
     expect(screen.getByDisplayValue(/Org Default: 45 Days Net/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Override for this application/i }),
+    );
+    expect(screen.getByDisplayValue(/Org Default Wire: CityBank IBAN12345/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Reset to shared bank details/i }),
+    );
+    expect(
+      screen.getByText(/Using shared Organization Settings bank details automatically/i),
+    ).toBeInTheDocument();
   });
 
   test("selecting client autofills contact info and renders client card", async () => {

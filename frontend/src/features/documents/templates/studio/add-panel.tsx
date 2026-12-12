@@ -4,6 +4,7 @@ import { Columns2, Scissors, X, type LucideIcon } from "lucide-react";
 import { Button, FormField, Input } from "../../../../design-system";
 import { paletteGroups } from "./block-catalog";
 import { TWO_COLUMN_ITEM, paletteId, type PaletteItem } from "./studio-dnd";
+import type { TemplateCapabilityContext } from "../template-model";
 
 function PaletteButton({
   item,
@@ -61,6 +62,7 @@ export function AddPanel({
   rowCount,
   hasSelectedRow,
   schemaKind,
+  capabilityContext,
   onAdd,
   onPageBreak,
   onCancelInsert,
@@ -71,6 +73,7 @@ export function AddPanel({
   rowCount: number;
   hasSelectedRow: boolean;
   schemaKind?: string;
+  capabilityContext?: TemplateCapabilityContext;
   onAdd: (item: PaletteItem) => void;
   onPageBreak: () => void;
   onCancelInsert: () => void;
@@ -78,7 +81,7 @@ export function AddPanel({
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return paletteGroups(schemaKind)
+    return paletteGroups(schemaKind, capabilityContext)
       .map((section) => ({
         ...section,
         entries: section.entries.filter(
@@ -90,7 +93,7 @@ export function AddPanel({
         ),
       }))
       .filter((section) => section.entries.length > 0);
-  }, [query, schemaKind]);
+  }, [query, schemaKind, capabilityContext]);
   const needle = query.trim().toLowerCase();
   const showLayoutItems =
     !needle || "2-column row columns side by side page break".includes(needle);

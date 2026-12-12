@@ -24,6 +24,9 @@ test("module switch is named, keyboard operable, and keeps core modules disabled
     }),
   );
   await queryClient.invalidateQueries();
+  await user.click(
+    await screen.findByText(/Advanced: Industry presets & individual modules/i),
+  );
   const clients = await screen.findByRole("switch", { name: "Clients" });
   expect(clients).toHaveAttribute("aria-checked", "true");
   clients.focus();
@@ -63,6 +66,9 @@ test("cancelling the hide confirmation keeps the module on and sends nothing", a
     }),
   );
   await queryClient.invalidateQueries();
+  await user.click(
+    await screen.findByText(/Advanced: Industry presets & individual modules/i),
+  );
   const clients = await screen.findByRole("switch", { name: "Clients" });
   await user.click(clients);
   const confirm = await screen.findByRole("alertdialog", {
@@ -75,13 +81,16 @@ test("cancelling the hide confirmation keeps the module on and sends nothing", a
 });
 
 test("core modules show a visible Always on hint and are locked", async () => {
-  const { queryClient } = await coreSetup("/org/21/settings/modules");
+  const { user, queryClient } = await coreSetup("/org/21/settings/modules");
   server.use(
     http.get(`${base}/organizations/21/modules`, () =>
       HttpResponse.json(["dashboard", "clients", "team"]),
     ),
   );
   await queryClient.invalidateQueries();
+  await user.click(
+    await screen.findByText(/Advanced: Industry presets & individual modules/i),
+  );
   const dashboard = await screen.findByRole("switch", { name: "Dashboard" });
   expect(dashboard).toBeDisabled();
   expect(dashboard).toHaveAccessibleDescription(/Always on$/);
@@ -94,11 +103,17 @@ test("core modules show a visible Always on hint and are locked", async () => {
 });
 
 test("a viewer sees why module switches are disabled", async () => {
-  await coreSetup("/org/21/settings/modules", "viewer");
+  const { user } = await coreSetup("/org/21/settings/modules", "viewer");
   expect(
     await screen.findByText(
-      "Only organization owners and administrators can change modules.",
+      "Only organization owners and administrators can change apps and features.",
     ),
   ).toBeVisible();
+  expect(
+    screen.getByRole("switch", { name: "Invoicing & Quotes" }),
+  ).toBeDisabled();
+  await user.click(
+    screen.getByText(/Advanced: Industry presets & individual modules/i),
+  );
   expect(screen.getByRole("switch", { name: "Clients" })).toBeDisabled();
 });

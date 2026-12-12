@@ -42,7 +42,7 @@ test.each<[Role, string[]]>([
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
-      "Modules & Features",
+      "Apps & Features",
       "Accounting & Tally",
       "Security & Access",
       "Integrations & API",
@@ -59,7 +59,7 @@ test.each<[Role, string[]]>([
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
-      "Modules & Features",
+      "Apps & Features",
       "Accounting & Tally",
       "Security & Access",
       "Integrations & API",
@@ -74,7 +74,7 @@ test.each<[Role, string[]]>([
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
-      "Modules & Features",
+      "Apps & Features",
     ],
   ],
   [
@@ -86,7 +86,7 @@ test.each<[Role, string[]]>([
       "Outlets & Staff",
       "Counter Payment Modes",
       "Taxes & VAT",
-      "Modules & Features",
+      "Apps & Features",
     ],
   ],
 ])(
@@ -135,7 +135,7 @@ test("navigating directly to a section whose module is disabled shows module dis
     }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "Go to Modules & Features" }),
+    screen.getByRole("link", { name: "Go to Apps & Features" }),
   ).toHaveAttribute("href", "/org/21/settings/modules");
 });
 
@@ -154,7 +154,7 @@ test("section search appears from six sections, filters by name and reports no m
   await user.type(search, "tax");
   expect(linkNames(nav)).toEqual(["Taxes & VAT"]);
   // Groups with no match disappear with their labels.
-  expect(within(nav).queryByText("Developer tools")).toBeNull();
+  expect(within(nav).queryByText("Business")).toBeNull();
   await user.clear(search);
   expect(within(nav).getAllByRole("link")).toHaveLength(12);
   await user.type(search, "zzz");

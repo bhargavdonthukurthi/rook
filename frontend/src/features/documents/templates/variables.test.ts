@@ -125,5 +125,22 @@ describe("template variables", () => {
     expect(subVars).toContain("doc.billing_period");
     expect(subVars).toContain("doc.variation_ref");
     expect(subVars).toContain("totals.previous_billed");
+
+    const letterWithoutHrOrProjects = variablesForSchemaKind("offer_letter", {
+      modules: ["dashboard", "clients", "invoices", "letters"],
+      organization: { meta_json: {} },
+    }).map((v) => v.key);
+    expect(letterWithoutHrOrProjects).not.toContain("employee.name");
+    expect(letterWithoutHrOrProjects).not.toContain("offer.salary");
+    expect(letterWithoutHrOrProjects).not.toContain("undertaking.project");
+    expect(letterWithoutHrOrProjects).toContain("letter.subject");
+
+    const letterWithHrOnly = variablesForSchemaKind("offer_letter", {
+      modules: ["dashboard", "employees", "letters"],
+      organization: { meta_json: {} },
+    }).map((v) => v.key);
+    expect(letterWithHrOnly).toContain("employee.name");
+    expect(letterWithHrOnly).toContain("offer.salary");
+    expect(letterWithHrOnly).not.toContain("undertaking.project");
   });
 });

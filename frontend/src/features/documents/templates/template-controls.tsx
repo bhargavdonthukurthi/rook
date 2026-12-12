@@ -1,5 +1,7 @@
-import { useId, type ReactNode } from "react";
+import { useContext, useId, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
+import { WorkspaceContext } from "../../../app/workspace-context";
+import { canManage } from "../../../auth/permissions";
 import { Input } from "../../../design-system";
 import "./templates.css";
 
@@ -66,6 +68,10 @@ export function SettingsLink({
   children: ReactNode;
 }) {
   const inRouter = useInRouterContext();
+  const workspace = useContext(WorkspaceContext);
+  if (workspace && section !== "profile" && !canManage(workspace.role)) {
+    return null;
+  }
   const targetProps = external
     ? { target: "_blank", rel: "noopener noreferrer" }
     : {};

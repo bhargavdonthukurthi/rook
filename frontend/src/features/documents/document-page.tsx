@@ -582,12 +582,14 @@ function DocumentDetail({
             tone="warning"
             title="Company logo skipped"
             action={
-              <Link
-                to={`/org/${context.orgId}/settings/branding`}
-                className={buttonVariants({ variant: "secondary", size: "sm" })}
-              >
-                Branding settings
-              </Link>
+              canManage(role) ? (
+                <Link
+                  to={`/org/${context.orgId}/settings/branding`}
+                  className={buttonVariants({ variant: "secondary", size: "sm" })}
+                >
+                  Branding settings
+                </Link>
+              ) : undefined
             }
           >
             {brandingWarning}

@@ -38,6 +38,7 @@ test("conditional forms omit hidden dates and require undertaking worker selecti
   const { user } = await coreSetup("/org/21/letters", "member", [
     "letters",
     "employees",
+    "projects",
   ]);
   await chooseOption(
     user,
@@ -401,6 +402,7 @@ test("undertaking letter UI allows customizing designation and worker fields", a
   const { user } = await coreSetup("/org/21/letters", "member", [
     "letters",
     "employees",
+    "projects",
   ]);
 
   await chooseOption(
@@ -479,6 +481,7 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
   const { user } = await coreSetup("/org/21/letters", "member", [
     "letters",
     "employees",
+    "projects",
   ]);
 
   await chooseOption(
@@ -582,6 +585,7 @@ test("undertaking uses saved organization template when available and archives w
   const { user } = await coreSetup("/org/21/letters", "owner", [
     "letters",
     "employees",
+    "projects",
   ]);
 
   await chooseOption(

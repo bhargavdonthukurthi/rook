@@ -66,7 +66,7 @@ test("section selector is searchable by section name and by its group title", as
   // Typing a group title offers the sections inside that group.
   await user.click(selector);
   await user.clear(selector);
-  await user.type(selector, "Developer");
+  await user.type(selector, "Workspace");
   const listbox = await screen.findByRole("listbox");
   expect(within(listbox).getAllByRole("option").length).toBeGreaterThan(0);
 });

@@ -1343,6 +1343,23 @@ pub async fn save_document(
     save_document_with_opts(db, org_id, payload, document_id, user_id, true).await
 }
 
+pub(crate) async fn fetch_org_bank_details(db: &Connection, org_id: i64) -> Result<String, AppError> {
+    let stmt = db
+        .prepare("SELECT COALESCE(bank_details, '') FROM orgs WHERE id = ?")
+        .await?;
+    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+    let value = if let Some(row) = rows.next().await? {
+        match row.get_value(0)? {
+            LibsqlValue::Text(s) => s,
+            _ => String::new(),
+        }
+    } else {
+        String::new()
+    };
+    while rows.next().await?.is_some() {}
+    Ok(value)
+}
+
 pub async fn save_document_with_opts(
     db: &Connection,
     org_id: i64,
@@ -1980,6 +1997,28 @@ pub async fn save_document_with_modules(
         (b.balance, status)
     };
 
+    // Issued invoices without an explicit override freeze the organization's shared bank details
+    // at issue time so later settings changes cannot rewrite already-issued invoices.
+    let effective_bank_details = if payload.kind == "invoice"
+        && !PRE_ISSUE_STATUSES.contains(&final_status.as_str())
+        && final_status != "void"
+        && payload.bank_details.trim().is_empty()
+    {
+        let existing_bank = previous
+            .as_ref()
+            .and_then(|p| p.get("bank_details"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if !existing_bank.is_empty() {
+            existing_bank.to_string()
+        } else {
+            fetch_org_bank_details(db, org_id).await?
+        }
+    } else {
+        payload.bank_details.clone()
+    };
+
     let total = if payload.total > 0.0 && subtotal_minor == to_minor(payload.total, exponent) {
         payload.total
     } else {
@@ -2084,7 +2123,7 @@ pub async fn save_document_with_modules(
         }
         if existing_columns.contains("bank_details") {
             set_clauses.push("bank_details=?".to_string());
-            args.push(LibsqlValue::Text(payload.bank_details.clone()));
+            args.push(LibsqlValue::Text(effective_bank_details.clone()));
         }
         if existing_columns.contains("pdf_layout") {
             set_clauses.push("pdf_layout=?".to_string());
@@ -2290,7 +2329,7 @@ pub async fn save_document_with_modules(
         }
         if existing_columns.contains("bank_details") {
             cols.push("bank_details".to_string());
-            args.push(LibsqlValue::Text(payload.bank_details.clone()));
+            args.push(LibsqlValue::Text(effective_bank_details.clone()));
         }
         if existing_columns.contains("pdf_layout") {
             cols.push("pdf_layout".to_string());
@@ -2811,15 +2850,43 @@ pub async fn set_document_status(
             )
             .await;
     } else {
-        db.execute(
-            "UPDATE documents SET status=?, updated_at=datetime('now') WHERE id=? AND org_id=?",
-            [
-                LibsqlValue::Text(target.clone()),
-                LibsqlValue::Integer(document_id),
-                LibsqlValue::Integer(org_id),
-            ],
-        )
-        .await?;
+        let current_bank = document
+            .get("bank_details")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let should_snapshot_bank = existing_columns.contains("bank_details")
+            && kind == "invoice"
+            && PRE_ISSUE_STATUSES.contains(&current)
+            && !PRE_ISSUE_STATUSES.contains(&target.as_str())
+            && current_bank.is_empty();
+        let snapshot_bank = if should_snapshot_bank {
+            fetch_org_bank_details(db, org_id).await?
+        } else {
+            String::new()
+        };
+        if !snapshot_bank.trim().is_empty() {
+            db.execute(
+                "UPDATE documents SET status=?, bank_details=?, updated_at=datetime('now') WHERE id=? AND org_id=?",
+                [
+                    LibsqlValue::Text(target.clone()),
+                    LibsqlValue::Text(snapshot_bank),
+                    LibsqlValue::Integer(document_id),
+                    LibsqlValue::Integer(org_id),
+                ],
+            )
+            .await?;
+        } else {
+            db.execute(
+                "UPDATE documents SET status=?, updated_at=datetime('now') WHERE id=? AND org_id=?",
+                [
+                    LibsqlValue::Text(target.clone()),
+                    LibsqlValue::Integer(document_id),
+                    LibsqlValue::Integer(org_id),
+                ],
+            )
+            .await?;
+        }
     }
 
     if current != target {

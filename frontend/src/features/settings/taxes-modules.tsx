@@ -48,6 +48,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgHasFeature } from "../../app/capabilities";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction, useTaxes } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
@@ -57,6 +58,7 @@ import { ApiError, safeMessage } from "../../api/errors";
 import type { TaxRate } from "../../api/resource-schemas";
 import {
   taxFormSchema,
+  organizationPayload,
   normalizeProfileCountry,
   orgTaxJurisdiction,
   type TaxForm,
@@ -580,8 +582,88 @@ const PRESET_DESCRIPTIONS: Record<string, string> = {
   custom: "All available modules, ready for your own configuration.",
 };
 
+type SolutionBundle = {
+  id: string;
+  label: string;
+  description: string;
+  modules: readonly string[];
+  icon: typeof Receipt;
+};
+
+const SOLUTION_BUNDLES: readonly SolutionBundle[] = [
+  {
+    id: "invoicing",
+    label: "Invoicing & Quotes",
+    description:
+      "Create quotes and estimates, issue tax invoices, and record customer payments.",
+    modules: ["clients", "quotes", "invoices", "payments"],
+    icon: Receipt,
+  },
+  {
+    id: "projects_billing",
+    label: "Projects & Progress Billing",
+    description:
+      "Track project scopes, milestones, contracts, and subcontractor payment applications.",
+    modules: ["projects", "clients", "payment_applications"],
+    icon: FolderKanban,
+  },
+  {
+    id: "team_hr",
+    label: "Team, Timesheets & HR Letters",
+    description:
+      "Manage employees, work logs, payroll runs, undertaking/HR letters, and PDF stamping.",
+    modules: ["employees", "timesheets", "payroll", "letters", "doc_stamper"],
+    icon: HardHat,
+  },
+  {
+    id: "retail_pos",
+    label: "Retail POS & Inventory",
+    description:
+      "Run over-the-counter sales with a price book, credit accounts, stock control, and suppliers.",
+    modules: [
+      "clients",
+      "price_book",
+      "customer_accounts",
+      "sales",
+      "inventory",
+      "goods_ledger",
+      "suppliers",
+    ],
+    icon: ShoppingCart,
+  },
+];
+
+const FEATURE_FLAGS: readonly {
+  key: "milestone_billing" | "seal_stamping";
+  label: string;
+  description: string;
+  icon: typeof Stamp;
+}[] = [
+  {
+    key: "milestone_billing",
+    label: "Retention & Progress Billing",
+    description:
+      "Unlock milestone invoicing, retention withholding, and multi-column BOQ tables.",
+    icon: FileSpreadsheet,
+  },
+  {
+    key: "seal_stamping",
+    label: "Digital Seal & Signature Boxes",
+    description:
+      "Enable company seal stamping and signature field placement on PDFs and templates.",
+    icon: Stamp,
+  },
+];
+
 type ModuleChange =
   | { kind: "hide"; id: string; label: string; enabled: string[] }
+  | {
+      kind: "solution";
+      id: string;
+      label: string;
+      enabled: string[];
+      hide: string[];
+    }
   | {
       kind: "preset";
       id: string;
@@ -597,7 +679,7 @@ const moduleName = (id: string) =>
 
 export function ModulesSection() {
   const { store } = useAuth();
-  const { context, role, modules } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   // A dependency notice belongs to the module row that caused it (`rowId`); one without a row is shown above the list.
   const [ruleNotice, setRuleNotice] = useState<{
     tone: "info" | "warning";
@@ -684,6 +766,66 @@ export function ModulesSection() {
       hide,
       show,
     });
+  }
+
+  function toggleSolution(solution: SolutionBundle) {
+    if (!manage || action.pending) return;
+    const allEnabled = solution.modules.every((m) => isOn(m));
+    if (!allEnabled) {
+      const next = withRequirements([...activeModules, ...solution.modules]);
+      void save(next);
+      return;
+    }
+    const bundleSet = new Set(solution.modules);
+    const externalActive = activeModules.filter((m) => !bundleSet.has(m));
+    const next = [...new Set([...withRequirements(externalActive), ...CORE_MODULES])];
+    const nextSet = new Set(next);
+    const hide = solution.modules.filter((m) => isOn(m) && !nextSet.has(m));
+    if (hide.length === 0) return;
+    setChange({
+      kind: "solution",
+      id: solution.id,
+      label: solution.label,
+      enabled: next,
+      hide,
+    });
+  }
+
+  async function toggleFeatureFlag(
+    flag: "milestone_billing" | "seal_stamping",
+    enabledNext: boolean,
+  ) {
+    if (!manage || action.pending) return;
+    const existingMeta =
+      organization.meta_json &&
+      typeof organization.meta_json === "object" &&
+      !Array.isArray(organization.meta_json)
+        ? organization.meta_json
+        : {};
+    const existingFeatures =
+      existingMeta.features &&
+      typeof existingMeta.features === "object" &&
+      !Array.isArray(existingMeta.features)
+        ? (existingMeta.features as Record<string, unknown>)
+        : {};
+    await action.run(
+      () =>
+        settingsApi.saveOrganization(
+          store.api,
+          context,
+          organizationPayload(organization, {
+            meta_json: {
+              ...existingMeta,
+              features: {
+                ...existingFeatures,
+                [flag]: enabledNext,
+              },
+            },
+          }),
+        ),
+      ["organization"],
+      "Feature updated.",
+    );
   }
 
   /** One module: its switch row with name, sentence, "Needs" chip, and any dependency notice that row caused. */
@@ -803,81 +945,191 @@ export function ModulesSection() {
       )}
       {!manage && (
         <InlineAlert tone="info">
-          Only organization owners and administrators can change modules.
+          Only organization owners and administrators can change apps and features.
         </InlineAlert>
-      )}
-      {manage && (
-        <SettingsSection
-          title="Industry presets"
-          description="Choose the modules that fit your business. You can adjust individual modules below."
-        >
-          <div className="settings-preset-grid">
-            {Object.entries(presets).map(([id, preset]) => {
-              const Icon = PRESET_ICONS[id] ?? Sparkles;
-              const isMatch =
-                preset.modules.length === modules.length &&
-                preset.modules.every((m) => modules.includes(m));
-
-              return (
-                <div
-                  key={id}
-                  className={cn("settings-preset", isMatch && "is-active")}
-                >
-                  <div className="settings-preset-heading">
-                    <span className="settings-module-icon">
-                      <Icon aria-hidden="true" />
-                    </span>
-                    <h3>{preset.label}</h3>
-                  </div>
-                  <p className="settings-muted">{PRESET_DESCRIPTIONS[id]}</p>
-                  <div className="settings-preset-footer">
-                    <span className="settings-muted">
-                      {preset.modules.length} modules
-                    </span>
-                    <Button
-                      size="sm"
-                      aria-label={`Apply preset: ${preset.label}`}
-                      variant={isMatch ? "secondary" : "ghost"}
-                      disabled={action.pending || isMatch}
-                      onClick={() => applyPreset(id, preset.label, preset.modules)}
-                    >
-                      {isMatch ? "Current preset" : "Apply preset"}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="settings-muted">
-            Applying a preset updates active modules, default due days, payment
-            terms, and workflow capabilities. Saved currency, branding, and
-            existing document records are safely preserved.
-          </p>
-        </SettingsSection>
       )}
 
       <SettingsSection
-        title="Platform modules"
-        description="Disabling a module hides its menus and forms. All underlying data is preserved."
+        title="Solutions & Capabilities"
+        description="Enable the business workflows your team uses. Disabling an app hides its navigation while preserving every saved record."
       >
-        {groupModules(Object.keys(moduleLabels)).map((group) => (
-          <section
-            key={group.id}
-            className="settings-module-group"
-            aria-labelledby={`settings-module-group-${group.id}`}
-          >
-            <h3
-              id={`settings-module-group-${group.id}`}
-              className="settings-module-group-title"
-            >
-              {group.label}
-            </h3>
-            <div className="settings-module-list">
-              {group.modules.map((id) => renderModule(id))}
-            </div>
-          </section>
-        ))}
+        <div className="settings-preset-grid">
+          {SOLUTION_BUNDLES.map((solution) => {
+            const Icon = solution.icon;
+            const activeCount = solution.modules.filter((m) => isOn(m)).length;
+            const allEnabled = activeCount === solution.modules.length;
+            const partial = activeCount > 0 && !allEnabled;
+
+            return (
+              <div
+                key={solution.id}
+                className={cn("settings-preset", allEnabled && "is-active")}
+              >
+                <div className="settings-preset-heading">
+                  <span className="settings-module-icon">
+                    <Icon aria-hidden="true" />
+                  </span>
+                  <h3>{solution.label}</h3>
+                  <span className="ml-auto">
+                    {allEnabled ? (
+                      <Badge tone="success">Active</Badge>
+                    ) : partial ? (
+                      <Badge tone="info">Partial</Badge>
+                    ) : (
+                      <Badge>Off</Badge>
+                    )}
+                  </span>
+                </div>
+                <p className="settings-muted">{solution.description}</p>
+                <div className="settings-preset-footer">
+                  <span className="settings-muted">
+                    {activeCount} / {solution.modules.length} modules
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    role="switch"
+                    aria-checked={allEnabled}
+                    aria-label={solution.label}
+                    variant={allEnabled ? "secondary" : "primary"}
+                    disabled={!manage || action.pending}
+                    onClick={() => toggleSolution(solution)}
+                  >
+                    {allEnabled ? "Turn off" : partial ? "Enable all" : "Enable"}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </SettingsSection>
+
+      <SettingsSection
+        title="Document & Billing Features"
+        description="Optional capabilities that adapt forms, document studios, and tables without changing your enabled apps."
+      >
+        <div className="settings-module-list">
+          {FEATURE_FLAGS.map((feature) => {
+            const Icon = feature.icon;
+            const enabledFlag = orgHasFeature(organization, feature.key);
+            const descId = `settings-feature-${feature.key}-desc`;
+            return (
+              <div key={feature.key} className="settings-module-item">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  role="switch"
+                  aria-checked={enabledFlag}
+                  aria-label={feature.label}
+                  aria-describedby={descId}
+                  disabled={!manage || action.pending}
+                  onClick={() => void toggleFeatureFlag(feature.key, !enabledFlag)}
+                  className={cn(
+                    "settings-module-row",
+                    enabledFlag && "is-enabled",
+                  )}
+                >
+                  <span className="settings-module-main">
+                    <span className="settings-module-icon">
+                      <Icon aria-hidden="true" />
+                    </span>
+                    <span className="settings-module-text">
+                      <span className="settings-module-name">
+                        {feature.label}
+                      </span>
+                      <span id={descId} className="settings-module-description">
+                        {feature.description}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="settings-module-state">
+                    <span aria-hidden="true" className="settings-switch">
+                      <span className="settings-switch-thumb" />
+                    </span>
+                  </span>
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      </SettingsSection>
+
+      <details className="settings-card settings-advanced-drawer">
+        <summary>Advanced: Industry presets &amp; individual modules</summary>
+        <div className="settings-advanced-body">
+          <p className="settings-muted">
+            Core platform services (Dashboard, Team &amp; Accounts) remain always on.
+          </p>
+
+          {manage && (
+            <SettingsSection
+              title="Industry presets"
+              description="Apply an industry bundle of modules and default commercial settings."
+            >
+              <div className="settings-preset-grid">
+                {Object.entries(presets).map(([id, preset]) => {
+                  const Icon = PRESET_ICONS[id] ?? Sparkles;
+                  const isMatch =
+                    preset.modules.length === modules.length &&
+                    preset.modules.every((m) => modules.includes(m));
+
+                  return (
+                    <div
+                      key={id}
+                      className={cn("settings-preset", isMatch && "is-active")}
+                    >
+                      <div className="settings-preset-heading">
+                        <span className="settings-module-icon">
+                          <Icon aria-hidden="true" />
+                        </span>
+                        <h3>{preset.label}</h3>
+                      </div>
+                      <p className="settings-muted">{PRESET_DESCRIPTIONS[id]}</p>
+                      <div className="settings-preset-footer">
+                        <span className="settings-muted">
+                          {preset.modules.length} modules
+                        </span>
+                        <Button
+                          size="sm"
+                          aria-label={`Apply preset: ${preset.label}`}
+                          variant={isMatch ? "secondary" : "ghost"}
+                          disabled={action.pending || isMatch}
+                          onClick={() => applyPreset(id, preset.label, preset.modules)}
+                        >
+                          {isMatch ? "Current preset" : "Apply preset"}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </SettingsSection>
+          )}
+
+          <SettingsSection
+            title="Individual modules"
+            description="Fine-tune individual platform modules. Disabling a module hides its navigation while keeping all saved data."
+          >
+            {groupModules(Object.keys(moduleLabels)).map((group) => (
+              <section
+                key={group.id}
+                className="settings-module-group"
+                aria-labelledby={`settings-module-group-${group.id}`}
+              >
+                <h3
+                  id={`settings-module-group-${group.id}`}
+                  className="settings-module-group-title"
+                >
+                  {group.label}
+                </h3>
+                <div className="settings-module-list">
+                  {group.modules.map((id) => renderModule(id))}
+                </div>
+              </section>
+            ))}
+          </SettingsSection>
+        </div>
+      </details>
 
       {change && (
         <ConfirmDialog
@@ -886,24 +1138,36 @@ export function ModulesSection() {
           title={
             change.kind === "hide"
               ? `Hide ${change.label}?`
-              : `Apply preset: ${change.label}?`
+              : change.kind === "solution"
+                ? `Turn off ${change.label}?`
+                : `Apply preset: ${change.label}?`
           }
           description={
             change.kind === "hide"
               ? `${change.label} will disappear from menus and forms for everyone in this organization. Nothing is deleted: all of its data is kept and returns when you turn the module back on.`
-              : `This preset hides ${change.hide.map(moduleName).join(", ")}${
-                  change.show.length > 0
-                    ? ` and turns on ${change.show.map(moduleName).join(", ")}`
-                    : ""
-                }, and updates default terms and workflow capabilities. Nothing is deleted: data in hidden modules is kept and returns when you turn them back on.`
+              : change.kind === "solution"
+                ? `Turning off ${change.label} hides ${change.hide.map(moduleName).join(", ")} for everyone in this organization. Nothing is deleted: all records remain safe and return if you re-enable them.`
+                : `This preset hides ${change.hide.map(moduleName).join(", ")}${
+                    change.show.length > 0
+                      ? ` and turns on ${change.show.map(moduleName).join(", ")}`
+                      : ""
+                  }, and updates default terms and workflow capabilities. Nothing is deleted: data in hidden modules is kept and returns when you turn them back on.`
           }
-          confirmLabel={change.kind === "hide" ? "Hide module" : "Apply preset"}
+          confirmLabel={
+            change.kind === "hide"
+              ? "Hide module"
+              : change.kind === "solution"
+                ? "Turn off"
+                : "Apply preset"
+          }
           onOpenChange={(open) => {
             if (!open) setChange(null);
           }}
           onConfirm={async () => {
             if (change.kind === "preset") {
               await savePreset(change.id, change.enabled);
+            } else if (change.kind === "solution") {
+              await save(change.enabled);
             } else {
               await save(change.enabled, change.id);
             }

@@ -627,6 +627,7 @@ export function ProfileSection() {
         </SettingsCard>
       </fieldset>
       <SettingsFormActions
+        dirty={dirty}
         status={
           <div className="profile-save-status">
             {action.pending ? (
@@ -665,6 +666,11 @@ export function PreferencesSection() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
+  const billingOrSalesEnabled =
+    capabilities.quotes ||
+    capabilities.invoices ||
+    capabilities.paymentApplications ||
+    capabilities.counterOrAccounts;
   const jurisdiction = orgTaxJurisdiction(organization);
   const isUae = jurisdiction === "uae";
   const isIndia = jurisdiction === "india";
@@ -748,20 +754,22 @@ export function PreferencesSection() {
                       : "e.g. ₹, AED, $, SAR, €",
                 }}
               />
-              <RHFSelect
-                control={form.control}
-                name="round_off_policy"
-                label="Currency round-off policy"
-                hint="Rounding applied to final line items and invoice totals."
-                options={[
-                  { value: "exact", label: "Exact standard decimal precision" },
-                  {
-                    value: "round_nearest",
-                    label: "Round off total to nearest integer",
-                  },
-                  { value: "floor", label: "Round down (floor to whole unit)" },
-                ]}
-              />
+              {billingOrSalesEnabled && (
+                <RHFSelect
+                  control={form.control}
+                  name="round_off_policy"
+                  label="Currency round-off policy"
+                  hint="Rounding applied to final line items and invoice totals."
+                  options={[
+                    { value: "exact", label: "Exact standard decimal precision" },
+                    {
+                      value: "round_nearest",
+                      label: "Round off total to nearest integer",
+                    },
+                    { value: "floor", label: "Round down (floor to whole unit)" },
+                  ]}
+                />
+              )}
             </div>
             {capabilities.quotes && (
               <div className="settings-field-grid">
@@ -798,118 +806,129 @@ export function PreferencesSection() {
           </div>
         </SettingsCard>
 
-        <SettingsCard
-          title="Operational & Payment Defaults"
-          description="Standard payment terms, due days, and weekly working hours."
-        >
-          <div className="space-y-4">
-            <RHFTextarea
-              control={form.control}
-              name="default_payment_terms"
-              label="Default payment terms"
-              inputProps={{
-                placeholder: "Payment is due within 15 days of invoice date.",
-                rows: 2,
-              }}
-            />
-            <div className="settings-field-grid">
-              <RHFField
-                control={form.control}
-                name="default_due_days"
-                label="Default due days"
-                hint="Days from issue to due date."
-                inputProps={{ placeholder: "15" }}
-              />
-              <RHFSelect
-                control={form.control}
-                name="fiscal_year_start_month"
-                label="Fiscal year start"
-                options={Array.from({ length: 12 }, (_, i) => ({
-                  value: String(i + 1),
-                  label: MONTH_NAMES[i]!,
-                }))}
-              />
-            </div>
-            {capabilities.canManageWorkforce && (
-              <>
-                <div className="settings-field-grid">
-                  <RHFField
-                    control={form.control}
-                    name="standard_hours_per_day"
-                    label="Standard hours per day"
-                    inputProps={{ placeholder: "8" }}
-                  />
-                  <RHFField
-                    control={form.control}
-                    name="standard_hours_per_week"
-                    label="Standard hours per week"
-                    inputProps={{ placeholder: "40" }}
-                  />
-                </div>
-                <div className="settings-field-grid">
-                  <RHFSelect
-                    control={form.control}
-                    name="work_week_schedule"
-                    label="Work week calendar"
-                    options={[
-                      { value: "mon_fri", label: "Monday – Friday (5 Days)" },
-                      {
-                        value: "sun_thu",
-                        label: "Sunday – Thursday (Gulf 5 Days)",
-                      },
-                      { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
-                    ]}
-                  />
-                  <RHFSelect
-                    control={form.control}
-                    name="overtime_multiplier"
-                    label="Overtime multiplier"
-                    options={[
-                      { value: "1.25", label: "1.25x Base Pay" },
-                      { value: "1.5", label: "1.50x Standard Overtime" },
-                      { value: "2.0", label: "2.00x Double Time / Holiday" },
-                    ]}
-                  />
-                </div>
-                <RHFCheckbox
+        {(billingOrSalesEnabled || capabilities.canManageWorkforce) && (
+          <SettingsCard
+            title="Operational & Payment Defaults"
+            description="Standard payment terms, due days, and weekly working hours."
+          >
+            <div className="space-y-4">
+              {billingOrSalesEnabled && (
+                <RHFTextarea
                   control={form.control}
-                  name="team_lead_approval"
-                  label="Let team leads approve their team's timesheets"
-                  hint="A worker who has people reporting to them can approve or reject those people's submitted hours from My timesheet."
+                  name="default_payment_terms"
+                  label="Default payment terms"
+                  inputProps={{
+                    placeholder: "Payment is due within 15 days of invoice date.",
+                    rows: 2,
+                  }}
                 />
-              </>
-            )}
-            <RHFTextarea
-              control={form.control}
-              name="terms_conditions"
-              label="Standard terms & conditions"
-              hint="Boilerplate legal terms appended to estimates, quotes, and contract sheets."
-              inputProps={{
-                placeholder:
-                  "e.g. 1. Quotations valid for 30 calendar days. 2. Work commences upon signed agreement.",
-                rows: 2,
-              }}
-            />
-          </div>
-        </SettingsCard>
+              )}
+              <div className="settings-field-grid">
+                {billingOrSalesEnabled && (
+                  <RHFField
+                    control={form.control}
+                    name="default_due_days"
+                    label="Default due days"
+                    hint="Days from issue to due date."
+                    inputProps={{ placeholder: "15" }}
+                  />
+                )}
+                <RHFSelect
+                  control={form.control}
+                  name="fiscal_year_start_month"
+                  label="Fiscal year start"
+                  options={Array.from({ length: 12 }, (_, i) => ({
+                    value: String(i + 1),
+                    label: MONTH_NAMES[i]!,
+                  }))}
+                />
+              </div>
+              {capabilities.canManageWorkforce && (
+                <>
+                  <div className="settings-field-grid">
+                    <RHFField
+                      control={form.control}
+                      name="standard_hours_per_day"
+                      label="Standard hours per day"
+                      inputProps={{ placeholder: "8" }}
+                    />
+                    <RHFField
+                      control={form.control}
+                      name="standard_hours_per_week"
+                      label="Standard hours per week"
+                      inputProps={{ placeholder: "40" }}
+                    />
+                  </div>
+                  <div className="settings-field-grid">
+                    <RHFSelect
+                      control={form.control}
+                      name="work_week_schedule"
+                      label="Work week calendar"
+                      options={[
+                        { value: "mon_fri", label: "Monday – Friday (5 Days)" },
+                        {
+                          value: "sun_thu",
+                          label: "Sunday – Thursday (Gulf 5 Days)",
+                        },
+                        { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
+                      ]}
+                    />
+                    <RHFSelect
+                      control={form.control}
+                      name="overtime_multiplier"
+                      label="Overtime multiplier"
+                      options={[
+                        { value: "1.25", label: "1.25x Base Pay" },
+                        { value: "1.5", label: "1.50x Standard Overtime" },
+                        { value: "2.0", label: "2.00x Double Time / Holiday" },
+                      ]}
+                    />
+                  </div>
+                  <RHFCheckbox
+                    control={form.control}
+                    name="team_lead_approval"
+                    label="Let team leads approve their team's timesheets"
+                    hint="A worker who has people reporting to them can approve or reject those people's submitted hours from My timesheet."
+                  />
+                </>
+              )}
+              {billingOrSalesEnabled && (
+                <RHFTextarea
+                  control={form.control}
+                  name="terms_conditions"
+                  label="Standard terms & conditions"
+                  hint="Boilerplate legal terms appended to estimates, quotes, and contract sheets."
+                  inputProps={{
+                    placeholder:
+                      "e.g. 1. Quotations valid for 30 calendar days. 2. Work commences upon signed agreement.",
+                    rows: 2,
+                  }}
+                />
+              )}
+            </div>
+          </SettingsCard>
+        )}
 
-        <SettingsCard
-          title="Settlement account"
-          description={
-            isUae
-              ? "UAE settlement bank account details (IBAN, SWIFT/BIC, Account Name) printed on invoice and statement footers."
-              : isIndia
-                ? "Indian bank settlement details (Account No., IFSC Code, Bank & Branch) printed on invoices and statements."
-                : "Settlement bank accounts printed on payment slips and invoice footers."
-          }
-        >
-          <RHFBankDetails control={form.control} name="bank_details" />
-        </SettingsCard>
+        {billingOrSalesEnabled && (
+          <SettingsCard
+            title="Settlement account"
+            description={
+              isUae
+                ? "UAE settlement bank account details (IBAN, SWIFT/BIC, Account Name) printed on invoice and statement footers."
+                : isIndia
+                  ? "Indian bank settlement details (Account No., IFSC Code, Bank & Branch) printed on invoices and statements."
+                  : "Settlement bank accounts printed on payment slips and invoice footers."
+            }
+          >
+            <RHFBankDetails control={form.control} name="bank_details" />
+          </SettingsCard>
+        )}
       </fieldset>
 
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
       <SettingsFormActions
+        dirty={dirty}
         status={
           action.pending
             ? "Saving…"
@@ -1280,6 +1299,7 @@ export function BrandingSection() {
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
       <SettingsFormActions
+        dirty={dirty}
         status={
           action.pending ? (
             "Saving…"

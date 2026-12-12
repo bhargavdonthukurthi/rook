@@ -59,6 +59,23 @@ function numVal(obj: Record<string, unknown> | undefined, key: string, fallback 
   return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
+function parseMetaJson(doc: Record<string, unknown> | undefined): Record<string, unknown> {
+  const raw = doc?.meta_json;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
 function parsePortalItems(doc: Record<string, unknown>, currency: string): PortalLine[] {
   const raw = doc.items_json;
   let parsed: unknown = raw;
@@ -270,6 +287,14 @@ function PortalContent({
   const docStatus = strVal(doc, "status", "draft");
   const currency = strVal(doc, "currency", defaultCurrency) || defaultCurrency;
 
+  const docMeta = useMemo(() => parseMetaJson(doc), [doc]);
+  const hiddenColumns = useMemo(() => {
+    const raw = docMeta.hidden_columns;
+    return new Set(
+      Array.isArray(raw) ? raw.filter((c): c is string => typeof c === "string") : [],
+    );
+  }, [docMeta]);
+
   const lines = useMemo(
     () => (doc ? parsePortalItems(doc, currency) : []),
     [doc, currency],
@@ -277,7 +302,7 @@ function PortalContent({
 
   const lineColumns = useMemo<ColumnDef<PortalLine>[]>(
     () => [
-      tableTextColumn({
+      tableTextColumn<PortalLine>({
         id: "description",
         header: "Description",
         enableSorting: false,
@@ -292,26 +317,39 @@ function PortalContent({
           </div>
         ),
       }),
-      tableTokenColumn({
-        id: "qty",
-        header: "Qty",
-        enableSorting: false,
-        cell: ({ row }) =>
-          row.original.type === "descriptionOnly" ? "—" : String(row.original.quantity),
-      }),
-      tableAmountColumn({
-        id: "amount",
-        header: "Amount",
-        enableSorting: false,
-        cell: ({ row }) =>
-          row.original.type === "descriptionOnly" ? (
-            <span>—</span>
-          ) : (
-            <CurrencyAmount minor={row.original.amountMinor} currency={currency} />
-          ),
-      }),
+      ...(!hiddenColumns.has("quantity") && !hiddenColumns.has("qty")
+        ? [
+            tableTokenColumn<PortalLine>({
+              id: "qty",
+              header: "Qty",
+              enableSorting: false,
+              cell: ({ row }) =>
+                row.original.type === "descriptionOnly"
+                  ? "—"
+                  : String(row.original.quantity),
+            }),
+          ]
+        : []),
+      ...(!hiddenColumns.has("amount")
+        ? [
+            tableAmountColumn<PortalLine>({
+              id: "amount",
+              header: "Amount",
+              enableSorting: false,
+              cell: ({ row }) =>
+                row.original.type === "descriptionOnly" ? (
+                  <span>—</span>
+                ) : (
+                  <CurrencyAmount
+                    minor={row.original.amountMinor}
+                    currency={currency}
+                  />
+                ),
+            }),
+          ]
+        : []),
     ],
-    [currency],
+    [currency, hiddenColumns],
   );
 
   const statementEntries: PortalStatementRow[] = useMemo(
@@ -487,6 +525,15 @@ function PortalContent({
                     <span className="text-muted-foreground">Subtotal</span>
                     <MoneyText minor={numVal(doc, "subtotal_minor")} currency={currency} />
                   </div>
+                  {numVal(doc, "discount_amount_minor") > 0 && (
+                    <div className="flex gap-8">
+                      <span className="text-muted-foreground">Discount</span>
+                      <MoneyText
+                        minor={-numVal(doc, "discount_amount_minor")}
+                        currency={currency}
+                      />
+                    </div>
+                  )}
                   {numVal(doc, "tax_amount_minor") > 0 && (
                     <div className="flex gap-8">
                       <span className="text-muted-foreground">
@@ -495,10 +542,50 @@ function PortalContent({
                       <MoneyText minor={numVal(doc, "tax_amount_minor")} currency={currency} />
                     </div>
                   )}
+                  {numVal(doc, "shipping_charges_minor") !== 0 && (
+                    <div className="flex gap-8">
+                      <span className="text-muted-foreground">Shipping</span>
+                      <MoneyText
+                        minor={numVal(doc, "shipping_charges_minor")}
+                        currency={currency}
+                      />
+                    </div>
+                  )}
+                  {numVal(doc, "adjustment_minor") !== 0 && (
+                    <div className="flex gap-8">
+                      <span className="text-muted-foreground">Adjustment</span>
+                      <MoneyText minor={numVal(doc, "adjustment_minor")} currency={currency} />
+                    </div>
+                  )}
+                  {numVal(doc, "round_off_minor") !== 0 && (
+                    <div className="flex gap-8">
+                      <span className="text-muted-foreground">Round off</span>
+                      <MoneyText minor={numVal(doc, "round_off_minor")} currency={currency} />
+                    </div>
+                  )}
                   <div className="flex gap-8 font-semibold text-foreground">
                     <span>Total</span>
                     <MoneyText minor={numVal(doc, "total_minor")} currency={currency} />
                   </div>
+                  {numVal(doc, "retention_amount_minor") > 0 && (
+                    <div className="flex gap-8">
+                      <span className="text-muted-foreground">
+                        Retention withheld ({numVal(doc, "retention_percent")}%)
+                      </span>
+                      <MoneyText
+                        minor={-numVal(doc, "retention_amount_minor")}
+                        currency={currency}
+                      />
+                    </div>
+                  )}
+                  {docKind === "invoice" &&
+                    balanceMinor > 0 &&
+                    balanceMinor !== numVal(doc, "total_minor") && (
+                      <div className="flex gap-8 font-medium text-foreground">
+                        <span>Balance due</span>
+                        <MoneyText minor={balanceMinor} currency={currency} />
+                      </div>
+                    )}
                 </div>
               </DetailPanel>
             )}

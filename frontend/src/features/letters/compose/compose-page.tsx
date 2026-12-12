@@ -708,6 +708,7 @@ function Composer({
             onPickRecipientKind={pickKind}
             onPickEmployee={pickEmployee}
             onPickClient={pickClient}
+            capabilityContext={{ modules, organization, role }}
             unfilled={unfilled}
             galleryHref={`/org/${context.orgId}/documents/templates?kind=letter`}
           />

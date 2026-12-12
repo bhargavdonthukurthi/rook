@@ -4,26 +4,19 @@ import { moduleLabels } from "../organizations/public";
 import { moduleDescriptions } from "../organizations/public";
 
 describe("groupModules", () => {
-  test("splits the registry into the named groups, retail first, with nothing lost or repeated", () => {
+  test("splits the registry into the named groups, billing first, with nothing lost or repeated", () => {
     const ids = Object.keys(moduleLabels);
     const groups = groupModules(ids);
     expect(groups.map((group) => group.label).slice(0, 5)).toEqual([
-      "Retail",
       "Billing",
+      "Projects",
       "People",
       "Documents",
-      "Projects",
+      "Retail",
     ]);
     const placed = groups.flatMap((group) => group.modules);
     expect([...placed].sort()).toEqual([...ids].sort());
-    expect(groups[0]!.modules).toEqual([
-      "price_book",
-      "customer_accounts",
-      "sales",
-      "inventory",
-      "goods_ledger",
-      "suppliers",
-    ]);
+    expect(groups[0]!.modules).toEqual(["quotes", "invoices", "payments"]);
   });
 
   test("an id no group lists lands in Other, and an empty group is left out", () => {

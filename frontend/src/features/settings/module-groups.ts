@@ -8,14 +8,14 @@ export const moduleGroupDefs: readonly {
   modules: readonly string[];
 }[] = [
   {
-    id: "retail",
-    label: "Retail",
-    modules: ["price_book", "customer_accounts", "sales", "inventory", "goods_ledger", "suppliers"],
-  },
-  {
     id: "billing",
     label: "Billing",
     modules: ["quotes", "invoices", "payments"],
+  },
+  {
+    id: "projects",
+    label: "Projects",
+    modules: ["projects", "clients", "payment_applications"],
   },
   {
     id: "people",
@@ -28,9 +28,16 @@ export const moduleGroupDefs: readonly {
     modules: ["letters", "doc_stamper"],
   },
   {
-    id: "projects",
-    label: "Projects",
-    modules: ["projects", "clients", "payment_applications"],
+    id: "retail",
+    label: "Retail",
+    modules: [
+      "price_book",
+      "customer_accounts",
+      "sales",
+      "inventory",
+      "goods_ledger",
+      "suppliers",
+    ],
   },
 ];
 

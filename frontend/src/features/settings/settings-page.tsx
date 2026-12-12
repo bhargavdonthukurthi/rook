@@ -1,22 +1,14 @@
 import "../../design-system/settings.css";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { useId, useState } from "react";
-import { ArrowLeft, Menu } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { SettingsLayout } from "../../layouts";
 import {
-  Button,
   EmptyState,
   InlineAlert,
   SearchBar,
   Select,
-  Sheet,
-  SheetTrigger,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
   buttonVariants,
-  cn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import {
@@ -76,7 +68,6 @@ export default function SettingsPage() {
   const navigate = useNavigate();
   const selectorId = useId();
   const [query, setQuery] = useState("");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Sections the role cannot use or whose required modules are disabled are hidden from navigation.
   const visibleGroups = getSettingsNavigationGroups(modules, role, organization);
@@ -127,112 +118,53 @@ export default function SettingsPage() {
               : (currentItem?.subtitle ?? "Organization settings.")
         }
       >
-        <div className="settings-workspace w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
-          <div className="settings-mobile-navigation lg:hidden w-full mb-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 bg-card border border-border">
-            <div className="flex items-center justify-between gap-2">
-              <Link
-                to={`/org/${context.orgId}`}
-                className="settings-back-link flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Back to workspace</span>
-              </Link>
-              <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-                <SheetTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="sm:hidden flex items-center gap-1.5 text-xs"
-                    aria-label="Open settings menu"
-                  >
-                    <Menu className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Sections</span>
-                  </Button>
-                </SheetTrigger>
-                <SheetContent side="left" className="w-72 p-4">
-                  <SheetHeader className="p-0 mb-4">
-                    <SheetTitle className="text-base">Settings Navigation</SheetTitle>
-                    <SheetDescription className="text-xs">
-                      Organization settings
-                    </SheetDescription>
-                  </SheetHeader>
-                  <div className="flex flex-col gap-3">
-                    <Link
-                      to={`/org/${context.orgId}`}
-                      className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground pb-2 border-b border-border"
-                      onClick={() => setMobileNavOpen(false)}
-                    >
-                      <ArrowLeft className="h-4 w-4" />
-                      <span>Back to workspace</span>
-                    </Link>
-                    <div className="space-y-4">
-                      {visibleGroups.map((group) => (
-                        <div key={group.title} className="space-y-1">
-                          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-2">
-                            {group.title}
-                          </p>
-                          {group.items.map((item) => {
-                            const Icon = item.icon;
-                            return (
-                              <Link
-                                key={item.id}
-                                to={`/org/${context.orgId}/settings/${item.id}`}
-                                onClick={() => setMobileNavOpen(false)}
-                                className={cn(
-                                  "flex items-center gap-2 px-2 py-1.5 text-sm transition-colors",
-                                  item.id === section
-                                    ? "bg-secondary font-medium text-foreground"
-                                    : "text-muted-foreground hover:text-foreground hover:bg-secondary/50",
-                                )}
-                              >
-                                <Icon className="h-4 w-4" />
-                                <span>{item.label}</span>
-                              </Link>
-                            );
-                          })}
-                        </div>
+        <div className="settings-workspace">
+          <div className="settings-mobile-navigation">
+            <Link
+              to={`/org/${context.orgId}`}
+              className="settings-back-link inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Back to workspace</span>
+            </Link>
+            {visibleGroups.length > 0 && (
+              <div className="flex items-center gap-2 min-w-0 flex-1 sm:justify-end">
+                <label
+                  htmlFor={selectorId}
+                  className="text-xs font-medium text-muted-foreground whitespace-nowrap"
+                >
+                  Settings section
+                </label>
+                <Select
+                  id={selectorId}
+                  aria-label="Settings section"
+                  value={currentItem && !denied ? currentItem.id : ""}
+                  onChange={(event) => {
+                    void navigate(
+                      `/org/${context.orgId}/settings/${event.target.value}`,
+                    );
+                  }}
+                  className="settings-mobile-select"
+                >
+                  {(!currentItem || denied) && (
+                    <option value="" disabled>
+                      Choose a section
+                    </option>
+                  )}
+                  {visibleGroups.map((group) => (
+                    <optgroup key={group.title} label={group.title}>
+                      {group.items.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label}
+                        </option>
                       ))}
-                    </div>
-                  </div>
-                </SheetContent>
-              </Sheet>
-            </div>
-            <div className="flex items-center gap-2 flex-1 sm:justify-end">
-              <label
-                htmlFor={selectorId}
-                className="text-xs text-muted-foreground whitespace-nowrap"
-              >
-                Settings section
-              </label>
-              <Select
-                id={selectorId}
-                aria-label="Settings section"
-                value={currentItem && !denied ? currentItem.id : ""}
-                onChange={(event) => {
-                  void navigate(
-                    `/org/${context.orgId}/settings/${event.target.value}`,
-                  );
-                }}
-                className="w-full sm:w-auto settings-mobile-select"
-              >
-                {(!currentItem || denied) && (
-                  <option value="" disabled>
-                    Choose a section
-                  </option>
-                )}
-                {visibleGroups.map((group) => (
-                  <optgroup key={group.title} label={group.title}>
-                    {group.items.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </Select>
-            </div>
+                    </optgroup>
+                  ))}
+                </Select>
+              </div>
+            )}
           </div>
-          <aside className="settings-sidebar hidden lg:flex flex-col w-64 shrink-0 pr-2" aria-label="Settings navigation">
+          <aside className="settings-sidebar" aria-label="Settings navigation">
             <Link
               to={`/org/${context.orgId}`}
               className="settings-back-link inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mb-4 px-3 py-1.5 hover:bg-secondary"
@@ -316,13 +248,13 @@ export default function SettingsPage() {
               <div className="settings-empty">
                 <EmptyState
                   title="This module is not enabled"
-                  description="This settings section is only available when its corresponding module is enabled. You can enable it under Modules & Features."
+                  description="This settings section is only available when its corresponding module is enabled. You can enable it under Apps & Features."
                   action={
                     <Link
                       to={`/org/${context.orgId}/settings/modules`}
                       className={buttonVariants({ variant: "secondary" })}
                     >
-                      Go to Modules & Features
+                      Go to Apps &amp; Features
                     </Link>
                   }
                 />

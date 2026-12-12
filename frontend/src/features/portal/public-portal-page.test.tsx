@@ -144,3 +144,60 @@ test("public portal shows Pay Online button and UAE Tax Invoice label when payme
   expect(screen.getByRole("button", { name: "Pay Online" })).toBeVisible();
   expect(screen.getByText(/IBAN AE070331234567890123456/)).toBeVisible();
 });
+
+test("renders charges, round off, retention and respects hidden_columns in customer portal", async () => {
+  server.use(
+    http.get(`${base}/public/portal/:token`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: false,
+        stripe_enabled: false,
+        organization: {
+          name: "Acme UAE LLC",
+          tax_id: "100234567800003",
+          currency: "AED",
+        },
+        document: {
+          id: 99,
+          kind: "invoice",
+          reference: "INV-0099",
+          recipient: "Emirates Build Co",
+          status: "approved",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 100_000,
+          discount_amount_minor: 10_000,
+          tax_percent: 5,
+          tax_amount_minor: 4_500,
+          shipping_charges_minor: 2_500,
+          adjustment_minor: -500,
+          round_off_minor: -10,
+          total_minor: 96_490,
+          retention_percent: 10,
+          retention_amount_minor: 9_649,
+          balance_due_minor: 86_841,
+          items_json: JSON.stringify([
+            { description: "Cable tray work", quantity: 5, unit_price: 200 },
+          ]),
+          meta_json: {
+            hidden_columns: ["quantity"],
+          },
+        },
+      }),
+    ),
+  );
+
+  renderPortal("invoice-charges-1234567890");
+
+  expect(await screen.findByText("INV-0099")).toBeVisible();
+  expect(screen.getByText("Cable tray work")).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "Qty" })).toBeNull();
+  expect(screen.getByRole("columnheader", { name: "Amount" })).toBeVisible();
+  expect(screen.getByText("Discount")).toBeVisible();
+  expect(screen.getByText("Shipping")).toBeVisible();
+  expect(screen.getByText("Adjustment")).toBeVisible();
+  expect(screen.getByText("Round off")).toBeVisible();
+  expect(screen.getByText(/Retention withheld/i)).toBeVisible();
+  expect(screen.getAllByText("Balance due").length).toBeGreaterThanOrEqual(2);
+});

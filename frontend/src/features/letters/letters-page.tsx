@@ -47,6 +47,7 @@ import {
 import { ListPage, FormPage, FormSection } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { matchesCapability } from "../../app/capabilities";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { lettersApi, type LetterRow } from "../../api/letters";
@@ -79,7 +80,7 @@ import {
   type UndertakingTableColumnKey,
 } from "./model";
 import { useDocumentTemplates } from "../../api/document-templates";
-import { defaultIdFor } from "../documents/public";
+import { defaultIdFor, LETTER_TYPE_CAPABILITIES } from "../documents/public";
 import {
   letterCategoryForType,
   letterTemplateDraftAndContext,
@@ -576,6 +577,38 @@ function Generator() {
       },
     }),
     v = form.watch();
+  const availableLetterTypes = useMemo(
+    () =>
+      letterTypes.filter((type) => {
+        if (type === "undertaking") {
+          return (
+            matchesCapability(
+              LETTER_TYPE_CAPABILITIES.undertaking,
+              modules,
+              organization,
+              role,
+            ) && modules.includes("employees")
+          );
+        }
+        const capKey = type === "salaryRevision" ? "salary_revision" : type;
+        return matchesCapability(
+          LETTER_TYPE_CAPABILITIES[capKey],
+          modules,
+          organization,
+          role,
+        );
+      }),
+    [modules, organization, role],
+  );
+  useEffect(() => {
+    if (
+      availableLetterTypes.length > 0 &&
+      !availableLetterTypes.includes(v.type)
+    ) {
+      form.setValue("type", availableLetterTypes[0]!, { shouldDirty: false });
+      form.setValue("letter_template_id", "", { shouldDirty: false });
+    }
+  }, [availableLetterTypes, v.type, form]);
   const savedUndertakingTemplates = useMemo(
     () =>
       templates.library.items.filter(
@@ -1206,11 +1239,22 @@ function Generator() {
           disabled={busy || stage !== "editing" || recovery.state.required}
         >
           <FormSection title="Template">
+            {availableLetterTypes.length === 0 && (
+              <InlineAlert tone="warning" title="Employee & Project modules required">
+                Enable <strong>Employees</strong> (for HR letters) or{" "}
+                <strong>Employees + Projects</strong> (for Undertaking letters) in{" "}
+                Settings → Apps &amp; Features to generate letters.
+              </InlineAlert>
+            )}
             <RHFSelect
               control={form.control}
               name="type"
               label="Letter type"
-              options={letterTypes.map((value) => ({
+              disabled={availableLetterTypes.length === 0}
+              options={(availableLetterTypes.length > 0
+                ? availableLetterTypes
+                : [v.type]
+              ).map((value) => ({
                 value,
                 label: subjects[value],
               }))}

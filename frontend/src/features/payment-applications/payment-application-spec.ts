@@ -23,6 +23,7 @@ export type PaymentApplicationOrg = {
   tax_id?: string;
   registration_number?: string;
   currency?: string;
+  bank_details?: string;
 };
 
 export type PaymentApplicationSpecData =
@@ -374,7 +375,10 @@ export function paymentApplicationSpec(
       type: "box",
       intro:
         "Direct Transfer of funds can also be made to our account which is furnished below.",
-      rows: buildBankBoxRows(org.name, app.bank_details),
+      rows: buildBankBoxRows(
+        org.name,
+        app.bank_details?.trim() || org.bank_details?.trim(),
+      ),
     },
   ];
 

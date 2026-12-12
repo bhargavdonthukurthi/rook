@@ -4,6 +4,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "../../../../design-system";
+import type { TemplateCapabilityContext } from "../template-model";
 import type { TemplateLayoutSchema } from "../types/template-schema";
 import { AddPanel } from "./add-panel";
 import { OutlinePanel, type OutlineActions } from "./outline-panel";
@@ -21,6 +22,7 @@ export function StudioLeftRail({
   readOnly,
   insertAt,
   outline,
+  capabilityContext,
   onAdd,
   onPageBreak,
   onCancelInsert,
@@ -32,6 +34,7 @@ export function StudioLeftRail({
   readOnly: boolean;
   insertAt: number | null;
   outline: OutlineActions;
+  capabilityContext?: TemplateCapabilityContext;
   onAdd: (item: PaletteItem) => void;
   onPageBreak: () => void;
   onCancelInsert: () => void;
@@ -53,6 +56,7 @@ export function StudioLeftRail({
           rowCount={schema.rows.length}
           hasSelectedRow={selection.rowId !== null}
           schemaKind={schema.kind}
+          capabilityContext={capabilityContext}
           onAdd={onAdd}
           onPageBreak={onPageBreak}
           onCancelInsert={onCancelInsert}

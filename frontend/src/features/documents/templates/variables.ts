@@ -193,7 +193,9 @@ export function variablesForSchemaKind(
   kind: string | null | undefined,
   capabilityContext?: TemplateCapabilityContext,
 ): readonly TemplateVariable[] {
-  if (isLetterSchemaKind(kind)) return LETTER_VARIABLES;
+  if (isLetterSchemaKind(kind)) {
+    return filterVariablesByCapabilities(LETTER_VARIABLES, capabilityContext);
+  }
   return filterVariablesByCapabilities(TEMPLATE_VARIABLES, capabilityContext);
 }
 

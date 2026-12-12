@@ -34,6 +34,20 @@ import type { ApiKeyInfo } from "../../api/resource-schemas";
 import { ROLES } from "../../auth/permissions";
 import { apiKeyFormSchema, type ApiKeyForm } from "./schemas";
 
+/**
+ * Scopes listed in backend `SCOPES` metadata that currently have no active endpoint
+ * in `required_route_scope` (denied on every route by commit 516bf126). Keep them out
+ * of the new-key wizard so admins only grant working scopes.
+ */
+const UNMAPPED_API_KEY_SCOPES = new Set([
+  "documents:draft",
+  "sales:write",
+  "inventory:write",
+  "inventory:adjust",
+  "timesheets:write",
+  "settings:write",
+]);
+
 const ROLE_LABELS: Record<Role, string> = {
   owner: "Owner",
   admin: "Admin",
@@ -400,7 +414,9 @@ export function ApiKeysSection() {
 
       {create && (
         <CreateKeyDialog
-          scopes={scopes.data ?? []}
+          scopes={(scopes.data ?? []).filter(
+            (s) => !UNMAPPED_API_KEY_SCOPES.has(s.scope),
+          )}
           close={() => setCreate(false)}
           reveal={(value) => {
             setCreate(false);

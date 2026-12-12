@@ -212,8 +212,12 @@ function TemplateEditor({
   starter: Starter | null;
   kind: TemplateKind;
 }) {
-  const { context, organization } = useWorkspace();
+  const { context, organization, modules, role } = useWorkspace();
   const { library, canEdit } = useDocumentTemplates();
+  const capabilityContext = useMemo(
+    () => ({ modules, organization, role }),
+    [modules, organization, role],
+  );
   const base = `/org/${context.orgId}/documents/templates`;
   const galleryHref = kind === "quote" ? base : `${base}?kind=${kind}`;
   const many = KIND_LABEL[kind].many;
@@ -1105,6 +1109,7 @@ function TemplateEditor({
                 readOnly={readOnly}
                 insertAt={insertAt}
                 outline={outlineActions}
+                capabilityContext={capabilityContext}
                 onAdd={(picked) => addItem(picked)}
                 onPageBreak={() => live.rowId && togglePageBreakOf(live.rowId)}
                 onCancelInsert={() => setInsertAt(null)}

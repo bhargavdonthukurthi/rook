@@ -20,8 +20,10 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
+import { matchesCapability } from "../../../../app/capabilities";
 import { BLOCK_CATALOG, type BlockCatalogEntry } from "../layout-ops";
 import { isLetterSchemaKind } from "../letter-variables";
+import type { TemplateCapabilityContext } from "../template-model";
 import type { LayoutGridRow } from "../types/template-schema";
 
 export interface PaletteEntry {
@@ -57,19 +59,29 @@ const NON_LETTER_BLOCK_TYPES = new Set(["dynamic_table", "waterfall_totals"]);
 /** Catalog block types available for a given canvas kind (existing blocks stay editable on the sheet). */
 export function availableCatalogEntries(
   schemaKind?: string,
+  capabilityContext?: TemplateCapabilityContext,
 ): readonly BlockCatalogEntry[] {
-  if (!isLetterSchemaKind(schemaKind)) return BLOCK_CATALOG;
-  return BLOCK_CATALOG.filter(
-    (item) => !NON_LETTER_BLOCK_TYPES.has(item.type),
+  const base = isLetterSchemaKind(schemaKind)
+    ? BLOCK_CATALOG.filter((item) => !NON_LETTER_BLOCK_TYPES.has(item.type))
+    : BLOCK_CATALOG;
+  if (!capabilityContext?.modules) return base;
+  return base.filter((item) =>
+    matchesCapability(
+      item.requiredCapabilities,
+      capabilityContext.modules!,
+      capabilityContext.organization,
+      capabilityContext.role,
+    ),
   );
 }
 
 /** The Add tab's palette: every applicable block type of the layout engine, grouped as the engine's own catalog groups them. */
 export function paletteGroups(
   schemaKind?: string,
+  capabilityContext?: TemplateCapabilityContext,
 ): { group: string; entries: PaletteEntry[] }[] {
   const groups: { group: string; entries: PaletteEntry[] }[] = [];
-  for (const item of availableCatalogEntries(schemaKind)) {
+  for (const item of availableCatalogEntries(schemaKind, capabilityContext)) {
     let section = groups.find((candidate) => candidate.group === item.group);
     if (!section) {
       section = { group: item.group, entries: [] };

@@ -789,7 +789,7 @@ export function OutletsStaffSection() {
     return (
       <EmptyState
         title="This module is not enabled"
-        description="Outlets, billing counters, sales staff, and delivery vehicles are only available when retail and sales operations are enabled. You can enable them under Modules & Features."
+        description="Outlets, billing counters, sales staff, and delivery vehicles are only available when retail and sales operations are enabled. You can enable them under Apps & Features."
       />
     );
   }

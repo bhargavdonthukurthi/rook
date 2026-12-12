@@ -1782,3 +1782,94 @@ async fn test_draft_switches_between_standard_items_and_custom_tables_preserving
     assert!(std_items.is_array());
     assert_eq!(std_items[0]["description"], "Standard item");
 }
+
+#[tokio::test]
+async fn test_draft_invoice_status_issue_snapshots_org_bank_details() {
+    let state = setup_doc_test_db().await;
+    state
+        .execute(
+            "UPDATE orgs SET bank_details = 'Bank Alpha\nIBAN: AE110001' WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Create a draft invoice without explicit bank_details override.
+    let create_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "currency": "AED",
+        "status": "draft",
+        "bank_details": "",
+        "items": [
+            { "description": "Snapshot scope", "quantity": 1.0, "unit_price": 250.0 }
+        ]
+    });
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/documents")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&create_payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let created: Value =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let doc_id = created["id"].as_i64().unwrap();
+    assert_eq!(created["status"], "draft");
+    assert_eq!(created["bank_details"], "");
+
+    // 2. Issue via status transition (PATCH /status -> "approved"): snapshots org bank_details.
+    let issue_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/organizations/1/documents/{}/status", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_vec(&json!({"status": "approved"})).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(issue_resp.status(), StatusCode::OK);
+    let issued: Value =
+        serde_json::from_slice(&issue_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(issued["status"], "approved");
+    assert_eq!(issued["bank_details"], "Bank Alpha\nIBAN: AE110001");
+
+    // 3. Subsequent org bank edit does not rewrite the already-issued snapshot.
+    state
+        .execute(
+            "UPDATE orgs SET bank_details = 'Bank Beta\nIBAN: AE220002' WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    let get_resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/organizations/1/documents/{}", doc_id))
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_resp.status(), StatusCode::OK);
+    let fetched: Value =
+        serde_json::from_slice(&get_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(fetched["bank_details"], "Bank Alpha\nIBAN: AE110001");
+}

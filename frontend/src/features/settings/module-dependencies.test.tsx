@@ -29,6 +29,9 @@ async function openModules(initial: string[], status = 200) {
     }),
   );
   await queryClient.invalidateQueries();
+  await user.click(
+    await screen.findByText(/Advanced: Industry presets & individual modules/i),
+  );
   await screen.findByRole("switch", { name: "Inventory" });
   return { user, updates };
 }
@@ -127,4 +130,46 @@ test("a 422 from the server explains the dependency rules instead of a generic e
   expect(
     await screen.findByText(/Some of these modules depend on each other/),
   ).toBeVisible();
+});
+
+test("Solution bundle card enables workflow modules and Optional Features toggle updates meta_json", async () => {
+  const savedBodies: Record<string, unknown>[] = [];
+  let modules = ["dashboard", "team"];
+  const updates: string[][] = [];
+  const { user, queryClient } = await coreSetup("/org/21/settings/modules");
+  server.use(
+    http.get(`${base}/organizations/21/modules`, () =>
+      HttpResponse.json(modules),
+    ),
+    http.put(`${base}/organizations/21/modules`, async ({ request }) => {
+      modules = ((await request.json()) as { enabled_modules: string[] })
+        .enabled_modules;
+      updates.push(modules);
+      return HttpResponse.json(modules);
+    }),
+    http.put(`${base}/organizations/21`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      savedBodies.push(body);
+      return HttpResponse.json({ id: 21, ...body });
+    }),
+  );
+  await queryClient.invalidateQueries();
+  const invoicingSwitch = await screen.findByRole("switch", {
+    name: "Invoicing & Quotes",
+  });
+  await user.click(invoicingSwitch);
+  await waitFor(() => expect(updates).toHaveLength(1));
+  expect(updates[0]).toEqual(
+    expect.arrayContaining(["clients", "quotes", "invoices", "payments"]),
+  );
+
+  const retentionSwitch = screen.getByRole("switch", {
+    name: "Retention & Progress Billing",
+  });
+  await user.click(retentionSwitch);
+  await waitFor(() => expect(savedBodies).toHaveLength(1));
+  const features = (
+    savedBodies[0]?.meta_json as { features?: Record<string, boolean> } | undefined
+  )?.features;
+  expect(features?.milestone_billing).toBe(true);
 });

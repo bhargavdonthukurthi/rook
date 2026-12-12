@@ -91,7 +91,7 @@ export default function PaymentsPage() {
       >
         <EmptyState
           title="No payment workflows enabled"
-          description="Enable Invoices or Customer accounts under Modules & Features to view incoming payments."
+          description="Enable Invoices or Customer accounts under Apps & Features to view incoming payments."
         />
       </ListPage>
     );

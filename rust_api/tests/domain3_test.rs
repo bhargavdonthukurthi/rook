@@ -1089,3 +1089,174 @@ async fn test_quote_to_project_and_milestone_invoice_workflows() {
     assert_eq!(m_inv_body["milestone"]["status"], "Invoiced");
     assert_eq!(m_inv_body["invoice"]["reference"], "INV-MS-01");
 }
+
+#[tokio::test]
+async fn test_payment_app_bank_details_baseline_snapshot_and_convert() {
+    let state = setup_domain3_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_token("1");
+
+    // 1. Seed a contract & item
+    let contract_payload = json!({
+        "project_id": 1,
+        "client_id": 10,
+        "title": "Bank Snapshot Subcontract",
+        "contract_value": 1000.0,
+        "retention_percent": 10.0,
+        "currency": "AED",
+        "status": "Active",
+        "items": [{
+            "item_number": "1",
+            "description": "Scope A",
+            "quantity": 10.0,
+            "unit_of_measure": "NOS",
+            "unit_price": 100.0
+        }]
+    });
+    let c_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/organizations/1/contracts")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(contract_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(c_res.status(), StatusCode::OK);
+    let c_body: Value =
+        serde_json::from_slice(&c_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let contract_id = c_body["id"].as_i64().unwrap();
+    let item_id = c_body["items"][0]["id"].as_i64().unwrap();
+
+    // 2. Next baseline leaves bank_details empty so drafts inherit Org Settings dynamically
+    let base_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/organizations/1/contracts/{}/payment-applications/next-baseline",
+                    contract_id
+                ))
+                .method("GET")
+                .header("Authorization", format!("Bearer {}", token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(base_res.status(), StatusCode::OK);
+    let base_body: Value =
+        serde_json::from_slice(&base_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(base_body["bank_details"], "");
+
+    // 3. Create draft with empty bank_details
+    let draft_payload = json!({
+        "project_id": 1,
+        "contract_id": contract_id,
+        "application_number": 1,
+        "reference": base_body["reference"],
+        "issue_date": "2026-02-01",
+        "subject": "Draft Claim",
+        "attention": "PM",
+        "client_name": "Local Client",
+        "client_address": "100 Local St",
+        "project_name": "Subcontract Project",
+        "retention_percent": 10.0,
+        "tax_percent": 5.0,
+        "currency": "AED",
+        "status": "draft",
+        "bank_details": "",
+        "lines": [{
+            "contract_item_id": item_id,
+            "item_number": "1",
+            "description": "Scope A",
+            "quantity": 10.0,
+            "unit_of_measure": "NOS",
+            "unit_price_minor": 10000,
+            "total_amount_minor": 100000,
+            "previous_progress_percent": 0.0,
+            "current_progress_percent": 50.0,
+            "overall_progress_percent": 50.0,
+            "previous_amount_minor": 0,
+            "current_amount_minor": 50000,
+            "cumulative_amount_minor": 50000
+        }]
+    });
+    let pa_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/organizations/1/payment-applications")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(draft_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pa_res.status(), StatusCode::OK);
+    let pa_body: Value =
+        serde_json::from_slice(&pa_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let app_id = pa_body["id"].as_i64().unwrap();
+    assert_eq!(pa_body["bank_details"], "");
+
+    // 4. Submit payment application -> snapshots org bank_details ('IBAN: AE1234567890')
+    let sub_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/organizations/1/payment-applications/{}/status", app_id))
+                .method("PATCH")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({"status": "submitted"}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_res.status(), StatusCode::OK);
+    let sub_body: Value =
+        serde_json::from_slice(&sub_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(sub_body["bank_details"], "IBAN: AE1234567890");
+
+    // 5. Convert to invoice without explicit bank_details -> carries snapshotted PA bank_details onto invoice
+    let conv_payload = json!({
+        "kind": "invoice",
+        "client_id": 10,
+        "project_id": 1,
+        "reference": "INV-BANK-001",
+        "currency": "AED",
+        "tax_percent": 5.0,
+        "status": "approved",
+        "items": [{
+            "description": "Scope A Progress",
+            "quantity": 1.0,
+            "unit_price": 450.0,
+            "type": "standard"
+        }]
+    });
+    let conv_res = app
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/organizations/1/payment-applications/{}/convert-to-invoice",
+                    app_id
+                ))
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(conv_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conv_res.status(), StatusCode::OK);
+    let conv_body: Value =
+        serde_json::from_slice(&conv_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(conv_body["invoice"]["bank_details"], "IBAN: AE1234567890");
+}

@@ -1,5 +1,6 @@
 use crate::db::documents::{
-    DocumentPayload, currency_exponent, from_minor, save_document_with_opts,
+    DocumentPayload, currency_exponent, fetch_org_bank_details, from_minor,
+    save_document_with_opts,
 };
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
@@ -22,6 +23,22 @@ fn default_retention_percent() -> f64 {
 
 fn default_tax_percent() -> f64 {
     5.0
+}
+
+async fn resolve_payment_app_bank_details(
+    db: &Connection,
+    org_id: i64,
+    status: &str,
+    explicit_bank_details: &str,
+) -> Result<String, AppError> {
+    if !explicit_bank_details.trim().is_empty() {
+        return Ok(explicit_bank_details.to_string());
+    }
+    let normalized = status.trim().to_lowercase();
+    if normalized == "submitted" || normalized == "certified" || normalized == "invoiced" {
+        return fetch_org_bank_details(db, org_id).await;
+    }
+    Ok(String::new())
 }
 
 fn default_currency() -> String {
@@ -449,16 +466,6 @@ pub async fn get_next_payment_application_baseline(
         None
     };
 
-    let org_stmt = db
-        .prepare("SELECT bank_details FROM orgs WHERE id = ?")
-        .await?;
-    let mut org_rows = org_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let org = if let Some(r) = org_rows.next().await? {
-        row_to_json(&r)?
-    } else {
-        json!({})
-    };
-
     let prev_stmt = db
         .prepare("SELECT * FROM payment_applications WHERE org_id = ? AND contract_id = ? ORDER BY application_number DESC LIMIT 1")
         .await?;
@@ -602,7 +609,7 @@ pub async fn get_next_payment_application_baseline(
         "currency": currency,
         "lines": lines,
         "payment_terms": default_terms,
-        "bank_details": org.get("bank_details").and_then(|v| v.as_str()).unwrap_or(""),
+        "bank_details": "",
     }))
 }
 
@@ -666,9 +673,12 @@ pub async fn save_payment_application(
         "payment_terms".to_string(),
         Value::String(payload.payment_terms),
     );
+    let effective_bank =
+        resolve_payment_app_bank_details(db, org_id, &payload.status, &payload.bank_details)
+            .await?;
     meta.insert(
         "bank_details".to_string(),
-        Value::String(payload.bank_details),
+        Value::String(effective_bank),
     );
     let meta_str = serde_json::to_string(&meta).unwrap_or_else(|_| "{}".to_string());
 
@@ -851,9 +861,12 @@ pub async fn update_payment_application(
         "payment_terms".to_string(),
         Value::String(payload.payment_terms),
     );
+    let effective_bank =
+        resolve_payment_app_bank_details(db, org_id, &payload.status, &payload.bank_details)
+            .await?;
     meta.insert(
         "bank_details".to_string(),
-        Value::String(payload.bank_details),
+        Value::String(effective_bank),
     );
     let meta_str = serde_json::to_string(&meta).unwrap_or_else(|_| "{}".to_string());
 
@@ -1053,15 +1066,41 @@ pub async fn update_payment_application_status(
         return Ok(existing);
     }
 
-    db.execute(
-        "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Text(target_status.clone()),
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(app_id),
-        ],
-    )
-    .await?;
+    let existing_bank = existing
+        .get("bank_details")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let snapshot_bank =
+        if (target_status == "submitted" || target_status == "certified") && existing_bank.is_empty()
+        {
+            fetch_org_bank_details(db, org_id).await?
+        } else {
+            String::new()
+        };
+
+    if !snapshot_bank.trim().is_empty() {
+        db.execute(
+            "UPDATE payment_applications SET status = ?, meta_json = json_set(COALESCE(NULLIF(meta_json, ''), '{}'), '$.bank_details', ?), updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(target_status.clone()),
+                LibsqlValue::Text(snapshot_bank),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(app_id),
+            ],
+        )
+        .await?;
+    } else {
+        db.execute(
+            "UPDATE payment_applications SET status = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(target_status.clone()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(app_id),
+            ],
+        )
+        .await?;
+    }
 
     emit_event(
         db,
@@ -1155,6 +1194,19 @@ pub async fn convert_payment_application_to_invoice(
             .unwrap_or("");
         if !p.is_empty() {
             payload.project = p.to_string();
+        }
+    }
+
+    if payload.bank_details.trim().is_empty() {
+        let app_bank = pay_app
+            .get("bank_details")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if !app_bank.is_empty() {
+            payload.bank_details = app_bank.to_string();
+        } else {
+            payload.bank_details = fetch_org_bank_details(&tx, org_id).await?;
         }
     }
 
