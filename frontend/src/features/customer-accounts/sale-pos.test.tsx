@@ -114,12 +114,12 @@ test("the POS screen renders top bar controls, editable customer combobox, and m
   );
 
   // Date & Bill # live in the compact top bar and open via lightweight popovers.
-  await user.click(within(pos).getByRole("button", { name: "Edit sale date" }));
+  await user.click(within(pos).getByRole("button", { name: /^Edit sale date:/ }));
   expect(within(pos).getByLabelText(/^Sale date/)).toBeVisible();
   await user.keyboard("{Escape}");
   expect(within(pos).getByRole("heading", { name: "New sale" })).toBeInTheDocument();
 
-  await user.click(within(pos).getByRole("button", { name: "Edit bill number" }));
+  await user.click(within(pos).getByRole("button", { name: /^Edit bill number:/ }));
   expect(within(pos).getByLabelText("Bill number")).toBeVisible();
   expect(
     within(pos).getByText("Leave empty to number it automatically."),
@@ -439,7 +439,7 @@ test("defaults outlet and salesperson from organization meta_json inside the Cou
   };
   const { user, pos } = await openPos({ org: orgWithStaff });
   const staffPill = within(pos).getByRole("button", {
-    name: "Edit counter and salesperson",
+    name: /^Edit counter and salesperson:/,
   });
   expect(staffPill).toHaveTextContent("Outlet North");
   expect(staffPill).toHaveTextContent("Nikith Store Manager");
@@ -560,7 +560,7 @@ test("Save & New resets cleanly, clears clientId from URL, renews Idempotency-Ke
     "true",
   );
   expect(
-    within(pos).getByRole("button", { name: "Edit counter and salesperson" }),
+    within(pos).getByRole("button", { name: /^Edit counter and salesperson:/ }),
   ).toHaveTextContent("Counter 1");
   expect(within(pos).getByLabelText("Item 1 code")).toHaveFocus();
   expect(keys).toHaveLength(1);
@@ -669,7 +669,7 @@ test("Ctrl+Shift+Enter saves via Save & New, while popovers, open lists, and IME
   await user.type(within(pos).getByLabelText("Item 1 unit price"), "5");
 
   // Guard 1: open popover suppresses Ctrl+Shift+Enter.
-  await user.click(within(pos).getByRole("button", { name: "Edit bill number" }));
+  await user.click(within(pos).getByRole("button", { name: /^Edit bill number:/ }));
   await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
   expect(posts).toHaveLength(0);
   await user.keyboard("{Escape}");

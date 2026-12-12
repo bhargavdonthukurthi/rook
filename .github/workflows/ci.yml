@@ -135,6 +135,8 @@ jobs:
             ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
             ${{ runner.os }}-tsbuildinfo-
       - run: pnpm build
+      - name: Build Storybook for browser checks
+        run: pnpm exec storybook build --output-dir storybook-static --quiet
       - run: pnpm exec playwright install --with-deps chromium
       - name: Existing shared foundation browser checks
         run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e

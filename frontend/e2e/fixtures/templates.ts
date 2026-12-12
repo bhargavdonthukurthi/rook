@@ -158,6 +158,7 @@ export async function expectNoSeriousViolations(page: Page, screen: string) {
         id: violation.id,
         impact: violation.impact,
         targets: violation.nodes.map((node) => node.target.join(" ")),
+        html: violation.nodes.map((node) => node.html),
       }));
   const minor = rows(["moderate", "minor"]);
   if (minor.length > 0)

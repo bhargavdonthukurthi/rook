@@ -1232,7 +1232,10 @@ async fn test_payment_app_bank_details_baseline_snapshot_and_convert() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/organizations/1/payment-applications/{}/status", app_id))
+                .uri(format!(
+                    "/api/v1/organizations/1/payment-applications/{}/status",
+                    app_id
+                ))
                 .method("POST")
                 .header("Authorization", format!("Bearer {}", token))
                 .header("Content-Type", "application/json")

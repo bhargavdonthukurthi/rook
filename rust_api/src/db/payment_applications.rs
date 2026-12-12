@@ -1,6 +1,5 @@
 use crate::db::documents::{
-    DocumentPayload, currency_exponent, fetch_org_bank_details, from_minor,
-    save_document_with_opts,
+    DocumentPayload, currency_exponent, fetch_org_bank_details, from_minor, save_document_with_opts,
 };
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
@@ -836,10 +835,7 @@ async fn save_payment_application_in_transaction(
     let effective_bank =
         resolve_payment_app_bank_details(db, org_id, &payload.status, &payload.bank_details)
             .await?;
-    meta.insert(
-        "bank_details".to_string(),
-        Value::String(effective_bank),
-    );
+    meta.insert("bank_details".to_string(), Value::String(effective_bank));
     let meta_str = serde_json::to_string(&meta).unwrap_or_else(|_| "{}".to_string());
 
     let ins_sql = r#"
@@ -1040,10 +1036,7 @@ async fn update_payment_application_in_transaction(
     let effective_bank =
         resolve_payment_app_bank_details(db, org_id, &payload.status, &payload.bank_details)
             .await?;
-    meta.insert(
-        "bank_details".to_string(),
-        Value::String(effective_bank),
-    );
+    meta.insert("bank_details".to_string(), Value::String(effective_bank));
     let meta_str = serde_json::to_string(&meta).unwrap_or_else(|_| "{}".to_string());
 
     let upd_sql = r#"
@@ -1244,13 +1237,13 @@ pub async fn update_payment_application_status(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .trim();
-    let snapshot_bank =
-        if (target_status == "submitted" || target_status == "certified") && existing_bank.is_empty()
-        {
-            fetch_org_bank_details(db, org_id).await?
-        } else {
-            String::new()
-        };
+    let snapshot_bank = if (target_status == "submitted" || target_status == "certified")
+        && existing_bank.is_empty()
+    {
+        fetch_org_bank_details(db, org_id).await?
+    } else {
+        String::new()
+    };
 
     if !snapshot_bank.trim().is_empty() {
         db.execute(

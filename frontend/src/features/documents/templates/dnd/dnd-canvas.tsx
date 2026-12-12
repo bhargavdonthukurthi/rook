@@ -246,7 +246,7 @@ const SortableRow: FC<{
                     aria-label={`Add column to row ${number}`}
                     data-testid={`add-col-row-${row.id}`}
                   >
-                    + Col
+                    Add column
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">

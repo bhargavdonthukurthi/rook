@@ -230,7 +230,7 @@ test("a cashier's sale, payment and return dates are fixed to today with the rea
           : await screen.findByRole("dialog");
       if (open === "Record sale") {
         await user.click(
-          within(container).getByRole("button", { name: "Edit sale date" }),
+          within(container).getByRole("button", { name: /^Edit sale date:/ }),
         );
       }
       const date = within(container).getByLabelText(label);
@@ -273,7 +273,7 @@ test("?new=sale redirects to /sales/new with locked date for a cashier", async (
     expect(router.state.location.pathname).toBe("/org/21/sales/new"),
   );
   await screen.findByRole("heading", { name: "New sale" });
-  await user.click(screen.getByRole("button", { name: "Edit sale date" }));
+  await user.click(screen.getByRole("button", { name: /^Edit sale date:/ }));
   expect(screen.getByLabelText(/^Sale date/)).toBeDisabled();
 });
 

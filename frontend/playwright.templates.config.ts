@@ -44,7 +44,7 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: `pnpm exec vite build --outDir dist-templates && pnpm exec vite preview --outDir dist-templates --host 127.0.0.1 --port ${WEB_PORT}`,
+      command: `pnpm exec vite build --outDir dist-templates && pnpm exec vite preview --bypass-lock --outDir dist-templates --host 127.0.0.1 --port ${WEB_PORT}`,
       env: { VITE_API_BASE_URL: `http://127.0.0.1:${API_PORT}` },
       url: `http://127.0.0.1:${WEB_PORT}`,
       reuseExistingServer: !process.env.CI,
