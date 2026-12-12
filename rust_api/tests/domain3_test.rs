@@ -1100,18 +1100,12 @@ async fn test_payment_app_bank_details_baseline_snapshot_and_convert() {
     let contract_payload = json!({
         "project_id": 1,
         "client_id": 10,
+        "contract_number": "CTR-BANK-01",
         "title": "Bank Snapshot Subcontract",
-        "contract_value": 1000.0,
-        "retention_percent": 10.0,
+        "original_value_minor": 100000,
         "currency": "AED",
-        "status": "Active",
-        "items": [{
-            "item_number": "1",
-            "description": "Scope A",
-            "quantity": 10.0,
-            "unit_of_measure": "NOS",
-            "unit_price": 100.0
-        }]
+        "retention_percent": 10.0,
+        "start_date": "2026-01-01"
     });
     let c_res = app
         .clone()
@@ -1130,7 +1124,35 @@ async fn test_payment_app_bank_details_baseline_snapshot_and_convert() {
     let c_body: Value =
         serde_json::from_slice(&c_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let contract_id = c_body["id"].as_i64().unwrap();
-    let item_id = c_body["items"][0]["id"].as_i64().unwrap();
+
+    let item_payload = json!({
+        "item_number": "1",
+        "description": "Scope A",
+        "unit_of_measure": "NOS",
+        "quantity": 10.0,
+        "unit_rate_minor": 10000,
+        "total_amount_minor": 100000
+    });
+    let item_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/organizations/1/contracts/{}/items",
+                    contract_id
+                ))
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(item_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(item_res.status(), StatusCode::OK);
+    let item_body: Value =
+        serde_json::from_slice(&item_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let item_id = item_body["id"].as_i64().unwrap();
 
     // 2. Next baseline leaves bank_details empty so drafts inherit Org Settings dynamically
     let base_res = app
@@ -1211,7 +1233,7 @@ async fn test_payment_app_bank_details_baseline_snapshot_and_convert() {
         .oneshot(
             Request::builder()
                 .uri(format!("/api/v1/organizations/1/payment-applications/{}/status", app_id))
-                .method("PATCH")
+                .method("POST")
                 .header("Authorization", format!("Bearer {}", token))
                 .header("Content-Type", "application/json")
                 .body(Body::from(json!({"status": "submitted"}).to_string()))
