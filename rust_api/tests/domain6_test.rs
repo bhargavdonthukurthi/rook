@@ -368,7 +368,7 @@ async fn setup_domain6_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 67) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 71) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
         (),
     )
     .await

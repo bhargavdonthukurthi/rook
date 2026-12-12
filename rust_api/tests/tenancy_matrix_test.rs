@@ -491,6 +491,818 @@ async fn recurring_invoice_rejects_legacy_foreign_project_on_generation() {
     );
 }
 
+#[tokio::test]
+async fn recurring_invoice_uses_document_sequence_and_currency() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute(
+        "UPDATE orgs SET currency = 'KWD', next_invoice_number = 8 WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO recurring_schedules
+           (id, org_id, client_id, title, next_run_date, due_days, tax_rate, lines_json)
+           VALUES (900, 1, 101, 'Retainer', '2030-01-01', 30, 10,
+                   '[{"description":"Service","quantity":2,"unit_price_minor":12345}]')"#,
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url(
+        "/recurring-invoices/900/generate",
+        TENANT_A.org_id,
+        &TENANT_A,
+    );
+    for (reference, issue_date) in [("INV-0008", "2030-01-01"), ("INV-0009", "2030-02-01")] {
+        let resp = h.call("POST", &url, Some(OWNER_A), None).await;
+        assert_eq!(resp.status, StatusCode::CREATED, "{}", resp.snippet());
+        let body: serde_json::Value = serde_json::from_str(&resp.text).unwrap();
+        assert_eq!(body["reference_no"], "");
+        let id = body["document_id"].as_i64().unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT reference, currency, total_minor, issue_date FROM documents WHERE org_id = 1 AND id = ?",
+                [id],
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        assert_eq!(row.get::<String>(0).unwrap(), "");
+        assert_eq!(row.get::<String>(1).unwrap(), "KWD");
+        assert_eq!(row.get::<i64>(2).unwrap(), 27159);
+        assert_eq!(row.get::<String>(3).unwrap(), issue_date);
+        while rows.next().await.unwrap().is_some() {}
+        let prepare_url = org_url(
+            &format!("/documents/{id}/reference"),
+            TENANT_A.org_id,
+            &TENANT_A,
+        );
+        let prepared = h.call("POST", &prepare_url, Some(OWNER_A), None).await;
+        assert!(prepared.status.is_success(), "{}", prepared.snippet());
+        let prepared: serde_json::Value = serde_json::from_str(&prepared.text).unwrap();
+        assert_eq!(prepared["reference"], reference);
+    }
+}
+
+#[tokio::test]
+async fn recurring_invoice_failure_does_not_advance_schedule_or_sequence() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute("UPDATE orgs SET next_invoice_number = 8 WHERE id = 1", ())
+        .await
+        .unwrap();
+    conn.execute(
+        r#"INSERT INTO recurring_schedules
+           (id, org_id, client_id, title, next_run_date, lines_json)
+           VALUES (900, 1, 101, 'Retainer', '2030-01-01',
+                   '[{"description":"Service","quantity":1,"unit_price_minor":100}]')"#,
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "CREATE TRIGGER fail_recurring_event BEFORE INSERT ON events WHEN NEW.event_type = 'recurring.invoice_generated' BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url(
+        "/recurring-invoices/900/generate",
+        TENANT_A.org_id,
+        &TENANT_A,
+    );
+    let resp = h.call("POST", &url, Some(OWNER_A), None).await;
+    assert_eq!(
+        resp.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        resp.snippet()
+    );
+    let mut rows = conn
+        .query(
+            "SELECT next_invoice_number, (SELECT next_run_date FROM recurring_schedules WHERE org_id = 1 AND id = 900), (SELECT COUNT(*) FROM documents WHERE org_id = 1 AND reference = 'INV-0008') FROM orgs WHERE id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<i64>(0).unwrap(), 8);
+    assert_eq!(row.get::<String>(1).unwrap(), "2030-01-01");
+    assert_eq!(row.get::<i64>(2).unwrap(), 0);
+    while rows.next().await.unwrap().is_some() {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn customer_payment_numbering_is_atomic() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute(
+        "CREATE TRIGGER fail_payment_event BEFORE INSERT ON events WHEN NEW.event_type = 'account.payment_recorded' BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url(
+        "/customer-accounts/{client_id}/payments",
+        TENANT_A.org_id,
+        &TENANT_A,
+    );
+    let body = r#"{"entry_date":"2030-01-01","amount_minor":100,"method":"cash"}"#;
+    let failed = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert_eq!(
+        failed.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{}",
+        failed.snippet()
+    );
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM account_entries WHERE org_id = 1 AND entry_type = 'PAYMENT'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
+    );
+    while rows.next().await.unwrap().is_some() {}
+    conn.execute("DROP TRIGGER fail_payment_event", ())
+        .await
+        .unwrap();
+
+    let (first, second) = tokio::join!(
+        h.call("POST", &url, Some(OWNER_A), Some(body)),
+        h.call("POST", &url, Some(OWNER_A), Some(body))
+    );
+    assert!(first.status.is_success(), "{}", first.snippet());
+    assert!(second.status.is_success(), "{}", second.snippet());
+    let mut rows = conn
+        .query(
+            "SELECT reference_no FROM account_entries WHERE org_id = 1 AND entry_type = 'PAYMENT' ORDER BY reference_no",
+            (),
+        )
+        .await
+        .unwrap();
+    let mut refs = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        refs.push(row.get::<String>(0).unwrap());
+    }
+    assert_eq!(refs, ["R-000001", "R-000002"]);
+    conn.execute(
+        "DELETE FROM account_entries WHERE org_id = 1 AND reference_no = 'R-000002'",
+        (),
+    )
+    .await
+    .unwrap();
+    let reused = r#"{"entry_date":"2030-01-01","amount_minor":100,"method":"cash","reference_no":"R-000002"}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(reused)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::CONFLICT,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let value: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(value["reference_no"], "R-000003");
+}
+
+#[tokio::test]
+async fn sku_suggestions_use_imported_and_deleted_item_history() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    let import_url = org_url("/items/import", TENANT_A.org_id, &TENANT_A);
+    let body = r#"{"rows":[{"name":"Wood A","category":"Lumber","price_minor":100},{"name":"Wood B","category":"Lumber","price_minor":100}]}"#;
+    let response = h.call("POST", &import_url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    conn.execute(
+        "DELETE FROM items WHERE org_id = 1 AND category = 'Lumber'",
+        (),
+    )
+    .await
+    .unwrap();
+    let suggest_url = format!(
+        "{}?category=Lumber",
+        org_url("/items/suggest-sku", TENANT_A.org_id, &TENANT_A)
+    );
+    let response = h.call("GET", &suggest_url, Some(OWNER_A), None).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["sku"], "LUM-0003");
+}
+
+#[tokio::test]
+async fn payment_application_numbers_remain_unique_after_deletion() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    let baseline_url = org_url(
+        "/contracts/{contract_id}/payment-applications/next-baseline",
+        TENANT_A.org_id,
+        &TENANT_A,
+    );
+    let response = h.call("GET", &baseline_url, Some(OWNER_A), None).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let baseline: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(baseline["application_number"], 1);
+    assert!(baseline["reference"].as_str().unwrap().ends_with("/001"));
+    let url = org_url("/payment-applications", TENANT_A.org_id, &TENANT_A);
+    let payload = serde_json::json!({
+        "project_id": TENANT_A.project,
+        "contract_id": TENANT_A.contract,
+        "application_number": 1,
+        "reference": baseline["reference"],
+        "issue_date": "2030-01-01",
+        "client_name": "Client",
+        "project_name": "Project",
+        "status": "draft"
+    });
+    let body = payload.to_string();
+    let response = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    conn.execute("DELETE FROM payment_applications WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    let response = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::CONFLICT,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("GET", &baseline_url, Some(OWNER_A), None).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let baseline: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(baseline["application_number"], 2);
+    assert!(baseline["reference"].as_str().unwrap().ends_with("/002"));
+}
+
+#[tokio::test]
+async fn payroll_run_numbers_are_sequential_within_period() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    let url = org_url("/payroll-runs", TENANT_A.org_id, &TENANT_A);
+    let body = r#"{"title":"January payroll","period_start":"2030-01-01","period_end":"2030-01-31","pay_date":"2030-02-01","currency":"USD"}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["run_number"], "PAY-2030-01-0001");
+    conn.execute(
+        "DELETE FROM payroll_runs WHERE org_id = 1 AND run_number = 'PAY-2030-01-0001'",
+        (),
+    )
+    .await
+    .unwrap();
+    let duplicate = r#"{"title":"January payroll","period_start":"2030-01-01","period_end":"2030-01-31","pay_date":"2030-02-01","currency":"USD","run_number":"PAY-2030-01-0001"}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(duplicate)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::CONFLICT,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["run_number"], "PAY-2030-01-0002");
+}
+
+#[tokio::test]
+async fn employee_codes_survive_edits_and_deletion() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    let url = org_url("/employees", TENANT_A.org_id, &TENANT_A);
+    let body = r#"{"name":"New employee"}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["employee_code"], "EMP-0001");
+    let id = result["id"].as_i64().unwrap();
+    let edit_url = format!("{url}/{id}");
+    let response = h.call("PUT", &edit_url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["employee_code"], "EMP-0001");
+
+    let edited = r#"{"name":"New employee","employee_code":"emp-0042"}"#;
+    let response = h.call("PUT", &edit_url, Some(OWNER_A), Some(edited)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    conn.execute("DELETE FROM employees WHERE org_id = 1 AND id = ?", [id])
+        .await
+        .unwrap();
+    let duplicate = r#"{"name":"Another employee","employee_code":"emp-0001"}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(duplicate)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::CONFLICT,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(result["employee_code"], "EMP-0043");
+}
+
+#[tokio::test]
+async fn employee_financial_references_are_not_reused_after_deletion() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    for (route, table, field, prefix, payload) in [
+        (
+            "/employees/{employee_id}/advances",
+            "employee_advances",
+            "advance_number",
+            "ADV-",
+            serde_json::json!({"amount_minor":100,"currency":"USD"}),
+        ),
+        (
+            "/employees/{employee_id}/loans",
+            "employee_loans",
+            "loan_number",
+            "LN-",
+            serde_json::json!({"principal_minor":100,"currency":"USD"}),
+        ),
+        (
+            "/employees/{employee_id}/reimbursements",
+            "employee_reimbursements",
+            "claim_number",
+            "EXP-",
+            serde_json::json!({"expense_date":"2030-01-01","amount_minor":100,"currency":"USD"}),
+        ),
+    ] {
+        let url = org_url(route, TENANT_A.org_id, &TENANT_A);
+        let body = payload.to_string();
+        let response = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert!(response.status.is_success(), "{}", response.snippet());
+        let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+        assert_eq!(result[field], format!("{prefix}1"));
+        conn.execute(&format!("DELETE FROM {table} WHERE org_id = 1"), ())
+            .await
+            .unwrap();
+        let mut duplicate = payload.clone();
+        duplicate[field] = serde_json::json!(format!("{prefix}1"));
+        let duplicate = duplicate.to_string();
+        let response = h.call("POST", &url, Some(OWNER_A), Some(&duplicate)).await;
+        assert_eq!(
+            response.status,
+            StatusCode::CONFLICT,
+            "{}",
+            response.snippet()
+        );
+        let response = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert!(response.status.is_success(), "{}", response.snippet());
+        let result: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+        assert_eq!(result[field], format!("{prefix}2"));
+    }
+}
+
+#[tokio::test]
+async fn supplier_references_survive_deletion_and_remain_tenant_scoped() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    let bills = org_url("/suppliers/{supplier_id}/bills", TENANT_A.org_id, &TENANT_A);
+    let bill = r#"{"entry_date":"2030-01-01","amount_minor":100,"paid_now_minor":50}"#;
+    let response = h.call("POST", &bills, Some(OWNER_A), Some(bill)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+
+    conn.execute("DELETE FROM purchase_entries WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    let duplicate = r#"{"entry_date":"2030-01-01","amount_minor":100,"reference_no":"PB-00001"}"#;
+    let response = h.call("POST", &bills, Some(OWNER_A), Some(duplicate)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::CONFLICT,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("POST", &bills, Some(OWNER_A), Some(bill)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let mut rows = conn
+        .query(
+            "SELECT reference_no FROM purchase_entries WHERE org_id = 1 ORDER BY reference_no",
+            (),
+        )
+        .await
+        .unwrap();
+    let mut references = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        references.push(row.get::<String>(0).unwrap());
+    }
+    assert_eq!(references, ["PB-00002", "PP-00002"]);
+
+    let other_bills = org_url("/suppliers/{supplier_id}/bills", TENANT_B.org_id, &TENANT_B);
+    let response = h
+        .call("POST", &other_bills, Some(OWNER_B), Some(bill))
+        .await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let mut rows = conn
+        .query(
+            "SELECT reference_no FROM purchase_entries WHERE org_id = 2 AND entry_type = 'BILL'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "PB-00001"
+    );
+}
+
+#[tokio::test]
+async fn customer_adjustment_numbering_rolls_back_with_event_failure() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    for (route, body, event, kind, expected) in [
+        (
+            "/customer-accounts/{client_id}/opening-balance",
+            r#"{"entry_date":"2030-01-01","amount_minor":100}"#,
+            "account.opening_balance_set",
+            "OPENING",
+            "OB-000001",
+        ),
+        (
+            "/customer-accounts/{client_id}/adjustments",
+            r#"{"entry_date":"2030-01-01","amount_minor":100,"direction":"DEBIT","note":"correction"}"#,
+            "account.adjusted",
+            "ADJUSTMENT",
+            "AD-000001",
+        ),
+        (
+            "/customer-accounts/{client_id}/refunds",
+            r#"{"entry_date":"2030-01-01","amount_minor":100,"method":"cash"}"#,
+            "account.refund_recorded",
+            "REFUND",
+            "RF-000001",
+        ),
+    ] {
+        conn.execute(
+            &format!("CREATE TRIGGER fail_account_event BEFORE INSERT ON events WHEN NEW.event_type = '{event}' BEGIN SELECT RAISE(ABORT, 'test failure'); END"),
+            (),
+        )
+        .await
+        .unwrap();
+        let url = org_url(route, TENANT_A.org_id, &TENANT_A);
+        let failed = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+        assert_eq!(
+            failed.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{kind}: {}",
+            failed.snippet()
+        );
+        let mut rows = conn
+            .query(
+                "SELECT COUNT(*) FROM account_entries WHERE org_id = 1 AND entry_type = ?",
+                [kind],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+            0
+        );
+        while rows.next().await.unwrap().is_some() {}
+        conn.execute("DROP TRIGGER fail_account_event", ())
+            .await
+            .unwrap();
+        let success = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+        assert!(success.status.is_success(), "{kind}: {}", success.snippet());
+        let mut rows = conn
+            .query(
+                "SELECT reference_no FROM account_entries WHERE org_id = 1 AND entry_type = ?",
+                [kind],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.next()
+                .await
+                .unwrap()
+                .unwrap()
+                .get::<String>(0)
+                .unwrap(),
+            expected
+        );
+        while rows.next().await.unwrap().is_some() {}
+    }
+}
+
+#[tokio::test]
+async fn document_numbering_rolls_back_and_rejects_duplicate_edits() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute(
+        "UPDATE orgs SET next_invoice_number = 8, next_quote_number = 8 WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url("/documents", TENANT_A.org_id, &TENANT_A);
+    for (kind, prefix, counter) in [
+        ("invoice", "INV-", "next_invoice_number"),
+        ("quote", "Q-", "next_quote_number"),
+    ] {
+        let body = format!(
+            r#"{{"kind":"{kind}","client_id":101,"status":"draft","items":[{{"description":"Service","quantity":1,"unitPrice":1}}]}}"#
+        );
+        conn.execute(
+            "CREATE TRIGGER fail_document_event BEFORE INSERT ON events WHEN NEW.event_type = 'document.created' BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+            (),
+        )
+        .await
+        .unwrap();
+        let fail_body = body.replace(r#""status":"draft""#, r#""status":"approved""#);
+        let failed = h.call("POST", &url, Some(OWNER_A), Some(&fail_body)).await;
+        assert_eq!(
+            failed.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{kind}: {}",
+            failed.snippet()
+        );
+        let mut rows = conn
+            .query(&format!("SELECT {counter} FROM orgs WHERE id = 1"), ())
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+            8
+        );
+        while rows.next().await.unwrap().is_some() {}
+        conn.execute("DROP TRIGGER fail_document_event", ())
+            .await
+            .unwrap();
+
+        let first = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert!(first.status.is_success(), "{kind}: {}", first.snippet());
+        let first: serde_json::Value = serde_json::from_str(&first.text).unwrap();
+        assert_eq!(first["reference"], "");
+        let second = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert!(second.status.is_success(), "{kind}: {}", second.snippet());
+        let second: serde_json::Value = serde_json::from_str(&second.text).unwrap();
+        assert_eq!(second["reference"], "");
+        for (document, number) in [(&first, 8), (&second, 9)] {
+            let prepare_url = format!("{}/{}/reference", url, document["id"].as_i64().unwrap());
+            let prepared = h.call("POST", &prepare_url, Some(OWNER_A), None).await;
+            assert!(prepared.status.is_success(), "{}", prepared.snippet());
+            let prepared: serde_json::Value = serde_json::from_str(&prepared.text).unwrap();
+            assert_eq!(prepared["reference"], format!("{prefix}{number:04}"));
+        }
+
+        let update_url = format!("{}/{}", url, second["id"].as_i64().unwrap());
+        let duplicate_body = format!(
+            r#"{{"kind":"{kind}","client_id":101,"status":"draft","reference":"{prefix}0008"}}"#
+        );
+        let duplicate = h
+            .call("PUT", &update_url, Some(OWNER_A), Some(&duplicate_body))
+            .await;
+        assert_eq!(
+            duplicate.status,
+            StatusCode::CONFLICT,
+            "{}",
+            duplicate.snippet()
+        );
+        let unchanged_body = format!(
+            r#"{{"kind":"{kind}","client_id":101,"status":"draft","reference":"{prefix}0009"}}"#
+        );
+        let unchanged = h
+            .call("PUT", &update_url, Some(OWNER_A), Some(&unchanged_body))
+            .await;
+        assert!(unchanged.status.is_success(), "{}", unchanged.snippet());
+        let manual_body = format!(
+            r#"{{"kind":"{kind}","client_id":101,"status":"draft","reference":"{prefix}0044"}}"#
+        );
+        let manual = h
+            .call("POST", &url, Some(OWNER_A), Some(&manual_body))
+            .await;
+        assert!(manual.status.is_success(), "{}", manual.snippet());
+        let manual: serde_json::Value = serde_json::from_str(&manual.text).unwrap();
+        conn.execute(
+            "DELETE FROM documents WHERE org_id = 1 AND id = ?",
+            [manual["id"].as_i64().unwrap()],
+        )
+        .await
+        .unwrap();
+        let reused = h
+            .call("POST", &url, Some(OWNER_A), Some(&manual_body))
+            .await;
+        assert_eq!(reused.status, StatusCode::CONFLICT, "{}", reused.snippet());
+        let next = h.call("POST", &url, Some(OWNER_A), Some(&body)).await;
+        assert!(next.status.is_success(), "{}", next.snippet());
+        let next: serde_json::Value = serde_json::from_str(&next.text).unwrap();
+        assert_eq!(next["reference"], "");
+        let prepare_url = format!("{}/{}/reference", url, next["id"].as_i64().unwrap());
+        let prepared = h.call("POST", &prepare_url, Some(OWNER_A), None).await;
+        assert!(prepared.status.is_success(), "{}", prepared.snippet());
+        let prepared: serde_json::Value = serde_json::from_str(&prepared.text).unwrap();
+        assert_eq!(prepared["reference"], format!("{prefix}0045"));
+    }
+}
+
+#[tokio::test]
+async fn document_sequence_skips_historical_references_after_prefix_change() {
+    let h = Harness::new().await;
+    let url = org_url("/documents", TENANT_A.org_id, &TENANT_A);
+    let body = r#"{"kind":"quote","reference":"CUSTOM-0001"}"#;
+    let created = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(created.status.is_success(), "{}", created.snippet());
+    let created: serde_json::Value = serde_json::from_str(&created.text).unwrap();
+    let conn = h.conn();
+    conn.execute(
+        "DELETE FROM documents WHERE org_id = 1 AND id = ?",
+        [created["id"].as_i64().unwrap()],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE orgs SET quote_number_prefix='CUSTOM-', next_quote_number=1 WHERE id=1",
+        (),
+    )
+    .await
+    .unwrap();
+    let draft = h
+        .call("POST", &url, Some(OWNER_A), Some(r#"{"kind":"quote"}"#))
+        .await;
+    assert!(draft.status.is_success(), "{}", draft.snippet());
+    let draft: serde_json::Value = serde_json::from_str(&draft.text).unwrap();
+    let prepare = format!("{}/{}/reference", url, draft["id"].as_i64().unwrap());
+    let prepared = h.call("POST", &prepare, Some(OWNER_A), None).await;
+    assert!(prepared.status.is_success(), "{}", prepared.snippet());
+    let prepared: serde_json::Value = serde_json::from_str(&prepared.text).unwrap();
+    assert_eq!(prepared["reference"], "CUSTOM-0002");
+}
+
+#[tokio::test]
+async fn organization_settings_cannot_rewind_document_sequences() {
+    let h = Harness::new().await;
+    let org = org_url("", TENANT_A.org_id, &TENANT_A);
+    let original = h.call("GET", &org, Some(OWNER_A), None).await;
+    assert!(original.status.is_success(), "{}", original.snippet());
+    let original: serde_json::Value = serde_json::from_str(&original.text).unwrap();
+    let original = serde_json::json!({
+        "name": original["name"],
+        "currency": original["currency"],
+        "next_quote_number": original["next_quote_number"],
+        "next_invoice_number": original["next_invoice_number"]
+    });
+    let documents = org_url("/documents", TENANT_A.org_id, &TENANT_A);
+    let draft = h
+        .call(
+            "POST",
+            &documents,
+            Some(OWNER_A),
+            Some(r#"{"kind":"quote"}"#),
+        )
+        .await;
+    assert!(draft.status.is_success(), "{}", draft.snippet());
+    let draft: serde_json::Value = serde_json::from_str(&draft.text).unwrap();
+    let prepare = format!("{}/{}/reference", documents, draft["id"].as_i64().unwrap());
+    let response = h.call("POST", &prepare, Some(OWNER_A), None).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let stale = h
+        .call("PUT", &org, Some(OWNER_A), Some(&original.to_string()))
+        .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT, "{}", stale.snippet());
+    let mut partial = original;
+    partial.as_object_mut().unwrap().remove("next_quote_number");
+    partial
+        .as_object_mut()
+        .unwrap()
+        .remove("next_invoice_number");
+    let update = h
+        .call("PUT", &org, Some(OWNER_A), Some(&partial.to_string()))
+        .await;
+    assert!(update.status.is_success(), "{}", update.snippet());
+    let result: serde_json::Value = serde_json::from_str(&update.text).unwrap();
+    assert_eq!(result["next_quote_number"], 2);
+}
+
+#[tokio::test]
+async fn sharing_a_draft_numbers_it_and_rejects_a_stale_pdf() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute("UPDATE orgs SET next_quote_number = 1 WHERE id = 1", ())
+        .await
+        .unwrap();
+    let documents = org_url("/documents", TENANT_A.org_id, &TENANT_A);
+    let draft = h
+        .call(
+            "POST",
+            &documents,
+            Some(OWNER_A),
+            Some(r#"{"kind":"quote","client_id":101,"status":"draft"}"#),
+        )
+        .await;
+    assert!(draft.status.is_success(), "{}", draft.snippet());
+    let draft: serde_json::Value = serde_json::from_str(&draft.text).unwrap();
+    assert_eq!(draft["reference"], "");
+    let id = draft["id"].as_i64().unwrap();
+    conn.execute(
+        "UPDATE documents SET storage_key = 'draft.pdf', pdf_reference = '' WHERE org_id = 1 AND id = ?",
+        [id],
+    )
+    .await
+    .unwrap();
+    let links = org_url("/share-links", TENANT_A.org_id, &TENANT_A);
+    let payload = format!(r#"{{"entity_type":"document","entity_id":{id}}}"#);
+    let share = h.call("POST", &links, Some(OWNER_A), Some(&payload)).await;
+    assert_eq!(share.status, StatusCode::CREATED, "{}", share.snippet());
+    let share: serde_json::Value = serde_json::from_str(&share.text).unwrap();
+    let token = share["portal_path"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let pdf = h
+        .call("GET", &format!("{documents}/{id}/pdf"), Some(OWNER_A), None)
+        .await;
+    assert_eq!(pdf.status, StatusCode::CONFLICT, "{}", pdf.snippet());
+    let respond = h
+        .call(
+            "POST",
+            &format!("/api/v1/public/portal/{token}/respond"),
+            None,
+            Some(r#"{"decision":"accepted","responder_name":"Customer"}"#),
+        )
+        .await;
+    assert!(respond.status.is_success(), "{}", respond.snippet());
+    let mut rows = conn
+        .query(
+            "SELECT reference, status FROM documents WHERE org_id = 1 AND id = ?",
+            [id],
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<String>(0).unwrap(), "Q-0001");
+    assert_eq!(row.get::<String>(1).unwrap(), "approved");
+}
+
+#[tokio::test]
+async fn credit_note_sequence_survives_deletion_and_manual_references() {
+    let h = Harness::new().await;
+    let conn = h.conn();
+    conn.execute(
+        "UPDATE documents SET status = 'approved', total = 1000, total_minor = 100000 WHERE id IN (103, 203)",
+        (),
+    )
+    .await
+    .unwrap();
+    let url = org_url("/invoices/103/credit-notes", TENANT_A.org_id, &TENANT_A);
+    let body =
+        r#"{"status":"draft","items":[{"description":"Credit","quantity":1,"unitPrice":1}]}"#;
+    for (payload, expected) in [
+        (body, "CN-0001"),
+        (
+            r#"{"status":"draft","reference":"CN-0042","items":[{"description":"Credit","quantity":1,"unitPrice":1}]}"#,
+            "CN-0042",
+        ),
+        (body, "CN-0043"),
+    ] {
+        let response = h.call("POST", &url, Some(OWNER_A), Some(payload)).await;
+        assert!(response.status.is_success(), "{}", response.snippet());
+        let value: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+        assert_eq!(value["reference"], expected);
+    }
+    conn.execute(
+        "DELETE FROM documents WHERE org_id = 1 AND kind = 'credit_note' AND reference = 'CN-0043'",
+        (),
+    )
+    .await
+    .unwrap();
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let value: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(value["reference"], "CN-0044");
+    let oversized = r#"{"status":"draft","reference":"CN-9223372036854775807","items":[{"description":"Credit","quantity":1,"unitPrice":1}]}"#;
+    let response = h.call("POST", &url, Some(OWNER_A), Some(oversized)).await;
+    assert_eq!(
+        response.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        response.snippet()
+    );
+    let response = h.call("POST", &url, Some(OWNER_A), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let value: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(value["reference"], "CN-0045");
+
+    let other_url = org_url("/invoices/203/credit-notes", TENANT_B.org_id, &TENANT_B);
+    let response = h.call("POST", &other_url, Some(OWNER_B), Some(body)).await;
+    assert!(response.status.is_success(), "{}", response.snippet());
+    let value: serde_json::Value = serde_json::from_str(&response.text).unwrap();
+    assert_eq!(value["reference"], "CN-0001");
+}
+
 // ---------------------------------------------------------------------------------------------
 // 6. Role floors
 // ---------------------------------------------------------------------------------------------

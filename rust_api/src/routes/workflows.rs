@@ -37,8 +37,11 @@ pub async fn milestone_invoice(
     let conn = state.conn()?;
     ctx.require_progressive_billing(&conn).await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let res = db_create_milestone_invoice(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         project_id,
@@ -46,5 +49,6 @@ pub async fn milestone_invoice(
         payload,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(res))
 }

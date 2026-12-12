@@ -1034,8 +1034,8 @@ pub struct OrgInput {
     pub default_pdf_template: String,
     pub quote_number_prefix: String,
     pub invoice_number_prefix: String,
-    pub next_quote_number: i64,
-    pub next_invoice_number: i64,
+    pub next_quote_number: Option<i64>,
+    pub next_invoice_number: Option<i64>,
     pub default_payment_terms: Option<String>,
     pub default_due_days: Option<i64>,
     pub fiscal_year_start_month: i64,
@@ -1055,6 +1055,13 @@ pub async fn create_organization(
     user_id: i64,
     input: &OrgInput,
 ) -> Result<JsonValue, AppError> {
+    let next_quote_number = input.next_quote_number.unwrap_or(1);
+    let next_invoice_number = input.next_invoice_number.unwrap_or(1);
+    if next_quote_number < 1 || next_invoice_number < 1 {
+        return Err(AppError::UnprocessableEntity(
+            "Document sequence numbers must be at least 1".to_string(),
+        ));
+    }
     let slug = slugify(&input.name);
     let resolved = resolve_preset(
         &input.business_type,
@@ -1103,8 +1110,8 @@ pub async fn create_organization(
             LibsqlValue::Text(input.default_pdf_template.clone()),
             LibsqlValue::Text(input.quote_number_prefix.clone()),
             LibsqlValue::Text(input.invoice_number_prefix.clone()),
-            LibsqlValue::Integer(input.next_quote_number),
-            LibsqlValue::Integer(input.next_invoice_number),
+            LibsqlValue::Integer(next_quote_number),
+            LibsqlValue::Integer(next_invoice_number),
             LibsqlValue::Text(resolved.payment_terms),
             LibsqlValue::Integer(resolved.due_days),
             LibsqlValue::Integer(input.fiscal_year_start_month),
@@ -1158,7 +1165,31 @@ pub async fn update_organization(
     org_id: i64,
     input: &OrgInput,
 ) -> Result<JsonValue, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let db = &tx;
     let current = find_by_id(db, org_id).await?.ok_or(AppError::NotFound)?;
+    let next_number = |field: &str, requested: Option<i64>| -> Result<i64, AppError> {
+        let next = current
+            .get(field)
+            .and_then(JsonValue::as_i64)
+            .ok_or_else(|| AppError::Internal(format!("Organization is missing {field}")))?;
+        let requested = requested.unwrap_or(next);
+        if requested < 1 {
+            return Err(AppError::UnprocessableEntity(format!(
+                "{field} must be at least 1"
+            )));
+        }
+        if requested < next {
+            return Err(AppError::Conflict(format!(
+                "{field} cannot be lower than {next}; refresh the organization settings"
+            )));
+        }
+        Ok(requested)
+    };
+    let next_quote_number = next_number("next_quote_number", input.next_quote_number)?;
+    let next_invoice_number = next_number("next_invoice_number", input.next_invoice_number)?;
     let old_currency = current
         .get("currency")
         .and_then(|v| v.as_str())
@@ -1224,8 +1255,8 @@ pub async fn update_organization(
             LibsqlValue::Text(input.default_pdf_template.clone()),
             LibsqlValue::Text(input.quote_number_prefix.clone()),
             LibsqlValue::Text(input.invoice_number_prefix.clone()),
-            LibsqlValue::Integer(input.next_quote_number),
-            LibsqlValue::Integer(input.next_invoice_number),
+            LibsqlValue::Integer(next_quote_number),
+            LibsqlValue::Integer(next_invoice_number),
             LibsqlValue::Text(input.default_payment_terms.clone().unwrap_or_default()),
             LibsqlValue::Integer(input.default_due_days.unwrap_or(30)),
             LibsqlValue::Integer(input.fiscal_year_start_month),
@@ -1310,7 +1341,8 @@ pub async fn update_organization(
     }
 
     uow.event("org.settings_changed", "orgs", org_id, json!({}));
-    uow.commit().await?;
-
-    find_by_id(db, org_id).await?.ok_or(AppError::NotFound)
+    uow.commit_in_transaction().await?;
+    let result = find_by_id(db, org_id).await?.ok_or(AppError::NotFound)?;
+    tx.commit().await?;
+    Ok(result)
 }

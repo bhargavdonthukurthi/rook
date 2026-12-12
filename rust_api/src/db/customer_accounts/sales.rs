@@ -445,9 +445,15 @@ pub async fn record_sale_with_idempotency(
     let meta_json_val = Some(Value::Object(meta_map).to_string());
 
     let explicit_ref = normalize_opt_text(payload.reference_no.as_deref());
+    let inventory_enabled = retail_stock::inventory_enabled(db, org_id).await?;
+
+    // Single atomic transaction wrapping SALE + events + stock deduction + linked PAYMENT + idempotency record
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     if let Some(ref r) = explicit_ref {
-        let chk = db
-            .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
+        let chk = tx
+            .prepare("SELECT 1 FROM account_reference_reservations WHERE org_id = ? AND reference_no = ?")
             .await?;
         let mut rows = chk
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Text(r.clone())])
@@ -462,10 +468,6 @@ pub async fn record_sale_with_idempotency(
         }
     }
 
-    let inventory_enabled = retail_stock::inventory_enabled(db, org_id).await?;
-
-    // Single atomic transaction wrapping SALE + events + stock deduction + linked PAYMENT + idempotency record
-    let tx = db.transaction().await?;
     let tx_res: Result<Value, AppError> = async {
         let sale_ref = match explicit_ref {
             Some(r) => r,

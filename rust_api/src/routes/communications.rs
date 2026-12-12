@@ -9,7 +9,7 @@ use serde_json::{Value as JsonValue, json};
 
 use crate::{
     auth::OrgContext,
-    db::documents::find_by_id,
+    db::documents::{ensure_document_reference, find_by_id, pdf_matches_reference},
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
         self, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
@@ -116,6 +116,28 @@ pub async fn send_document_email(
     ctx.require_module(&conn, document_module(kind)).await?;
     ctx.require_role(&["owner", "admin", "member"])?;
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    ensure_document_reference(&tx, ctx.org_id, document_id, Some(ctx.user_id)).await?;
+    let doc = find_by_id(&tx, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if doc
+        .get("storage_key")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|key| !key.is_empty())
+        && !pdf_matches_reference(&doc)
+    {
+        return Err(AppError::Conflict(
+            "The document reference changed. Regenerate the PDF before emailing it".to_string(),
+        ));
+    }
+    tx.commit().await?;
+    let kind = doc
+        .get("kind")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("invoice");
     let reference = doc
         .get("reference")
         .and_then(|v| v.as_str())

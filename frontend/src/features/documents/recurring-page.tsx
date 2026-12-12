@@ -135,7 +135,7 @@ export default function RecurringInvoicesPage() {
                         if (ok && generatedId) {
                           toast?.notify({
                             tone: "success",
-                            title: `Draft ${refNo} created`,
+                            title: refNo ? `Draft ${refNo} created` : "Draft invoice created",
                           });
                           void navigate(`/org/${context.orgId}/invoices/${generatedId}`);
                         }
@@ -143,7 +143,7 @@ export default function RecurringInvoicesPage() {
                     }}
                   >
                     <Play size={12} aria-hidden="true" />
-                    Issue now
+                    Create draft
                   </Button>
                 )}
                 {canDelete && (

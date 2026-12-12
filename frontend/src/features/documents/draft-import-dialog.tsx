@@ -1004,7 +1004,7 @@ export function DraftImportDialog({
                 <Input
                   value={reference}
                   disabled={submitting}
-                  placeholder={kind === "quote" ? "e.g. QUO-0024" : "e.g. INV-0013"}
+                  placeholder={kind === "quote" ? "e.g. Q-0024" : "e.g. INV-0013"}
                   onChange={(e) => setReference(e.target.value)}
                 />
               </FormField>

@@ -8,6 +8,23 @@ pub async fn record_payment(
     payload: AccountPaymentPayload,
     role: Option<&str>,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        record_payment_in_transaction(&tx, org_id, user_id, client_id, payload, role).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn record_payment_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    payload: AccountPaymentPayload,
+    role: Option<&str>,
+) -> Result<Value, AppError> {
     let client_stmt = db
         .prepare("SELECT 1 FROM clients WHERE org_id = ? AND id = ?")
         .await?;
@@ -20,6 +37,7 @@ pub async fn record_payment(
     if c_rows.next().await?.is_none() {
         return Err(AppError::ResourceNotFound);
     }
+    while c_rows.next().await?.is_some() {}
 
     check_date(&payload.entry_date)?;
     let today = org_today(db, org_id).await?;
@@ -38,7 +56,7 @@ pub async fn record_payment(
     let pay_ref = if let Some(ref r) = payload.reference_no {
         let exists = {
             let chk = db
-                .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND reference_no = ?")
+                .prepare("SELECT 1 FROM account_reference_reservations WHERE org_id = ? AND reference_no = ?")
                 .await?;
             let mut rows = chk
                 .query([

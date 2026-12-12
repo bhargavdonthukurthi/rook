@@ -85,6 +85,7 @@ export function DocumentMetadata({
             control={form.control}
             name="reference"
             label={kind === "invoice" ? "Invoice number" : "Quote reference"}
+            hint="Leave blank to assign a number when approved or shared."
             inputProps={{
               disabled: locked,
               "aria-label": "Reference",

@@ -234,36 +234,64 @@ fn default_approved() -> String {
 // ----------------------------------------------------------------------------
 
 pub async fn generate_employee_code(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT COUNT(*) AS cnt FROM employees WHERE org_id = ?")
+    let mut rows = db
+        .query(
+            &format!(
+                "SELECT MAX(CAST(SUBSTR(code, 5) AS INTEGER)) FROM ({EMPLOYEE_CODE_HISTORY}) \
+                 WHERE SUBSTR(code, 1, 4) = 'EMP-' COLLATE NOCASE AND SUBSTR(code, 5) <> '' \
+                 AND SUBSTR(code, 5) NOT GLOB '*[^0-9]*'"
+            ),
+            [org_id, org_id, org_id],
+        )
         .await?;
-    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let cnt = if let Some(r) = rows.next().await? {
-        row_to_json(&r)?
-            .get("cnt")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            + 1
-    } else {
-        1
+    let max = match rows.next().await? {
+        Some(row) => row.get::<Option<i64>>(0)?.unwrap_or(0).max(0),
+        None => 0,
     };
+    while rows.next().await?.is_some() {}
+    let next = max
+        .checked_add(1)
+        .ok_or_else(|| AppError::Conflict("Employee code sequence is exhausted".to_string()))?;
+    Ok(format!("EMP-{next:04}"))
+}
 
-    let check = db
-        .prepare("SELECT id FROM employees WHERE org_id = ? AND employee_code = ?")
-        .await?;
-    for i in 0..100 {
-        let candidate = format!("EMP-{:04}", cnt + i);
-        let mut r = check
-            .query([
+const EMPLOYEE_CODE_HISTORY: &str = "SELECT employee_code AS code FROM employees WHERE org_id = ? \
+     UNION ALL SELECT CASE WHEN json_valid(payload_json) \
+         THEN json_extract(payload_json, '$.employee_code') END \
+     FROM events WHERE org_id = ? AND entity_type = 'employees' \
+         AND event_type IN ('employee.created', 'employee.code_changed') \
+     UNION ALL SELECT CASE WHEN json_valid(payload_json) \
+         THEN json_extract(payload_json, '$.previous_code') END \
+     FROM events WHERE org_id = ? AND entity_type = 'employees' \
+         AND event_type = 'employee.code_changed'";
+
+async fn ensure_employee_code_available(
+    db: &Connection,
+    org_id: i64,
+    code: &str,
+) -> Result<(), AppError> {
+    let mut rows = db
+        .query(
+            &format!(
+                "SELECT 1 FROM ({EMPLOYEE_CODE_HISTORY}) WHERE code = ? COLLATE NOCASE LIMIT 1"
+            ),
+            [
                 LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(candidate.clone()),
-            ])
-            .await?;
-        if r.next().await?.is_none() {
-            return Ok(candidate);
-        }
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(code.to_string()),
+            ],
+        )
+        .await?;
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    if exists {
+        return Err(AppError::Conflict(format!(
+            "Employee code {} is already in use",
+            code
+        )));
     }
-    Ok(format!("EMP-{:06X}", rand::random::<u32>() & 0xFFFFFF))
+    Ok(())
 }
 
 pub async fn validate_manager_hierarchy(
@@ -660,6 +688,21 @@ pub async fn save_employee(
     payload: EmployeePayload,
     employee_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result = save_employee_in_transaction(&tx, org_id, user_id, payload, employee_id).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_employee_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: EmployeePayload,
+    employee_id: Option<i64>,
+) -> Result<Value, AppError> {
     validate_manager_hierarchy(db, org_id, employee_id, payload.manager_id).await?;
 
     let existing = if let Some(id) = employee_id {
@@ -677,11 +720,23 @@ pub async fn save_employee(
         None
     };
 
+    let previous_code = existing
+        .as_ref()
+        .and_then(|row| row.get("employee_code"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let emp_code = if payload.employee_code.trim().is_empty() {
-        generate_employee_code(db, org_id).await?
+        if previous_code.is_empty() {
+            generate_employee_code(db, org_id).await?
+        } else {
+            previous_code.to_string()
+        }
     } else {
         payload.employee_code.trim().to_string()
     };
+    if !emp_code.eq_ignore_ascii_case(previous_code) {
+        ensure_employee_code_available(db, org_id, &emp_code).await?;
+    }
 
     let mut first_name = payload.first_name.trim().to_string();
     let mut last_name = payload.last_name.trim().to_string();
@@ -825,7 +880,7 @@ pub async fn save_employee(
                 LibsqlValue::Text(meta_str),
                 pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
                 LibsqlValue::Text(payload.worker_type),
-                LibsqlValue::Text(emp_code),
+                LibsqlValue::Text(emp_code.clone()),
                 LibsqlValue::Text(payload.employment_type),
                 payload
                     .manager_id
@@ -851,6 +906,19 @@ pub async fn save_employee(
             user_id,
         )
         .await?;
+
+        if emp_code != previous_code {
+            emit_event(
+                db,
+                org_id,
+                "employee.code_changed",
+                "employees",
+                id,
+                Some(&json!({ "previous_code": previous_code, "employee_code": emp_code })),
+                user_id,
+            )
+            .await?;
+        }
 
         if let Some(ref ex) = existing {
             let old_mgr_id = ex.get("manager_id").and_then(|v| v.as_i64());
@@ -976,7 +1044,7 @@ pub async fn save_employee(
                 LibsqlValue::Text(meta_str),
                 pii_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
                 LibsqlValue::Text(payload.worker_type),
-                LibsqlValue::Text(emp_code),
+                LibsqlValue::Text(emp_code.clone()),
                 LibsqlValue::Text(payload.employment_type.clone()),
                 payload
                     .manager_id
@@ -1001,7 +1069,7 @@ pub async fn save_employee(
             "employee.created",
             "employees",
             new_id,
-            None,
+            Some(&json!({ "employee_code": emp_code })),
             user_id,
         )
         .await?;

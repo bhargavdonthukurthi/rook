@@ -20,43 +20,99 @@ pub fn calculate_loan_installment(
     installment.round() as i64
 }
 
-pub async fn generate_advance_number(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT COUNT(*) AS c FROM employee_advances WHERE org_id = ?")
-        .await?;
-    let mut rows = stmt.query([org_id]).await?;
-    let cnt: i64 = if let Some(row) = rows.next().await? {
-        row.get(0).unwrap_or(0)
-    } else {
-        0
+async fn claim_employee_financial_number(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    requested: Option<&str>,
+) -> Result<String, AppError> {
+    let (table, field, event_type, prefix) = match kind {
+        "advance" => (
+            "employee_advances",
+            "advance_number",
+            "advance.created",
+            "ADV-",
+        ),
+        "loan" => ("employee_loans", "loan_number", "loan.created", "LN-"),
+        "claim" => (
+            "employee_reimbursements",
+            "claim_number",
+            "reimbursement.created",
+            "EXP-",
+        ),
+        _ => {
+            return Err(AppError::Internal(
+                "Invalid employee financial sequence".to_string(),
+            ));
+        }
     };
-    Ok(format!("ADV-{}", 1001 + cnt))
+    let history = format!(
+        "SELECT {field} AS reference FROM {table} WHERE org_id = ? \
+         UNION ALL SELECT CASE WHEN json_valid(payload_json) \
+         THEN json_extract(payload_json, '$.{field}') END FROM events \
+         WHERE org_id = ? AND event_type = '{event_type}' AND entity_type = '{table}'"
+    );
+    if let Some(reference) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut rows = db
+            .query(
+                &format!("SELECT 1 FROM ({history}) WHERE reference = ? LIMIT 1"),
+                [
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Text(reference.to_string()),
+                ],
+            )
+            .await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        if exists {
+            return Err(AppError::Conflict(format!(
+                "Reference number {} is already in use",
+                reference
+            )));
+        }
+        return Ok(reference.to_string());
+    }
+    let start = prefix.len() as i64 + 1;
+    let mut rows = db
+        .query(
+            &format!(
+                "SELECT MAX(CAST(SUBSTR(reference, ?) AS INTEGER)) FROM ({history}) \
+                 WHERE SUBSTR(reference, 1, ?) = ? AND SUBSTR(reference, ?) <> '' \
+                 AND SUBSTR(reference, ?) NOT GLOB '*[^0-9]*'"
+            ),
+            [
+                libsql::Value::Integer(start),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(prefix.len() as i64),
+                libsql::Value::Text(prefix.to_string()),
+                libsql::Value::Integer(start),
+                libsql::Value::Integer(start),
+            ],
+        )
+        .await?;
+    let max = match rows.next().await? {
+        Some(row) => row.get::<Option<i64>>(0)?.unwrap_or(0).max(0),
+        None => 0,
+    };
+    while rows.next().await?.is_some() {}
+    let next = max.checked_add(1).ok_or_else(|| {
+        AppError::Conflict("Employee financial sequence is exhausted".to_string())
+    })?;
+    Ok(format!("{prefix}{next}"))
+}
+
+pub async fn generate_advance_number(db: &Connection, org_id: i64) -> Result<String, AppError> {
+    claim_employee_financial_number(db, org_id, "advance", None).await
 }
 
 pub async fn generate_loan_number(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT COUNT(*) AS c FROM employee_loans WHERE org_id = ?")
-        .await?;
-    let mut rows = stmt.query([org_id]).await?;
-    let cnt: i64 = if let Some(row) = rows.next().await? {
-        row.get(0).unwrap_or(0)
-    } else {
-        0
-    };
-    Ok(format!("LN-{}", 1001 + cnt))
+    claim_employee_financial_number(db, org_id, "loan", None).await
 }
 
 pub async fn generate_claim_number(db: &Connection, org_id: i64) -> Result<String, AppError> {
-    let stmt = db
-        .prepare("SELECT COUNT(*) AS c FROM employee_reimbursements WHERE org_id = ?")
-        .await?;
-    let mut rows = stmt.query([org_id]).await?;
-    let cnt: i64 = if let Some(row) = rows.next().await? {
-        row.get(0).unwrap_or(0)
-    } else {
-        0
-    };
-    Ok(format!("EXP-{}", 1001 + cnt))
+    claim_employee_financial_number(db, org_id, "claim", None).await
 }
 
 async fn get_employee_currency(
@@ -141,6 +197,23 @@ pub async fn get_advance(db: &Connection, org_id: i64, advance_id: i64) -> Resul
 }
 
 pub async fn save_advance(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    advance_id: Option<i64>,
+    payload: &Value,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        save_advance_in_transaction(&tx, org_id, employee_id, advance_id, payload, user_id).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_advance_in_transaction(
     db: &Connection,
     org_id: i64,
     employee_id: i64,
@@ -263,18 +336,16 @@ pub async fn save_advance(
                 "amount_minor": amount_minor
             }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = aid;
     } else {
-        let adv_num = if let Some(n) = payload
-            .get("advance_number")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-        {
-            n.to_string()
-        } else {
-            generate_advance_number(db, org_id).await?
-        };
+        let adv_num = claim_employee_financial_number(
+            db,
+            org_id,
+            "advance",
+            payload.get("advance_number").and_then(Value::as_str),
+        )
+        .await?;
 
         let disbursed_dt = if status_val == "DISBURSED" {
             payload
@@ -369,7 +440,7 @@ pub async fn save_advance(
             }),
         );
 
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
     get_advance(db, org_id, final_id).await
@@ -708,6 +779,23 @@ pub async fn save_loan(
     payload: &Value,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        save_loan_in_transaction(&tx, org_id, employee_id, loan_id, payload, user_id).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_loan_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    loan_id: Option<i64>,
+    payload: &Value,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
     crate::db::verify_child(db, org_id, "employees", employee_id).await?;
 
     let principal_minor = payload
@@ -834,18 +922,16 @@ pub async fn save_loan(
                 "principal_minor": principal_minor
             }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = lid;
     } else {
-        let ln_num = if let Some(n) = payload
-            .get("loan_number")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-        {
-            n.to_string()
-        } else {
-            generate_loan_number(db, org_id).await?
-        };
+        let ln_num = claim_employee_financial_number(
+            db,
+            org_id,
+            "loan",
+            payload.get("loan_number").and_then(Value::as_str),
+        )
+        .await?;
 
         let disbursed_dt = if status_val == "ACTIVE" {
             payload
@@ -939,7 +1025,7 @@ pub async fn save_loan(
             }),
         );
 
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
     get_loan(db, org_id, final_id).await
@@ -1284,6 +1370,22 @@ pub async fn save_reimbursement(
     claim_id: Option<i64>,
     payload: &Value,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        save_reimbursement_in_transaction(&tx, org_id, employee_id, claim_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_reimbursement_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    claim_id: Option<i64>,
+    payload: &Value,
+) -> Result<Value, AppError> {
     crate::db::verify_child(db, org_id, "employees", employee_id).await?;
 
     if let Some(pid) = payload.get("project_id").and_then(|v| v.as_i64()) {
@@ -1405,18 +1507,16 @@ pub async fn save_reimbursement(
                 "amount_minor": amount_minor
             }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = cid;
     } else {
-        let c_num = if let Some(n) = payload
-            .get("claim_number")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-        {
-            n.to_string()
-        } else {
-            generate_claim_number(db, org_id).await?
-        };
+        let c_num = claim_employee_financial_number(
+            db,
+            org_id,
+            "claim",
+            payload.get("claim_number").and_then(Value::as_str),
+        )
+        .await?;
 
         let mut uow = UnitOfWork::new(db, org_id);
         let _step = uow.add(
@@ -1456,7 +1556,7 @@ pub async fn save_reimbursement(
                 "category": category
             }),
         );
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
     get_reimbursement(db, org_id, final_id).await

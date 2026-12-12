@@ -58,6 +58,22 @@ pub async fn import_items(
     payload: ItemImportPayload,
     inventory_enabled: bool,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        import_items_in_transaction(&tx, org_id, user_id, payload, inventory_enabled).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn import_items_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: ItemImportPayload,
+    inventory_enabled: bool,
+) -> Result<Value, AppError> {
     let mut errors: Vec<Value> = Vec::new();
     let mut parsed_rows: Vec<Option<ItemImportRow>> = Vec::new();
 
@@ -366,7 +382,7 @@ pub async fn import_items(
                 [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Text(item.name.trim().to_string()),
-                    LibsqlValue::Text(final_sku),
+                    LibsqlValue::Text(final_sku.clone()),
                     item.barcode
                         .map(LibsqlValue::Text)
                         .unwrap_or(LibsqlValue::Null),
@@ -390,6 +406,16 @@ pub async fn import_items(
 
             let new_id = db.last_insert_rowid();
             final_results[index]["item_id"] = json!(new_id);
+            emit_event(
+                db,
+                org_id,
+                "item.created",
+                "items",
+                new_id,
+                Some(&json!({ "sku": final_sku })),
+                user_id,
+            )
+            .await?;
 
             if let Some(&milli) = opening.get(&index) {
                 let cost_val = item
@@ -857,26 +883,51 @@ pub async fn suggest_item_sku(
     category: Option<&str>,
 ) -> Result<String, AppError> {
     let prefix = sku_prefix(category);
-    let sql = "SELECT sku FROM items WHERE org_id = ? AND sku LIKE ? ESCAPE '\\'";
+    let marker = format!("{prefix}-");
+    let sql = r#"SELECT sku FROM items WHERE org_id = ? AND sku LIKE ? ESCAPE '\'
+        UNION ALL
+        SELECT CASE WHEN json_valid(payload_json) THEN
+            CASE WHEN json_type(payload_json, '$.sku') = 'text'
+                 THEN json_extract(payload_json, '$.sku') END END
+        FROM events WHERE org_id = ? AND entity_type = 'items'
+            AND event_type IN ('item.created', 'item.updated')
+        UNION ALL
+        SELECT CASE WHEN json_valid(payload_json) THEN
+            CASE WHEN json_type(payload_json, '$.previous_sku') = 'text'
+                 THEN json_extract(payload_json, '$.previous_sku') END END
+        FROM events WHERE org_id = ? AND entity_type = 'items' AND event_type = 'item.updated'"#;
     let pattern = format!("{}-%", prefix);
     let stmt = db.prepare(sql).await?;
     let mut rows = stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Text(pattern)])
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(pattern),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(org_id),
+        ])
         .await?;
 
     let mut highest = 0i64;
     while let Some(row) = rows.next().await? {
-        let r = row_to_json(&row)?;
-        if let Some(sku) = r.get("sku").and_then(|v| v.as_str())
-            && let Some(num_str) = sku.strip_prefix(&format!("{}-", prefix))
-            && let Ok(num) = num_str.parse::<i64>()
+        if let Some(sku) = row.get::<Option<String>>(0)?
+            && let Some(suffix) = sku.get(marker.len()..)
+            && sku
+                .get(..marker.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(&marker))
+            && !suffix.is_empty()
+            && suffix.bytes().all(|byte| byte.is_ascii_digit())
         {
+            let num = suffix
+                .parse::<i64>()
+                .map_err(|_| AppError::Conflict("SKU sequence is exhausted".to_string()))?;
             highest = highest.max(num);
         }
     }
 
     loop {
-        highest += 1;
+        highest = highest
+            .checked_add(1)
+            .ok_or_else(|| AppError::Conflict("SKU sequence is exhausted".to_string()))?;
         let candidate = format!("{}-{:04}", prefix, highest);
         let check_stmt = db
             .prepare("SELECT id FROM items WHERE org_id = ? AND sku = ? COLLATE NOCASE")
@@ -948,6 +999,22 @@ pub async fn get_item_with_pricing(
 }
 
 pub async fn create_item(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: ItemPayload,
+    inventory_enabled: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        create_item_in_transaction(&tx, org_id, user_id, payload, inventory_enabled).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn create_item_in_transaction(
     db: &Connection,
     org_id: i64,
     user_id: i64,
@@ -1064,7 +1131,25 @@ pub async fn update_item(
     payload: ItemPayload,
     inventory_enabled: bool,
 ) -> Result<Value, AppError> {
-    let _ = get_item(db, org_id, item_id, false).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        update_item_in_transaction(&tx, org_id, user_id, item_id, payload, inventory_enabled)
+            .await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn update_item_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    item_id: i64,
+    payload: ItemPayload,
+    inventory_enabled: bool,
+) -> Result<Value, AppError> {
+    let existing = get_item(db, org_id, item_id, false).await?;
 
     if let Some(ref s) = payload.sku {
         let check = db
@@ -1167,6 +1252,7 @@ pub async fn update_item(
         Some(&json!({
             "name": payload.name,
             "sku": payload.sku,
+            "previous_sku": existing.get("sku"),
             "price_minor": payload.price_minor
         })),
         Some(user_id),

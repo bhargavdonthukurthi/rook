@@ -295,7 +295,7 @@ describe("PaymentApplicationDetailPage", () => {
 
     // Verify dialog content
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByLabelText(/Invoice Reference/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Invoice Reference/i)).toHaveValue("");
     expect(screen.getByLabelText(/Issue Date/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Due Date/i)).toBeInTheDocument();
 
@@ -306,11 +306,29 @@ describe("PaymentApplicationDetailPage", () => {
     await waitFor(() => {
       expect(capturedPayload).not.toBeNull();
       expect(capturedPayload?.kind).toBe("invoice");
-      expect(capturedPayload?.reference).toBeTruthy();
+      expect(capturedPayload).not.toHaveProperty("reference");
     });
 
     // Should navigate to created invoice
     expect(await screen.findByTestId("invoice-detail-view")).toBeInTheDocument();
+  });
+
+  test("uses an explicitly entered invoice reference", async () => {
+    let capturedPayload: Record<string, unknown> | null = null;
+    const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      onConvert: (body) => {
+        capturedPayload = body;
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: /Generate Tax Invoice/i }));
+    await user.type(screen.getByLabelText(/Invoice Reference/i), "CUSTOM-42");
+    await user.click(screen.getByRole("button", { name: /Generate Invoice/i }));
+
+    await waitFor(() => {
+      expect(capturedPayload?.reference).toBe("CUSTOM-42");
+    });
   });
 
   test("renders linked tax invoice banner when status is invoiced", async () => {

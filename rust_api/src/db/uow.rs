@@ -121,12 +121,23 @@ impl<'a> UnitOfWork<'a> {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
+        let last_id = self.execute(&tx).await?;
+        tx.commit().await?;
+        Ok(last_id)
+    }
+
+    pub(crate) async fn commit_in_transaction(self) -> Result<i64, AppError> {
+        let db = self.db;
+        self.execute(db).await
+    }
+
+    async fn execute(self, db: &Connection) -> Result<i64, AppError> {
         let mut last_id: i64 = 0;
 
         for (sql, args) in self.steps {
-            let stmt = tx.prepare(&sql).await?;
+            let stmt = db.prepare(&sql).await?;
             stmt.query(args).await?;
-            let id = tx.last_insert_rowid();
+            let id = db.last_insert_rowid();
             if id > 0 {
                 last_id = id;
             }
@@ -141,7 +152,7 @@ impl<'a> UnitOfWork<'a> {
             };
 
             emit_event(
-                &tx,
+                db,
                 self.org_id,
                 &event_type,
                 entity_type.as_deref().unwrap_or(""),
@@ -152,7 +163,6 @@ impl<'a> UnitOfWork<'a> {
             .await?;
         }
 
-        tx.commit().await?;
         Ok(last_id)
     }
 }

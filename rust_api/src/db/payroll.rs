@@ -515,7 +515,87 @@ pub async fn get_payroll_run(db: &Connection, org_id: i64, run_id: i64) -> Resul
     Ok(shape_payroll_run(row))
 }
 
+async fn claim_payroll_run_number(
+    db: &Connection,
+    org_id: i64,
+    period_start: &str,
+    requested: Option<&str>,
+) -> Result<String, AppError> {
+    let history = "SELECT run_number AS reference FROM payroll_runs WHERE org_id = ? \
+        UNION ALL SELECT CASE WHEN json_valid(payload_json) \
+            THEN json_extract(payload_json, '$.run_number') END \
+        FROM events WHERE org_id = ? AND entity_type = 'payroll_runs' \
+            AND event_type = 'payroll.run_created'";
+    if let Some(reference) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut rows = db
+            .query(
+                &format!("SELECT 1 FROM ({history}) WHERE reference = ? LIMIT 1"),
+                [
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Text(reference.to_string()),
+                ],
+            )
+            .await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        if exists {
+            return Err(AppError::Conflict(format!(
+                "Payroll run number {} is already in use",
+                reference
+            )));
+        }
+        return Ok(reference.to_string());
+    }
+
+    let period: String = period_start.chars().take(7).collect();
+    let prefix = format!("PAY-{period}-");
+    let start = prefix.chars().count() as i64 + 1;
+    let mut rows = db
+        .query(
+            &format!(
+                "SELECT MAX(CAST(SUBSTR(reference, ?) AS INTEGER)) FROM ({history}) \
+                 WHERE SUBSTR(reference, 1, ?) = ? AND SUBSTR(reference, ?) <> '' \
+                 AND SUBSTR(reference, ?) NOT GLOB '*[^0-9]*'"
+            ),
+            [
+                libsql::Value::Integer(start),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(start - 1),
+                libsql::Value::Text(prefix.clone()),
+                libsql::Value::Integer(start),
+                libsql::Value::Integer(start),
+            ],
+        )
+        .await?;
+    let max = match rows.next().await? {
+        Some(row) => row.get::<Option<i64>>(0)?.unwrap_or(0).max(0),
+        None => 0,
+    };
+    while rows.next().await?.is_some() {}
+    let next = max.checked_add(1).ok_or_else(|| {
+        AppError::Conflict("Payroll run number sequence is exhausted".to_string())
+    })?;
+    Ok(format!("{prefix}{next:04}"))
+}
+
 pub async fn save_payroll_run(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    run_id: Option<i64>,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result = save_payroll_run_in_transaction(&tx, org_id, payload, run_id, user_id).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_payroll_run_in_transaction(
     db: &Connection,
     org_id: i64,
     payload: &Value,
@@ -659,25 +739,22 @@ pub async fn save_payroll_run(
             rid,
             json!({ "title": title, "period_start": period_start, "period_end": period_end }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = rid;
     } else {
-        let period_prefix = if period_start.len() >= 7 {
-            &period_start[..7]
+        let run_number = claim_payroll_run_number(
+            db,
+            org_id,
+            period_start,
+            payload.get("run_number").and_then(Value::as_str),
+        )
+        .await?;
+        let mut event = payload.clone();
+        if let Value::Object(ref mut fields) = event {
+            fields.insert("run_number".to_string(), json!(run_number));
         } else {
-            period_start
-        };
-        let run_number = payload
-            .get("run_number")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| {
-                format!(
-                    "PAY-{}-{}",
-                    period_prefix,
-                    uuid::Uuid::new_v4().to_string()[..4].to_uppercase()
-                )
-            });
+            event = json!({ "run_number": run_number });
+        }
 
         let _step = uow.add(
             "INSERT INTO payroll_runs ( \
@@ -703,9 +780,9 @@ pub async fn save_payroll_run(
             "payroll.run_created",
             "payroll_runs",
             crate::db::uow::EntityId::Latest("payroll_runs"),
-            payload.clone(),
+            event,
         );
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
     get_payroll_run(db, org_id, final_id).await

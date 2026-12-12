@@ -120,22 +120,79 @@ async fn next_purchase_ref(
     org_id: i64,
     prefix: &str,
 ) -> Result<String, AppError> {
+    let marker = format!("{}-", prefix);
+    let suffix_start = (marker.len() + 1) as i64;
     let stmt = conn
-        .prepare("SELECT COUNT(*) FROM purchase_entries WHERE org_id = ? AND reference_no LIKE ?")
+        .prepare(
+            r#"WITH refs(ref) AS (
+                   SELECT reference_no FROM purchase_entries WHERE org_id = ?
+                   UNION ALL
+                   SELECT CASE WHEN json_valid(payload_json)
+                               THEN json_extract(payload_json, '$.reference_no') END
+                   FROM events WHERE org_id = ? AND entity_type = 'purchase_entries'
+               )
+               SELECT MAX(CAST(SUBSTR(ref, ?) AS INTEGER)) FROM refs
+               WHERE SUBSTR(ref, 1, ?) = ? AND SUBSTR(ref, ?) <> ''
+                 AND SUBSTR(ref, ?) NOT GLOB '*[^0-9]*'"#,
+        )
         .await?;
     let mut rows = stmt
         .query([
             LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(format!("{}-%", prefix)),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(suffix_start),
+            LibsqlValue::Integer(marker.len() as i64),
+            LibsqlValue::Text(marker),
+            LibsqlValue::Integer(suffix_start),
+            LibsqlValue::Integer(suffix_start),
         ])
         .await?;
-    let count = if let Some(row) = rows.next().await? {
-        row.get::<i64>(0).unwrap_or(0)
+    let maximum = if let Some(row) = rows.next().await? {
+        row.get::<Option<i64>>(0)?.unwrap_or(0).max(0)
     } else {
         0
     };
     while rows.next().await?.is_some() {}
-    Ok(format!("{}-{:05}", prefix, count + 1))
+    let next = maximum.checked_add(1).ok_or_else(|| {
+        AppError::Conflict("Purchase reference sequence is exhausted".to_string())
+    })?;
+    Ok(format!("{}-{:05}", prefix, next))
+}
+
+async fn claim_purchase_ref(
+    conn: &Connection,
+    org_id: i64,
+    prefix: &str,
+    requested: Option<&str>,
+) -> Result<String, AppError> {
+    let Some(reference) = requested.map(str::trim).filter(|s| !s.is_empty()) else {
+        return next_purchase_ref(conn, org_id, prefix).await;
+    };
+    let mut rows = conn
+        .query(
+            r#"SELECT 1 FROM purchase_entries WHERE org_id = ? AND reference_no = ?
+               UNION ALL
+               SELECT 1 FROM events WHERE org_id = ? AND entity_type = 'purchase_entries'
+                 AND CASE WHEN json_valid(payload_json)
+                          THEN json_extract(payload_json, '$.reference_no') END = ?
+               LIMIT 1"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(reference.to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(reference.to_string()),
+            ],
+        )
+        .await?;
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    if exists {
+        return Err(AppError::Conflict(format!(
+            "Reference number {} is already in use",
+            reference
+        )));
+    }
+    Ok(reference.to_string())
 }
 
 pub async fn list_suppliers(
@@ -558,16 +615,10 @@ pub async fn record_purchase_bill(
     }
 
     let currency = org_currency(db, org_id).await?;
-    let tx = db.transaction().await?;
-    let bill_ref = match payload
-        .reference_no
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(r) => r.to_string(),
-        None => next_purchase_ref(&tx, org_id, "PB").await?,
-    };
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let bill_ref = claim_purchase_ref(&tx, org_id, "PB", payload.reference_no.as_deref()).await?;
 
     let bill_tax_minor = payload.tax_minor.filter(|&v| v >= 0).unwrap_or_else(|| {
         payload
@@ -695,13 +746,28 @@ pub async fn record_purchase_bill(
                 LibsqlValue::Integer(paid_now),
                 LibsqlValue::Text(currency),
                 LibsqlValue::Text(entry_date),
-                LibsqlValue::Text(pay_ref),
+                LibsqlValue::Text(pay_ref.clone()),
                 LibsqlValue::Text(method.to_string()),
                 LibsqlValue::Text(format!("Payment on {}", bill_ref)),
                 user_id
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
             ],
+        )
+        .await?;
+        let payment_id = tx.last_insert_rowid();
+        emit_event(
+            &tx,
+            org_id,
+            "supplier.payment_recorded",
+            "purchase_entries",
+            payment_id,
+            Some(&json!({
+                "supplier_id": supplier_id,
+                "amount_minor": paid_now,
+                "reference_no": pay_ref,
+            })),
+            user_id,
         )
         .await?;
     }
@@ -746,16 +812,10 @@ pub async fn record_supplier_payment(
         ));
     }
     let currency = org_currency(db, org_id).await?;
-    let tx = db.transaction().await?;
-    let pay_ref = match payload
-        .reference_no
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(r) => r.to_string(),
-        None => next_purchase_ref(&tx, org_id, "PP").await?,
-    };
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let pay_ref = claim_purchase_ref(&tx, org_id, "PP", payload.reference_no.as_deref()).await?;
 
     tx.execute(
         r#"INSERT INTO purchase_entries (

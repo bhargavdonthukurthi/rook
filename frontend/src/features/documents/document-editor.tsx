@@ -235,7 +235,9 @@ export function DocumentEditor({
               if (active()) setBrandingWarning(message);
             },
           );
-          return documentsApi.uploadPdf(store.api, context, row.id, pdf);
+          const uploaded = await documentsApi.uploadPdf(store.api, context, row.id, pdf, row.reference);
+          if (uploaded.kind === "credit_note") throw new Error("Unexpected document kind");
+          return { ...uploaded, kind: uploaded.kind };
         },
         current: active,
       }),

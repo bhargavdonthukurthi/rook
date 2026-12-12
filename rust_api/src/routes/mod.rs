@@ -299,6 +299,10 @@ pub fn create_router(state: AppState) -> Router {
             get(documents::get_document_transitions),
         )
         .route(
+            "/api/v1/organizations/{org_id}/documents/{document_id}/reference",
+            post(documents::prepare_document_reference),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}/pdf",
             post(documents::upload_document_pdf).get(documents::get_document_pdf),
         )

@@ -164,7 +164,7 @@ export default function DocumentsPage() {
           accessorKey: "reference",
           header: "Reference",
           cell: ({ row }) => (
-            <Link to={`${path}/${row.original.id}`}>{row.original.reference}</Link>
+            <Link to={`${path}/${row.original.id}`}>{row.original.reference || "Draft"}</Link>
           ),
         },
         "reference",
@@ -260,7 +260,7 @@ export default function DocumentsPage() {
                 : [];
             return (
               <RowActions
-                subject={doc.reference}
+                subject={doc.reference || "Draft"}
                 primary={{
                   label: "View",
                   icon: <FileText />,

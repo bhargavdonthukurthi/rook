@@ -480,13 +480,9 @@ pub async fn get_next_payment_application_baseline(
     } else {
         None
     };
+    while prev_rows.next().await?.is_some() {}
 
-    let (next_app_num, prev_lines, prev_lines_by_item_num) = if let Some(pa) = prev_app {
-        let next_num = pa
-            .get("application_number")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            + 1;
+    let (prev_lines, prev_lines_by_item_num) = if let Some(pa) = prev_app {
         let meta_obj = match pa.get("meta_json") {
             Some(Value::Object(m)) => Value::Object(m.clone()),
             Some(Value::String(s)) => {
@@ -506,17 +502,73 @@ pub async fn get_next_payment_application_baseline(
                 }
             }
         }
-        (next_num, lines_map, item_num_map)
+        (lines_map, item_num_map)
     } else {
         (
-            1,
             std::collections::HashMap::new(),
             std::collections::HashMap::new(),
         )
     };
 
+    let mut rows = db
+        .query(
+            r#"SELECT MAX(number) FROM (
+                   SELECT application_number AS number FROM payment_applications
+                   WHERE org_id = ? AND contract_id = ?
+                   UNION ALL
+                   SELECT CASE WHEN json_valid(payload_json)
+                               THEN json_extract(payload_json, '$.application_number') END
+                   FROM events WHERE org_id = ? AND entity_type = 'payment_applications'
+                     AND event_type IN ('payment_application.created', 'payment_application.updated')
+                     AND CASE WHEN json_valid(payload_json)
+                              THEN json_extract(payload_json, '$.contract_id') END = ?
+               ) WHERE typeof(number) = 'integer' AND number > 0"#,
+            [org_id, contract_id, org_id, contract_id],
+        )
+        .await?;
+    let max_num = match rows.next().await? {
+        Some(row) => row.get::<Option<i64>>(0)?.unwrap_or(0).max(0),
+        None => 0,
+    };
+    while rows.next().await?.is_some() {}
+    let next_app_num = max_num.checked_add(1).ok_or_else(|| {
+        AppError::Conflict("Payment application sequence is exhausted".to_string())
+    })?;
+
     let year = Utc::now().year();
-    let suggested_ref = format!("NNT/{}/{:03}", year, next_app_num);
+    let prefix = format!("PA/{year}/");
+    let start = prefix.len() as i64 + 1;
+    let mut rows = db
+        .query(
+            r#"SELECT MAX(CAST(SUBSTR(reference, ?) AS INTEGER)) FROM (
+                   SELECT reference FROM payment_applications WHERE org_id = ?
+                   UNION ALL
+                   SELECT CASE WHEN json_valid(payload_json)
+                               THEN json_extract(payload_json, '$.reference') END
+                   FROM events WHERE org_id = ? AND entity_type = 'payment_applications'
+                     AND event_type IN ('payment_application.created', 'payment_application.updated')
+               ) WHERE SUBSTR(reference, 1, ?) = ? AND SUBSTR(reference, ?) <> ''
+                 AND SUBSTR(reference, ?) NOT GLOB '*[^0-9]*'"#,
+            [
+                LibsqlValue::Integer(start),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(start - 1),
+                LibsqlValue::Text(prefix.clone()),
+                LibsqlValue::Integer(start),
+                LibsqlValue::Integer(start),
+            ],
+        )
+        .await?;
+    let max_ref = match rows.next().await? {
+        Some(row) => row.get::<Option<i64>>(0)?.unwrap_or(0).max(0),
+        None => 0,
+    };
+    while rows.next().await?.is_some() {}
+    let next_ref = max_ref.checked_add(1).ok_or_else(|| {
+        AppError::Conflict("Payment application reference sequence is exhausted".to_string())
+    })?;
+    let suggested_ref = format!("{prefix}{next_ref:03}");
 
     let items_stmt = db
         .prepare("SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? ORDER BY sort_order, item_number, id")
@@ -613,7 +665,114 @@ pub async fn get_next_payment_application_baseline(
     }))
 }
 
+async fn validate_payment_application_sequence(
+    db: &Connection,
+    org_id: i64,
+    app_id: Option<i64>,
+    payload: &PaymentApplicationPayload,
+    existing: Option<&Value>,
+) -> Result<(), AppError> {
+    let number_changed = existing.is_none_or(|value| {
+        value.get("contract_id").and_then(Value::as_i64) != payload.contract_id
+            || value.get("application_number").and_then(Value::as_i64)
+                != Some(payload.application_number)
+    });
+    if number_changed && payload.application_number < 1 {
+        return Err(AppError::UnprocessableEntity(
+            "Application number must be at least 1".to_string(),
+        ));
+    }
+    let exclude = app_id
+        .map(LibsqlValue::Integer)
+        .unwrap_or(LibsqlValue::Null);
+    if number_changed && let Some(contract_id) = payload.contract_id {
+        let mut rows = db
+            .query(
+                r#"SELECT 1 FROM payment_applications
+                   WHERE org_id = ? AND contract_id = ? AND application_number = ? AND id IS NOT ?
+                   UNION ALL
+                   SELECT 1 FROM events WHERE org_id = ? AND entity_type = 'payment_applications'
+                     AND event_type IN ('payment_application.created', 'payment_application.updated')
+                     AND entity_id IS NOT ?
+                     AND CASE WHEN json_valid(payload_json)
+                              THEN json_extract(payload_json, '$.contract_id') END = ?
+                     AND CASE WHEN json_valid(payload_json)
+                              THEN json_extract(payload_json, '$.application_number') END = ?
+                   LIMIT 1"#,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(contract_id),
+                    LibsqlValue::Integer(payload.application_number),
+                    exclude.clone(),
+                    LibsqlValue::Integer(org_id),
+                    exclude.clone(),
+                    LibsqlValue::Integer(contract_id),
+                    LibsqlValue::Integer(payload.application_number),
+                ],
+            )
+            .await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        if exists {
+            return Err(AppError::Conflict(
+                "Application number is already in use for this contract".to_string(),
+            ));
+        }
+    }
+    let reference = payload.reference.trim();
+    let reference_changed = existing
+        .and_then(|value| value.get("reference"))
+        .and_then(Value::as_str)
+        != Some(reference);
+    if reference_changed && !reference.is_empty() {
+        let mut rows = db
+            .query(
+                r#"SELECT 1 FROM payment_applications
+                   WHERE org_id = ? AND reference = ? AND id IS NOT ?
+                   UNION ALL
+                   SELECT 1 FROM events WHERE org_id = ? AND entity_type = 'payment_applications'
+                     AND event_type IN ('payment_application.created', 'payment_application.updated')
+                     AND entity_id IS NOT ?
+                     AND CASE WHEN json_valid(payload_json)
+                              THEN json_extract(payload_json, '$.reference') END = ?
+                   LIMIT 1"#,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(reference.to_string()),
+                    exclude.clone(),
+                    LibsqlValue::Integer(org_id),
+                    exclude,
+                    LibsqlValue::Text(reference.to_string()),
+                ],
+            )
+            .await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        if exists {
+            return Err(AppError::Conflict(
+                "Payment application reference is already in use".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn save_payment_application(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    mut payload: PaymentApplicationPayload,
+) -> Result<Value, AppError> {
+    payload.reference = payload.reference.trim().to_string();
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result = save_payment_application_in_transaction(&tx, org_id, user_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn save_payment_application_in_transaction(
     db: &Connection,
     org_id: i64,
     user_id: i64,
@@ -644,6 +803,7 @@ pub async fn save_payment_application(
             return Err(AppError::ResourceNotFound);
         }
     }
+    validate_payment_application_sequence(db, org_id, None, &payload, None).await?;
 
     let contract_total_m: i64 = payload.lines.iter().map(|l| l.total_amount_minor).sum();
     let previous_work_m: i64 = payload.lines.iter().map(|l| l.previous_amount_minor).sum();
@@ -728,7 +888,6 @@ pub async fn save_payment_application(
 
     let app_id = db.last_insert_rowid();
 
-    let tx = db.transaction().await?;
     let upd_sql = r#"
         UPDATE contract_items SET
             progress_percent = ?,
@@ -738,7 +897,7 @@ pub async fn save_payment_application(
     "#;
     for line in &payload.lines {
         if let Some(ci_id) = line.contract_item_id {
-            tx.execute(
+            db.execute(
                 upd_sql,
                 [
                     LibsqlValue::Real(line.overall_progress_percent),
@@ -751,8 +910,6 @@ pub async fn save_payment_application(
             .await?;
         }
     }
-    tx.commit().await?;
-
     emit_event(
         db,
         org_id,
@@ -776,6 +933,23 @@ pub async fn save_payment_application(
 }
 
 pub async fn update_payment_application(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    app_id: i64,
+    mut payload: PaymentApplicationPayload,
+) -> Result<Value, AppError> {
+    payload.reference = payload.reference.trim().to_string();
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        update_payment_application_in_transaction(&tx, org_id, user_id, app_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn update_payment_application_in_transaction(
     db: &Connection,
     org_id: i64,
     user_id: i64,
@@ -823,6 +997,8 @@ pub async fn update_payment_application(
             return Err(AppError::ResourceNotFound);
         }
     }
+    validate_payment_application_sequence(db, org_id, Some(app_id), &payload, Some(&existing))
+        .await?;
 
     let contract_total_m: i64 = payload.lines.iter().map(|l| l.total_amount_minor).sum();
     let previous_work_m: i64 = payload.lines.iter().map(|l| l.previous_amount_minor).sum();
@@ -947,7 +1123,6 @@ pub async fn update_payment_application(
         all_item_ids.insert(*k);
     }
 
-    let tx = db.transaction().await?;
     let upd_sql = r#"
         UPDATE contract_items SET
             progress_percent = ?,
@@ -960,7 +1135,7 @@ pub async fn update_payment_application(
         let (new_val, progress) = *new_billed_by_item.get(&item_id).unwrap_or(&(0, 0.0));
         let delta = new_val - old_val;
         if delta != 0 || new_billed_by_item.contains_key(&item_id) {
-            tx.execute(
+            db.execute(
                 upd_sql,
                 [
                     LibsqlValue::Real(progress),
@@ -973,8 +1148,6 @@ pub async fn update_payment_application(
             .await?;
         }
     }
-    tx.commit().await?;
-
     emit_event(
         db,
         org_id,

@@ -185,7 +185,7 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
 
-    // This fixture defines a minimal schema by hand; install only the cache migration.
+    // This fixture defines a minimal schema by hand; install the required migrations.
     conn.execute(
         "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
         (),
@@ -193,7 +193,7 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 67) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 71) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69)",
         (),
     )
     .await

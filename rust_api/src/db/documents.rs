@@ -995,6 +995,35 @@ pub fn issued_invoice_changes(
     changed
 }
 
+async fn reference_in_use(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    reference: &str,
+) -> Result<bool, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ? \
+             UNION ALL \
+             SELECT 1 FROM events WHERE org_id = ? AND entity_type = 'documents' \
+             AND event_type IN ('document.created', 'document.updated', 'document.reference_assigned') \
+             AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.kind') END = ? \
+             AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reference') END = ? LIMIT 1",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(kind.to_string()),
+                LibsqlValue::Text(reference.to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(kind.to_string()),
+                LibsqlValue::Text(reference.to_string()),
+            ],
+        )
+        .await?;
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    Ok(exists)
+}
+
 pub async fn claim_reference(
     db: &Connection,
     org_id: i64,
@@ -1003,17 +1032,7 @@ pub async fn claim_reference(
 ) -> Result<String, AppError> {
     let requested = requested.unwrap_or("").trim();
     if !requested.is_empty() {
-        let stmt = db
-            .prepare("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?")
-            .await?;
-        let mut rows = stmt
-            .query([
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(kind.to_string()),
-                LibsqlValue::Text(requested.to_string()),
-            ])
-            .await?;
-        if rows.next().await?.is_some() {
+        if reference_in_use(db, org_id, kind, requested).await? {
             let cap_kind = if kind == "invoice" {
                 "Invoice"
             } else if kind == "credit_note" {
@@ -1026,40 +1045,96 @@ pub async fn claim_reference(
                 cap_kind, requested
             )));
         }
+        if kind == "credit_note"
+            && let Some(suffix) = requested.strip_prefix("CN-")
+            && !suffix.is_empty()
+            && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            let next = suffix
+                .parse::<i64>()
+                .ok()
+                .and_then(|number| number.checked_add(1))
+                .ok_or_else(|| {
+                    AppError::UnprocessableEntity("Credit note number is too large".to_string())
+                })?;
+            db.execute(
+                "UPDATE orgs SET next_credit_note_number = MAX(next_credit_note_number, ?) WHERE id = ?",
+                [LibsqlValue::Integer(next), LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        }
+        if kind == "quote" || kind == "invoice" {
+            let (prefix_col, counter_col, default_prefix) = if kind == "invoice" {
+                ("invoice_number_prefix", "next_invoice_number", "INV-")
+            } else {
+                ("quote_number_prefix", "next_quote_number", "Q-")
+            };
+            let mut rows = db
+                .query(
+                    &format!("SELECT {prefix_col}, {counter_col} FROM orgs WHERE id = ?"),
+                    [LibsqlValue::Integer(org_id)],
+                )
+                .await?;
+            let prefix = match rows.next().await? {
+                Some(row) => {
+                    if !row.get::<Option<i64>>(1)?.is_some_and(|number| number >= 1) {
+                        return Err(AppError::Conflict(
+                            "Document sequence is invalid".to_string(),
+                        ));
+                    }
+                    row.get::<Option<String>>(0)?
+                        .unwrap_or_else(|| default_prefix.to_string())
+                }
+                None => return Err(AppError::NotFound),
+            };
+            while rows.next().await?.is_some() {}
+            if let Some(suffix) = requested.strip_prefix(&prefix)
+                && !suffix.is_empty()
+                && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                let next = suffix
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(|number| number.checked_add(1))
+                    .ok_or_else(|| {
+                        AppError::UnprocessableEntity("Document number is too large".to_string())
+                    })?;
+                db.execute(
+                    &format!("UPDATE orgs SET {counter_col} = MAX({counter_col}, ?) WHERE id = ?"),
+                    [LibsqlValue::Integer(next), LibsqlValue::Integer(org_id)],
+                )
+                .await?;
+            }
+        }
         return Ok(requested.to_string());
     }
 
     if kind == "credit_note" {
-        for offset in 1..51 {
+        for _ in 0..50 {
             let next_num = {
                 let mut rows = db
                     .query(
-                        "SELECT COUNT(*) + ? AS next_num FROM documents WHERE org_id = ? AND kind = 'credit_note'",
-                        [LibsqlValue::Integer(offset), LibsqlValue::Integer(org_id)],
+                        "UPDATE orgs SET next_credit_note_number = next_credit_note_number + 1 \
+                         WHERE id = ? AND next_credit_note_number >= 1 \
+                         AND next_credit_note_number < 9223372036854775807 \
+                         RETURNING next_credit_note_number - 1",
+                        [LibsqlValue::Integer(org_id)],
                     )
                     .await?;
-                if let Some(row) = rows.next().await? {
-                    let j = row_to_json(&row)?;
-                    j.get("next_num").and_then(|v| v.as_i64()).unwrap_or(1)
-                } else {
-                    1
-                }
+                let number = rows
+                    .next()
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Conflict(
+                            "Credit note sequence is exhausted or invalid".to_string(),
+                        )
+                    })?
+                    .get::<i64>(0)?;
+                while rows.next().await?.is_some() {}
+                number
             };
             let candidate = format!("CN-{:04}", next_num);
-            let is_available = {
-                let mut check_rows = db
-                    .query(
-                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
-                        [
-                            LibsqlValue::Integer(org_id),
-                            LibsqlValue::Text(kind.to_string()),
-                            LibsqlValue::Text(candidate.clone()),
-                        ],
-                    )
-                    .await?;
-                check_rows.next().await?.is_none()
-            };
-            if is_available {
+            if !reference_in_use(db, org_id, kind, &candidate).await? {
                 return Ok(candidate);
             }
         }
@@ -1071,7 +1146,7 @@ pub async fn claim_reference(
     let (prefix_col, counter_col, default_prefix) = if kind == "invoice" {
         ("invoice_number_prefix", "next_invoice_number", "INV-")
     } else {
-        ("quote_number_prefix", "next_quote_number", "QUO-")
+        ("quote_number_prefix", "next_quote_number", "Q-")
     };
 
     let check_query = format!("SELECT {} FROM orgs LIMIT 1", counter_col);
@@ -1080,7 +1155,9 @@ pub async fn claim_reference(
     if has_counter_col {
         for _ in 0..50 {
             let sql = format!(
-                "UPDATE orgs SET {counter_col} = {counter_col} + 1 WHERE id = ? RETURNING {prefix_col} AS prefix, {counter_col} - 1 AS number"
+                "UPDATE orgs SET {counter_col} = {counter_col} + 1 WHERE id = ? \
+                 AND {counter_col} >= 1 AND {counter_col} < 9223372036854775807 \
+                 RETURNING {prefix_col} AS prefix, {counter_col} - 1 AS number"
             );
             let (prefix, number) = {
                 let mut rows = db.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
@@ -1095,28 +1172,18 @@ pub async fn claim_reference(
                         let number = j.get("number").and_then(|v| v.as_i64()).unwrap_or(1);
                         (prefix, number)
                     }
-                    None => return Err(AppError::NotFound),
+                    None => {
+                        return Err(AppError::Conflict(
+                            "Document sequence is exhausted or invalid".to_string(),
+                        ));
+                    }
                 };
                 while rows.next().await?.is_some() {}
                 pair
             };
 
             let candidate = format!("{}{:04}", prefix, number);
-            let is_available = {
-                let mut check_rows = db
-                    .query(
-                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
-                        [
-                            LibsqlValue::Integer(org_id),
-                            LibsqlValue::Text(kind.to_string()),
-                            LibsqlValue::Text(candidate.clone()),
-                        ],
-                    )
-                    .await?;
-                check_rows.next().await?.is_none()
-            };
-
-            if is_available {
+            if !reference_in_use(db, org_id, kind, &candidate).await? {
                 return Ok(candidate);
             }
         }
@@ -1137,21 +1204,7 @@ pub async fn claim_reference(
                 }
             };
             let candidate = format!("{}{:04}", default_prefix, next_num);
-            let is_available = {
-                let mut check_rows = db
-                    .query(
-                        "SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND reference = ?",
-                        [
-                            LibsqlValue::Integer(org_id),
-                            LibsqlValue::Text(kind.to_string()),
-                            LibsqlValue::Text(candidate.clone()),
-                        ],
-                    )
-                    .await?;
-                check_rows.next().await?.is_none()
-            };
-
-            if is_available {
+            if !reference_in_use(db, org_id, kind, &candidate).await? {
                 return Ok(candidate);
             }
         }
@@ -1160,6 +1213,65 @@ pub async fn claim_reference(
     Err(AppError::Conflict(
         "Could not allocate a free document number; check the numbering settings".to_string(),
     ))
+}
+
+/// Call inside an immediate transaction together with the operation exposing the document.
+pub async fn ensure_document_reference(
+    db: &Connection,
+    org_id: i64,
+    document_id: i64,
+    user_id: Option<i64>,
+) -> Result<String, AppError> {
+    let document = find_by_id(db, org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let current = document
+        .get("reference")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !current.trim().is_empty() {
+        return Ok(current.to_string());
+    }
+    let kind = document
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Internal("Document is missing its kind".to_string()))?;
+    let reference = claim_reference(db, org_id, kind, None).await?;
+    db.execute(
+        "UPDATE documents SET reference = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Text(reference.clone()),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(document_id),
+        ],
+    )
+    .await?;
+    emit_event(
+        db,
+        org_id,
+        "document.reference_assigned",
+        "documents",
+        document_id,
+        Some(&json!({ "kind": kind, "reference": reference })),
+        user_id,
+    )
+    .await?;
+    Ok(reference)
+}
+
+pub fn pdf_matches_reference(document: &Value) -> bool {
+    match document.get("pdf_reference") {
+        None => true,
+        Some(reference) => {
+            reference.as_str()
+                == Some(
+                    document
+                        .get("reference")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                )
+        }
+    }
 }
 
 pub async fn get_document_columns(db: &Connection) -> Result<HashSet<String>, AppError> {
@@ -2032,18 +2144,26 @@ pub async fn save_document_with_modules(
         from_minor(b.discount, exponent)
     };
 
-    let reference = if previous.is_none() {
-        claim_reference(db, org_id, &payload.kind, payload.reference.as_deref()).await?
-    } else {
-        match &payload.reference {
-            Some(r) if !r.trim().is_empty() => r.trim().to_string(),
-            _ => previous
-                .as_ref()
-                .and_then(|p| p.get("reference"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
+    let deferred = matches!(payload.kind.as_str(), "quote" | "invoice")
+        && matches!(
+            final_status.as_str(),
+            "draft" | "pending_approval" | "rejected" | "void"
+        );
+    let reference = if let Some(prev) = &previous {
+        let current = prev.get("reference").and_then(|v| v.as_str()).unwrap_or("");
+        match payload.reference.as_deref().map(str::trim) {
+            Some(requested) if !requested.is_empty() && requested != current => {
+                claim_reference(db, org_id, &payload.kind, Some(requested)).await?
+            }
+            _ if current.is_empty() && !deferred => {
+                claim_reference(db, org_id, &payload.kind, None).await?
+            }
+            _ => current.to_string(),
         }
+    } else if deferred && payload.reference.as_deref().unwrap_or("").trim().is_empty() {
+        String::new()
+    } else {
+        claim_reference(db, org_id, &payload.kind, payload.reference.as_deref()).await?
     };
 
     let existing_columns = get_document_columns(db).await?;
@@ -2822,6 +2942,10 @@ pub async fn set_document_status(
 
     check_transition(kind, current, &target, paid_total, may_manage)?;
 
+    if matches!(kind, "quote" | "invoice") && matches!(target.as_str(), "open" | "approved") {
+        ensure_document_reference(db, org_id, document_id, Some(user_id)).await?;
+    }
+
     let existing_columns = get_document_columns(db).await?;
 
     if target == "void" {
@@ -3027,6 +3151,7 @@ pub async fn convert_quote_to_invoice(
 
     let invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;
 
+    ensure_document_reference(db, org_id, quote_id, Some(user_id)).await?;
     db.execute(
         "UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?",
         [LibsqlValue::Integer(quote_id), LibsqlValue::Integer(org_id)],

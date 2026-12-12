@@ -344,7 +344,10 @@ pub async fn commit_import_job(
         return Err(AppError::Forbidden);
     }
 
-    let job = find_job(&conn, ctx.org_id, &job_id)
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let job = find_job(&tx, ctx.org_id, &job_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
 
@@ -402,11 +405,11 @@ pub async fn commit_import_job(
     merged.insert("status".to_string(), Value::String("draft".to_string()));
 
     let payload = value_to_payload(Value::Object(merged))?;
-    ctx.require_module(&conn, document_module(&payload.kind))
+    ctx.require_module(&tx, document_module(&payload.kind))
         .await?;
 
     let created_doc = save_document_with_modules(
-        &conn,
+        &tx,
         ctx.org_id,
         payload,
         None,
@@ -421,7 +424,8 @@ pub async fn commit_import_job(
         .and_then(|v| v.as_i64())
         .ok_or_else(|| AppError::Internal("Committed document missing id".to_string()))?;
 
-    let updated_job = mark_committed(&conn, ctx.org_id, &job_id, doc_id).await?;
+    let updated_job = mark_committed(&tx, ctx.org_id, &job_id, doc_id).await?;
+    tx.commit().await?;
     if let Some(ev) = event_from_job_value(&updated_job, ctx.org_id) {
         state.emit_import_event(ev);
     }

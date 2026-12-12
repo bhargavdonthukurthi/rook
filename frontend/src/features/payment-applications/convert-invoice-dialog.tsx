@@ -57,13 +57,6 @@ function ConvertInvoiceDialogContent({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>("");
 
-  const defaultReference = useMemo(() => {
-    if (organization.invoice_number_prefix && organization.next_invoice_number) {
-      return `${organization.invoice_number_prefix}${organization.next_invoice_number}`;
-    }
-    return `INV-${application.reference.replace(/^APP-/, "")}`;
-  }, [organization, application]);
-
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const defaultDueDate = useMemo(() => {
@@ -81,7 +74,7 @@ function ConvertInvoiceDialogContent({
     [application],
   );
 
-  const [reference, setReference] = useState(defaultReference);
+  const [reference, setReference] = useState("");
   const [issueDate, setIssueDate] = useState(todayStr);
   const [dueDate, setDueDate] = useState(defaultDueDate);
   const [notes, setNotes] = useState(defaultNotes);
@@ -89,10 +82,6 @@ function ConvertInvoiceDialogContent({
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting) return;
-    if (!reference.trim()) {
-      setError("Invoice reference is required.");
-      return;
-    }
     if (!issueDate) {
       setError("Issue date is required.");
       return;
@@ -119,7 +108,7 @@ function ConvertInvoiceDialogContent({
 
       const payload: Record<string, unknown> = {
         kind: "invoice",
-        reference: reference.trim(),
+        ...(reference.trim() ? { reference: reference.trim() } : {}),
         issue_date: issueDate,
         due_date: dueDate.trim() || null,
         notes: notes.trim(),
@@ -183,12 +172,11 @@ function ConvertInvoiceDialogContent({
       onSubmit={handleSubmit}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-        <FormField label="Invoice Reference" required>
+        <FormField label="Invoice Reference">
           <Input
             value={reference}
             onChange={(e) => setReference(e.target.value)}
-            placeholder="e.g. INV-2026-001"
-            required
+            placeholder="Assigned automatically if left blank"
           />
         </FormField>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>

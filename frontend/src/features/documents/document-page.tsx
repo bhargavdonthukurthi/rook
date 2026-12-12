@@ -242,7 +242,9 @@ function DocumentDetail({
     const owner = abort.current;
     setBrandingWarning("");
     const blob =
-      row.storage_key && !ratesOnly
+      row.storage_key &&
+      (row.pdf_reference === undefined || row.pdf_reference === row.reference) &&
+      !ratesOnly
         ? await documentsApi.downloadPdf(store.api, context, id, owner.signal)
         : await createDocumentPdf(
             organization,
@@ -485,7 +487,7 @@ function DocumentDetail({
             bare
             items={[
               { label: kindPlural(kind), href: base },
-              { label: row.reference },
+              { label: row.reference || "Draft" },
             ]}
           />
         }
@@ -493,7 +495,7 @@ function DocumentDetail({
           <HighlightsPanel
             icon={<Receipt />}
             objectLabel={noun}
-            title={row.reference}
+            title={row.reference || "Draft"}
             status={<StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />}
             fields={fields}
             actions={
@@ -549,7 +551,7 @@ function DocumentDetail({
                   <FileText aria-hidden="true" />
                   View PDF
                 </Button>
-                <RowActions subject={row.reference} items={overflow} />
+                <RowActions subject={row.reference || "Draft"} items={overflow} />
               </>
             }
           />
@@ -779,7 +781,7 @@ function DocumentDetail({
         onOpenChange={setShareOpen}
         entityType="document"
         entityId={id}
-        title={row.reference}
+        title={row.reference || "Draft"}
         allowPaymentOption={kind === "invoice"}
       />
       {kind === "invoice" && (
@@ -805,7 +807,7 @@ function DocumentDetail({
       >
         {preview && (
           <>
-            <a href={preview} download={`${row.reference}.pdf`}>
+            <a href={preview} download={`${row.reference || "draft"}.pdf`}>
               Download document PDF
             </a>
             <object

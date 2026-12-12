@@ -105,7 +105,7 @@ describe("RecurringInvoicesPage ListPage migration", () => {
     await setup("viewer");
     expect(await screen.findByText("Monthly Support Retainer")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /New schedule/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Issue now/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Create draft/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Delete Monthly Support Retainer/i })).not.toBeInTheDocument();
   });
 });

@@ -37,6 +37,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "items",
     "stock_movements",
     "account_entries",
+    "account_reference_reservations",
     "goods_ledger_entries",
     "notification_drafts",
     "attachments",

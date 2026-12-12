@@ -2810,5 +2810,165 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 68: Preserve the credit-note sequence independently of retained documents.
+    if !versions.contains(&68) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE orgs ADD COLUMN next_credit_note_number INTEGER NOT NULL DEFAULT 1",
+        )
+        .await?;
+        tx.execute(
+            r#"UPDATE orgs SET next_credit_note_number = MAX(
+                next_credit_note_number,
+                1 + MIN(9223372036854775806, COALESCE((
+                    SELECT MAX(CAST(SUBSTR(ref, 4) AS INTEGER)) FROM (
+                        SELECT reference AS ref FROM documents
+                        WHERE org_id = orgs.id AND kind = 'credit_note'
+                        UNION ALL
+                        SELECT CASE WHEN json_valid(payload_json)
+                                    THEN json_extract(payload_json, '$.reference') END AS ref
+                        FROM events WHERE org_id = orgs.id AND entity_type = 'documents'
+                          AND (event_type = 'credit_note.created' OR
+                               (event_type = 'document.created' AND
+                                CASE WHEN json_valid(payload_json)
+                                     THEN json_extract(payload_json, '$.kind') END = 'credit_note'))
+                    )
+                    WHERE ref GLOB 'CN-*' AND SUBSTR(ref, 4) <> ''
+                      AND SUBSTR(ref, 4) NOT GLOB '*[^0-9]*'
+                ), 0))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (68)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 69: Keep account references reserved after an entry is deleted.
+    if !versions.contains(&69) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS account_reference_reservations (
+                org_id INTEGER NOT NULL,
+                reference_no TEXT NOT NULL,
+                PRIMARY KEY (org_id, reference_no)
+            )",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO account_reference_reservations (org_id, reference_no)
+             SELECT org_id, reference_no FROM account_entries
+             WHERE reference_no IS NOT NULL AND reference_no <> ''",
+            (),
+        )
+        .await?;
+        tx.execute(
+            r#"INSERT OR IGNORE INTO account_reference_reservations (org_id, reference_no)
+               SELECT org_id, ref FROM (
+                   SELECT org_id, CASE WHEN json_valid(payload_json)
+                       THEN json_extract(payload_json, '$.reference_no') END AS ref
+                   FROM events WHERE entity_type = 'account_entries'
+               ) WHERE org_id IS NOT NULL AND typeof(ref) = 'text' AND ref <> ''"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE TRIGGER IF NOT EXISTS reserve_account_reference_insert
+             AFTER INSERT ON account_entries
+             WHEN NEW.reference_no IS NOT NULL AND NEW.reference_no <> ''
+             BEGIN
+                 INSERT OR IGNORE INTO account_reference_reservations (org_id, reference_no)
+                 VALUES (NEW.org_id, NEW.reference_no);
+             END",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE TRIGGER IF NOT EXISTS reserve_account_reference_update
+             AFTER UPDATE OF reference_no ON account_entries
+             WHEN NEW.reference_no IS NOT NULL AND NEW.reference_no <> ''
+             BEGIN
+                 INSERT OR IGNORE INTO account_reference_reservations (org_id, reference_no)
+                 VALUES (NEW.org_id, NEW.reference_no);
+             END",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (69)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    if !versions.contains(&70) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN pdf_reference TEXT").await?;
+        tx.execute(
+            "UPDATE documents SET pdf_reference = reference WHERE storage_key IS NOT NULL AND pdf_reference IS NULL",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (70)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Older databases may have retained numbered documents predating their counters.
+    if !versions.contains(&71) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for (kind, prefix_col, counter_col) in [
+            ("quote", "quote_number_prefix", "next_quote_number"),
+            ("invoice", "invoice_number_prefix", "next_invoice_number"),
+        ] {
+            tx.execute(
+                &format!(
+                    "UPDATE orgs SET {counter_col} = MAX({counter_col}, COALESCE((
+                        SELECT MAX(CAST(SUBSTR(d.ref, LENGTH(orgs.{prefix_col}) + 1) AS INTEGER) + 1)
+                        FROM (
+                            SELECT org_id, kind, reference AS ref FROM documents WHERE org_id = orgs.id
+                            UNION ALL
+                            SELECT org_id,
+                                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.kind') END,
+                                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reference') END
+                            FROM events WHERE org_id = orgs.id AND entity_type = 'documents'
+                                AND event_type IN ('document.created', 'document.updated', 'document.reference_assigned')
+                        ) d WHERE d.org_id = orgs.id AND d.kind = ? AND typeof(d.ref) = 'text'
+                        AND SUBSTR(d.ref, 1, LENGTH(orgs.{prefix_col})) = orgs.{prefix_col}
+                        AND SUBSTR(d.ref, LENGTH(orgs.{prefix_col}) + 1) <> ''
+                        AND SUBSTR(d.ref, LENGTH(orgs.{prefix_col}) + 1) NOT GLOB '*[^0-9]*'
+                        AND CAST(SUBSTR(d.ref, LENGTH(orgs.{prefix_col}) + 1) AS INTEGER) < 9223372036854775807
+                    ), 1)) WHERE {counter_col} >= 1"
+                ),
+                [kind],
+            )
+            .await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (71)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }

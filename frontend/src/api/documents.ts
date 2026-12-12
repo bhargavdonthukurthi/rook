@@ -94,6 +94,17 @@ export const documentsApi = {
       schema: documentRowSchema,
       refresh: false,
     }),
+  prepareReference: (
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+  ) =>
+    api.request(`${orgPath(context)}/documents/${id}/reference`, {
+      context,
+      method: "POST",
+      schema: anyDocumentRowSchema,
+      refresh: false,
+    }),
   transitions: (
     api: ApiClient,
     context: RequestContext,
@@ -110,15 +121,17 @@ export const documentsApi = {
     context: RequestContext,
     id: number,
     pdf: Blob,
+    reference: string,
   ) => {
     const body = new FormData();
+    body.append("reference", reference);
     body.append("file", pdf, "document.pdf");
     return api.request(`${orgPath(context)}/documents/${id}/pdf`, {
       context,
       method: "POST",
       idempotencyKey: crypto.randomUUID(),
       body,
-      schema: documentRowSchema,
+      schema: anyDocumentRowSchema,
       refresh: false,
     });
   },

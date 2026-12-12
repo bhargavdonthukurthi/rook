@@ -14,8 +14,9 @@ use crate::{
     db::{
         documents::{
             DocumentPayload, convert_quote_to_invoice as db_convert_quote,
-            document_transitions as db_document_transitions, find_by_id, find_by_id_with_client,
-            list_by_org_and_kind_paginated, save_document_with_modules, set_document_status,
+            document_transitions as db_document_transitions, ensure_document_reference, find_by_id,
+            find_by_id_with_client, list_by_org_and_kind_paginated, pdf_matches_reference,
+            save_document_with_modules, set_document_status,
         },
         uow::UnitOfWork,
     },
@@ -237,8 +238,11 @@ pub async fn create_document(
     ctx.require_module(&conn, document_module(&payload.kind))
         .await?;
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let doc = save_document_with_modules(
-        &conn,
+        &tx,
         ctx.org_id,
         payload,
         None,
@@ -247,6 +251,7 @@ pub async fn create_document(
         Some(&ctx.enabled_modules),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(Json(doc))
 }
@@ -275,8 +280,11 @@ pub async fn update_document(
 
     let payload = value_to_payload(raw)?;
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let doc = save_document_with_modules(
-        &conn,
+        &tx,
         ctx.org_id,
         payload,
         Some(document_id),
@@ -285,6 +293,7 @@ pub async fn update_document(
         Some(&ctx.enabled_modules),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(Json(doc))
 }
@@ -311,8 +320,11 @@ pub async fn update_document_status(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let doc = set_document_status(
-        &conn,
+        &tx,
         ctx.org_id,
         document_id,
         &payload.status,
@@ -320,8 +332,35 @@ pub async fn update_document_status(
         ctx.can_manage(),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(Json(doc))
+}
+
+pub async fn prepare_document_reference(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let doc = find_by_id(&tx, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let kind = doc
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Internal("Document is missing its kind".to_string()))?;
+    ctx.require_module(&tx, document_module(kind)).await?;
+    ensure_document_reference(&tx, ctx.org_id, document_id, Some(ctx.user_id)).await?;
+    let result = find_by_id_with_client(&tx, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    tx.commit().await?;
+    Ok(Json(result))
 }
 
 pub async fn get_document_transitions(
@@ -367,7 +406,11 @@ pub async fn convert_quote_to_invoice(
 
     let payload = value_to_payload(raw)?;
 
-    let res = db_convert_quote(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let res = db_convert_quote(&tx, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    tx.commit().await?;
 
     Ok(Json(res))
 }
@@ -389,8 +432,11 @@ pub async fn create_credit_note(
         return Err(AppError::Forbidden);
     }
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let doc = crate::db::documents::create_credit_note_for_invoice(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         ctx.can_manage(),
@@ -399,6 +445,7 @@ pub async fn create_credit_note(
         payload,
     )
     .await?;
+    tx.commit().await?;
 
     Ok(Json(doc))
 }
@@ -427,12 +474,22 @@ pub async fn upload_document_pdf(
 
     let mut file_data: Option<Vec<u8>> = None;
     let mut content_type = "application/pdf".to_string();
+    let mut expected_reference: Option<String> = None;
 
     while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?
     {
+        if field.name() == Some("reference") {
+            expected_reference = Some(
+                field
+                    .text()
+                    .await
+                    .map_err(|e| AppError::BadRequest(e.to_string()))?,
+            );
+            continue;
+        }
         if let Some(ct) = field.content_type() {
             content_type = ct.to_string();
         }
@@ -442,7 +499,6 @@ pub async fn upload_document_pdf(
             .map_err(|e| AppError::BadRequest(e.to_string()))?;
         if !bytes.is_empty() {
             file_data = Some(bytes.to_vec());
-            break;
         }
     }
 
@@ -455,15 +511,28 @@ pub async fn upload_document_pdf(
         }
     };
 
-    let previous_key = document
-        .get("storage_key")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
     let reference = document
         .get("reference")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let expected_reference = expected_reference.ok_or_else(|| {
+        AppError::UnprocessableEntity("PDF upload requires its document reference".to_string())
+    })?;
+    if expected_reference != reference {
+        return Err(AppError::Conflict(
+            "The document reference changed. Regenerate the PDF and try again".to_string(),
+        ));
+    }
+    if !state.storage.configured()
+        && document
+            .get("storage_key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| !key.is_empty())
+    {
+        return Err(AppError::ServiceUnavailable(
+            "PDF storage is unavailable; the existing file was not replaced".to_string(),
+        ));
+    }
     let ref_str = if reference.is_empty() {
         document_id.to_string()
     } else {
@@ -478,13 +547,38 @@ pub async fn upload_document_pdf(
         None
     };
 
-    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let current = find_by_id(&tx, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if current
+        .get("reference")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        != expected_reference
+    {
+        tx.rollback().await?;
+        if let Some(ref uploaded) = key {
+            delete_replaced_object(&state.storage, Some(uploaded), None).await;
+        }
+        return Err(AppError::Conflict(
+            "The document reference changed. Regenerate the PDF and try again".to_string(),
+        ));
+    }
+    let previous_key = current
+        .get("storage_key")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut uow = UnitOfWork::new(&tx, ctx.org_id);
     uow.add(
-        "UPDATE documents SET storage_key = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        "UPDATE documents SET storage_key = ?, pdf_reference = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
         vec![
             key.as_ref()
                 .map(|k| LibsqlValue::Text(k.clone()))
                 .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(expected_reference),
             LibsqlValue::Integer(document_id),
             LibsqlValue::Integer(ctx.org_id),
         ],
@@ -497,7 +591,8 @@ pub async fn upload_document_pdf(
             serde_json::json!({}),
         );
     }
-    uow.commit().await?;
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
 
     if let Some(ref old) = previous_key {
         delete_replaced_object(&state.storage, Some(old), key.as_deref()).await;
@@ -538,6 +633,11 @@ pub async fn get_document_pdf(
             ));
         }
     };
+    if !pdf_matches_reference(&document) {
+        return Err(AppError::Conflict(
+            "The document reference changed. Regenerate the PDF before downloading it".to_string(),
+        ));
+    }
 
     let (bytes, content_type) = state.storage.download(storage_key).await?;
 

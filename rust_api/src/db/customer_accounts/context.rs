@@ -55,27 +55,30 @@ pub async fn next_reference(
     org_id: i64,
     prefix: &str,
 ) -> Result<String, AppError> {
-    let low = prefix;
-    let mut chars: Vec<char> = prefix.chars().collect();
-    let Some(last_ch) = chars.pop() else {
+    if prefix.is_empty() {
         return Err(AppError::UnprocessableEntity(
             "Reference prefix cannot be empty".to_string(),
         ));
-    };
-    let head: String = chars.into_iter().collect();
-    let next_ch = char::from_u32((last_ch as u32) + 1).unwrap_or(last_ch);
-    let high = format!("{}{}", head, next_ch);
-    let substr_idx = (prefix.chars().count() + 1) as i64;
+    }
+    let prefix_len = prefix.chars().count() as i64;
+    let substr_idx = prefix_len + 1;
 
-    let stmt = db.prepare(
-        "SELECT MAX(CAST(SUBSTR(reference_no, ?) AS INTEGER)) AS n FROM account_entries WHERE org_id = ? AND reference_no >= ? AND reference_no < ?"
-    ).await?;
+    let stmt = db
+        .prepare(
+            "SELECT MAX(CAST(SUBSTR(reference_no, ?) AS INTEGER)) AS n \
+         FROM account_reference_reservations WHERE org_id = ? \
+         AND SUBSTR(reference_no, 1, ?) = ? AND SUBSTR(reference_no, ?) <> '' \
+         AND SUBSTR(reference_no, ?) NOT GLOB '*[^0-9]*'",
+        )
+        .await?;
     let mut rows = stmt
         .query([
             LibsqlValue::Integer(substr_idx),
             LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(low.to_string()),
-            LibsqlValue::Text(high),
+            LibsqlValue::Integer(prefix_len),
+            LibsqlValue::Text(prefix.to_string()),
+            LibsqlValue::Integer(substr_idx),
+            LibsqlValue::Integer(substr_idx),
         ])
         .await?;
 
@@ -87,7 +90,10 @@ pub async fn next_reference(
         0
     };
 
-    Ok(format!("{}{:06}", prefix, max_n + 1))
+    let next = max_n
+        .checked_add(1)
+        .ok_or_else(|| AppError::Conflict("Account reference sequence is exhausted".to_string()))?;
+    Ok(format!("{}{:06}", prefix, next))
 }
 
 pub async fn prefix_for(db: &Connection, org_id: i64, kind: &str) -> Result<String, AppError> {

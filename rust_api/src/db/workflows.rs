@@ -167,6 +167,7 @@ pub async fn create_milestone_invoice(
         Some(r) => row_to_json(&r)?,
         None => return Err(AppError::ResourceNotFound),
     };
+    while m_rows.next().await?.is_some() {}
 
     let m_project_id = milestone
         .get("project_id")

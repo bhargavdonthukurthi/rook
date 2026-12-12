@@ -106,10 +106,10 @@ pub struct OrganizationPayload {
     pub quote_number_prefix: String,
     #[serde(default = "default_invoice_prefix")]
     pub invoice_number_prefix: String,
-    #[serde(default = "default_one")]
-    pub next_quote_number: i64,
-    #[serde(default = "default_one")]
-    pub next_invoice_number: i64,
+    #[serde(default)]
+    pub next_quote_number: Option<i64>,
+    #[serde(default)]
+    pub next_invoice_number: Option<i64>,
     #[serde(default)]
     pub default_payment_terms: Option<String>,
     #[serde(default)]

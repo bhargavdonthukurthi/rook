@@ -43,6 +43,8 @@ async fn setup_test_db() -> AppState {
             tagline TEXT, industry TEXT, address TEXT, phone TEXT, email TEXT, website TEXT, tax_id TEXT,
             registration_number TEXT, founded_year TEXT, company_size TEXT, logo_url TEXT,
             bank_details TEXT NOT NULL DEFAULT '', currency TEXT NOT NULL DEFAULT '₹', status TEXT NOT NULL DEFAULT 'active',
+            quote_number_prefix TEXT NOT NULL DEFAULT 'Q-', invoice_number_prefix TEXT NOT NULL DEFAULT 'INV-',
+            next_quote_number INTEGER NOT NULL DEFAULT 1, next_invoice_number INTEGER NOT NULL DEFAULT 1,
             created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             meta_json TEXT NOT NULL DEFAULT '{}', business_type TEXT NOT NULL DEFAULT 'custom',

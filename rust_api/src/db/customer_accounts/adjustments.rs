@@ -224,6 +224,22 @@ pub async fn set_opening_balance(
     client_id: i64,
     payload: AccountOpeningPayload,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        set_opening_balance_in_transaction(&tx, org_id, user_id, client_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn set_opening_balance_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    payload: AccountOpeningPayload,
+) -> Result<Value, AppError> {
     let client_stmt = db
         .prepare("SELECT credit_days FROM clients WHERE org_id = ? AND id = ?")
         .await?;
@@ -237,6 +253,7 @@ pub async fn set_opening_balance(
         Some(r) => r.get::<Option<i64>>(0)?,
         None => return Err(AppError::ResourceNotFound),
     };
+    while c_rows.next().await?.is_some() {}
 
     let check_existing = db.prepare(
         "SELECT 1 FROM account_entries WHERE org_id = ? AND client_id = ? AND entry_type = 'OPENING' AND status = 'active'"
@@ -253,6 +270,7 @@ pub async fn set_opening_balance(
                 .to_string(),
         ));
     }
+    while ex_rows.next().await?.is_some() {}
 
     check_date(&payload.entry_date)?;
     let (currency, default_days) = org_settings(db, org_id).await?;
@@ -332,6 +350,22 @@ pub async fn record_account_adjustment(
     client_id: i64,
     payload: AccountAdjustmentPayload,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result =
+        record_account_adjustment_in_transaction(&tx, org_id, user_id, client_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn record_account_adjustment_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    payload: AccountAdjustmentPayload,
+) -> Result<Value, AppError> {
     let client_stmt = db
         .prepare("SELECT 1 FROM clients WHERE org_id = ? AND id = ?")
         .await?;
@@ -344,6 +378,7 @@ pub async fn record_account_adjustment(
     if c_rows.next().await?.is_none() {
         return Err(AppError::ResourceNotFound);
     }
+    while c_rows.next().await?.is_some() {}
 
     check_date(&payload.entry_date)?;
     let dir = payload.direction.trim().to_uppercase();
@@ -429,6 +464,21 @@ pub async fn record_refund(
     client_id: i64,
     payload: AccountRefundPayload,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let result = record_refund_in_transaction(&tx, org_id, user_id, client_id, payload).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn record_refund_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    client_id: i64,
+    payload: AccountRefundPayload,
+) -> Result<Value, AppError> {
     let client_stmt = db
         .prepare("SELECT 1 FROM clients WHERE org_id = ? AND id = ?")
         .await?;
@@ -441,6 +491,7 @@ pub async fn record_refund(
     if c_rows.next().await?.is_none() {
         return Err(AppError::ResourceNotFound);
     }
+    while c_rows.next().await?.is_some() {}
 
     check_date(&payload.entry_date)?;
     if let Some(rel_id) = payload.related_entry_id {
@@ -460,6 +511,7 @@ pub async fn record_refund(
         } else {
             return Err(AppError::ResourceNotFound);
         }
+        while r_rows.next().await?.is_some() {}
     }
 
     let (currency, _) = org_settings(db, org_id).await?;

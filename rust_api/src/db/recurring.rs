@@ -1,4 +1,9 @@
-use crate::db::{emit_event, row_to_json};
+use crate::db::{
+    documents::{
+        DocumentPayload, currency_exponent, from_minor, normalize_currency, save_document_with_opts,
+    },
+    emit_event, row_to_json,
+};
 use crate::error::AppError;
 use chrono::NaiveDate;
 use libsql::{Connection, Value as LibsqlValue};
@@ -206,7 +211,10 @@ pub async fn generate_invoice_now(
     user_id: i64,
     id: i64,
 ) -> Result<Value, AppError> {
-    let stmt = db
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let stmt = tx
         .prepare("SELECT * FROM recurring_schedules WHERE org_id = ? AND id = ?")
         .await?;
     let mut rows = stmt
@@ -219,7 +227,7 @@ pub async fn generate_invoice_now(
     let client_id = sched["client_id"].as_i64().unwrap_or(0);
     let project_id = sched["project_id"].as_i64();
     if let Some(project_id) = project_id {
-        crate::db::verify_child(db, org_id, "projects", project_id).await?;
+        crate::db::verify_child(&tx, org_id, "projects", project_id).await?;
     }
     let title = sched["title"].as_str().unwrap_or("Retainer Invoice");
     let freq = sched["frequency"].as_str().unwrap_or("monthly");
@@ -231,76 +239,56 @@ pub async fn generate_invoice_now(
     let due_date = add_days(&run_date, due_days);
     let tax_rate = sched["tax_rate"].as_f64().unwrap_or(0.0);
     let note = sched["note"].as_str().unwrap_or("");
-    let lines = sched["lines_json"].as_array().cloned().unwrap_or_default();
-
-    let mut subtotal_minor: i64 = 0;
-    let mut doc_lines = Vec::new();
-    for l in &lines {
-        let desc = l["description"].as_str().unwrap_or("Service");
-        let qty = l["quantity"].as_f64().unwrap_or(1.0);
-        let price = l["unit_price_minor"].as_i64().unwrap_or(0);
-        let amt = (qty * price as f64).round() as i64;
-        subtotal_minor += amt;
-        doc_lines.push(json!({
-            "description": desc,
-            "quantity": qty,
-            "unit_price_minor": price,
-            "total_minor": amt,
-        }));
+    let lines: Vec<RecurringLine> = serde_json::from_value(sched["lines_json"].clone())
+        .map_err(|e| AppError::Internal(format!("Invalid recurring invoice lines: {e}")))?;
+    if lines.is_empty() {
+        return Err(AppError::Internal(
+            "Recurring invoice has no line items".to_string(),
+        ));
     }
-    let tax_minor = ((subtotal_minor as f64) * (tax_rate / 100.0)).round() as i64;
-    let total_minor = subtotal_minor + tax_minor;
 
-    let org_stmt = db.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
+    let org_stmt = tx.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
     let mut org_rows = org_stmt.query([LibsqlValue::Integer(org_id)]).await?;
     let currency = if let Some(r) = org_rows.next().await? {
-        r.get::<String>(0).unwrap_or_else(|_| "INR".to_string())
+        let value = r.get::<String>(0)?;
+        normalize_currency(Some(&value))
+            .ok_or_else(|| AppError::Internal("Invalid organization currency".to_string()))?
     } else {
-        "INR".to_string()
+        return Err(AppError::NotFound);
     };
     while org_rows.next().await?.is_some() {}
 
-    let tx = db.transaction().await?;
-    let cnt_stmt = tx
-        .prepare("SELECT COUNT(*) FROM documents WHERE org_id = ? AND kind = 'invoice'")
-        .await?;
-    let mut cnt_rows = cnt_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let count = if let Some(r) = cnt_rows.next().await? {
-        r.get::<i64>(0).unwrap_or(0)
-    } else {
-        0
+    let exponent = currency_exponent(Some(&currency));
+    let doc_lines: Vec<Value> = lines
+        .iter()
+        .map(|line| {
+            json!({
+                "description": line.description,
+                "quantity": line.quantity,
+                "unitPrice": from_minor(line.unit_price_minor, exponent),
+            })
+        })
+        .collect();
+    let payload = DocumentPayload {
+        client_id: Some(client_id),
+        project_id,
+        issue_date: Some(run_date.clone()),
+        due_date: Some(due_date),
+        notes: note.to_string(),
+        tax_percent: tax_rate,
+        items_json: Value::Array(doc_lines),
+        currency: Some(currency),
+        meta_json: json!({ "recurring_schedule_id": id, "recurring_schedule_title": title }),
+        ..DocumentPayload::default()
     };
-    while cnt_rows.next().await?.is_some() {}
-    let ref_no = format!("INV-{:05}", count + 1);
-
-    tx.execute(
-        r#"INSERT INTO documents (
-            org_id, kind, client_id, project_id, title, reference_no, status,
-            issue_date, due_date, currency, subtotal_minor, tax_rate, tax_minor,
-            total_minor, notes, items_json, created_by_user_id
-        ) VALUES (?, 'invoice', ?, ?, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(client_id),
-            project_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(title.to_string()),
-            LibsqlValue::Text(ref_no.clone()),
-            LibsqlValue::Text(run_date.clone()),
-            LibsqlValue::Text(due_date),
-            LibsqlValue::Text(currency),
-            LibsqlValue::Integer(subtotal_minor),
-            LibsqlValue::Real(tax_rate),
-            LibsqlValue::Integer(tax_minor),
-            LibsqlValue::Integer(total_minor),
-            LibsqlValue::Text(note.to_string()),
-            LibsqlValue::Text(Value::Array(doc_lines).to_string()),
-            LibsqlValue::Integer(user_id),
-        ],
-    )
-    .await?;
-    let doc_id = tx.last_insert_rowid();
+    let invoice = save_document_with_opts(&tx, org_id, payload, None, user_id, true).await?;
+    let doc_id = invoice["id"]
+        .as_i64()
+        .ok_or_else(|| AppError::Internal("Generated invoice missing id".to_string()))?;
+    let ref_no = invoice["reference"]
+        .as_str()
+        .ok_or_else(|| AppError::Internal("Generated invoice missing reference".to_string()))?
+        .to_string();
 
     let next_run = advance_date(&run_date, freq);
     tx.execute(

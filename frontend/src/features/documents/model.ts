@@ -84,6 +84,7 @@ export const documentRowSchema = z.object({
   discount_amount_minor: minorSchema,
   tax_amount_minor: minorSchema,
   storage_key: z.string().nullish(),
+  pdf_reference: z.string().nullish(),
   meta_json: metadataSchema,
   created_at: rowText,
   updated_at: rowText,

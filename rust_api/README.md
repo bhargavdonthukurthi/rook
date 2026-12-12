@@ -2,7 +2,7 @@
 
 This is the Rook backend: a Rust (Axum 0.8, `libsql`/Turso) service. It replaced the former Python/FastAPI backend, which is archived under the git tag `archive/python-flutter-20261201`. Project-wide commands, configuration, multi-tenancy and migration rules are in the repository [`CLAUDE.md`](../CLAUDE.md); the architecture reference is [`ARCHITECTURE.md`](../ARCHITECTURE.md).
 
-Layout: `src/routes/` (HTTP handlers, router in `routes/mod.rs`), `src/db/` (domain and SQL logic), `src/migrations/` (schema migrations, latest is 67), `src/auth.rs` (JWT, `OrgContext`), `src/modules.rs` (module registry and presets), `src/worker/` and `src/bin/worker.rs` (automation and backup daemon), `tests/` (integration tests).
+Layout: `src/routes/` (HTTP handlers, router in `routes/mod.rs`), `src/db/` (domain and SQL logic), `src/migrations/` (schema migrations, latest is 71), `src/auth.rs` (JWT, `OrgContext`), `src/modules.rs` (module registry and presets), `src/worker/` and `src/bin/worker.rs` (automation and backup daemon), `tests/` (integration tests).
 
 ## Local Development
 
@@ -58,7 +58,27 @@ API keys are restricted to their own organization and explicitly mapped method/r
 
 Organization profiles and exports omit private email settings. The owner/admin email-settings endpoint returns only the masked settings.
 
-The worker marks an expired organization as purge-started before removing managed objects; restoration is then refused, including after a failed cleanup. Fix the storage/database error and retry the worker rather than clearing the marker: some objects may already be gone. A purge without configured storage fails when stored keys or file URLs are present. Rows and the organization are deleted in a database transaction only after object cleanup succeeds; user accounts remain shared. Migrations 61–67 must be applied before running the new API or worker. Historical orphans require a separate, reviewed inventory and cleanup.
+The worker marks an expired organization as purge-started before removing managed objects; restoration is then refused, including after a failed cleanup. Fix the storage/database error and retry the worker rather than clearing the marker: some objects may already be gone. A purge without configured storage fails when stored keys or file URLs are present. Rows and the organization are deleted in a database transaction only after object cleanup succeeds; user accounts remain shared. Migrations 61–71 must be applied before running the new API or worker. Historical orphans require a separate, reviewed inventory and cleanup.
+
+Automatic quote and invoice numbers start at 1 for a new organization and are assigned when a draft is opened, approved, prepared for delivery, or shared. Explicit references and existing numbered drafts are preserved. Abandoned unnumbered drafts do not consume numbers; manually assigned references and later voids can still produce gaps. Settings updates cannot move the next number backward; refresh stale settings before saving.
+
+Migration 71 advances quote and invoice counters beyond retained references and usable document events matching the current prefix without changing existing references. References absent from the counter, retained documents, and usable events cannot be recovered.
+
+Migration 70 records the reference associated with each stored PDF. PDF uploads must include a multipart `reference` field containing the reference used to render the file, including an empty field for an unnumbered draft. The API rejects stale uploads and will not download or email a PDF after its reference changes. Clients can call `POST /documents/{id}/reference` before rendering a PDF for delivery, then regenerate and upload it using the returned reference.
+
+Credit-note sequences start at 1 per organization. Migration 68 initializes each counter from retained `CN-` references in documents and creation events without changing existing references; references deleted before migration and absent from those records cannot be recovered. Explicit numeric `CN-` references advance the counter.
+
+Migration 69 reserves customer-account references from retained entries and creation events. New entries reserve references transactionally, including after an entry is deleted. References deleted before migration and absent from those records cannot be recovered.
+
+Supplier bill and payment references advance from retained entries and recorded creation events. Deleted historical entries without a corresponding reference in the event log cannot be recovered.
+
+Employee codes and advance, loan, and reimbursement references start at 1 for an empty sequence and advance beyond retained records and recorded reference events; existing references are unchanged. Historical references missing from both sources cannot be recovered.
+
+Payroll runs use a sequence per month, such as `PAY-2030-01-0001`; existing run numbers are unchanged. Deleted historical runs without a number in their creation event cannot be recovered.
+
+Payment applications use per-contract application numbers and suggested organization-wide annual references (`PA/year/001`); existing references remain unchanged. Suggestions do not reserve a number, so conflicting concurrent saves are rejected and must be retried.
+
+SKU suggestions advance per category prefix using retained items and recorded SKU events. Suggestions are not reservations; deleted historical SKUs absent from both sources cannot be recovered.
 
 Recurring invoices reject projects outside their organization. Existing schedules with missing or foreign projects cannot generate invoices; delete and recreate them with an accessible project or no project.
 

@@ -23,8 +23,9 @@ import { canManage } from "../../auth/permissions";
 import { communicationsApi, type EmailDelivery } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
-import { savedMinor, type AnyDocumentRow } from "./model";
+import { savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
 import { useInvalidateDocuments } from "./hooks";
+import { createDocumentPdf } from "./pdf";
 import { Copy, Link2, Mail, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 
 function deliveryTone(status: string): "success" | "danger" | "warning" | "info" | "neutral" {
@@ -65,15 +66,14 @@ export function SendDocumentEmailDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const queryClient = useQueryClient();
+  const invalidateDocuments = useInvalidateDocuments();
 
   const label = kind === "quote" ? "Quote" : kind === "credit_note" ? "Credit Note" : "Invoice";
+  const defaultSubjectText = defaultSubject ?? `${label} ${reference} from ${organization.name}`;
+  const defaultMessage = `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${reference} from ${organization.name}.`;
   const [email, setEmail] = useState(defaultEmail);
-  const [subject, setSubject] = useState(
-    defaultSubject ?? `${label} ${reference} from ${organization.name}`,
-  );
-  const [message, setMessage] = useState(
-    `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${reference} from ${organization.name}.`,
-  );
+  const [subject, setSubject] = useState(defaultSubjectText);
+  const [message, setMessage] = useState(defaultMessage);
   const [includePortal, setIncludePortal] = useState(true);
   const [allowPay, setAllowPay] = useState(kind === "invoice");
   const [busy, setBusy] = useState(false);
@@ -90,10 +90,36 @@ export function SendDocumentEmailDialog({
     setError(null);
     setDoneUrl(null);
     try {
+      const current = await documentsApi.prepareReference(store.api, context, documentId);
+      await invalidateDocuments(context);
+      if (!store.isCurrent(context)) return;
+      if (current.storage_key && current.pdf_reference !== current.reference) {
+        const pdfRow: DocumentRow = {
+          ...current,
+          kind: current.kind === "quote" ? "quote" : "invoice",
+        };
+        const pdf = await createDocumentPdf(
+          organization,
+          toDraft(current, organization.currency),
+          context,
+          (captured) => store.isCurrent(captured),
+          new AbortController().signal,
+          pdfRow,
+        );
+        if (!store.isCurrent(context)) return;
+        await documentsApi.uploadPdf(store.api, context, documentId, pdf, current.reference);
+      }
+      if (!store.isCurrent(context)) return;
+      const finalSubject = !defaultSubject && subject === defaultSubjectText
+        ? `${label} ${current.reference} from ${organization.name}`
+        : subject;
+      const finalMessage = message === defaultMessage
+        ? `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${current.reference} from ${organization.name}.`
+        : message;
       const res = await communicationsApi.sendDocumentEmail(store.api, context, documentId, {
         recipient_email: email.trim(),
-        subject: subject.trim() || `${label} ${reference}`,
-        message: message.trim(),
+        subject: finalSubject.trim() || `${label} ${current.reference}`,
+        message: finalMessage.trim(),
         include_portal_link: includePortal,
         allow_payment: kind === "invoice" ? allowPay : false,
       });
@@ -121,7 +147,7 @@ export function SendDocumentEmailDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Send ${label} by Email`}
-      description={`Email ${label.toLowerCase()} ${reference} to the customer.`}
+      description={`Email ${label.toLowerCase()} ${reference || "draft"} to the customer.`}
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
@@ -210,6 +236,7 @@ export function SharePortalDialog({
   const { store } = useAuth();
   const { context, role } = useWorkspace();
   const queryClient = useQueryClient();
+  const invalidateDocuments = useInvalidateDocuments();
   const manage = canManage(role);
 
   const [allowPayment, setAllowPayment] = useState(allowPaymentOption);
@@ -238,6 +265,7 @@ export function SharePortalDialog({
       });
       const localUrl = `${window.location.origin}${created.portal_path}`;
       setCreatedUrl(localUrl);
+      if (entityType === "document") await invalidateDocuments(context);
       await queryClient.invalidateQueries({
         queryKey: queryKey(context, "share-links", entityType, String(entityId)),
       });

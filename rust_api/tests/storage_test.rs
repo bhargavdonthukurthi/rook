@@ -183,6 +183,19 @@ fn build_multipart_metadata_and_file(
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
+fn build_document_pdf(reference: &str) -> (String, Vec<u8>) {
+    let boundary = "---------------------------boundary123456789";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"reference\"\r\n\r\n{reference}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"invoice.pdf\"\r\n\
+         Content-Type: application/pdf\r\n\r\n%PDF-1.4 sample content\r\n--{boundary}--\r\n"
+    );
+    (
+        format!("multipart/form-data; boundary={boundary}"),
+        body.into_bytes(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // 1. Unit Tests: Object Storage Key Generation & URL Parsing
 // ---------------------------------------------------------------------------
@@ -791,12 +804,23 @@ async fn test_document_pdf_upload_and_download() {
     assert_eq!(body_json["detail"], "Document PDF not found");
 
     // Upload PDF (with unconfigured storage, it allows upload and keeps storage_key null)
-    let (ct, body) = build_multipart_file(
-        "file",
-        "invoice.pdf",
-        "application/pdf",
-        b"%PDF-1.4 sample content",
+    let (ct, body) = build_document_pdf("INV-OLD");
+    let stale = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/organizations/{org_id}/documents/101/pdf"))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", ct)
+        .body(Body::from(body))
+        .unwrap();
+    assert_eq!(
+        create_router(state.clone())
+            .oneshot(stale)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
     );
+    let (ct, body) = build_document_pdf("INV-001");
     let app2 = create_router(state.clone());
     let req2 = Request::builder()
         .method("POST")

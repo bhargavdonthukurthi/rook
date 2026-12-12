@@ -159,7 +159,7 @@ export function StatusTransitionDialog({
     <ConfirmDialog
       open={!!target}
       title={target === "void" ? "Void invoice" : "Change document status"}
-      description={`Move ${row.reference} to ${label}? The server verifies this transition.`}
+      description={`Move ${row.reference || "this draft"} to ${label}? The server verifies this transition.`}
       destructive={target === "void"}
       confirmLabel="Confirm status change"
       onOpenChange={(open) => {

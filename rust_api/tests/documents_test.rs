@@ -302,8 +302,7 @@ async fn test_document_create_detail_fetch_and_update() {
     let doc_id = doc["id"].as_i64().unwrap();
     assert_eq!(doc["kind"], "invoice");
     assert_eq!(doc["status"], "draft");
-    // Reference should be auto-numbered: INV-0001
-    assert_eq!(doc["reference"], "INV-0001");
+    assert_eq!(doc["reference"], "");
 
     // Calculations:
     // Subtotal: 10 * 100 + 250 = 1250.00

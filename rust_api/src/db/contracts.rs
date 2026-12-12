@@ -5,9 +5,7 @@ use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::db::documents::{
-    claim_reference, currency_exponent, find_by_id_with_client, from_minor,
-};
+use crate::db::documents::{currency_exponent, find_by_id_with_client, from_minor};
 use crate::db::timesheets::shape_timesheet;
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
@@ -1754,7 +1752,7 @@ pub async fn generate_contract_invoice(
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
 
-    let ref_code = claim_reference(&tx, org_id, "invoice", None).await?;
+    let ref_code = String::new();
     let items_json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
 
     let mut recipient = contract

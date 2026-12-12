@@ -107,7 +107,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count, 67, "All 67 schema migrations must be applied");
+    assert_eq!(count, 71, "All 71 schema migrations must be applied");
 
     // Second run must be completely idempotent (no errors, no duplicates)
     migrate(&conn)
@@ -128,7 +128,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, 67, "Migration count remains 67");
+    assert_eq!(count2, 71, "Migration count remains 71");
 
     // Verify key tables exist
     let tables = [
@@ -160,6 +160,202 @@ async fn test_schema_migrations_runner_and_idempotence() {
         let res = conn.query(&q, ()).await;
         assert!(res.is_ok(), "Table {} should exist and be queryable", table);
     }
+}
+
+#[tokio::test]
+async fn account_reference_migration_reserves_retained_entries_and_events() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO account_entries (org_id, client_id, entry_type, direction, entry_date, reference_no) \
+         VALUES (1, 1, 'PAYMENT', 'CREDIT', '2030-01-01', 'R-000005')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (org_id, event_type, entity_type, payload_json) VALUES
+           (1, 'account.payment_recorded', 'account_entries', '{"reference_no":"R-000008"}'),
+           (1, 'account.payment_recorded', 'account_entries', 'invalid json')"#,
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DELETE FROM account_reference_reservations", ())
+        .await
+        .unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 69", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT reference_no FROM account_reference_reservations WHERE org_id = 1 ORDER BY reference_no",
+            (),
+        )
+        .await
+        .unwrap();
+    let mut references = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        references.push(row.get::<String>(0).unwrap());
+    }
+    assert_eq!(references, ["R-000005", "R-000008"]);
+}
+
+#[tokio::test]
+async fn document_sequence_migration_advances_existing_counters_without_renumbering() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, next_quote_number, next_invoice_number) \
+         VALUES (1, 'one', 'One', 1, 100), (2, 'two', 'Two', 1, 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO documents (org_id, kind, reference) VALUES \
+         (1, 'quote', 'Q-0042'), (1, 'invoice', 'INV-0005'), \
+         (1, 'quote', 'Q-custom'), (2, 'quote', 'Q-0007')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (org_id, event_type, entity_type, payload_json) VALUES
+           (1, 'document.created', 'documents', '{"kind":"quote","reference":"Q-0099"}'),
+           (1, 'document.updated', 'documents', 'invalid json')"#,
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 71", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT next_quote_number, next_invoice_number FROM orgs ORDER BY id",
+            (),
+        )
+        .await
+        .unwrap();
+    let first = rows.next().await.unwrap().unwrap();
+    assert_eq!(first.get::<i64>(0).unwrap(), 100);
+    assert_eq!(first.get::<i64>(1).unwrap(), 100);
+    let second = rows.next().await.unwrap().unwrap();
+    assert_eq!(second.get::<i64>(0).unwrap(), 8);
+    assert_eq!(second.get::<i64>(1).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn pdf_reference_migration_backfills_existing_files_without_renumbering() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO documents (org_id, kind, reference, storage_key, pdf_reference) VALUES \
+         (1, 'quote', 'Q-0042', 'old.pdf', NULL), (1, 'invoice', '', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 70", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT reference, pdf_reference FROM documents WHERE org_id = 1 ORDER BY id",
+            (),
+        )
+        .await
+        .unwrap();
+    let saved = rows.next().await.unwrap().unwrap();
+    assert_eq!(saved.get::<String>(0).unwrap(), "Q-0042");
+    assert_eq!(
+        saved.get::<Option<String>>(1).unwrap().as_deref(),
+        Some("Q-0042")
+    );
+    let draft = rows.next().await.unwrap().unwrap();
+    assert_eq!(draft.get::<String>(0).unwrap(), "");
+    assert_eq!(draft.get::<Option<String>>(1).unwrap(), None);
+}
+
+#[tokio::test]
+async fn credit_note_sequence_migration_preserves_existing_references() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (1, 'one', 'One'), (2, 'two', 'Two')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO documents (org_id, kind, reference, status) VALUES \
+         (1, 'credit_note', 'CN-0008', 'draft'), (1, 'credit_note', 'CN-0008', 'draft'), \
+         (1, 'quote', 'CN-9999', 'draft')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        r#"INSERT INTO events (org_id, event_type, entity_type, payload_json) VALUES
+           (1, 'credit_note.created', 'documents', '{"reference":"CN-0042"}'),
+           (1, 'document.created', 'documents', 'invalid json')"#,
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 68", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT id, next_credit_note_number FROM orgs ORDER BY id",
+            (),
+        )
+        .await
+        .unwrap();
+    let first = rows.next().await.unwrap().unwrap();
+    assert_eq!(first.get::<i64>(1).unwrap(), 43);
+    let second = rows.next().await.unwrap().unwrap();
+    assert_eq!(second.get::<i64>(1).unwrap(), 1);
+    while rows.next().await.unwrap().is_some() {}
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM documents WHERE org_id = 1 AND reference = 'CN-0008'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        2
+    );
+    while rows.next().await.unwrap().is_some() {}
+    conn.execute(
+        "UPDATE orgs SET next_credit_note_number = 50 WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 68", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    let mut rows = conn
+        .query("SELECT next_credit_note_number FROM orgs WHERE id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        50
+    );
 }
 
 #[tokio::test]

@@ -7,7 +7,9 @@ use serde_json::{Value as JsonValue, json};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
-use crate::db::documents::{currency_exponent, find_by_id, from_minor, get_credited_minor};
+use crate::db::documents::{
+    currency_exponent, ensure_document_reference, find_by_id, from_minor, get_credited_minor,
+};
 use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
 use crate::db::row::row_to_json;
@@ -70,10 +72,12 @@ pub async fn create_share_link(
         ));
     }
 
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let conn = &tx;
     if et == "document" {
-        if find_by_id(conn, org_id, payload.entity_id).await?.is_none() {
-            return Err(AppError::ResourceNotFound);
-        }
+        ensure_document_reference(conn, org_id, payload.entity_id, Some(user_id)).await?;
     } else {
         let mut c_rows = conn
             .query(
@@ -124,7 +128,7 @@ pub async fn create_share_link(
     )
     .await;
 
-    Ok(CreatedShareLink {
+    let created = CreatedShareLink {
         id,
         entity_type: et.to_string(),
         entity_id: payload.entity_id,
@@ -132,7 +136,9 @@ pub async fn create_share_link(
         expires_at: Some(expires_at),
         portal_path: format!("/portal/{}", token),
         token,
-    })
+    };
+    tx.commit().await?;
+    Ok(created)
 }
 
 pub async fn list_share_links(
@@ -414,7 +420,7 @@ pub async fn respond_to_public_quote(
         .as_text()
         .map(|s| s.to_string())
         .unwrap_or_default();
-    let reference = r
+    let mut reference = r
         .get_value(3)?
         .as_text()
         .map(|s| s.to_string())
@@ -430,6 +436,11 @@ pub async fn respond_to_public_quote(
             "Quote has already been marked as '{}'",
             status
         )));
+    }
+
+    while doc_rows.next().await?.is_some() {}
+    if reference.is_empty() {
+        reference = ensure_document_reference(&tx, target.org_id, target.entity_id, None).await?;
     }
 
     let new_doc_status = if decision == "accepted" {

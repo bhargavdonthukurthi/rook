@@ -23,6 +23,7 @@ import { coreSetup } from "../../test/core-fixtures";
 import { TableImportDialog } from "./table-import-dialog";
 import { documentsApi } from "../../api/documents";
 import { createDocumentPdf } from "./pdf";
+import { documentRowSchema } from "./model";
 import { parseSpreadsheetWorker } from "../../import-engine";
 vi.mock("./pdf", async (original) => ({
   ...(await original<typeof import("./pdf")>()),
@@ -163,6 +164,7 @@ test("StrictMode detail downloads PDF with a live signal and revokes it on exit"
     signal = args[3];
     return original(...args);
   });
+
   server.use(
     http.get(
       `${base}/organizations/21/documents/8/pdf`,
@@ -186,6 +188,53 @@ test("StrictMode detail downloads PDF with a live signal and revokes it on exit"
   await act(() => router.navigate("/org/21/clients"));
   expect(signal?.aborted).toBe(true);
   expect(revoke).toHaveBeenCalledWith("blob:detail");
+});
+test("emailing an unnumbered draft refreshes its stale PDF before sending", async () => {
+  let current = { ...record, reference: "", pdf_reference: "", client_email: "client@example.com" };
+  const steps: string[] = [];
+  vi.mocked(createDocumentPdf).mockResolvedValue(new Blob(["%PDF"]));
+  vi.spyOn(documentsApi, "uploadPdf").mockImplementation(async (_api, _context, _id, _pdf, reference) => {
+    steps.push("pdf");
+    expect(reference).toBe("INV-0001");
+    current = { ...current, pdf_reference: reference };
+    return documentRowSchema.parse(current);
+  });
+  server.use(
+    http.get(`${base}/organizations/21/documents/8`, () => HttpResponse.json(current)),
+    http.post(`${base}/organizations/21/documents/8/reference`, () => {
+      steps.push("reference");
+      current = { ...current, reference: "INV-0001" };
+      return HttpResponse.json(current);
+    }),
+    http.post(`${base}/organizations/21/documents/8/send`, async ({ request }) => {
+      steps.push("send");
+      const body = await request.json() as { subject: string; message: string };
+      expect(body.subject).toContain("INV-0001");
+      expect(body.message).toContain("INV-0001");
+      return HttpResponse.json({});
+    }),
+  );
+  const { user } = await coreSetup("/org/21/invoices/8");
+  await user.click(await screen.findByRole("button", { name: /send email/i }));
+  await user.click(screen.getByRole("button", { name: "Send Email" }));
+  await waitFor(() => expect(steps).toEqual(["reference", "pdf", "send"]));
+});
+test("preview regenerates a PDF whose stored reference is stale", async () => {
+  server.use(
+    http.get(`${base}/organizations/21/documents/8`, () =>
+      HttpResponse.json({ ...record, reference: "INV-0001", pdf_reference: "" }),
+    ),
+  );
+  const download = vi.spyOn(documentsApi, "downloadPdf");
+  vi.mocked(createDocumentPdf).mockClear();
+  vi.mocked(createDocumentPdf).mockResolvedValue(new Blob(["%PDF"]));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fresh");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  const { user } = await coreSetup("/org/21/invoices/8");
+  await user.click(await screen.findByRole("button", { name: "View PDF" }));
+  await screen.findByTitle("Document PDF");
+  expect(createDocumentPdf).toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
 });
 test("StrictMode editor preview cancels pending work on unmount before URL creation", async () => {
   const pending = gate<Blob>();

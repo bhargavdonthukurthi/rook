@@ -118,6 +118,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/documents/{document_id}/status"),
     ("PATCH", "/documents/{document_id}/status"),
     ("GET", "/documents/{document_id}/transitions"),
+    ("POST", "/documents/{document_id}/reference"),
     ("GET", "/documents/{document_id}/pdf"),
     ("POST", "/documents/{document_id}/pdf"),
     ("POST", "/branding/{asset_type}"),
@@ -571,6 +572,12 @@ pub const CROSS_ID_ROWS: &[(&str, &str, Option<&str>, Expect)] = &[
     // documents
     ("GET", "/documents/{document_id}", None, Expect::NotFound),
     (
+        "POST",
+        "/documents/{document_id}/reference",
+        None,
+        Expect::NotFound,
+    ),
+    (
         "GET",
         "/documents/{document_id}/transitions",
         None,
@@ -952,6 +959,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ),
     // Read floor (owner/admin/member/viewer): cashier is refused
     ("GET", "/documents", None, &["cashier"]),
+    (
+        "POST",
+        "/documents/{document_id}/reference",
+        None,
+        &["viewer", "cashier"],
+    ),
     ("GET", "/letters", None, &["cashier"]),
     ("GET", "/suppliers", None, &["cashier"]),
     ("GET", "/members", None, &["cashier"]),
