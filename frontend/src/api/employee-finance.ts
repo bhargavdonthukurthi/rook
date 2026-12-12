@@ -40,7 +40,7 @@ export const financeApi = {
     a: ApiClient,
     c: RequestContext,
     kind: FinanceKind,
-    employeeId: number,
+    employeeId: number | undefined,
     signal?: AbortSignal,
   ) =>
     a.request(path(c, kind), {

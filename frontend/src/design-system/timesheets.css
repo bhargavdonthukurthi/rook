@@ -110,3 +110,13 @@
 .timesheets-day-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);flex-wrap:wrap}
 .timesheets-day-summary{margin:0;color:var(--text-secondary);font-size:var(--font-small)}
 .timesheets-chip.is-leave{background:var(--success-bg);color:var(--success-fg)}
+
+@media (max-width: 599px) {
+  .monthly-owner-review {
+    display: flex;
+    flex-direction: column;
+  }
+  .monthly-owner-review .monthly-totals {
+    order: 2;
+  }
+}

@@ -339,3 +339,33 @@
 .worker-card:hover {
   box-shadow: var(--shadow-overlay);
 }
+
+@media (max-width: 599px) {
+  .employee-directory {
+    display: flex;
+    flex-direction: column;
+  }
+  .employee-directory-summary {
+    order: 3;
+  }
+  .employee-directory .filter-bar .search-bar {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+
+.employee-attention {
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  background: var(--surface);
+}
+.employee-attention summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.employee-attention ul {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12) 0;
+}

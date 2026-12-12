@@ -229,7 +229,7 @@ async fn setup_domain5_test_db() -> AppState {
             project_id INTEGER, contract_id INTEGER, is_billable INTEGER NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT 'DRAFT', approved_by_user_id INTEGER,
             approved_date TEXT, rejection_reason TEXT NOT NULL DEFAULT '',
-            payment_method TEXT NOT NULL DEFAULT 'PAYROLL', paid_date TEXT,
+            payment_method TEXT NOT NULL DEFAULT 'PAYROLL', payment_reference TEXT NOT NULL DEFAULT '', paid_date TEXT,
             currency TEXT NOT NULL DEFAULT '', meta_json TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
@@ -1354,6 +1354,84 @@ async fn test_payroll_run_calculation_and_settlement() {
         serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(check_adv["status"], "REPAID");
     assert_eq!(check_adv["repaid_amount_minor"], 30000);
+
+    let reverse = |body: Value| {
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/organizations/1/payroll-runs/{run_id}/reverse-payment"
+            ))
+            .header("Authorization", format!("Bearer {}", token))
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(reverse(json!({"reason": "Recorded by mistake"})))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "UPDATE employee_advances SET repaid_amount_minor = 29999 WHERE id = ?",
+        [adv_id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.clone()
+            .oneshot(reverse(
+                json!({"no_payment_sent": true, "reason": "Recorded by mistake"})
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    conn.execute(
+        "UPDATE employee_advances SET repaid_amount_minor = 30000 WHERE id = ?",
+        [adv_id],
+    )
+    .await
+    .unwrap();
+    let response = app
+        .clone()
+        .oneshot(reverse(
+            json!({"no_payment_sent": true, "reason": "Recorded by mistake"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let reversed: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(reversed["status"], "REVERSED");
+    assert_eq!(
+        app.clone()
+            .oneshot(reverse(json!({"no_payment_sent": true, "reason": "Again"})))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let mut rows = conn
+        .query(
+            "SELECT repaid_amount_minor, status FROM employee_advances WHERE id = ?",
+            [adv_id],
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<i64>(0).unwrap(), 0);
+    assert_eq!(row.get::<String>(1).unwrap(), "DISBURSED");
+    drop(rows);
+    let mut rows = conn.query("SELECT COUNT(*) FROM employee_ledger WHERE entry_type IN ('PAYROLL_REVERSAL', 'PAYROLL_PAYMENT_REVERSED')", ()).await.unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -2009,4 +2087,475 @@ async fn test_leave_validation_and_date_range_listing() {
     )
     .await;
     assert_eq!(none.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn payroll_rejects_mixed_currencies_and_counts_split_days_together() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+    async fn call(
+        app: &axum::Router,
+        token: &str,
+        path: &str,
+        payload: Value,
+    ) -> (StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/organizations/1{path}"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+    let (status, employee) = call(
+        &app,
+        &token,
+        "/employees",
+        json!({
+            "name": "Split shift", "joining_date": "2026-01-01"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let employee_id = employee["id"].as_i64().unwrap();
+    let (status, _) = call(&app, &token, &format!("/employees/{employee_id}/compensations"), json!({
+        "pay_type": "daily", "rate_minor": 16000, "currency": "USD", "effective_from": "2026-01-01"
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    for hours in [2, 6] {
+        let (status, _) = call(
+            &app,
+            &token,
+            "/timesheets",
+            json!({
+                "employee_id": employee_id, "work_date": "2026-03-02", "total_hours": hours
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let mut first_paid = false;
+    for (currency, expected) in [
+        ("USD", StatusCode::OK),
+        ("EUR", StatusCode::BAD_REQUEST),
+        ("USD", StatusCode::OK),
+    ] {
+        let (status, run) = call(
+            &app,
+            &token,
+            "/payroll-runs",
+            json!({
+                "title": format!("{currency} run"), "period_start": "2026-03-01",
+                "period_end": "2026-03-31", "pay_date": "2026-03-31",
+                "currency": currency, "employee_ids": [employee_id]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let run_id = run["id"].as_i64().unwrap();
+        let (status, calculated) = call(
+            &app,
+            &token,
+            &format!("/payroll-runs/{run_id}/calculate"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, expected);
+        if currency == "USD" {
+            assert_eq!(calculated["total_gross_minor"], 16000);
+            let (status, _) = call(
+                &app,
+                &token,
+                &format!("/payroll-runs/{run_id}/approve"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let (status, _) = call(
+                &app,
+                &token,
+                &format!("/payroll-runs/{run_id}/pay"),
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                if first_paid {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::OK
+                }
+            );
+            first_paid = true;
+        }
+    }
+
+    let (_, worker) = call(
+        &app,
+        &token,
+        "/employees",
+        json!({
+            "name": "Limited recovery", "joining_date": "2026-01-01"
+        }),
+    )
+    .await;
+    let worker_id = worker["id"].as_i64().unwrap();
+    let (status, _) = call(&app, &token, &format!("/employees/{worker_id}/compensations"), json!({
+        "pay_type": "monthly_salary", "rate_minor": 10000, "currency": "USD", "effective_from": "2026-01-01"
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, advance) = call(
+        &app,
+        &token,
+        &format!("/employees/{worker_id}/advances"),
+        json!({
+            "amount_minor": 20000, "advance_type": "SALARY", "currency": "USD"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let advance_id = advance["id"].as_i64().unwrap();
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/advances/{advance_id}/disburse"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, run) = call(
+        &app,
+        &token,
+        "/payroll-runs",
+        json!({
+            "title": "Recovery limit", "period_start": "2026-03-01", "period_end": "2026-03-31",
+            "pay_date": "2026-03-31", "currency": "USD", "employee_ids": [worker_id]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run["id"].as_i64().unwrap();
+    let (status, calculated) = call(
+        &app,
+        &token,
+        &format!("/payroll-runs/{run_id}/calculate"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(calculated["total_deductions_minor"], 10000);
+    for action in ["approve", "pay"] {
+        let (status, _) = call(
+            &app,
+            &token,
+            &format!("/payroll-runs/{run_id}/{action}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, advance) = ts_call(
+        &app,
+        "GET",
+        &format!("/api/v1/organizations/1/advances/{advance_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(advance["repaid_amount_minor"], 10000);
+
+    let (_, worker) = call(
+        &app,
+        &token,
+        "/employees",
+        json!({
+            "name": "Expense worker", "joining_date": "2026-01-01"
+        }),
+    )
+    .await;
+    let worker_id = worker["id"].as_i64().unwrap();
+    let (status, _) = call(&app, &token, &format!("/employees/{worker_id}/compensations"), json!({
+        "pay_type": "monthly_salary", "rate_minor": 120000, "currency": "USD", "effective_from": "2026-01-01"
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, claim) = call(
+        &app,
+        &token,
+        &format!("/employees/{worker_id}/reimbursements"),
+        json!({
+            "amount_minor": 8000, "category": "TRAVEL", "currency": "USD",
+            "expense_date": "2026-03-01", "description": "Travel"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let claim_id = claim["id"].as_i64().unwrap();
+    for action in ["submit", "approve"] {
+        let (status, _) = call(
+            &app,
+            &token,
+            &format!("/reimbursements/{claim_id}/{action}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, run) = call(
+        &app,
+        &token,
+        "/payroll-runs",
+        json!({
+            "title": "Expense", "period_start": "2026-03-01", "period_end": "2026-03-31",
+            "pay_date": "2026-03-31", "currency": "USD", "employee_ids": [worker_id]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run["id"].as_i64().unwrap();
+    for action in ["calculate", "approve"] {
+        let (status, _) = call(
+            &app,
+            &token,
+            &format!("/payroll-runs/{run_id}/{action}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/reimbursements/{claim_id}/pay"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/payroll-runs/{run_id}/pay"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, run) = ts_call(
+        &app,
+        "GET",
+        &format!("/api/v1/organizations/1/payroll-runs/{run_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "APPROVED");
+
+    let (_, worker) = call(
+        &app,
+        &token,
+        "/employees",
+        json!({
+            "name": "Fixed overtime", "joining_date": "2026-01-01"
+        }),
+    )
+    .await;
+    let worker_id = worker["id"].as_i64().unwrap();
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/employees/{worker_id}/compensations"),
+        json!({
+            "pay_type": "hourly", "rate_minor": 2000, "overtime_rate_minor": 4000,
+            "overtime_multiplier": 1.5, "currency": "USD", "effective_from": "2026-01-01"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, &token, "/timesheets", json!({
+        "employee_id": worker_id, "work_date": "2026-03-02", "total_hours": 10, "overtime_hours": 2
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, run) = call(
+        &app,
+        &token,
+        "/payroll-runs",
+        json!({
+            "title": "Overtime", "period_start": "2026-03-01", "period_end": "2026-03-31",
+            "pay_date": "2026-03-31", "currency": "USD", "employee_ids": [worker_id]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run["id"].as_i64().unwrap();
+    let (status, calculated) = call(
+        &app,
+        &token,
+        &format!("/payroll-runs/{run_id}/calculate"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(calculated["total_gross_minor"], 24000);
+
+    let (_, worker) = call(
+        &app,
+        &token,
+        "/employees",
+        json!({
+            "name": "Changed advance", "joining_date": "2026-01-01"
+        }),
+    )
+    .await;
+    let worker_id = worker["id"].as_i64().unwrap();
+    let (status, _) = call(&app, &token, &format!("/employees/{worker_id}/compensations"), json!({
+        "pay_type": "monthly_salary", "rate_minor": 30000, "currency": "USD", "effective_from": "2026-01-01"
+    })).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, advance) = call(
+        &app,
+        &token,
+        &format!("/employees/{worker_id}/advances"),
+        json!({
+            "amount_minor": 20000, "advance_type": "SALARY", "currency": "USD"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let advance_id = advance["id"].as_i64().unwrap();
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/advances/{advance_id}/disburse"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, run) = call(
+        &app,
+        &token,
+        "/payroll-runs",
+        json!({
+            "title": "Stale advance", "period_start": "2026-03-01", "period_end": "2026-03-31",
+            "pay_date": "2026-03-31", "currency": "USD", "employee_ids": [worker_id]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run["id"].as_i64().unwrap();
+    for action in ["calculate", "approve"] {
+        let (status, _) = call(
+            &app,
+            &token,
+            &format!("/payroll-runs/{run_id}/{action}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/advances/{advance_id}/repay"),
+        json!({"amount_minor": 5000}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        &token,
+        &format!("/payroll-runs/{run_id}/pay"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, run) = ts_call(
+        &app,
+        "GET",
+        &format!("/api/v1/organizations/1/payroll-runs/{run_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "APPROVED");
+}
+
+#[tokio::test]
+async fn reversal_restores_loan_and_reimbursement_atomically() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute("INSERT INTO payroll_runs (id, org_id, run_number, title, period_start, period_end, pay_date, currency, status, paid_date) VALUES (901, 1, 'PAY-901', 'Test', '2026-01-01', '2026-01-31', '2026-01-31', 'USD', 'PAID', '2026-01-31')", ()).await.unwrap();
+    conn.execute("INSERT INTO employee_loans (id, org_id, employee_id, loan_number, principal_minor, total_repaid_minor, balance_minor, status, currency) VALUES (901, 1, 7, 'L-901', 500, 100, 400, 'ACTIVE', 'USD')", ()).await.unwrap();
+    conn.execute("INSERT INTO employee_reimbursements (id, org_id, employee_id, claim_number, expense_date, amount_minor, status, paid_date, currency) VALUES (901, 1, 7, 'R-901', '2026-01-01', 50, 'PAID', '2026-01-31', 'USD')", ()).await.unwrap();
+    let items = json!([
+        {"reference_type":"loan", "reference_id":901, "amount_minor":100, "source_balance_minor":500},
+        {"reference_type":"reimbursement", "reference_id":901, "amount_minor":50, "source_currency":"USD"}
+    ]).to_string();
+    conn.execute("INSERT INTO payslips (org_id, payroll_run_id, employee_id, payslip_number, period_start, period_end, pay_date, currency, status, line_items_json) VALUES (1, 901, 7, 'S-901', '2026-01-01', '2026-01-31', '2026-01-31', 'USD', 'PAID', ?)", [items]).await.unwrap();
+    let payload = json!({"no_payment_sent": true, "reason": "Recorded by mistake"});
+    conn.execute(
+        "UPDATE employee_reimbursements SET amount_minor = 51 WHERE id = 901",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::payroll::reverse_payroll_payment(&conn, 1, 901, &payload, 1)
+            .await
+            .is_err()
+    );
+    let mut rows = conn
+        .query(
+            "SELECT balance_minor FROM employee_loans WHERE id = 901",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        400
+    );
+    drop(rows);
+    conn.execute(
+        "UPDATE employee_reimbursements SET amount_minor = 50 WHERE id = 901",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::db::payroll::reverse_payroll_payment(&conn, 1, 901, &payload, 1)
+        .await
+        .unwrap();
+    let mut rows = conn
+        .query(
+            "SELECT balance_minor, total_repaid_minor FROM employee_loans WHERE id = 901",
+            (),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(
+        (row.get::<i64>(0).unwrap(), row.get::<i64>(1).unwrap()),
+        (500, 0)
+    );
+    drop(rows);
+    let mut rows = conn
+        .query(
+            "SELECT status, paid_date FROM employee_reimbursements WHERE id = 901",
+            (),
+        )
+        .await
+        .unwrap();
+    let row = rows.next().await.unwrap().unwrap();
+    assert_eq!(row.get::<String>(0).unwrap(), "APPROVED");
+    assert_eq!(row.get::<Option<String>>(1).unwrap(), None);
 }

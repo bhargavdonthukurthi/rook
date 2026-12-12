@@ -33,11 +33,6 @@ export function roleLabel(role: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
 }
 
-function isApplePlatform(): boolean {
-  if (typeof navigator === "undefined") return false;
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-}
-
 export function GlobalSearchButton({ onOpen }: { onOpen: () => void }) {
   return (
     <Button
@@ -48,10 +43,7 @@ export function GlobalSearchButton({ onOpen }: { onOpen: () => void }) {
       onClick={onOpen}
     >
       <Search aria-hidden="true" />
-      <span className="header-search-label">Search</span>
-      <kbd className="header-search-keys" aria-hidden="true">
-        {isApplePlatform() ? "⌘K" : "Ctrl K"}
-      </kbd>
+      <span className="header-search-label">Search workspace</span>
     </Button>
   );
 }
@@ -101,7 +93,7 @@ export function AccountMenu({ account }: { account: WorkspaceAccount }) {
         <Button
           variant="ghost"
           className="account-trigger"
-          aria-label="Account menu"
+          aria-label={`Account menu ${initials}`}
         >
           <span className="account-avatar" aria-hidden="true">
             {initials}

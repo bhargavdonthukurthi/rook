@@ -33,10 +33,10 @@ test("owner header links real settings routes without prefetching notifications 
   ).toHaveLength(1);
   expect(notifications).toBe(0);
   await user.click(
-    within(header).getByRole("button", { name: "Account menu" }),
+    within(header).getByRole("button", { name: /Account menu/ }),
   );
   // The account control is a real menu now, and the role is shown as a label ("Owner").
-  const menu = await screen.findByRole("menu", { name: "Account menu" });
+  const menu = await screen.findByRole("menu", { name: /Account menu/ });
   expect(within(menu).getByText("A User")).toBeVisible();
   expect(within(menu).getByText("Owner")).toBeVisible();
   await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
@@ -92,7 +92,7 @@ test("global + quick-create menu shows retail and subcontracting actions by pres
   ]);
   const header = await screen.findByRole("banner");
   const trigger = await within(header).findByRole("button", {
-    name: "Quick create",
+    name: /Quick create/,
   });
   expect(trigger).toBeVisible();
   await user.click(trigger);

@@ -26,7 +26,7 @@ async function login(
 }
 /** The signed-in role is shown as a capitalised label inside the account menu. */
 async function expectRole(page: Page, role: string) {
-  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("button", { name: /Account menu/ }).click();
   await expect(
     page
       .getByRole("menu")

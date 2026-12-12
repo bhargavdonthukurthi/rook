@@ -230,7 +230,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
       defaultValues: { notes: row.notes },
     });
   const editable =
-    role !== "viewer" && !["APPROVED", "PAID"].includes(row.status);
+    role !== "viewer" && !["APPROVED", "PAID", "REVERSED"].includes(row.status);
   const runPath = `/org/${context.orgId}/payroll/${row.payroll_run_id}`;
   const disbursed = row.status === "PAID";
 
@@ -456,7 +456,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 },
                 {
                   label: "Payment",
-                  value: disbursed ? "Disbursed" : "Not yet disbursed",
+                  value: disbursed ? "Recorded paid" : "Not yet recorded paid",
                 },
               ]}
             />

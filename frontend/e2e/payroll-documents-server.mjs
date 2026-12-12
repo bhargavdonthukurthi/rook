@@ -151,7 +151,7 @@ createServer(async (req, res) => {
         key: req.headers["idempotency-key"] ?? null,
       });
       const org = Number(p.split("/")[4]),
-        modules = options.modules ?? ["employees", "letters", "doc_stamper"];
+        modules = options.modules ?? ["employees", "payroll", "letters", "doc_stamper"];
       // Match backend/app/idempotency.py: org + human principal + opaque key;
       // fingerprint method/path/query/raw body; reserve before the business handler.
       const key = req.headers["idempotency-key"];

@@ -1241,7 +1241,16 @@ pub async fn restore_employee(
     user_id: Option<i64>,
     employee_id: i64,
 ) -> Result<Value, AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let employee = get_employee(db, org_id, employee_id, false, false).await?;
+    if employee
+        .get("leaving_date")
+        .and_then(|value| value.as_str())
+        .is_some_and(|date| !date.is_empty())
+    {
+        return Err(AppError::BadRequest(
+            "Update the leaving date before restoring this employee to active status.".to_string(),
+        ));
+    }
     db.execute(
         "UPDATE employees SET status = 'Active', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [

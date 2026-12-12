@@ -107,7 +107,7 @@ test("real login, tenant shell, role controls and form clearing stay usable on d
     page.getByRole("button", { name: "Add member", exact: true }),
   ).not.toBeVisible();
   await expect(page.locator('input[value="Private Draft"]')).not.toBeVisible();
-  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("button", { name: /Account menu/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "Sign in to SoloHQ" }),

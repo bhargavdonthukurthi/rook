@@ -142,7 +142,7 @@ createServer(async (req, res) => {
         meta_json: {},
       };
     else if (path.endsWith("/modules"))
-      result = ["employees", "projects", "payroll"];
+      result = ["employees", "projects", "timesheets", "payroll"];
     else if (path.endsWith("/employees"))
       result =
         orgId === 21

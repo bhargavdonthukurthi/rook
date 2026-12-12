@@ -528,7 +528,7 @@ test("workspace header keeps switching, settings, notifications and account cont
     page.getByRole("textbox", { name: "Legal company name", exact: true }),
   ).toHaveValue("Alpha Workspace");
   const account = page.getByRole("button", {
-    name: "Account menu",
+    name: /Account menu/,
     exact: true,
   });
   // The account menu is a real menu: Sign out is a menuitem and theme choices are radio items.

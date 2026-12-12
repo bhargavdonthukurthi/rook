@@ -145,9 +145,8 @@ function DocumentDialog({
           label: typeLabel(value),
         }))}
       />
-      {(
-        ["title", "document_number", "issue_date", "expiry_date"] as const
-      ).map((name) => (
+      {(["title", "document_number", "issue_date", "expiry_date"] as const).map(
+        (name) => (
         <RHFField
           key={name}
           control={form.control}
@@ -162,7 +161,8 @@ function DocumentDialog({
           }
           inputProps={{ type: name.endsWith("_date") ? "date" : undefined }}
         />
-      ))}
+        ),
+      )}
       <RHFSelect
         control={form.control}
         name="status"
@@ -283,8 +283,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
     setDownload(undefined);
   };
   const filtered = (docs.data ?? []).filter(
-    (d) =>
-      d.employee_id === employeeId && (!type || d.document_type === type),
+    (d) => d.employee_id === employeeId && (!type || d.document_type === type),
   );
   const manage = canManage(role);
   return (
@@ -294,9 +293,11 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
       {receipt && docs.isError && (
         <InlineAlert tone="warning">
           {receipt.filename} uploaded (file {receipt.id}). The upload is saved;
-          compliance visibility could not refresh. Use Refresh file
-          visibility.
+          compliance visibility could not refresh. Use Refresh file visibility.
         </InlineAlert>
+      )}
+      {receipt && !docs.isError && (
+        <InlineAlert tone="success">{receipt.filename} uploaded.</InlineAlert>
       )}
       <DetailPanel
         title="Documents & compliance"
@@ -356,7 +357,10 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
               header: "Type",
               cell: ({ row }) => typeLabel(row.original.document_type),
             }),
-            tableTokenColumn({ accessorKey: "document_number_masked", header: "Number" }),
+            tableTokenColumn({
+              accessorKey: "document_number_masked",
+              header: "Number",
+            }),
             tableTokenColumn({
               accessorKey: "issue_date",
               header: "Issued",
@@ -438,7 +442,8 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                                 icon: <Trash2 />,
                                 destructive: true,
                                 disabled: pending || action.pending,
-                                onSelect: () => setRemoving({ document: doc }),
+                                  onSelect: () =>
+                                    setRemoving({ document: doc }),
                               },
                             ]}
                           />
@@ -454,7 +459,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
           ]}
         />
       </DetailPanel>
-      <DetailPanel title="Employee files">
+      <DetailPanel title="Upload and other files">
         {role !== "viewer" && (
           <FileUpload
             label="Upload employee verification file"
@@ -473,15 +478,18 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
           mode="client"
           variant="embedded"
           label="Employee files"
-          data={known}
+          data={known.filter(
+            (file) =>
+              !(docs.data ?? []).some((doc) => doc.attachment_id === file.id),
+          )}
           getRowId={(r) => String(r.id)}
           loading={attachments.isPending}
           error={
             attachments.isError ? safeMessage(attachments.error) : undefined
           }
           onRetry={() => void attachments.refetch()}
-          emptyTitle="No files uploaded"
-          emptyDescription="Uploaded verification files appear here."
+          emptyTitle="No other files"
+          emptyDescription="Files linked to a compliance document appear in the documents list above."
           columns={[
             tableTextColumn({ accessorKey: "filename", header: "File" }),
             tableTokenColumn({

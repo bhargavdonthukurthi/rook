@@ -204,7 +204,7 @@ export function QuickCreateMenu({
           variant="primary"
           size="md"
           className="header-quick-create w-9 px-0 sm:w-auto sm:px-3"
-          aria-label="Quick create"
+          aria-label="Quick create New"
           title="Quick create"
         >
           <Plus size={16} strokeWidth={2.25} aria-hidden="true" />

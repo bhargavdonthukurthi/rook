@@ -41,10 +41,15 @@ export function ListPage({
   children,
   metrics,
   filters,
+  className,
   ...header
-}: PageProps & { metrics?: ReactNode; filters?: ReactNode }) {
+}: PageProps & {
+  metrics?: ReactNode;
+  filters?: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="page page-list">
+    <div className={cn("page page-list", className)}>
       <PageHeader {...header} />
       {metrics}
       {filters}
@@ -196,8 +201,6 @@ export function SettingsLayout({
   className,
 }: PageProps & { className?: string }) {
   return (
-    <div className={cn("page settings-page-layout", className)}>
-      {children}
-    </div>
+    <div className={cn("page settings-page-layout", className)}>{children}</div>
   );
 }

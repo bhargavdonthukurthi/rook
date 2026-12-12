@@ -1,11 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import {
-  MoreHorizontal,
-  Pencil,
-  Clock,
-  User,
-} from "lucide-react";
+import { MoreHorizontal, Pencil, Clock, User } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
@@ -170,11 +165,7 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
     link("Work email", `mailto:${row.email}`, row.email),
     link("Personal email", `mailto:${row.personal_email}`, row.personal_email),
     link("Primary phone", `tel:${row.phone}`, row.phone),
-    link(
-      "Alternate phone",
-      `tel:${row.alternate_phone}`,
-      row.alternate_phone,
-    ),
+    link("Alternate phone", `tel:${row.alternate_phone}`, row.alternate_phone),
     text("Nationality", row.nationality),
     text("Work location", row.work_location),
     {
@@ -185,7 +176,10 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
     },
   ];
   const statutory: DetailGridItem[] = [
-    { label: "Current status", value: <StatusBadge domain="employee" value={row.status} /> },
+    {
+      label: "Current status",
+      value: <StatusBadge domain="employee" value={row.status} />,
+    },
     text("Worker type", workerTypeLabels[row.worker_type]),
     text("Employment type", row.employment_type, true),
     sealed(
@@ -195,10 +189,18 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
         row.salary == null ? (
           "Not configured"
         ) : (
+          <>
           <MoneyText
             minor={toMinor(row.salary, exponentForCurrency(currency))}
             currency={currency}
           />
+            {row.active_compensation?.pay_type && (
+              <span className="text-secondary">
+                {" "}
+                / {row.active_compensation.pay_type.replaceAll("_", " ")}
+              </span>
+            )}
+          </>
         ),
       ),
     ),
@@ -207,10 +209,7 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
       "Passport number",
       text("Passport number", row.passport_number || "Not set"),
     ),
-    sealed(
-      "Date of birth",
-      date("Date of birth", row.date_of_birth),
-    ),
+    sealed("Date of birth", date("Date of birth", row.date_of_birth)),
     date("Passport expiry", row.passport_expiry),
     date("Joined date", row.joining_date),
     date("Probation end date", row.probation_end_date),
@@ -221,11 +220,17 @@ export function EmployeeOverview({ employee }: { employee: Employee }) {
   return (
     <div className="page-content">
       <DetailPanel title="Personal and contact information">
-        <DetailGrid aria-label="Personal and contact information" items={personal} />
+        <DetailGrid
+          aria-label="Personal and contact information"
+          items={personal}
+        />
       </DetailPanel>
 
       <DetailPanel title="Employment and statutory identity">
-        <DetailGrid aria-label="Employment and statutory identity" items={statutory} />
+        <DetailGrid
+          aria-label="Employment and statutory identity"
+          items={statutory}
+        />
 
         {employee.pii_unavailable && (
           <InlineAlert tone="error">
@@ -302,7 +307,8 @@ function ReportingLines({ employee }: { employee: Employee }) {
                 <Link to={`${base}/${employee.manager_id}`}>
                   {manager
                     ? employeeDisplayName(manager)
-                    : employee.manager_name || `Employee #${employee.manager_id}`}
+                    : employee.manager_name ||
+                      `Employee #${employee.manager_id}`}
                 </Link>
                 <span className="text-secondary">
                   {manager?.role || "Manager"}
@@ -342,7 +348,11 @@ function ReportingLines({ employee }: { employee: Employee }) {
                 const displayName = employeeDisplayName(r);
                 return (
                   <div key={r.id} className="reporting-line">
-                    <WorkerAvatar name={displayName} status={r.status} size="sm" />
+                    <WorkerAvatar
+                      name={displayName}
+                      status={r.status}
+                      size="sm"
+                    />
                     <div className="reporting-line-text">
                       <Link to={`${base}/${r.id}`}>{displayName}</Link>
                       <span className="text-secondary">
@@ -454,7 +464,10 @@ function RecordError({
         description={message}
         onRetry={onRetry}
         action={
-          <Link to={list} className={cn(buttonVariants({ variant: "secondary" }))}>
+          <Link
+            to={list}
+            className={cn(buttonVariants({ variant: "secondary" }))}
+          >
             Back to employees
           </Link>
         }
@@ -513,7 +526,9 @@ function Profile({ id }: { id: number }) {
     },
     {
       label: "Joined",
-      value: row.joining_date ? <DateText value={row.joining_date} /> : undefined,
+      value: row.joining_date ? (
+        <DateText value={row.joining_date} />
+      ) : undefined,
     },
   ];
 
@@ -522,10 +537,7 @@ function Profile({ id }: { id: number }) {
   const destructive = lifecycle.filter((item) => item.destructive);
 
   return (
-    <Tabs
-      value={tab}
-      onValueChange={(next) => setTab(next as ProfileTab)}
-    >
+    <Tabs value={tab} onValueChange={(next) => setTab(next as ProfileTab)}>
       <RecordPage
         breadcrumbs={
           <Breadcrumbs
@@ -577,7 +589,10 @@ function Profile({ id }: { id: number }) {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     {regular.map((item) => (
-                      <DropdownMenuItem key={item.label} onSelect={item.onSelect}>
+                      <DropdownMenuItem
+                        key={item.label}
+                        onSelect={item.onSelect}
+                      >
                         {item.label}
                       </DropdownMenuItem>
                     ))}
@@ -661,7 +676,9 @@ export default function EmployeePage() {
   const { context } = useWorkspace();
   const id = Number(employeeId);
   if (!Number.isSafeInteger(id) || id <= 0)
-    return <RecordError message="Invalid employee ID provided." crumb="Invalid ID" />;
+    return (
+      <RecordError message="Invalid employee ID provided." crumb="Invalid ID" />
+    );
   return (
     <Profile
       key={`${context.sessionKey}:${context.userId}:${context.generation}:${context.orgId}:${id}`}
@@ -669,4 +686,3 @@ export default function EmployeePage() {
     />
   );
 }
-

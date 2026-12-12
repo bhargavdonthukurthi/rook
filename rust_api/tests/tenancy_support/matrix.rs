@@ -223,6 +223,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/payroll-runs/{run_id}/approve"),
     ("POST", "/payroll-runs/{run_id}/pay"),
     ("POST", "/payroll-runs/{run_id}/cancel"),
+    ("POST", "/payroll-runs/{run_id}/reverse-payment"),
     ("GET", "/payslips"),
     ("GET", "/payslips/{payslip_id}"),
     ("PUT", "/payslips/{payslip_id}"),
@@ -956,6 +957,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         "/payroll-runs/{run_id}/approve",
         None,
         &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/payroll-runs/{run_id}/reverse-payment",
+        Some(r#"{"no_payment_sent":true,"reason":"test"}"#),
+        &["admin", "member", "viewer", "cashier"],
     ),
     // Read floor (owner/admin/member/viewer): cashier is refused
     ("GET", "/documents", None, &["cashier"]),

@@ -9,6 +9,7 @@ import {
   Badge,
   Breadcrumbs,
   Button,
+  Checkbox,
   buttonVariants,
   ConfirmDialog,
   CurrencyAmount,
@@ -26,6 +27,7 @@ import {
   RHFTextarea,
   RowActions,
   StatusBadge,
+  Textarea,
   selectionColumn,
   tableAmountColumn,
   tableTextColumn,
@@ -36,6 +38,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
+import { saveBlob } from "../../api/exports";
 import { ApiError, safeMessage } from "../../api/errors";
 import { formatHours } from "../../domain/number-format";
 import { useMonthlyTimesheets } from "../timesheets/public";
@@ -58,7 +61,7 @@ const PATH_STEPS = [
   { id: "DRAFT", label: "Draft" },
   { id: "CALCULATED", label: "Calculated" },
   { id: "APPROVED", label: "Approved" },
-  { id: "PAID", label: "Disbursed" },
+  { id: "PAID", label: "Recorded paid" },
 ];
 
 export default function RunPage() {
@@ -171,7 +174,7 @@ function RunOwner({ id }: { id: number }) {
 
   const actions = payrollActions(run.status, role),
     blocked = cmd.state.required,
-    isCancelled = run.status === "CANCELLED",
+    isCancelled = run.status === "CANCELLED" || run.status === "REVERSED",
     canApprove = actions.includes("approve");
 
   const perform = (kind: "calculate" | "approve" | "cancel" | "delete") =>
@@ -251,7 +254,12 @@ function RunOwner({ id }: { id: number }) {
           destructive: true,
           disabled: cmd.pending,
           onSelect: () => setDialog(kind),
-        }));
+        })).concat(role === "owner" && run.status === "PAID" ? [{
+          label: "Reverse payment record",
+          destructive: true,
+          disabled: cmd.pending,
+          onSelect: () => setDialog("reverse"),
+        }] : []);
   const headerActions = (
     <>
       <Button
@@ -285,7 +293,7 @@ function RunOwner({ id }: { id: number }) {
       {!blocked && actions.includes("pay") && (
         <Button onClick={() => setDialog("pay")}>
           <CreditCard aria-hidden="true" />
-          Disburse payroll
+          Record payment
         </Button>
       )}
     </>
@@ -379,7 +387,9 @@ function RunOwner({ id }: { id: number }) {
     >
       {isCancelled && (
         <InlineAlert tone="warning">
-          This pay run was cancelled, and so were its payslips.
+          {run.status === "REVERSED"
+            ? "This payment record was reversed. Create a new pay run to correct it."
+            : "This pay run was cancelled, and so were its payslips."}
         </InlineAlert>
       )}
       {blocked && (
@@ -488,7 +498,62 @@ function RunOwner({ id }: { id: number }) {
         </DetailPanel>
       )}
 
-      <DetailPanel title="Payslips" count={slips.data?.length ?? 0}>
+      <DetailPanel
+        title="Payslips"
+        count={slips.data?.length ?? 0}
+        actions={
+          canManage(role) && slips.data?.length ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const header = [
+                  "Employee",
+                  "Employee code",
+                  "Period start",
+                  "Period end",
+                  "Currency",
+                  "Gross (minor units)",
+                  "Deductions (minor units)",
+                  "Reimbursements (minor units)",
+                  "Net (minor units)",
+                  "Payment reference",
+                ];
+                const rows = slips.data!.map((slip) => [
+                  slip.employee_name,
+                  slip.employee_code,
+                  slip.period_start,
+                  slip.period_end,
+                  slip.currency,
+                  slip.gross_pay_minor,
+                  slip.total_deductions_minor,
+                  slip.reimbursements_minor,
+                  slip.net_pay_minor,
+                  run.payment_reference,
+                ]);
+                const csv = [header, ...rows]
+                  .map((row) =>
+                    row
+                      .map((cell) => {
+                        const value = String(cell ?? "");
+                        const safe = /^[\s]*[-=+@]/.test(value)
+                          ? "'" + value
+                          : value;
+                        return '"' + safe.replaceAll('"', '""') + '"';
+                      })
+                      .join(","),
+                  )
+                  .join("\r\n");
+                saveBlob(
+                  new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+                  `payroll-${run.id}.csv`,
+                );
+              }}
+            >
+              Download payroll CSV
+            </Button>
+          ) : undefined
+        }
+      >
         <p className="text-secondary">
           Hours-based earnings, overtime and deductions for each worker.
         </p>
@@ -678,6 +743,9 @@ function RunOwner({ id }: { id: number }) {
           onPaid={() => void q.refetch()}
         />
       )}
+      {dialog === "reverse" && !blocked && (
+        <ReversePaymentDialog run={run} close={() => setDialog("")} />
+      )}
       {dialog === "override" && (
         <OverrideDialog
           run={run}
@@ -693,6 +761,36 @@ const overrideForm = z.object({
   reason: z.string().trim().min(1, "An override reason is required."),
   ids: z.array(z.number()).min(1, "Select at least one entry."),
 });
+
+function ReversePaymentDialog({ run, close }: { run: PayrollRun; close: () => void }) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const cmd = usePayrollCommand(`run:${run.id}`);
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <FormDialog
+      open
+      title="Reverse payment record"
+      description="Use this only if no payment was sent. Rook will reverse the recorded deductions and reimbursements and preserve the audit history. Create a new pay run to correct it."
+      submitLabel="Reverse payment record"
+      pending={cmd.pending}
+      submitDisabled={!confirmed || !reason.trim() || cmd.state.required}
+      error={cmd.error || undefined}
+      onOpenChange={(open) => { if (!open && !cmd.pending) close(); }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!confirmed || !reason.trim()) return;
+        void cmd.execute("reversePayment", () => payrollApi.reversePayment(store.api, context, run.id, reason.trim()), close);
+      }}
+    >
+      <label htmlFor="reverse-reason">Reason for reversal</label>
+      <Textarea id="reverse-reason" value={reason} maxLength={500} required onChange={(event) => setReason(event.target.value)} />
+      <Checkbox checked={confirmed} onCheckedChange={setConfirmed} label="I confirm that no payment was sent outside Rook." />
+      {cmd.state.required && <InlineAlert tone="warning">The result could not be confirmed. Close this dialog and check the pay run before trying again.</InlineAlert>}
+    </FormDialog>
+  );
+}
 
 function OverrideDialog({
   run,

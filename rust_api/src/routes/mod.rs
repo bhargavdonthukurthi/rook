@@ -624,6 +624,10 @@ pub fn create_router(state: AppState) -> Router {
             post(payroll::cancel_payroll_run_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/reverse-payment",
+            post(payroll::reverse_payroll_payment_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/payslips",
             get(payroll::list_payslips_handler),
         )

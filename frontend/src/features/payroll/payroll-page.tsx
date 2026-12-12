@@ -39,6 +39,7 @@ const STATUS_FILTERS = [
   "APPROVED",
   "PAID",
   "CANCELLED",
+  "REVERSED",
 ] as const;
 const statusOptionLabel = (value: string) =>
   value === "ALL" ? "All statuses" : statusLabel("payroll", value);
@@ -320,7 +321,7 @@ function PayrollSummary({
       <StatCard
         label="Total pay runs"
         value={rows.length}
-        scope={`${paidCount} disbursed to date`}
+        scope={`${paidCount} recorded paid to date`}
       />
       <StatCard
         label="In review"
@@ -328,13 +329,13 @@ function PayrollSummary({
         scope={`${inReview} draft or calculated, not yet approved`}
       />
       <StatCard
-        label="Ready to disburse"
+        label="Ready to record"
         value={approved}
         scope={`${approved} approved, awaiting payment`}
       />
       <StatCard
-        label="Disbursed net pay (YTD)"
-        scope={`Paid runs disbursed in ${year}`}
+        label="Recorded net pay (YTD)"
+        scope={`Payments recorded in ${year}`}
         value={
           disbursed.length ? (
             <div>

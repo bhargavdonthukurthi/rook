@@ -429,7 +429,7 @@ pub async fn eligible_employees(
 ) -> Result<Vec<Value>, AppError> {
     let stmt = db
         .prepare(
-            "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND status = 'Active' \
+            "SELECT * FROM employees WHERE org_id = ? AND worker_type = 'employee' AND (status = 'Active' OR (status = 'Terminated' AND leaving_date IS NOT NULL)) \
              AND joining_date <= ? AND (leaving_date IS NULL OR leaving_date >= ?) ORDER BY id ASC",
         )
         .await
@@ -615,10 +615,25 @@ async fn save_payroll_run_in_transaction(
         .get("pay_date")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let mut org_rows = db
+        .query("SELECT currency FROM orgs WHERE id = ?", [org_id])
+        .await?;
+    let org_currency: Option<String> = match org_rows.next().await? {
+        Some(row) => row.get(0).ok(),
+        None => None,
+    };
+    drop(org_rows);
     let currency = payload
         .get("currency")
         .and_then(|v| v.as_str())
+        .filter(|value| !value.is_empty())
+        .or(org_currency.as_deref())
         .unwrap_or("₹");
+    if crate::db::documents::normalize_currency(Some(currency)).is_none() {
+        return Err(AppError::BadRequest(
+            "Payroll currency is invalid.".to_string(),
+        ));
+    }
     let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
 
     let employee_ids: Option<Vec<i64>> = payload.get("employee_ids").and_then(|v| {
@@ -661,7 +676,7 @@ async fn save_payroll_run_in_transaction(
             .get("status")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if ex_status == "APPROVED" || ex_status == "PAID" {
+        if matches!(ex_status, "APPROVED" | "PAID" | "REVERSED") {
             return Err(AppError::BadRequest(
                 "Cannot modify an approved or paid payroll run".to_string(),
             ));
@@ -797,7 +812,7 @@ pub async fn calculate_payroll_run(
 ) -> Result<Value, AppError> {
     let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "APPROVED" || status == "PAID" {
+    if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
             "Cannot recalculate an approved or paid payroll run".to_string(),
         ));
@@ -811,6 +826,11 @@ pub async fn calculate_payroll_run(
     let run_number = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
     let pay_date = run.get("pay_date").and_then(|v| v.as_str()).unwrap_or("");
     let currency = run.get("currency").and_then(|v| v.as_str()).unwrap_or("₹");
+    if crate::db::documents::normalize_currency(Some(currency)).is_none() {
+        return Err(AppError::BadRequest(
+            "Payroll currency is invalid. Update the run before calculating.".to_string(),
+        ));
+    }
 
     // Overrides
     let override_ids: HashSet<i64> = payload
@@ -1012,6 +1032,17 @@ pub async fn calculate_payroll_run(
         let mut components: Vec<Value> = Vec::new();
 
         if let Some(c) = comp {
+            if let Some(comp_currency) = c.get("currency").and_then(|v| v.as_str()) {
+                if !comp_currency.is_empty()
+                    && crate::db::documents::normalize_currency(Some(comp_currency))
+                        != crate::db::documents::normalize_currency(Some(currency))
+                {
+                    return Err(AppError::BadRequest(format!(
+                        "Compensation currency for {} does not match the payroll currency.",
+                        emp_name
+                    )));
+                }
+            }
             pay_type = c
                 .get("pay_type")
                 .and_then(|v| v.as_str())
@@ -1034,6 +1065,40 @@ pub async fn calculate_payroll_run(
             }
             if let Some(cid) = c.get("id").and_then(|v| v.as_i64()) {
                 components = components_by_comp_id.get(&cid).cloned().unwrap_or_default();
+            }
+        }
+
+        if pay_type != "hourly" && pay_type != "daily" {
+            let joined = emp
+                .get("joining_date")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let left = emp
+                .get("leaving_date")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let starts_during_period = !joined.is_empty() && joined > period_start;
+            let leaves_during_period = !left.is_empty() && left < period_end;
+            let agreement_starts_during_period = comp
+                .and_then(|c| c.get("effective_from"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|date| date > period_start);
+            let agreement_ends_during_period = comp
+                .and_then(|c| c.get("effective_to"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|date| !date.is_empty() && date < period_end);
+            if starts_during_period
+                || leaves_during_period
+                || agreement_starts_during_period
+                || agreement_ends_during_period
+            {
+                exceptions.push(json!({
+                    "type": "PARTIAL_PERIOD_PAY",
+                    "employee_id": emp_id,
+                    "employee_name": emp_name,
+                    "message": format!("{} has a partial employment or compensation period. The calculation uses the full salary; review it before approval.", emp_name),
+                    "entry_ids": [],
+                }));
             }
         }
 
@@ -1110,6 +1175,17 @@ pub async fn calculate_payroll_run(
                 )
                 .await?;
 
+                if let Some(rate_currency) = rate_res.get("currency").and_then(|v| v.as_str()) {
+                    if !rate_currency.is_empty()
+                        && crate::db::documents::normalize_currency(Some(rate_currency))
+                            != crate::db::documents::normalize_currency(Some(currency))
+                    {
+                        return Err(AppError::BadRequest(format!(
+                            "A timesheet rate for {} uses a different currency from the payroll run.",
+                            emp_name
+                        )));
+                    }
+                }
                 let entry_rate_m = rate_res
                     .get("rate_minor")
                     .and_then(|v| v.as_i64())
@@ -1149,20 +1225,33 @@ pub async fn calculate_payroll_run(
                     let ot_mult = comp
                         .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
                         .unwrap_or(1.5);
-                    let eff_ot_rate = ((entry_rate_m as f64) * ot_mult).round() as i64;
+                    let resolved_overtime = rate_res
+                        .get("overtime_rate_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let fixed_overtime = if resolved_overtime > 0 {
+                        resolved_overtime
+                    } else {
+                        overtime_rate_minor
+                    };
+                    let eff_ot_rate = if fixed_overtime > 0 {
+                        fixed_overtime
+                    } else {
+                        ((entry_rate_m as f64) * ot_mult).round() as i64
+                    };
                     let ot_amt = ((t_ot * (eff_ot_rate as f64)).round()) as i64;
                     ot_pay += ot_amt;
                     line_items.push(json!({
                         "category": "EARNING",
-                        "name": format!("Overtime Pay ({:.1} hrs @ {:.1}x)", t_ot, ot_mult),
+                        "name": format!("Overtime Pay ({:.1} hrs)", t_ot),
                         "amount_minor": ot_amt,
                         "unit": "HOURS",
                         "quantity": t_ot,
                         "base_rate_minor": entry_rate_m,
-                        "multiplier": ot_mult,
+                        "multiplier": if fixed_overtime > 0 { 1.0 } else { ot_mult },
                         "effective_rate_minor": eff_ot_rate,
                         "rate_source": entry_source,
-                        "rule_used": format!("Overtime {:.1}x Multiplier", ot_mult),
+                        "rule_used": if fixed_overtime > 0 { "Fixed overtime rate".to_string() } else { format!("Overtime {:.1}x Multiplier", ot_mult) },
                         "source_type": "timesheet",
                         "source_ids": [tid],
                         "work_dates": [w_date],
@@ -1173,12 +1262,17 @@ pub async fn calculate_payroll_run(
             }
         } else if pay_type == "daily" {
             let mut days_count: f64 = 0.0;
+            let mut hours_by_date: HashMap<&str, f64> = HashMap::new();
             for t in &payable_ts {
                 let th = t.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 total_reg_hours += th;
-                if th >= 8.0 {
+                let date = t.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
+                *hours_by_date.entry(date).or_default() += th;
+            }
+            for th in hours_by_date.values() {
+                if *th >= 8.0 {
                     days_count += 1.0;
-                } else if th >= 4.0 {
+                } else if *th >= 4.0 {
                     days_count += 0.5;
                 }
             }
@@ -1318,7 +1412,6 @@ pub async fn calculate_payroll_run(
         let gross = basic_pay + allowances + ot_pay;
 
         // Statutory Deductions
-        let mut statutory: i64 = 0;
         for c in &components {
             let c_type = c
                 .get("component_type")
@@ -1335,7 +1428,6 @@ pub async fn calculate_payroll_run(
                 } else {
                     raw_amt
                 };
-                statutory += amt;
                 line_items.push(json!({
                     "category": "DEDUCTION",
                     "name": c_name,
@@ -1357,7 +1449,6 @@ pub async fn calculate_payroll_run(
         }
 
         // Loss of Pay (LOP)
-        let mut lop_ded: i64 = 0;
         if pay_type == "monthly_with_lop" {
             let emp_leaves = leaves_by_emp.get(&emp_id).cloned().unwrap_or_default();
             let mut total_unpaid_days: f64 = 0.0;
@@ -1380,7 +1471,7 @@ pub async fn calculate_payroll_run(
                     (period_workdays as f64).max(1.0)
                 };
                 let daily_ded_rate = ((base_rate_minor as f64) / lop_divisor).round() as i64;
-                lop_ded = ((total_unpaid_days * (daily_ded_rate as f64)).round()) as i64;
+                let lop_ded = ((total_unpaid_days * (daily_ded_rate as f64)).round()) as i64;
                 line_items.push(json!({
                     "category": "DEDUCTION",
                     "name": format!("Loss of Pay (LOP - {:.1} days / Divisor: {})", total_unpaid_days, lop_divisor as i64),
@@ -1403,8 +1494,18 @@ pub async fn calculate_payroll_run(
 
         // Advances
         let emp_advs = advances_by_emp.get(&emp_id).cloned().unwrap_or_default();
-        let mut adv_ded: i64 = 0;
         for adv in &emp_advs {
+            if let Some(source_currency) = adv.get("currency").and_then(|v| v.as_str()) {
+                if !source_currency.is_empty()
+                    && crate::db::documents::normalize_currency(Some(source_currency))
+                        != crate::db::documents::normalize_currency(Some(currency))
+                {
+                    return Err(AppError::BadRequest(format!(
+                        "A financial record for {} uses a different currency from the payroll run.",
+                        emp_name
+                    )));
+                }
+            }
             let amt_m = adv
                 .get("amount_minor")
                 .and_then(|v| v.as_i64())
@@ -1444,7 +1545,6 @@ pub async fn calculate_payroll_run(
             };
 
             if ded > 0 {
-                adv_ded += ded;
                 line_items.push(json!({
                     "category": "DEDUCTION",
                     "name": format!("Advance Repayment ({})", adv_num),
@@ -1456,6 +1556,7 @@ pub async fn calculate_payroll_run(
                     "effective_rate_minor": ded,
                     "rate_source": "ADVANCE_RECOVERY",
                     "rule_used": format!("Recovery Method {}", method),
+                    "source_balance_minor": rem,
                     "source_type": "advance",
                     "source_ids": [adv_id],
                     "work_dates": [],
@@ -1467,8 +1568,18 @@ pub async fn calculate_payroll_run(
 
         // Loans
         let emp_loans = loans_by_emp.get(&emp_id).cloned().unwrap_or_default();
-        let mut loan_ded: i64 = 0;
         for ln in &emp_loans {
+            if let Some(source_currency) = ln.get("currency").and_then(|v| v.as_str()) {
+                if !source_currency.is_empty()
+                    && crate::db::documents::normalize_currency(Some(source_currency))
+                        != crate::db::documents::normalize_currency(Some(currency))
+                {
+                    return Err(AppError::BadRequest(format!(
+                        "A financial record for {} uses a different currency from the payroll run.",
+                        emp_name
+                    )));
+                }
+            }
             let bal = ln
                 .get("balance_minor")
                 .and_then(|v| v.as_i64())
@@ -1482,7 +1593,6 @@ pub async fn calculate_payroll_run(
 
             let ded = bal.min(emi);
             if ded > 0 {
-                loan_ded += ded;
                 line_items.push(json!({
                     "category": "DEDUCTION",
                     "name": format!("Loan Installment ({})", ln_num),
@@ -1494,6 +1604,7 @@ pub async fn calculate_payroll_run(
                     "effective_rate_minor": ded,
                     "rate_source": "LOAN_RECOVERY",
                     "rule_used": "Loan Monthly Installment",
+                    "source_balance_minor": bal,
                     "source_type": "loan",
                     "source_ids": [ln_id],
                     "work_dates": [],
@@ -1503,7 +1614,48 @@ pub async fn calculate_payroll_run(
             }
         }
 
-        let tot_ded = gross.min(statutory + lop_ded + adv_ded + loan_ded);
+        // Allocate deductions in their displayed order so recovery postings match the
+        // actual deduction when the worker has insufficient gross pay.
+        let mut available = gross.max(0);
+        let mut statutory = 0;
+        let mut lop_ded = 0;
+        let mut adv_ded = 0;
+        let mut loan_ded = 0;
+        for item in &mut line_items {
+            if item.get("category").and_then(|v| v.as_str()) != Some("DEDUCTION") {
+                continue;
+            }
+            let requested = item
+                .get("amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                .max(0);
+            let applied = requested.min(available);
+            available -= applied;
+            item["amount_minor"] = json!(applied);
+            item["base_rate_minor"] = json!(applied);
+            item["effective_rate_minor"] = json!(applied);
+            match item
+                .get("reference_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+            {
+                "advance" => adv_ded += applied,
+                "loan" => loan_ded += applied,
+                "leave" => lop_ded += applied,
+                _ => statutory += applied,
+            }
+            if applied < requested {
+                exceptions.push(json!({
+                    "type": "DEDUCTION_CAPPED",
+                    "employee_id": emp_id,
+                    "employee_name": emp_name,
+                    "message": format!("A deduction for {} was reduced to the available gross pay. The remaining balance is still owed.", emp_name),
+                    "entry_ids": [],
+                }));
+            }
+        }
+        let tot_ded = statutory + lop_ded + adv_ded + loan_ded;
 
         // Reimbursements
         let emp_reims = reimbursements_by_emp
@@ -1512,6 +1664,17 @@ pub async fn calculate_payroll_run(
             .unwrap_or_default();
         let mut reim: i64 = 0;
         for rm in &emp_reims {
+            if let Some(source_currency) = rm.get("currency").and_then(|v| v.as_str()) {
+                if !source_currency.is_empty()
+                    && crate::db::documents::normalize_currency(Some(source_currency))
+                        != crate::db::documents::normalize_currency(Some(currency))
+                {
+                    return Err(AppError::BadRequest(format!(
+                        "A financial record for {} uses a different currency from the payroll run.",
+                        emp_name
+                    )));
+                }
+            }
             let amt = rm.get("amount_minor").and_then(|v| v.as_i64()).unwrap_or(0);
             let c_num = rm
                 .get("claim_number")
@@ -1530,6 +1693,7 @@ pub async fn calculate_payroll_run(
                 "multiplier": 1.0,
                 "effective_rate_minor": amt,
                 "rate_source": "REIMBURSEMENT_CLAIM",
+                "source_currency": rm.get("currency").and_then(|v| v.as_str()).unwrap_or(""),
                 "rule_used": "Approved Expense Claim",
                 "source_type": "reimbursement",
                 "source_ids": [r_id],
@@ -1714,24 +1878,42 @@ pub async fn pay_payroll_run(
     let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
     let title = run.get("title").and_then(|v| v.as_str()).unwrap_or("");
 
-    let stmt = db
-        .prepare("SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?")
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let mut rows = stmt
-        .query([
-            libsql::Value::Integer(org_id),
-            libsql::Value::Integer(run_id),
-        ])
+    let mut rows = tx
+        .query(
+            "SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?",
+            [
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(run_id),
+            ],
+        )
         .await?;
-
     let mut payslips = Vec::new();
     while let Some(r) = rows.next().await? {
         payslips.push(row_to_json(&r)?);
     }
+    drop(rows);
 
-    let tx = db
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+    let mut overlap_rows = tx
+        .query(
+            "SELECT other.employee_id FROM payslips current_slip \
+             JOIN payslips other ON other.org_id = current_slip.org_id AND other.employee_id = current_slip.employee_id \
+             JOIN payroll_runs other_run ON other_run.org_id = other.org_id AND other_run.id = other.payroll_run_id \
+             JOIN payroll_runs current_run ON current_run.org_id = current_slip.org_id AND current_run.id = current_slip.payroll_run_id \
+             WHERE current_slip.org_id = ? AND current_slip.payroll_run_id = ? \
+             AND other_run.id != current_run.id AND other_run.status = 'PAID' \
+             AND other_run.period_start <= current_run.period_end AND other_run.period_end >= current_run.period_start LIMIT 1",
+            [libsql::Value::Integer(org_id), libsql::Value::Integer(run_id)],
+        )
         .await?;
+    if overlap_rows.next().await?.is_some() {
+        return Err(AppError::Conflict(
+            "A worker in this run already has paid payroll for an overlapping period.".to_string(),
+        ));
+    }
+    drop(overlap_rows);
 
     let paid_updated = tx
         .execute(
@@ -1792,17 +1974,39 @@ pub async fn pay_payroll_run(
             if ref_type == "advance" && ref_id > 0 && amt > 0 {
                 let mut adv_rows = tx
                     .query(
-                        "SELECT amount_minor, repaid_amount_minor FROM employee_advances WHERE id = ? AND org_id = ?",
+                        "SELECT amount_minor, repaid_amount_minor, employee_id, status, currency FROM employee_advances WHERE id = ? AND org_id = ?",
                         [libsql::Value::Integer(ref_id), libsql::Value::Integer(org_id)],
                     )
                     .await?;
                 let capped_amt = if let Some(r) = adv_rows.next().await? {
                     let total_m: i64 = r.get(0)?;
                     let rep_m: i64 = r.get(1)?;
-                    amt.min((total_m - rep_m).max(0))
+                    let balance = (total_m - rep_m).max(0);
+                    let owner: i64 = r.get(2)?;
+                    let status: String = r.get(3)?;
+                    let source_currency: String = r.get(4)?;
+                    let expected = item.get("source_balance_minor").and_then(|v| v.as_i64());
+                    if expected != Some(balance)
+                        || owner != emp_id
+                        || !matches!(status.as_str(), "DISBURSED" | "PARTIALLY_REPAID")
+                        || (!source_currency.is_empty()
+                            && crate::db::documents::normalize_currency(Some(&source_currency))
+                                != crate::db::documents::normalize_currency(Some(run_curr)))
+                    {
+                        return Err(AppError::Conflict(
+                            "An advance balance changed after calculation. Cancel this pay run and create a new one before recording payment.".to_string(),
+                        ));
+                    }
+                    amt.min(balance)
                 } else {
                     0
                 };
+                drop(adv_rows);
+                if capped_amt != amt {
+                    return Err(AppError::Conflict(
+                        "An employee balance changed after payroll calculation. Cancel this pay run and create a new one before recording payment.".to_string(),
+                    ));
+                }
                 if capped_amt > 0 {
                     tx.execute(
                         "UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor + ?, \
@@ -1836,7 +2040,7 @@ pub async fn pay_payroll_run(
             } else if ref_type == "loan" && ref_id > 0 && amt > 0 {
                 let mut ln_rows = tx
                     .query(
-                        "SELECT balance_minor FROM employee_loans WHERE id = ? AND org_id = ?",
+                        "SELECT balance_minor, employee_id, status, currency FROM employee_loans WHERE id = ? AND org_id = ?",
                         [
                             libsql::Value::Integer(ref_id),
                             libsql::Value::Integer(org_id),
@@ -1845,10 +2049,32 @@ pub async fn pay_payroll_run(
                     .await?;
                 let capped_amt = if let Some(r) = ln_rows.next().await? {
                     let bal_m: i64 = r.get(0)?;
-                    amt.min(bal_m.max(0))
+                    let balance = bal_m.max(0);
+                    let owner: i64 = r.get(1)?;
+                    let status: String = r.get(2)?;
+                    let source_currency: String = r.get(3)?;
+                    let expected = item.get("source_balance_minor").and_then(|v| v.as_i64());
+                    if expected != Some(balance)
+                        || owner != emp_id
+                        || status != "ACTIVE"
+                        || (!source_currency.is_empty()
+                            && crate::db::documents::normalize_currency(Some(&source_currency))
+                                != crate::db::documents::normalize_currency(Some(run_curr)))
+                    {
+                        return Err(AppError::Conflict(
+                            "A loan balance changed after calculation. Cancel this pay run and create a new one before recording payment.".to_string(),
+                        ));
+                    }
+                    amt.min(balance)
                 } else {
                     0
                 };
+                drop(ln_rows);
+                if capped_amt != amt {
+                    return Err(AppError::Conflict(
+                        "An employee balance changed after payroll calculation. Cancel this pay run and create a new one before recording payment.".to_string(),
+                    ));
+                }
                 if capped_amt > 0 {
                     tx.execute(
                         "UPDATE employee_loans SET total_repaid_minor = total_repaid_minor + ?, \
@@ -1882,16 +2108,25 @@ pub async fn pay_payroll_run(
                     .await?;
                 }
             } else if ref_type == "reimbursement" && ref_id > 0 {
-                tx.execute(
+                let updated = tx.execute(
                     "UPDATE employee_reimbursements SET status = 'PAID', paid_date = ?, updated_at = datetime('now') \
-                     WHERE id = ? AND org_id = ? AND status = 'APPROVED'",
+                     WHERE id = ? AND org_id = ? AND employee_id = ? AND amount_minor = ? \
+                     AND UPPER(COALESCE(currency, '')) = UPPER(?) AND status = 'APPROVED'",
                     [
                         libsql::Value::Text(paid_date.clone()),
                         libsql::Value::Integer(ref_id),
                         libsql::Value::Integer(org_id),
+                        libsql::Value::Integer(emp_id),
+                        libsql::Value::Integer(amt),
+                        libsql::Value::Text(item.get("source_currency").and_then(|v| v.as_str()).unwrap_or(run_curr).to_string()),
                     ],
                 )
                 .await?;
+                if updated != 1 {
+                    return Err(AppError::Conflict(
+                        "A reimbursement changed after payroll calculation. Cancel this pay run and create a new one before recording payment.".to_string(),
+                    ));
+                }
                 tx.execute(
                     "INSERT INTO employee_ledger ( \
                         org_id, employee_id, entry_date, entry_type, amount_minor, \
@@ -1949,6 +2184,162 @@ pub async fn pay_payroll_run(
     get_payroll_run(db, org_id, run_id).await
 }
 
+/// Reverse only a mistaken record, never a transfer made outside Rook.
+pub async fn reverse_payroll_payment(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    payload: &Value,
+    user_id: i64,
+) -> Result<Value, AppError> {
+    if payload.get("no_payment_sent").and_then(Value::as_bool) != Some(true) {
+        return Err(AppError::BadRequest(
+            "Confirm that no payment was sent outside Rook.".into(),
+        ));
+    }
+    let reason = payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if reason.is_empty() || reason.len() > 500 {
+        return Err(AppError::BadRequest(
+            "Provide a reason of up to 500 characters.".into(),
+        ));
+    }
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut run_rows = tx
+        .query(
+            "SELECT status, currency, paid_date FROM payroll_runs WHERE id = ? AND org_id = ?",
+            [run_id, org_id],
+        )
+        .await?;
+    let (status, currency, paid_date): (String, String, String) = match run_rows.next().await? {
+        Some(row) => (
+            row.get(0)?,
+            row.get(1)?,
+            row.get::<Option<String>>(2)?.unwrap_or_default(),
+        ),
+        None => return Err(AppError::NotFound),
+    };
+    drop(run_rows);
+    if status != "PAID" {
+        return Err(AppError::Conflict(
+            "Only a paid payroll record can be reversed.".into(),
+        ));
+    }
+    let mut rows = tx
+        .query(
+            "SELECT * FROM payslips WHERE org_id = ? AND payroll_run_id = ?",
+            [org_id, run_id],
+        )
+        .await?;
+    let mut slips = Vec::new();
+    while let Some(row) = rows.next().await? {
+        slips.push(row_to_json(&row)?);
+    }
+    drop(rows);
+    for slip in slips {
+        let employee_id = slip.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+        let slip_id = slip.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let items: Vec<Value> = match slip.get("line_items_json") {
+            Some(Value::Array(items)) => items.clone(),
+            Some(Value::String(items)) => serde_json::from_str(items).map_err(|_| {
+                AppError::Conflict(
+                    "Payslip details are invalid; this run cannot be safely reversed.".into(),
+                )
+            })?,
+            _ => {
+                return Err(AppError::Conflict(
+                    "Payslip details are missing; this run cannot be safely reversed.".into(),
+                ));
+            }
+        };
+        for item in items {
+            let kind = item
+                .get("reference_type")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let id = item
+                .get("reference_id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let amount = item
+                .get("amount_minor")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if id <= 0 || amount <= 0 || !matches!(kind, "advance" | "loan" | "reimbursement") {
+                continue;
+            }
+            if kind == "advance" || kind == "loan" {
+                let query = if kind == "advance" {
+                    "SELECT currency FROM employee_advances WHERE id = ? AND org_id = ?"
+                } else {
+                    "SELECT currency FROM employee_loans WHERE id = ? AND org_id = ?"
+                };
+                let mut currency_rows = tx.query(query, [id, org_id]).await?;
+                if let Some(row) = currency_rows.next().await? {
+                    let current: String = row.get(0)?;
+                    if !current.is_empty()
+                        && crate::db::documents::normalize_currency(Some(&current))
+                            != crate::db::documents::normalize_currency(Some(&currency))
+                    {
+                        return Err(AppError::Conflict(
+                            "A payroll-related currency changed after payment was recorded.".into(),
+                        ));
+                    }
+                }
+                drop(currency_rows);
+            }
+            let changed = match kind {
+                "advance" => {
+                    let expected = item.get("source_balance_minor").and_then(Value::as_i64).ok_or_else(|| AppError::Conflict("This older pay run lacks the balance snapshot needed for a safe reversal.".into()))?;
+                    tx.execute("UPDATE employee_advances SET repaid_amount_minor = repaid_amount_minor - ?, status = CASE WHEN repaid_amount_minor - ? = 0 THEN 'DISBURSED' ELSE 'PARTIALLY_REPAID' END, updated_at = datetime('now') WHERE id = ? AND org_id = ? AND employee_id = ? AND repaid_amount_minor >= ? AND amount_minor - repaid_amount_minor = ? AND status IN ('REPAID', 'PARTIALLY_REPAID')", [amount, amount, id, org_id, employee_id, amount, expected - amount]).await?
+                }
+                "loan" => {
+                    let expected = item.get("source_balance_minor").and_then(Value::as_i64).ok_or_else(|| AppError::Conflict("This older pay run lacks the balance snapshot needed for a safe reversal.".into()))?;
+                    tx.execute("UPDATE employee_loans SET total_repaid_minor = total_repaid_minor - ?, balance_minor = balance_minor + ?, status = 'ACTIVE', updated_at = datetime('now') WHERE id = ? AND org_id = ? AND employee_id = ? AND total_repaid_minor >= ? AND balance_minor = ? AND status IN ('ACTIVE', 'PAID_OFF')", [amount, amount, id, org_id, employee_id, amount, expected - amount]).await?
+                }
+                _ => {
+                    tx.execute("UPDATE employee_reimbursements SET status = 'APPROVED', paid_date = NULL, updated_at = datetime('now') WHERE id = ? AND org_id = ? AND employee_id = ? AND amount_minor = ? AND status = 'PAID' AND paid_date = ? AND UPPER(COALESCE(currency, '')) = UPPER(?)", libsql::params![id, org_id, employee_id, amount, paid_date.clone(), item.get("source_currency").and_then(Value::as_str).unwrap_or(&currency)]).await?
+                }
+            };
+            if changed != 1 {
+                return Err(AppError::Conflict("A payroll-related record changed after payment was recorded. Review it before reversing this run.".into()));
+            }
+            let direction = if kind == "reimbursement" {
+                "CREDIT"
+            } else {
+                "DEBIT"
+            };
+            tx.execute("INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) VALUES (?, ?, date('now'), 'PAYROLL_REVERSAL', ?, ?, 'payroll', ?, ?, ?)", libsql::params![org_id, employee_id, amount, direction, slip_id, format!("Reversed {kind} #{id}: {reason}"), currency.clone()]).await?;
+        }
+        let net = slip
+            .get("net_pay_minor")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if net > 0 {
+            tx.execute("INSERT INTO employee_ledger (org_id, employee_id, entry_date, entry_type, amount_minor, direction, reference_type, reference_id, notes, currency) VALUES (?, ?, date('now'), 'PAYROLL_PAYMENT_REVERSED', ?, 'PAYOUT_REVERSAL', 'payroll', ?, ?, ?)", libsql::params![org_id, employee_id, net, slip_id, reason, currency.clone()]).await?;
+        }
+    }
+    tx.execute("UPDATE payroll_runs SET status = 'REVERSED', updated_at = datetime('now') WHERE id = ? AND org_id = ? AND status = 'PAID'", [run_id, org_id]).await?;
+    tx.execute("UPDATE payslips SET status = 'REVERSED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?", [run_id, org_id]).await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
+        "payroll.payment_reversed",
+        "payroll_runs",
+        run_id,
+        Some(&json!({"reason": reason, "no_payment_sent": true, "user_id": user_id})),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+    get_payroll_run(db, org_id, run_id).await
+}
+
 pub async fn cancel_payroll_run(
     db: &Connection,
     org_id: i64,
@@ -1957,7 +2348,7 @@ pub async fn cancel_payroll_run(
 ) -> Result<Value, AppError> {
     let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "PAID" {
+    if matches!(status, "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
             "Cannot cancel an already paid payroll run".to_string(),
         ));
@@ -1993,7 +2384,7 @@ pub async fn delete_payroll_run(
 ) -> Result<(), AppError> {
     let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "APPROVED" || status == "PAID" {
+    if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
             "Cannot delete an approved or paid payroll run; cancel it first if not paid"
                 .to_string(),
@@ -2107,7 +2498,7 @@ pub async fn update_payslip(
 ) -> Result<Value, AppError> {
     let ps = crate::db::verify_child(db, org_id, "payslips", payslip_id).await?;
     let status = ps.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "APPROVED" || status == "PAID" {
+    if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
             "Cannot edit a payslip in an approved or paid payroll run".to_string(),
         ));

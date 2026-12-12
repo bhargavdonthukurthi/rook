@@ -642,7 +642,7 @@ export function QuickAddEmployeeDialog({
         <RHFField
           control={form.control}
           name="salary"
-          label="Base salary / rate"
+          label="Monthly base salary"
           inputProps={{ inputMode: "decimal", placeholder: "4500" }}
         />
         <RHFSelect
