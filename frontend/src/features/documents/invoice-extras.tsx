@@ -91,6 +91,7 @@ export function InvoiceExtras({
     if (Number(form.getValues("roundOff")) !== 0) s.add("roundOff");
     return s;
   });
+  const [extrasOpen, setExtrasOpen] = useState(false);
 
   function handleTaxSelect(val: string) {
     if (val === "0") {
@@ -170,7 +171,7 @@ export function InvoiceExtras({
       )}
 
       {/* Tax Select Dropdown */}
-      <fieldset disabled={locked} className="space-y-1.5">
+      <fieldset disabled={locked} className="document-editor-tax-controls">
         <FormField
           id="tax-select-field"
           label="Tax"
@@ -207,8 +208,14 @@ export function InvoiceExtras({
         )}
       </fieldset>
 
-      {/* Quick action chips; each one reveals an optional adjustment row. */}
-      <fieldset disabled={locked} className="space-y-3 pt-1">
+      <details
+        className="document-editor-adjustments"
+        open={extrasOpen}
+        onToggle={(event) => setExtrasOpen(event.currentTarget.open)}
+      >
+        <summary>More adjustments</summary>
+        {/* Quick action chips; each one reveals an optional adjustment row. */}
+        <fieldset disabled={locked} className="space-y-3 pt-1">
         <div className="grid grid-cols-2 gap-2">
           {!extras.has("retention") ? (
             allowRetention ? chip("retention", "Add retention") : null
@@ -370,7 +377,8 @@ export function InvoiceExtras({
               </div>
             ),
         )}
-      </fieldset>
+        </fieldset>
+      </details>
     </div>
   );
 }

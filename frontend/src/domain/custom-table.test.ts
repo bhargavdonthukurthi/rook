@@ -117,6 +117,22 @@ it("guards unsafe row sums", () => {
     ),
   ).toThrow(RangeError);
 });
+it("parses the same currency-prefixed amounts as the document backend", () => {
+  const t = customTable({
+    headers: ["Amount"],
+    rows: [["AED 100.00"], ["USD 1,200.55"], ["100 AED"], ["$-2.00"]],
+    amountColumnIndex: 0,
+  });
+  expect(subtotalMinor(t, 2)).toBe(129855);
+});
+it("rounds negative custom-table rows half away from zero", () => {
+  const t = customTable({
+    headers: ["Amount"],
+    rows: [["-0.145"]],
+    amountColumnIndex: 0,
+  });
+  expect(subtotalMinor(t, 2)).toBe(-15);
+});
 it("a pasted heading row is the heading row 'Add heading row' writes, even when the amount column is calculated", () => {
   const t = defaultTable();
   t.rows = [["", "", "", "", ""]];

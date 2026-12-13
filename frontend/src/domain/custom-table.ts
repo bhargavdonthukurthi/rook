@@ -121,10 +121,28 @@ export function horizontalMergeSpan(
 }
 function numericCell(t: CustomTable, r: number, c: number | null): number {
   if (c === null || c < 0) return 0;
-  const raw = t.rows[r]?.[c]?.replace(/[^0-9.-]/g, "") ?? "";
-  // Dart double.tryParse consumes the entire value; parseFloat would accept invalid prefixes.
-  if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(raw)) return 0;
-  const value = Number(raw);
+  let raw = t.rows[r]?.[c]?.trim() ?? "";
+  if (["$", "€", "£", "¥", "₹"].some((symbol) => raw.startsWith(symbol)))
+    raw = raw.slice(1).trimStart();
+  if (raw.length > 3 && /^[A-Z]{3}$/.test(raw.slice(0, 3)) && /\s/.test(raw[3]!))
+    raw = raw.slice(3).trimStart();
+  const normalized = Array.from(raw)
+    .filter((character) => {
+      const code = character.charCodeAt(0);
+      return character !== "," && !(code >= 9 && code <= 13) && code !== 32;
+    })
+    .join("");
+  const unsigned = normalized.startsWith("-")
+    ? normalized.slice(1)
+    : normalized;
+  if (
+    !unsigned ||
+    !/^\d*\.?\d*$/.test(unsigned) ||
+    !/\d/.test(unsigned) ||
+    (unsigned.match(/\./g) ?? []).length > 1
+  )
+    return 0;
+  const value = Number(normalized);
   return Number.isFinite(value) ? value : 0;
 }
 export function computedAmountForRow(t: CustomTable, r: number): number {

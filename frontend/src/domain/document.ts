@@ -5,7 +5,10 @@ import {
   computeBreakdown,
   exponentForCurrency,
   lineTotalMinor,
+  percentOf,
+  safeMinor,
   sumMinor,
+  toMinor,
   type MoneyBreakdown,
 } from "./money";
 export type { MoneyBreakdown };
@@ -32,6 +35,21 @@ export const lineItemSchema = z.object({
   taxRate: z.number().finite().min(0).max(100).optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
+export function hasDocumentLineTaxOverrides(
+  document: {
+    items: ReadonlyArray<{
+      taxCategory?: TaxCategory;
+      taxRate?: number | string;
+    }>;
+    isCustomTable?: boolean;
+  },
+): boolean {
+  return !document.isCustomTable && document.items.some(
+    (item) =>
+      (item.taxCategory !== undefined && item.taxCategory !== "standard") ||
+      (item.taxRate !== undefined && String(item.taxRate).trim() !== ""),
+  );
+}
 export const documentDraftSchema = z
   .object({
     id,
@@ -119,19 +137,116 @@ export function documentCurrency(d: DocumentDraft): string {
 }
 export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
   const exponent = exponentForCurrency(documentCurrency(d));
-  const subtotal =
+  const lines =
     d.isCustomTable && d.customTable
-      ? sumMinor(
-          [d.customTable, ...(d.additionalTables ?? [])].map((t) =>
-            subtotalMinor(t, exponent),
+      ? [
+          {
+            amount: sumMinor(
+              [d.customTable, ...(d.additionalTables ?? [])].map((t) =>
+                subtotalMinor(t, exponent),
+              ),
+            ),
+            category: "standard" as const,
+            rate: undefined,
+          },
+        ]
+      : d.items.map((item) => ({
+          amount: lineTotalMinor(
+            item.type,
+            item.quantity,
+            item.unitPrice,
+            exponent,
           ),
-        )
-      : sumMinor(
-          d.items.map((i) =>
-            lineTotalMinor(i.type, i.quantity, i.unitPrice, exponent),
-          ),
-        );
-  return computeBreakdown(subtotal, exponent, d);
+          category: item.taxCategory ?? "standard",
+          rate: item.taxRate,
+        }));
+  const subtotal = sumMinor(lines.map((line) => line.amount));
+  const hasLineOverrides = hasDocumentLineTaxOverrides(d);
+  if (!d.pricesIncludeTax && !hasLineOverrides)
+    return computeBreakdown(subtotal, exponent, d);
+
+  const discount = d.discountIsPercent
+    ? percentOf(subtotal, d.discountValue)
+    : toMinor(d.discountValue, exponent);
+  const sourceLines =
+    lines.length > 0 && subtotal !== 0
+      ? lines
+      : [{ amount: subtotal, category: "standard" as const, rate: undefined }];
+  const rawTotal = sumMinor(sourceLines.map((line) => line.amount));
+  const allocatedDiscounts = sourceLines.map(() => 0);
+  if (discount !== 0 && rawTotal !== 0) {
+    let allocated = 0;
+    let largestLine = 0;
+    sourceLines.forEach((line, index) => {
+      const amount = BigInt(line.amount);
+      const share = safeMinor(
+        Number((amount * BigInt(discount)) / BigInt(rawTotal)),
+      );
+      allocatedDiscounts[index] = share;
+      allocated = safeMinor(allocated + share);
+      if (absBigInt(amount) > absBigInt(BigInt(sourceLines[largestLine]!.amount)))
+        largestLine = index;
+    });
+    allocatedDiscounts[largestLine] = safeMinor(
+      allocatedDiscounts[largestLine]! + discount - allocated,
+    );
+  }
+
+  const exTaxAmounts: number[] = [];
+  const taxableAmounts: number[] = [];
+  const taxAmounts: number[] = [];
+  sourceLines.forEach((line, index) => {
+    const discounted = safeMinor(line.amount - allocatedDiscounts[index]!);
+    const category = line.category;
+    const rate =
+      category === "zero_rated" || category === "exempt" || category === "reverse_charge"
+        ? 0
+        : Math.max(0, line.rate ?? d.taxPercent);
+    if (d.pricesIncludeTax && rate > 0) {
+      const divisor = 100 + rate;
+      const taxable = roundHalfAway(discounted * 100 / divisor);
+      exTaxAmounts.push(roundHalfAway(line.amount * 100 / divisor));
+      taxableAmounts.push(taxable);
+      taxAmounts.push(safeMinor(discounted - taxable));
+    } else {
+      exTaxAmounts.push(line.amount);
+      taxableAmounts.push(discounted);
+      taxAmounts.push(percentOf(discounted, rate));
+    }
+  });
+
+  const exTaxSubtotal = sumMinor(exTaxAmounts);
+  const net = sumMinor(taxableAmounts);
+  const tax = sumMinor(taxAmounts);
+  const actualDiscount = d.pricesIncludeTax
+    ? safeMinor(exTaxSubtotal - net)
+    : discount;
+  const shipping = toMinor(d.shippingCharges, exponent);
+  const adjustment = toMinor(d.adjustment, exponent);
+  const roundOff = toMinor(d.roundOff, exponent);
+  const total = sumMinor([net, tax, shipping, adjustment, roundOff]);
+  const retention = percentOf(total, d.retentionPercent);
+  return {
+    subtotal: exTaxSubtotal,
+    discount: actualDiscount,
+    net,
+    tax,
+    shipping,
+    adjustment,
+    roundOff,
+    total,
+    retention,
+    balance: sumMinor([total, -retention]),
+  };
+}
+
+function absBigInt(value: bigint): bigint {
+  return value < 0n ? -value : value;
+}
+
+function roundHalfAway(value: number): number {
+  if (!Number.isFinite(value)) throw new RangeError("Money input must be finite");
+  return safeMinor((value < 0 ? -1 : 1) * Math.floor(Math.abs(value) + 0.5));
 }
 export function itemsJson(d: DocumentDraft): string {
   if (d.isCustomTable && d.customTable)

@@ -152,6 +152,15 @@ describe("canvas design to PDF, one test per document kind", () => {
     expect(at(lines, "Balance due now")).toBeGreaterThan(at(lines, "Retention (5%)"));
   });
 
+  it("prints a rate-neutral tax label when line rates override the document rate", () => {
+    const schema = createCommercialTaxInvoiceSchema();
+    const d = draft(schema);
+    d.items[0] = { ...d.items[0]!, taxRate: 10 };
+    const lines = printed(documentPdfSpec(org, d));
+    expect(at(lines, "Tax")).toBeGreaterThanOrEqual(0);
+    expect(lines.some((line) => /Tax \(5%\)/.test(line))).toBe(false);
+  });
+
   it("the legacy migration of quote, invoice and letter prints too", () => {
     for (const kind of ["quote", "invoice", "letter"] as const) {
       const config = getTemplateConfig(null, null, kind);

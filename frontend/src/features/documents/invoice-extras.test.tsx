@@ -71,6 +71,13 @@ describe("InvoiceExtras", () => {
       screen.queryByLabelText(/shipping charges/i),
     ).not.toBeInTheDocument();
 
+    expect(screen.getByLabelText("Tax rate preset")).toBeVisible();
+    const disclosure = screen.getByText("More adjustments").closest("details");
+    expect(disclosure).not.toBeNull();
+    expect((disclosure as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(screen.getByText("More adjustments"));
+    expect((disclosure as HTMLDetailsElement).open).toBe(true);
+
     const addShippingBtn = screen.getByRole("button", {
       name: /^add shipping$/i,
     });
@@ -86,6 +93,18 @@ describe("InvoiceExtras", () => {
     expect(
       screen.queryByLabelText(/shipping charges/i),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps tax controls visible while optional adjustments start collapsed", () => {
+    render(<TestWrapper initialTax="15" />);
+    expect(screen.getByLabelText("Tax rate preset")).toBeVisible();
+    expect(screen.getByLabelText("Prices include tax (VAT-inclusive rates)")).toBeVisible();
+    const disclosure = screen.getByText("More adjustments").closest("details");
+    expect(disclosure).not.toBeNull();
+    expect((disclosure as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(screen.getByText("More adjustments"));
+    expect((disclosure as HTMLDetailsElement).open).toBe(true);
+    expect(screen.getByRole("button", { name: /^add discount$/i })).toBeVisible();
   });
 
   it("applies a tax preset and initializes retention withholding", async () => {

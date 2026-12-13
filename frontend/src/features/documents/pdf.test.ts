@@ -103,6 +103,21 @@ test("saved PDF totals use server minor values and hidden global subtotal suppre
     spec.blocks.filter((v) => v.type === "table")[0]?.table.showSubtotal,
   ).toBe(false);
 });
+test("PDF labels line-level tax without implying the document tax rate", () => {
+  const d = newDocument(
+    { id: 21, currency: "USD", meta_json: {} },
+    "invoice",
+    "2026-10-10",
+  );
+  d.taxPercent = 5;
+  d.items = [
+    { description: "Service", quantity: 1, unitPrice: 100, type: "standard", taxRate: 10 },
+  ];
+  const spec = documentPdfSpec({ id: 21, name: "Alpha" }, d);
+  expect(spec.blocks).toContainEqual(
+    expect.objectContaining({ type: "money", label: "Tax", minor: 1000 }),
+  );
+});
 test("PDF adapter preserves the renderer hash-prefixed branding color contract", () => {
   const d = newDocument(
     { id: 21, currency: "USD", meta_json: {} },

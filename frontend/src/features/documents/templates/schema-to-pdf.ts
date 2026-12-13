@@ -1,6 +1,6 @@
 import { splitAddressLines } from "../../../domain/address";
 import { customTable, type CustomTable } from "../../../domain/custom-table";
-import type { DocumentDraft } from "../../../domain/document";
+import { hasDocumentLineTaxOverrides, type DocumentDraft } from "../../../domain/document";
 import { splitGstTax } from "../../../domain/discount-math";
 import { exponentForCurrency, formatMoney, toMinor } from "../../../domain/money";
 import { formatNumber } from "../../../domain/number-format";
@@ -116,6 +116,15 @@ const isCellBlock = (block: PdfBlock): block is PdfCellBlock =>
   block.type === "rich" ||
   block.type === "table" ||
   block.type === "image";
+
+function taxLabelWithoutRate(label: string): string {
+  return (
+    label
+      .replace(/\(?\s*\d+(?:\.\d+)?\s*%\s*\)?/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim() || "Tax"
+  );
+}
 
 /**
  * Every PdfBlock made from one design block carries that block's id and its row's id (`PdfSource`), so the engine's
@@ -637,8 +646,11 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
           break;
         case "tax":
         case "vat":
-          if (d.taxPercent && once("tax")) {
-            if (block.taxDisplay === "cgst_sgst") {
+          if ((d.taxPercent || hasDocumentLineTaxOverrides(d)) && once("tax")) {
+            if (
+              !hasDocumentLineTaxOverrides(d) &&
+              block.taxDisplay === "cgst_sgst"
+            ) {
               // The document's tax amount is split, never recomputed: CGST takes the ceiling half and SGST the rest (the
               // retail receipt's rule, `splitGstTax`), so the two lines always add up to the printed tax.
               const half = formatTaxRate(d.taxPercent / 2);
@@ -646,7 +658,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
               const sign = b.tax < 0 ? -1 : 1;
               money(`CGST (${half})`, sign * split.cgstMinor);
               money(`SGST (${half})`, sign * split.sgstMinor);
-            } else money(withPercent(label, d.taxPercent), b.tax);
+            } else
+              money(
+                hasDocumentLineTaxOverrides(d)
+                  ? taxLabelWithoutRate(label)
+                  : withPercent(label, d.taxPercent),
+                b.tax,
+              );
           }
           break;
         case "shipping":

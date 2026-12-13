@@ -12,6 +12,7 @@ import {
 import { parseBankDetails } from "./bank-details";
 import type { TaxRate } from "../../api/resource-schemas";
 import type { MoneyBreakdown } from "../../domain/document";
+import { hasDocumentLineTaxOverrides } from "../../domain/document";
 import { currencyExponents } from "../../domain/money";
 import type { DocumentForm } from "./schemas";
 import { DocumentDateFields, InvoiceExtras } from "./invoice-extras";
@@ -209,7 +210,7 @@ export function DocumentFinancials({
   const activeBreakdown = breakdown ?? defaultBreakdown;
 
   return (
-    <div className="space-y-4">
+    <div className="document-editor-financial-grid">
       {/* Tax & Financial Adjustments */}
       <section
         className="document-editor-section"
@@ -244,7 +245,7 @@ export function DocumentFinancials({
             currency={currencyCode}
             discountValue={Number(values.discountValue) || 0}
             discountIsPercent={values.discountIsPercent}
-            taxPercent={Number(values.taxPercent) || 0}
+            taxPercent={hasDocumentLineTaxOverrides(values) ? 0 : Number(values.taxPercent) || 0}
             shippingCharges={Number(values.shippingCharges) || 0}
             adjustment={Number(values.adjustment) || 0}
             roundOff={Number(values.roundOff) || 0}

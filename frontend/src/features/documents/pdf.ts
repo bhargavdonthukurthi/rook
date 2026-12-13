@@ -1,6 +1,9 @@
 import { documentPageMargins } from "../../document-engine/table-layout";
 import { splitAddressLines } from "../../domain/address";
-import type { DocumentDraft } from "../../domain/document";
+import {
+  hasDocumentLineTaxOverrides,
+  type DocumentDraft,
+} from "../../domain/document";
 import { isRatesOnly } from "../../domain/quote-pricing";
 import type {
   ImageBlockSource,
@@ -80,8 +83,11 @@ export function documentPdfSpec(
     money("Subtotal", b.subtotal, isCorporate || boxTotal);
   if (showTotal) {
     if (b.discount) money("Discount", -b.discount);
-    if (tmpl.showTaxBreakdown && d.taxPercent)
-      money(`Tax (${d.taxPercent}%)`, b.tax);
+    if (tmpl.showTaxBreakdown && (d.taxPercent || hasDocumentLineTaxOverrides(d)))
+      money(
+        hasDocumentLineTaxOverrides(d) ? "Tax" : `Tax (${d.taxPercent}%)`,
+        b.tax,
+      );
     if (b.shipping) money("Shipping charges", b.shipping);
     if (b.adjustment) money("Adjustment", b.adjustment);
     if (b.roundOff) money("Round off", b.roundOff);

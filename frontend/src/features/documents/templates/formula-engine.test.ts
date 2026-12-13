@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateTableFormula,
   calculateWaterfallTotals,
+  computeCustomTableSubtotalMinor,
   numberToWords,
 } from "./formula-engine";
 
@@ -110,6 +111,16 @@ describe("Formula Engine & Financial Calculations", () => {
       expect(totals.vatAmount).toBe(6000);
       expect(totals.grandTotal).toBe(126000);
     });
+  });
+
+  it("rounds canvas table subtotals half away from zero in currency minor units", () => {
+    expect(
+      computeCustomTableSubtotalMinor(
+        [{ cells: { amount: "-0.005" } }],
+        "amount",
+        2,
+      ),
+    ).toEqual({ totalMinor: -1, count: 1 });
   });
 
   describe("numberToWords", () => {

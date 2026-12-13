@@ -2,6 +2,7 @@
  * Safe formula engine and financial calculations for 2D Document Templates.
  * Never uses eval() or Function(). Implements a deterministic arithmetic parser.
  */
+import { sumMinor, toMinor } from "../../../domain/money";
 
 export type Scope = Record<string, unknown>;
 
@@ -434,17 +435,16 @@ export function computeCustomTableSubtotalMinor(
   resolveText?: (raw: string) => string,
 ): { totalMinor: number; count: number } {
   if (!amountColumnId) return { totalMinor: 0, count: 0 };
-  const scale = 10 ** exponent;
-  let totalMinor = 0;
+  const amounts: number[] = [];
   let count = 0;
   for (const row of rows) {
     const raw = row.cells[amountColumnId] ?? "";
     const resolved = resolveText ? resolveText(raw) : raw;
     const parsed = parseNumericCellValue(resolved);
     if (parsed !== null) {
-      totalMinor += Math.round(parsed * scale);
+      amounts.push(toMinor(parsed, exponent));
       count += 1;
     }
   }
-  return { totalMinor, count };
+  return { totalMinor: sumMinor(amounts), count };
 }

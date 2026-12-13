@@ -209,6 +209,46 @@ it("keeps source fallback status/line type defaults for legacy local content", (
   expect(d.items[0]?.quantity).toBe(1);
 });
 
+it("calculates tax-inclusive document totals and discounts from line gross prices", () => {
+  const d = documentDraft({
+    orgId: 1,
+    kind: "invoice",
+    issueDate: "2026-03-01",
+    currencyCode: "USD",
+    taxPercent: 5,
+    pricesIncludeTax: true,
+    discountValue: 10,
+    items: [{ quantity: 1, unitPrice: 105, type: "standard" }],
+  });
+  expect(documentBreakdown(d)).toMatchObject({
+    subtotal: 10000,
+    discount: 1000,
+    net: 9000,
+    tax: 450,
+    total: 9450,
+  });
+});
+
+it("honors line tax categories and rates in the document preview", () => {
+  const d = documentDraft({
+    orgId: 1,
+    kind: "quote",
+    issueDate: "2026-03-01",
+    currencyCode: "USD",
+    taxPercent: 5,
+    items: [
+      { quantity: 1, unitPrice: 100, type: "standard", taxRate: 10 },
+      { quantity: 1, unitPrice: 100, type: "standard", taxCategory: "exempt" },
+    ],
+  });
+  expect(documentBreakdown(d)).toMatchObject({
+    subtotal: 20000,
+    net: 20000,
+    tax: 1000,
+    total: 21000,
+  });
+});
+
 it("carries a price-book item id only on lines that were picked from it", () => {
   const d = documentDraft({
     orgId: 1,
