@@ -47,12 +47,14 @@ const STATUS_PARAM = "status";
 export default function ProjectsPage() {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
-  const query = useProjects();
-  const clients = useClients(modules.includes("clients"));
+  const query = useProjects(true, undefined, true);
+  const clients = useClients(modules.includes("clients"), true);
   const action = useResourceAction();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
+  const [lifecycle, setLifecycle] = useState<{ project: Project; kind: "archive" | "restore" } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const prefill = useMemo(
     () => ({
       name: params.get("name") ?? "",
@@ -120,9 +122,9 @@ export default function ProjectsPage() {
   const rows = useMemo(
     () =>
       (query.data ?? []).filter(
-        (project) => !status || project.status === status,
+        (project) => Boolean(project.archived_at) === showArchived && (!status || project.status === status),
       ),
-    [query.data, status],
+    [query.data, status, showArchived],
   );
   const chips: FilterChip[] = status
     ? [
@@ -202,7 +204,7 @@ export default function ProjectsPage() {
             <RowActions
               subject={row.original.name}
               primary={
-                role !== "viewer"
+                role !== "viewer" && !row.original.archived_at
                   ? {
                       label: "Edit",
                       onSelect: () => setEditing(row.original),
@@ -212,12 +214,15 @@ export default function ProjectsPage() {
               items={
                 canManage(role)
                   ? [
-                      {
+                      ...(row.original.archived_at ? [{
+                        label: "Restore project",
+                        onSelect: () => setLifecycle({ project: row.original, kind: "restore" }),
+                      }, {
                         label: "Delete project",
                         icon: <Trash2 />,
                         destructive: true,
                         onSelect: () => setDeleting(row.original),
-                      },
+                      }] : [{ label: "Archive project", onSelect: () => setLifecycle({ project: row.original, kind: "archive" }) }]),
                     ]
                   : []
               }
@@ -279,12 +284,19 @@ export default function ProjectsPage() {
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
-        isFiltered={status !== ""}
-        onResetFilters={() => writeUrl(tableState, "")}
-        emptyTitle="No projects yet"
-        emptyDescription="Create a project to track its contract, milestones and expenses."
-        emptyAction={newProject}
+        isFiltered={status !== "" || showArchived}
+        onResetFilters={() => { setShowArchived(false); writeUrl(tableState, ""); }}
+        emptyTitle={showArchived ? "No archived projects" : "No projects yet"}
+        emptyDescription={showArchived ? "Archived projects will appear here." : "Create a project to track its contract, milestones and expenses."}
+        emptyAction={showArchived ? undefined : newProject}
         filters={
+          <>
+          <FilterField label="View">
+            <Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}>
+              <option value="active">Active projects</option>
+              <option value="archived">Archived projects</option>
+            </Select>
+          </FilterField>
           <FilterField label="Status">
             <Select
               value={status}
@@ -306,6 +318,7 @@ export default function ProjectsPage() {
               ))}
             </Select>
           </FilterField>
+          </>
         }
       />
       <PortfolioProfitability />
@@ -316,11 +329,26 @@ export default function ProjectsPage() {
           close={closeEditor}
         />
       )}
+      {lifecycle && (
+        <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} project`}
+          description={lifecycle.kind === "archive" ? `Archive ${lifecycle.project.name}? Its history remains available.` : `Restore ${lifecycle.project.name}?`}
+          confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"}
+          onOpenChange={(open) => { if (!open) setLifecycle(null); }}
+          onConfirm={async () => {
+            let failure = "";
+            const ok = await action.run(async () => {
+              try { await projectsApi[lifecycle.kind](store.api, context, lifecycle.project.id); }
+              catch (error) { failure = safeMessage(error); throw error; }
+            }, ["projects"], "Project updated.");
+            if (!ok) throw new Error(failure || "The project could not be updated.");
+            setLifecycle(null);
+          }} />
+      )}
       {deleting && (
         <ConfirmDialog
           open
           title="Delete project"
-          description={`Delete ${deleting.name}? Linked documents may prevent deletion.`}
+          description={`Permanently delete ${deleting.name}? Projects with linked records cannot be deleted.`}
           confirmLabel="Confirm deletion"
           onConfirm={async () => {
             let failure = "";

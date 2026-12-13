@@ -9,6 +9,9 @@ export type EventFilters={event_type?:string;created_by_user_id?:number;since?:s
 export const settingsApi={
  saveOrganization:(api:ApiClient,context:RequestContext,body:OrganizationPayload)=>api.request(orgPath(context),{context,method:'PUT',body,schema:orgSchema}),
  taxes:(api:ApiClient,context:RequestContext,signal?:AbortSignal)=>api.request(`${orgPath(context)}/tax-rates`,{context,signal,schema:z.array(taxSchema)}),
+ archivedTaxes:(api:ApiClient,context:RequestContext)=>api.request(`${orgPath(context)}/tax-rates/archived`,{context,schema:z.array(taxSchema)}),
+ archiveTax:(api:ApiClient,context:RequestContext,id:number)=>api.request(`${orgPath(context)}/tax-rates/${id}/archive`,{context,method:'POST',response:'void'}),
+ restoreTax:(api:ApiClient,context:RequestContext,id:number)=>api.request(`${orgPath(context)}/tax-rates/${id}/restore`,{context,method:'POST',response:'void'}),
  saveTax:(api:ApiClient,context:RequestContext,body:TaxRatePayload,id?:number)=>api.request(`${orgPath(context)}/tax-rates${id===undefined?'':`/${id}`}`,{context,method:id===undefined?'POST':'PUT',body,schema:taxSchema}),
  removeTax:(api:ApiClient,context:RequestContext,id:number)=>api.request(`${orgPath(context)}/tax-rates/${id}`,{context,method:'DELETE',response:'void'}),
  uploadBranding:(api:ApiClient,context:RequestContext,asset:BrandingAsset,file:File)=>{ const body=new FormData();body.append('file',file);return api.request(`${orgPath(context)}/branding/${asset}`,{context,method:'POST',body,schema:orgSchema}); },

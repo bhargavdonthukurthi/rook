@@ -25,6 +25,7 @@ export const payrollRunSchema = z.object({
   pay_date: z.string(),
   currency: z.string().default("INR"),
   status: z.string().default("DRAFT"),
+  archived_at: z.string().nullish(),
   total_gross_minor: money.default(0),
   total_deductions_minor: money.default(0),
   total_reimbursements_minor: money.default(0),

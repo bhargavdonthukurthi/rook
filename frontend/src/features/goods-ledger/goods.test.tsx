@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreClient, coreSetup } from "../../test/core-fixtures";
 import { localCalendarDate } from "../../domain/dates";
-import { OVER_RELEASE_MESSAGE, DELETE_HAS_RELEASES_MESSAGE } from "./model";
+import { OVER_RELEASE_MESSAGE } from "./model";
 import { chooseOption, searchAndChoose, shownOption } from "../../test/select";
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
@@ -186,14 +186,14 @@ function goodsServer(
       Object.assign(row, body);
       return HttpResponse.json(row);
     }),
-    http.delete(`${GOODS}/:id`, ({ params }) => {
-      log.push({ method: "DELETE", path: String(params.id), search: {} });
+    http.post(`${GOODS}/:id/archive`, ({ params }) => {
+      log.push({ method: "ARCHIVE", path: String(params.id), search: {} });
       if (options.deleteStatus)
         return HttpResponse.json(
           { detail: "Holding has releases" },
           { status: options.deleteStatus },
         );
-      return new HttpResponse(null, { status: 204 });
+      return HttpResponse.json({ id: Number(params.id), archived: true });
     }),
   );
   return log;
@@ -445,42 +445,42 @@ test("editing sends only changed fields; description and unit are locked after a
   expect(requests(log, "PUT")[1]!.body).not.toHaveProperty("description");
 });
 
-test("managers delete a holding after confirming; the server's 409 for a holding with releases is explained", async () => {
+test("managers see archive errors after confirming", async () => {
   const log = goodsServer(undefined, { deleteStatus: 409 });
   const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
   await screen.findByText("Cloth bundle");
   await user.click(
     screen.getByRole("button", { name: "Actions for Cloth bundle" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   const dialog = await screen.findByRole("alertdialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Delete holding" }),
+    within(dialog).getByRole("button", { name: "Archive holding" }),
   );
   expect(
-    await within(dialog).findByText(DELETE_HAS_RELEASES_MESSAGE),
+    await within(dialog).findByText(/conflicts with the current record/i),
   ).toBeVisible();
-  expect(requests(log, "DELETE")).toEqual([
-    { method: "DELETE", path: "12", search: {} },
+  expect(requests(log, "ARCHIVE")).toEqual([
+    { method: "ARCHIVE", path: "12", search: {} },
   ]);
 });
 
-test("deleting a holding without releases succeeds and refetches", async () => {
+test("archiving a holding succeeds and refetches", async () => {
   const log = goodsServer();
   const { user } = await coreSetup("/org/21/goods_ledger", "admin", MODULES);
   await screen.findByText("Two suitcases");
   await user.click(
     screen.getByRole("button", { name: "Actions for Two suitcases" }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   await user.click(
-    await screen.findByRole("button", { name: "Delete holding" }),
+    await screen.findByRole("button", { name: "Archive holding" }),
   );
-  await waitFor(() => expect(requests(log, "DELETE")).toHaveLength(1));
+  await waitFor(() => expect(requests(log, "ARCHIVE")).toHaveLength(1));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
 
-test("the releases dialog lists releases and a manager can delete one", async () => {
+test("the releases dialog lists releases and a manager can archive one", async () => {
   const log = goodsServer();
   const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
   await screen.findByText("Cloth bundle");
@@ -494,17 +494,17 @@ test("the releases dialog lists releases and a manager can delete one", async ()
   expect(within(dialog).getByText("2.5 kg")).toBeVisible();
   expect(within(dialog).getByText("first pickup")).toBeVisible();
   await user.click(
-    within(dialog).getByRole("button", { name: /^Delete release of 2.5 kg/ }),
+    within(dialog).getByRole("button", { name: /^Archive release of 2.5 kg/ }),
   );
   const confirm = await screen.findByRole("alertdialog");
-  expect(within(confirm).getByText(/count as still held again/)).toBeVisible();
+  expect(within(confirm).getByText(/remains included in the held balance/)).toBeVisible();
   await user.click(
-    within(confirm).getByRole("button", { name: "Delete release" }),
+    within(confirm).getByRole("button", { name: "Archive release" }),
   );
-  // The OUT entry's own id is deleted, not the holding's.
+  // The OUT entry is archived without changing the holding balance.
   await waitFor(() =>
-    expect(requests(log, "DELETE")).toEqual([
-      { method: "DELETE", path: "91", search: {} },
+    expect(requests(log, "ARCHIVE")).toEqual([
+      { method: "ARCHIVE", path: "91", search: {} },
     ]),
   );
 });
@@ -517,7 +517,7 @@ test("members cannot delete and viewers are read-only", async () => {
     screen.getByRole("button", { name: "Actions for Cloth bundle" }),
   );
   expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeVisible();
-  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
 });
 
 test("viewers see holdings and releases but no write actions", async () => {
@@ -533,7 +533,7 @@ test("viewers see holdings and releases but no write actions", async () => {
     await screen.findByRole("menuitem", { name: "View releases" }),
   ).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
-  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Archive" })).toBeNull();
 });
 
 test("a failing list shows an error with retry", async () => {

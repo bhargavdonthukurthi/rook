@@ -62,7 +62,7 @@ export default function RecurringInvoicesPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const clients = clientsQuery.data ?? [];
-  const rows = query.data?.data ?? [];
+  const rows = (query.data?.data ?? []).filter((row) => !row.archived_at);
 
   const columns = useMemo<ColumnDef<RecurringSchedule>[]>(
     () => [
@@ -151,7 +151,7 @@ export default function RecurringInvoicesPage() {
                     type="button"
                     size="xs"
                     variant="ghost"
-                    aria-label={`Delete ${item.title}`}
+                    aria-label={`Archive ${item.title}`}
                     onClick={() => setRemoving(item)}
                   >
                     <Trash2 size={14} aria-hidden="true" />
@@ -341,17 +341,17 @@ export default function RecurringInvoicesPage() {
       {removing && (
         <ConfirmDialog
           open
-          title={`Delete ${removing.title}?`}
-          description="This permanently removes the recurring invoice schedule. Previously generated invoices are not affected."
-          confirmLabel="Confirm deletion"
+          title={`Archive ${removing.title}?`}
+          description="This stops the schedule from creating drafts. You can restore it in Cleanup. Previously generated invoices remain available."
+          confirmLabel="Confirm archive"
           onOpenChange={(open) => {
             if (!open) setRemoving(null);
           }}
           onConfirm={async () => {
             const ok = await action.run(
-              () => recurringApi.remove(store.api, context, removing.id),
+              () => recurringApi.archive(store.api, context, removing.id),
               ["recurring-invoices"],
-              "Schedule deleted.",
+              "Schedule archived.",
             );
             if (ok) setRemoving(null);
           }}

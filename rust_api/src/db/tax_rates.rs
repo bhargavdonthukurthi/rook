@@ -16,7 +16,7 @@ pub struct TaxRatePayload {
 pub async fn list_tax_rates(conn: &Connection, org_id: i64) -> Result<Vec<JsonValue>, AppError> {
     let mut rows = conn
         .query(
-            "SELECT * FROM tax_rates WHERE org_id = ? ORDER BY is_default DESC, name",
+            "SELECT * FROM tax_rates WHERE org_id = ? AND archived_at IS NULL ORDER BY is_default DESC, name",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
@@ -35,8 +35,24 @@ pub async fn save_tax_rate(
     tax_rate_id: Option<i64>,
     user_id: Option<i64>,
 ) -> Result<JsonValue, AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    if let Some(id) = tax_rate_id {
+        let mut rows = tx
+            .query(
+                "SELECT 1 FROM tax_rates WHERE org_id = ? AND id = ? AND archived_at IS NULL",
+                [org_id, id],
+            )
+            .await?;
+        if rows.next().await?.is_none() {
+            return Err(AppError::CustomNotFound(
+                "Tax rate not found or archived".into(),
+            ));
+        }
+    }
     if payload.is_default {
-        conn.execute(
+        tx.execute(
             "UPDATE tax_rates SET is_default = 0 WHERE org_id = ?",
             [LibsqlValue::Integer(org_id)],
         )
@@ -48,7 +64,7 @@ pub async fn save_tax_rate(
     let target_id = match tax_rate_id {
         Some(id) => {
             // Check existence
-            let mut check = conn
+            let mut check = tx
                 .query(
                     "SELECT id FROM tax_rates WHERE org_id = ? AND id = ?",
                     [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
@@ -58,7 +74,7 @@ pub async fn save_tax_rate(
                 return Err(AppError::CustomNotFound("Tax rate not found".to_string()));
             }
 
-            conn.execute(
+            tx.execute(
                 "UPDATE tax_rates SET name = ?, percent = ?, is_default = ? WHERE org_id = ? AND id = ?",
                 [
                     LibsqlValue::Text(payload.name.clone()),
@@ -72,7 +88,7 @@ pub async fn save_tax_rate(
 
             let event_payload = json!({ "percent": payload.percent });
             emit_event(
-                conn,
+                &tx,
                 org_id,
                 "tax_rate.updated",
                 "tax_rates",
@@ -85,7 +101,7 @@ pub async fn save_tax_rate(
             id
         }
         None => {
-            conn.execute(
+            tx.execute(
                 "INSERT INTO tax_rates (org_id, name, percent, is_default) VALUES (?, ?, ?, ?)",
                 [
                     LibsqlValue::Integer(org_id),
@@ -96,11 +112,11 @@ pub async fn save_tax_rate(
             )
             .await?;
 
-            let new_id = conn.last_insert_rowid();
+            let new_id = tx.last_insert_rowid();
 
             let event_payload = json!({ "percent": payload.percent });
             emit_event(
-                conn,
+                &tx,
                 org_id,
                 "tax_rate.created",
                 "tax_rates",
@@ -114,7 +130,7 @@ pub async fn save_tax_rate(
         }
     };
 
-    let mut rows = conn
+    let mut rows = tx
         .query(
             "SELECT * FROM tax_rates WHERE org_id = ? AND id = ?",
             [
@@ -129,7 +145,10 @@ pub async fn save_tax_rate(
         .await?
         .ok_or_else(|| AppError::CustomNotFound("Tax rate not found".to_string()))?;
 
-    row_to_json(&row)
+    let result = row_to_json(&row)?;
+    drop(rows);
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn delete_tax_rate(
@@ -138,31 +157,36 @@ pub async fn delete_tax_rate(
     tax_rate_id: i64,
     user_id: Option<i64>,
 ) -> Result<(), AppError> {
-    let mut check = conn
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
         .query(
-            "SELECT id FROM tax_rates WHERE org_id = ? AND id = ?",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(tax_rate_id),
-            ],
+            "SELECT archived_at FROM tax_rates WHERE org_id = ? AND id = ?",
+            [org_id, tax_rate_id],
         )
         .await?;
-
-    if check.next().await?.is_none() {
-        return Err(AppError::CustomNotFound("Tax rate not found".to_string()));
+    let row = rows.next().await?.ok_or(AppError::NotFound)?;
+    if row.get::<Option<String>>(0)?.is_none() {
+        return Err(AppError::Conflict(
+            "Archive this tax rate before deleting it.".into(),
+        ));
     }
-
-    conn.execute(
+    drop(rows);
+    if crate::db::references::has_references(&tx, org_id, tax_rate_id, &["tax_rate_id"], &[])
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This tax rate has linked records and must be retained.".into(),
+        ));
+    }
+    tx.execute(
         "DELETE FROM tax_rates WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(tax_rate_id),
-        ],
+        [org_id, tax_rate_id],
     )
     .await?;
-
     emit_event(
-        conn,
+        &tx,
         org_id,
         "tax_rate.deleted",
         "tax_rates",
@@ -171,6 +195,71 @@ pub async fn delete_tax_rate(
         user_id,
     )
     .await?;
+    tx.commit().await?;
+    Ok(())
+}
 
+pub async fn list_archived_tax_rates(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<Vec<JsonValue>, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT * FROM tax_rates WHERE org_id = ? AND archived_at IS NOT NULL ORDER BY name",
+            [org_id],
+        )
+        .await?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next().await? {
+        result.push(row_to_json(&row)?);
+    }
+    Ok(result)
+}
+
+pub async fn set_tax_archived(
+    conn: &Connection,
+    org_id: i64,
+    tax_rate_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut existing = tx
+        .query(
+            "SELECT 1 FROM tax_rates WHERE org_id = ? AND id = ?",
+            [org_id, tax_rate_id],
+        )
+        .await?;
+    if existing.next().await?.is_none() {
+        return Err(AppError::NotFound);
+    }
+    drop(existing);
+    let changed = tx.execute(if archived {
+        "UPDATE tax_rates SET archived_at = datetime('now'), is_default = 0 WHERE org_id = ? AND id = ? AND archived_at IS NULL"
+    } else {
+        "UPDATE tax_rates SET archived_at = NULL WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL"
+    }, [org_id, tax_rate_id]).await?;
+    if changed == 0 {
+        return Err(AppError::Conflict(
+            "Tax rate not found or already in the requested state.".into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "tax_rate.archived"
+        } else {
+            "tax_rate.restored"
+        },
+        "tax_rates",
+        tax_rate_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }

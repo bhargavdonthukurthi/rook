@@ -622,9 +622,10 @@ export function CompensationDialog({
           onCreated={(id) =>
             form.setValue("pay_group_id", String(id), { shouldDirty: true })
           }
-          onSelectedCleared={() =>
-            form.setValue("pay_group_id", "", { shouldDirty: true })
-          }
+          onSelectedCleared={() => {
+            if (current?.pay_group_id !== Number(values.pay_group_id))
+              form.setValue("pay_group_id", "", { shouldDirty: true });
+          }}
           back={() => setManagingGroups(false)}
         />
       )}
@@ -810,7 +811,7 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       }}
                       items={[
                         {
-                          label: "Delete",
+                          label: "Archive",
                           icon: <Trash2 />,
                           destructive: true,
                           onSelect: () => setRemoving(row.original),
@@ -836,9 +837,9 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
         {removing && (
           <ConfirmDialog
             open
-            title="Delete compensation revision"
-            description="Remove this agreement and all its components? Historical payroll records may still reference the original rate."
-            confirmLabel="Confirm deletion"
+            title="Archive compensation revision"
+            description="Archive this revision? It ends no later than the current UTC date, and historical payroll remains available. Restoring it will not reopen its end date."
+            confirmLabel="Confirm archive"
             onOpenChange={(open) => {
               if (!open) setRemoving(undefined);
             }}
@@ -846,16 +847,11 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
               failure.current = "";
               if (
                 !(await action.run(async () => {
-                  await employeesApi.deleteCompensation(
-                    store.api,
-                    context,
-                    employeeId,
-                    removing.id,
-                  );
+                  await employeesApi.archiveCompensation(store.api, context, removing.id);
                   if (store.isCurrent(context)) setRemoving(undefined);
                 }, workforceResources))
               )
-                throw Error(failure.current || "Deletion failed.");
+                throw Error(failure.current || "Archive failed.");
             }}
           />
         )}

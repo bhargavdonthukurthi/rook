@@ -193,7 +193,16 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 71) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69)",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 72) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("ALTER TABLE clients ADD COLUMN archived_at TEXT", ())
+        .await
+        .unwrap();
+    conn.execute(
+        "ALTER TABLE goods_ledger_entries ADD COLUMN archived_at TEXT",
         (),
     )
     .await
@@ -710,19 +719,19 @@ async fn test_goods_ledger_deposit_and_release() {
     assert_eq!(release_json["released_milli"], 20000);
     assert_eq!(release_json["status"], "partially_released");
 
-    // Delete the 'OUT' release entry -> restored held_milli = 50000
+    // Archiving a posted release preserves the historical held balance.
     let release_id = release_json["releases"][0]["id"].as_i64().unwrap();
     let del_rel_req = Request::builder()
-        .method("DELETE")
+        .method("POST")
         .uri(format!(
-            "/api/v1/organizations/1/goods-ledger/{}",
+            "/api/v1/organizations/1/goods-ledger/{}/archive",
             release_id
         ))
         .header("Authorization", format!("Bearer {}", token))
         .body(Body::empty())
         .unwrap();
     let del_rel_res = app.clone().oneshot(del_rel_req).await.unwrap();
-    assert_eq!(del_rel_res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(del_rel_res.status(), StatusCode::OK);
 
     let _ = deposit_id;
     let after_del_req = Request::builder()
@@ -744,7 +753,7 @@ async fn test_goods_ledger_deposit_and_release() {
     .unwrap();
     assert_eq!(
         after_del_json["data"][0]["held_lines"][0]["held_milli"],
-        50000
+        30000
     );
 }
 

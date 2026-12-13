@@ -97,6 +97,7 @@ fn shape_template(row: &JsonValue) -> JsonValue {
         "category": row.get("category"),
         "is_default": row.get("is_default").and_then(|v| v.as_i64()).unwrap_or(0) != 0,
         "version": row.get("version").and_then(|v| v.as_i64()).unwrap_or(1),
+        "archived_at": row.get("archived_at"),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at")
     })
@@ -105,7 +106,7 @@ fn shape_template(row: &JsonValue) -> JsonValue {
 pub async fn list_templates(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
-            "SELECT * FROM document_templates WHERE org_id = ? ORDER BY kind, name COLLATE NOCASE, id LIMIT ?",
+            "SELECT * FROM document_templates WHERE org_id = ? AND archived_at IS NULL ORDER BY kind, name COLLATE NOCASE, id LIMIT ?",
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(MAX_TEMPLATES_PER_ORG as i64),
@@ -301,6 +302,14 @@ pub async fn update_template(
     payload: DocumentTemplateUpdatePayload,
 ) -> Result<JsonValue, AppError> {
     let current = get_template(conn, org_id, template_id).await?;
+    if current
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this template before using or editing it.".into(),
+        ));
+    }
     let cur_version = current.get("version").and_then(|v| v.as_i64()).unwrap_or(1);
 
     if cur_version != payload.version {
@@ -475,57 +484,7 @@ pub async fn delete_template(
     user_id: Option<i64>,
     template_id: &str,
 ) -> Result<(), AppError> {
-    let current = get_template(conn, org_id, template_id).await?;
-    let kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
-    let name = current.get("name").and_then(|s| s.as_str()).unwrap_or("");
-
-    conn.execute(
-        "DELETE FROM document_templates WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(template_id.to_string()),
-        ],
-    )
-    .await?;
-
-    let _ = conn
-        .execute(
-            "DELETE FROM document_template_versions WHERE org_id = ? AND template_id = ?",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(template_id.to_string()),
-            ],
-        )
-        .await;
-
-    let _ = conn
-        .execute(
-            "DELETE FROM client_template_defaults WHERE org_id = ? AND template_id = ?",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Text(template_id.to_string()),
-            ],
-        )
-        .await;
-
-    let event_payload = json!({
-        "template_id": template_id,
-        "name": name,
-        "kind": kind
-    });
-
-    emit_event_full(
-        conn,
-        Some(org_id),
-        "document_template.deleted",
-        Some("document_templates"),
-        None,
-        Some(&event_payload),
-        user_id,
-    )
-    .await?;
-
-    Ok(())
+    crate::db::template_archives::delete(conn, org_id, user_id, template_id).await
 }
 
 pub async fn set_default(
@@ -543,6 +502,14 @@ pub async fn set_default(
 
     if let Some(tid) = template_id {
         let current = get_template(conn, org_id, tid).await?;
+        if current
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this template before using or editing it.".into(),
+            ));
+        }
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
             return Err(AppError::UnprocessableEntity(KIND_MISMATCH.to_string()));
@@ -730,6 +697,14 @@ pub async fn restore_version(
     expected_current_version: i64,
 ) -> Result<JsonValue, AppError> {
     let current = get_template(conn, org_id, template_id).await?;
+    if current
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this template before using or editing it.".into(),
+        ));
+    }
     let cur_ver = current.get("version").and_then(|v| v.as_i64()).unwrap_or(1);
     if cur_ver != expected_current_version {
         return Err(AppError::Conflict(STALE.to_string()));
@@ -932,6 +907,14 @@ pub async fn set_client_default(
 
     if let Some(tid) = template_id {
         let current = get_template(conn, org_id, tid).await?;
+        if current
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this template before using or editing it.".into(),
+            ));
+        }
         let cur_kind = current.get("kind").and_then(|s| s.as_str()).unwrap_or("");
         if cur_kind != kind {
             return Err(AppError::UnprocessableEntity(KIND_MISMATCH.to_string()));

@@ -208,8 +208,12 @@ pub async fn create_employee_document_handler(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let doc =
-        save_employee_document(&conn, ctx.org_id, Some(ctx.user_id), employee_id, payload).await?;
+        save_employee_document(&tx, ctx.org_id, Some(ctx.user_id), employee_id, payload).await?;
+    tx.commit().await?;
     Ok(Json(doc))
 }
 
@@ -253,8 +257,11 @@ pub async fn create_compensation_handler(
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let comp = save_compensation(
-        &conn,
+        &tx,
         ctx.org_id,
         employee_id,
         payload,
@@ -262,6 +269,7 @@ pub async fn create_compensation_handler(
         Some(ctx.user_id),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(comp))
 }
 
@@ -291,8 +299,11 @@ pub async fn update_compensation_handler(
     ctx.require_module(&conn, "employees").await?;
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
     crate::db::verify_child(&conn, ctx.org_id, "employee_compensation", comp_id).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let comp = save_compensation(
-        &conn,
+        &tx,
         ctx.org_id,
         employee_id,
         payload,
@@ -300,6 +311,7 @@ pub async fn update_compensation_handler(
         Some(ctx.user_id),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(comp))
 }
 
@@ -384,7 +396,7 @@ pub async fn get_employee_attachments_handler(
     crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
     let mut rows = conn
         .query(
-            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? ORDER BY created_at DESC, id DESC",
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE org_id=? AND owner_type='employee' AND owner_id=? AND archived_at IS NULL ORDER BY created_at DESC, id DESC",
             [ctx.org_id, employee_id],
         )
         .await?;

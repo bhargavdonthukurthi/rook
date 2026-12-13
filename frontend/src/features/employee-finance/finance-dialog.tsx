@@ -494,9 +494,9 @@ export function FinanceActionDialog({
   return (
     <FormDialog
       open
-      title={`${operation[0]!.toUpperCase() + operation.slice(1)} ${labels[kind]}`}
+      title={`${operation === "delete" ? "Archive" : operation[0]!.toUpperCase() + operation.slice(1)} ${labels[kind]}`}
       description={`Record #${row.id}. The current status and balance are checked when you confirm.`}
-      submitLabel={`Confirm ${operation}`}
+      submitLabel={`Confirm ${operation === "delete" ? "archive" : operation}`}
       submitDisabled={reconcile || !available}
       destructive={operation === "delete" || operation === "reject"}
       pending={action.pending}
@@ -550,7 +550,7 @@ export function FinanceActionDialog({
               recovery.recovery.begin();
               try {
                 return await (operation === "delete"
-                  ? financeApi.remove(store.api, context, kind, row.id)
+                  ? financeApi.archive(store.api, context, kind, row.id)
                   : financeApi.action(
                       store.api,
                       context,
@@ -662,8 +662,7 @@ export function FinanceActionDialog({
         )}
         {operation === "delete" && (
           <p>
-            Permanently delete this request? Disbursed, approved and paid audit
-            history may prevent deletion.
+            Archive this record? Its financial history remains in reports. You can restore it in Cleanup. Only eligible unprocessed requests can be permanently deleted.
           </p>
         )}
         {reconcile && (

@@ -10,6 +10,7 @@ import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   Breadcrumbs,
   Button,
+  ConfirmDialog,
   buttonVariants,
   MoneyText,
   DateText,
@@ -148,6 +149,9 @@ function DocumentDetail({
   const capabilities = useWorkspaceCapabilities();
   const { store } = useAuth();
   const action = useResourceAction();
+  const lifecycleError = useRef("");
+  const lifecycleAction = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
+  const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
   const [payment, setPayment] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
@@ -220,7 +224,7 @@ function DocumentDetail({
   const currency = effectiveCurrency(row, organization.currency);
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
-  const canEdit = role !== "viewer";
+  const canEdit = role !== "viewer" && !row.archived_at;
   const canRecordPayment =
     canEdit &&
     kind === "invoice" &&
@@ -228,7 +232,7 @@ function DocumentDetail({
     !!transitions.data?.can_record_payment;
   // Allowed moves come from the server; managers only, as before.
   const moves =
-    canManage(role) && transitions.data
+    canManage(role) && !row.archived_at && transitions.data
       ? transitionActions(kind, row.status, transitions.data.allowed)
       : undefined;
   const path = documentPath(kind, row.status, transitions.data?.allowed);
@@ -331,6 +335,10 @@ function DocumentDetail({
   ];
 
   const overflow: RowActionItem[] = [];
+  if (canManage(role)) {
+    overflow.push({ label: row.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle(row.archived_at ? "restore" : "archive") });
+    if (row.archived_at && row.status === "draft") overflow.push({ label: "Delete permanently", destructive: true, onSelect: () => setLifecycle("delete") });
+  }
   if (canEdit && kind !== "credit_note")
     overflow.push({
       label: "Duplicate as draft",
@@ -784,6 +792,7 @@ function DocumentDetail({
         title={row.reference || "Draft"}
         allowPaymentOption={kind === "invoice"}
       />
+      {lifecycle && <ConfirmDialog open title={`${lifecycle === "delete" ? "Delete" : lifecycle === "archive" ? "Archive" : "Restore"} ${noun.toLowerCase()}?`} description={lifecycle === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle === "archive" ? "Archive" : "Restore"} ${row.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle === "delete" ? "Confirm deletion" : lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await lifecycleAction.run(() => lifecycle === "delete" ? documentsApi.remove(store.api, context, id) : documentsApi[lifecycle](store.api, context, id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); if (lifecycle === "delete") navigate(base); setLifecycle(null); }} />}
       {kind === "invoice" && (
         <IssueCreditNoteDialog
           open={creditOpen}

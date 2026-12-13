@@ -356,7 +356,7 @@ function PriceListScreen({ id }: { id: number }) {
                   Import prices
                 </Button>
               )}
-              {manager && (
+              {manager && !archived && (
                 <Button variant="secondary" onClick={() => setDialog("rename")}>
                   <Pencil aria-hidden="true" />
                   Rename
@@ -382,7 +382,7 @@ function PriceListScreen({ id }: { id: number }) {
                     Archive
                   </Button>
                 ))}
-              {manager && (
+              {manager && archived && (
                 <Button
                   variant="destructive"
                   onClick={() => setDialog("delete")}
@@ -561,7 +561,7 @@ function PriceListScreen({ id }: { id: number }) {
         <ConfirmDialog
           open
           title="Delete price list"
-          description={`Delete ${current.name} and all of its prices? Items keep their base price. A list that customers use cannot be deleted; archive it instead.`}
+          description={`Delete ${current.name} permanently? Lists with linked prices or customers cannot be deleted.`}
           confirmLabel="Confirm deletion"
           onConfirm={async () => {
             const deleted = await remove.run(id);

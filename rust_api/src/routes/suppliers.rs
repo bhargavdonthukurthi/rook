@@ -81,6 +81,45 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn archive_supplier(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "suppliers").await?;
+    Ok(Json(
+        crate::db::suppliers::set_supplier_archived(
+            &conn,
+            ctx.org_id,
+            supplier_id,
+            ctx.user_id,
+            true,
+        )
+        .await?,
+    ))
+}
+pub async fn restore_supplier(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "suppliers").await?;
+    Ok(Json(
+        crate::db::suppliers::set_supplier_archived(
+            &conn,
+            ctx.org_id,
+            supplier_id,
+            ctx.user_id,
+            false,
+        )
+        .await?,
+    ))
+}
+
 pub async fn create_bill(
     State(state): State<AppState>,
     org_ctx: OrgContext,

@@ -923,6 +923,23 @@ async fn test_letters_crud() {
     assert_eq!(status4, StatusCode::NOT_FOUND);
     assert_eq!(body4["detail"], "Letter PDF not found");
 
+    // Archive before permanent deletion.
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/{org_id}/letters/{letter_id}/archive"
+        ))
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        create_router(state.clone())
+            .oneshot(archive)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
     // DELETE letter
     let app5 = create_router(state.clone());
     let req5 = Request::builder()

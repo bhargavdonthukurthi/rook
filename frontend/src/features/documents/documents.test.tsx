@@ -173,7 +173,7 @@ test("module boundary blocks document queries before feature mounting", async ()
   await screen.findByText("This page is unavailable in your workspace.");
   expect(reads).toBe(0);
 });
-test("invoice detail payments round to currency minor units; refresh server balance and removal without optimistic updates", async () => {
+test("invoice detail payments round to currency minor units; archiving preserves the server balance", async () => {
   let invoice = { ...doc, status: "approved" },
     payments: object[] = [],
     body: Record<string, unknown> | undefined;
@@ -211,9 +211,8 @@ test("invoice detail payments round to currency minor units; refresh server bala
         return HttpResponse.json(payments[0]);
       },
     ),
-    http.delete(`${base}/organizations/21/payments/1`, () => {
+    http.post(`${base}/organizations/21/payments/1/archive`, () => {
       payments = [];
-      invoice = { ...invoice, balance_due_minor: 6246 };
       return new HttpResponse(null, { status: 204 });
     }),
   );
@@ -235,17 +234,18 @@ test("invoice detail payments round to currency minor units; refresh server bala
   await waitFor(() =>
     expect(body).toMatchObject({ amount: 1.235, method: "Cash" }),
   );
-  // Payment rows use the shared RowActions kebab; "Remove payment" is now a menu item.
+  // Payment rows use the shared RowActions kebab; "Archive payment" is now a menu item.
   await user.click(
     await screen.findByRole("button", { name: /^Actions for .* payment/ }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Remove payment" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive payment" }));
   await user.click(
     within(screen.getByRole("alertdialog")).getByRole("button", {
-      name: "Confirm removal",
+      name: "Confirm archive",
     }),
   );
   await waitFor(() => expect(screen.queryByText("Cash")).toBeNull());
+  expect(invoice.balance_due_minor).toBe(5011);
 });
 test("failed update after a successful save keeps newly entered values and persisted identity", async () => {
   handlers();

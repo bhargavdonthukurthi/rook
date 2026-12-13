@@ -2,7 +2,7 @@ use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde_json::Value;
 
@@ -11,9 +11,9 @@ use crate::{
     db::documents::DocumentPayload,
     db::payments::{
         AllocatePaymentPayload, PaymentPayload, add_payment as db_add_payment,
-        allocate_multi_invoice_payment, delete_payment as db_delete_payment,
-        get_invoice_summary as db_get_summary, list_payment_allocations,
-        list_payments as db_list_payments, release_retention as db_release_retention,
+        allocate_multi_invoice_payment, get_invoice_summary as db_get_summary,
+        list_payment_allocations, list_payments as db_list_payments,
+        release_retention as db_release_retention, reverse_payment as db_reverse_payment,
     },
     error::AppError,
     state::AppState,
@@ -52,8 +52,11 @@ pub async fn remove_payment(
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
     ctx.require_manage()?;
-    db_delete_payment(&conn, ctx.org_id, ctx.user_id, payment_id).await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    crate::db::verify_child(&conn, ctx.org_id, "invoice_payments", payment_id).await?;
+    Err(AppError::Conflict(
+        "Payments cannot be permanently deleted. Archive and reverse an eligible payment instead."
+            .into(),
+    ))
 }
 
 pub async fn list_all_payments(
@@ -113,4 +116,64 @@ pub async fn get_payment_allocations(
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let res = list_payment_allocations(&conn, ctx.org_id, payment_id).await?;
     Ok(Json(res))
+}
+
+pub async fn archived(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    Ok(Json(
+        crate::db::payment_archives::list(&conn, ctx.org_id).await?,
+    ))
+}
+pub async fn reversals(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    Ok(Json(
+        crate::db::payment_archives::reversals(&conn, ctx.org_id).await?,
+    ))
+}
+async fn set_archive(
+    state: AppState,
+    ctx: OrgContext,
+    id: i64,
+    archive: bool,
+) -> Result<StatusCode, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    crate::db::payment_archives::set(&conn, ctx.org_id, ctx.user_id, id, archive).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub async fn archive(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    set_archive(state, ctx, id, true).await
+}
+pub async fn restore(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    set_archive(state, ctx, id, false).await
+}
+pub async fn reverse(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    db_reverse_payment(&conn, ctx.org_id, ctx.user_id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

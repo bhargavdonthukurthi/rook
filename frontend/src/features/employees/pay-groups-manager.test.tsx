@@ -135,7 +135,7 @@ test("creating a pay group from the compensation dialog offers it and selects it
   ).toBe("Site crew (WEEKLY)");
 });
 
-test("deleting the selected pay group warns about assignments and clears the field", async () => {
+test("archiving a newly selected pay group preserves history and clears the unsaved selection", async () => {
   handlers();
   groups = [
     {
@@ -151,7 +151,7 @@ test("deleting the selected pay group warns about assignments and clears the fie
   ];
   let deleted = 0;
   server.use(
-    http.delete(`${base}/organizations/21/pay-groups/5`, () => {
+    http.post(`${base}/organizations/21/payroll-setup-archives/groups/5/archive`, () => {
       deleted++;
       groups = [];
       return new HttpResponse(null, { status: 204 });
@@ -170,15 +170,15 @@ test("deleting the selected pay group warns about assignments and clears the fie
     within(dialog).getByRole("button", { name: "Manage pay groups" }),
   );
   await user.click(
-    within(dialog).getByRole("button", { name: "Delete Site crew" }),
+    within(dialog).getByRole("button", { name: "Archive Site crew" }),
   );
   expect(
     within(dialog).getByText(
-      /Assigned employees will lose this schedule reference/,
+      /Existing employee history remains available/,
     ),
   ).toBeVisible();
   await user.click(
-    within(dialog).getByRole("button", { name: "Confirm delete" }),
+    within(dialog).getByRole("button", { name: "Confirm archive" }),
   );
   await waitFor(() => expect(deleted).toBe(1));
   await user.click(

@@ -297,16 +297,16 @@ test("history opens from the URL and a viewer cannot reach the generator through
   );
   expect(screen.queryByLabelText(/^Employee name/)).toBeNull();
 });
-test("deleting a letter shows the server error in the dialog and a toast on success", async () => {
+test("archiving a letter shows the server error in the dialog and a toast on success", async () => {
   let fail = true;
   server.use(
     http.get(`${base}/organizations/:org/letters`, () =>
       HttpResponse.json(historyRows),
     ),
-    http.delete(`${base}/organizations/:org/letters/11`, () =>
+    http.post(`${base}/organizations/:org/letters/11/archive`, () =>
       fail
         ? HttpResponse.json({ detail: "Letter is locked." }, { status: 409 })
-        : new HttpResponse(null, { status: 204 }),
+        : HttpResponse.json({ id: 11, archived: true }),
     ),
   );
   const { user } = await coreSetup("/org/21/letters?tab=history", "owner", [
@@ -317,19 +317,19 @@ test("deleting a letter shows the server error in the dialog and a toast on succ
       name: /^Actions for Promotion letter for Grace/,
     }),
   );
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   const dialog = await screen.findByRole("alertdialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Delete letter" }),
+    within(dialog).getByRole("button", { name: "Confirm archive" }),
   );
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
     /conflicts with the current record/i,
   );
   fail = false;
   await user.click(
-    within(dialog).getByRole("button", { name: "Delete letter" }),
+    within(dialog).getByRole("button", { name: "Confirm archive" }),
   );
-  expect(await screen.findByText("Letter deleted.")).toBeVisible();
+  expect(await screen.findByText("Letter updated.")).toBeVisible();
 });
 test("preview shows the letter text without archiving, then generates from the preview", async () => {
   server.use(

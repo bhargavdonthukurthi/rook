@@ -368,7 +368,64 @@ async fn setup_domain6_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 71) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 72) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("ALTER TABLE clients ADD COLUMN archived_at TEXT", ())
+        .await
+        .unwrap();
+    conn.execute(
+        "ALTER TABLE goods_ledger_entries ADD COLUMN archived_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("ALTER TABLE projects ADD COLUMN archived_at TEXT", ())
+        .await
+        .unwrap();
+    conn.execute("ALTER TABLE documents ADD COLUMN archived_at TEXT", ())
+        .await
+        .unwrap();
+    conn.execute(
+        "ALTER TABLE employees ADD COLUMN archived_previous_status TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("ALTER TABLE tax_rates ADD COLUMN archived_at TEXT", ())
+        .await
+        .unwrap();
+    conn.execute(
+        "ALTER TABLE document_templates ADD COLUMN archived_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("CREATE TABLE client_template_defaults (org_id INTEGER, client_id INTEGER, kind TEXT, template_id TEXT, updated_at TEXT, PRIMARY KEY(org_id, client_id, kind))", ()).await.unwrap();
+    conn.execute(
+        "CREATE TABLE letters (org_id INTEGER, template_id TEXT)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("CREATE TABLE document_template_versions (org_id INTEGER, template_id TEXT, version_number INTEGER, name TEXT, schema_json TEXT, legacy_json TEXT, pdf_layout TEXT, size_bytes INTEGER, created_by_user_id INTEGER, created_at TEXT, PRIMARY KEY(org_id, template_id, version_number))", ()).await.unwrap();
+    conn.execute(
+        "ALTER TABLE invoice_payments ADD COLUMN archived_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("CREATE TABLE payment_reversals (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, payment_json TEXT NOT NULL, allocations_json TEXT NOT NULL, reversed_by_user_id INTEGER, reversed_at TEXT DEFAULT (datetime('now')), UNIQUE(org_id, payment_id))", ()).await.unwrap();
+    conn.execute(
+        "ALTER TABLE project_milestones ADD COLUMN archived_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "ALTER TABLE project_expenses ADD COLUMN archived_at TEXT",
         (),
     )
     .await
@@ -490,7 +547,55 @@ async fn test_tax_rates_crud() {
     assert_eq!(updated["name"], "GST 18% Standard");
     assert!(updated["is_default"] == 0 || updated["is_default"] == false);
 
-    // 4. Delete Tax Rate
+    // 4. Archive before deleting the tax rate.
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/tax-rates/{}/archive",
+            tax_id
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let archived = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/tax-rates/archived")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, rows) = read_json(app.clone().oneshot(archived).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rows[0]["id"], tax_id);
+    let restore = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/tax-rates/{}/restore",
+            tax_id
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(restore).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let archive_again = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/tax-rates/{}/archive",
+            tax_id
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive_again).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::builder()
         .method("DELETE")
         .uri(format!("/api/v1/organizations/1/tax-rates/{}", tax_id))
@@ -611,7 +716,92 @@ async fn test_document_templates_crud() {
     assert_eq!(status, StatusCode::OK);
     assert!(def["data"][0]["is_default"] == true || def["data"][0]["is_default"] == 1);
 
-    // 6. Delete template
+    // An active template cannot be permanently deleted.
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+
+    // Stale versions cannot archive a template.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern/archive?version=999")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+
+    // 6. Archive before permanent deletion.
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern/archive")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO letters (org_id, template_id) VALUES (1, 'tpl-quote-modern')",
+        (),
+    )
+    .await
+    .unwrap();
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/document-template-archives")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, archived) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived[0]["can_delete"], false);
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    conn.execute("DELETE FROM letters WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern/restore")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern/archive")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+
     let req = Request::builder()
         .method("DELETE")
         .uri("/api/v1/organizations/1/document-templates/tpl-quote-modern")

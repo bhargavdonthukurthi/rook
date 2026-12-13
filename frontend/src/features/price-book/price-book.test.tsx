@@ -155,12 +155,13 @@ test("list failure shows the error state with retry", async () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 
-test("archive, restore and delete call their routes; a delete blocked by stock history says to archive", async () => {
+test("archive requires confirmation and deleting archived stock history is refused", async () => {
   const calls: string[] = [];
   registerItemList([rice]);
   server.use(
     http.post(`${base}/organizations/21/items/1/archive`, () => {
       calls.push("archive");
+      registerItemList([{ ...rice, archived_at: "2026-10-02T00:00:00Z" }]);
       return HttpResponse.json({
         ...rice,
         archived_at: "2026-10-02T00:00:00Z",
@@ -180,7 +181,11 @@ test("archive, restore and delete call their routes; a delete blocked by stock h
     screen.getByRole("button", { name: `Actions for ${rice.name}` }),
   );
   await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+  await user.click(await screen.findByRole("button", { name: "Confirm archive" }));
   await waitFor(() => expect(calls).toEqual(["archive"]));
+  await user.click(screen.getByLabelText("Show"));
+  await user.click(await screen.findByRole("option", { name: "Archived items" }));
+  await screen.findByText(rice.name);
 
   await user.click(
     screen.getByRole("button", { name: `Actions for ${rice.name}` }),

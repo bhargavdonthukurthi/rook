@@ -1170,6 +1170,18 @@ td {
   .dialog-footer .button {
     flex: 1;
   }
+  .dialog-content {
+    width: min(100% - 2 * var(--space-16), 560px);
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2 * var(--space-16));
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  .dialog-footer {
+    position: sticky;
+    bottom: calc(-1 * var(--space-24));
+    padding-block: var(--space-8);
+    background: var(--surface-raised);
+  }
   .pagination {
     justify-content: flex-start;
   }

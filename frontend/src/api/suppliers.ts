@@ -27,6 +27,7 @@ export const supplierSchema = z.object({
   address: text,
   notes: text,
   status: text,
+  archived_at: z.string().nullish(),
   meta_json: metadataSchema,
   total_billed_minor: minor.optional().default(0),
   total_paid_minor: minor.optional().default(0),
@@ -153,6 +154,12 @@ export const suppliersApi = {
       method: "DELETE",
       context,
     });
+  },
+  archive(api: ApiClient, context: RequestContext, supplierId: number) {
+    return api.request(`${orgPath(context)}/suppliers/${supplierId}/archive`, { method: "POST", context, schema: supplierSchema });
+  },
+  restore(api: ApiClient, context: RequestContext, supplierId: number) {
+    return api.request(`${orgPath(context)}/suppliers/${supplierId}/restore`, { method: "POST", context, schema: supplierSchema });
   },
   recordBill(
     api: ApiClient,

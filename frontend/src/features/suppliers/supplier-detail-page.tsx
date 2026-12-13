@@ -124,6 +124,7 @@ export default function SupplierDetailPage() {
   const [billOpen, setBillOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [lifecycle, setLifecycle] = useState<"archive" | "restore" | null>(null);
   const [taxRevealed, setTaxRevealed] = useState(false);
   const [bankRevealed, setBankRevealed] = useState(false);
 
@@ -439,7 +440,7 @@ export default function SupplierDetailPage() {
             objectLabel="Supplier"
             title={supplier.name || "Supplier"}
             status={
-              <StatusBadge
+              supplier.archived_at ? <Badge>Archived</Badge> : <StatusBadge
                 domain="supplier"
                 value={supplier.status || "active"}
               />
@@ -448,6 +449,7 @@ export default function SupplierDetailPage() {
             actions={
               canEdit ? (
                 <>
+                  {!supplier.archived_at && <>
                   <Button
                     type="button"
                     variant="secondary"
@@ -472,7 +474,9 @@ export default function SupplierDetailPage() {
                     <FilePlus2 size={16} aria-hidden="true" />
                     Record purchase bill
                   </Button>
-                  {canDelete && entries.length === 0 && (
+                  </>}
+                  {canDelete && <Button type="button" variant="secondary" onClick={() => setLifecycle(supplier.archived_at ? "restore" : "archive")}>{supplier.archived_at ? "Restore supplier" : "Archive supplier"}</Button>}
+                  {canDelete && supplier.archived_at && entries.length === 0 && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -542,7 +546,7 @@ export default function SupplierDetailPage() {
             state={entries.length === 0 ? "empty" : "ready"}
             emptyText="No bills or payments recorded for this supplier yet."
             flush
-            onNew={canEdit ? () => setBillOpen(true) : undefined}
+            onNew={canEdit && !supplier.archived_at ? () => setBillOpen(true) : undefined}
             newLabel="Record purchase bill"
           >
             <DataTable<PurchaseEntry>
@@ -955,6 +959,7 @@ export default function SupplierDetailPage() {
         />
       )}
 
+      {lifecycle && <ConfirmDialog open title={`${lifecycle === "archive" ? "Archive" : "Restore"} supplier`} description={`${lifecycle === "archive" ? "Archive" : "Restore"} ${supplier.name}? Existing records remain available.`} confirmLabel={lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { try { await suppliersApi[lifecycle](store.api, context, id); await Promise.all(supplierResources.map((resource) => queryClient.invalidateQueries({ queryKey: queryKey(context, resource) }))); setLifecycle(null); } catch (err) { throw new Error(safeMessage(err), { cause: err }); } }} />}
       {confirmDeleteOpen && (
         <ConfirmDialog
           open

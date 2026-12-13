@@ -2970,5 +2970,109 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    if !versions.contains(&72) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE projects ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE suppliers ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employees ADD COLUMN archived_previous_status TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE timesheets ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employee_advances ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employee_loans ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employee_reimbursements ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE payroll_runs ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE goods_ledger_entries ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE recurring_schedules ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE tax_rates ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE project_milestones ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE project_expenses ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE contracts ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE contract_items ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE contract_change_orders ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE pay_groups ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE pay_rate_rules ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employee_compensation ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE employee_documents ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE attachments ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE attachments ADD COLUMN deletion_started_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE invoice_payments ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE document_templates ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS payment_reversals (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, payment_json TEXT NOT NULL, allocations_json TEXT NOT NULL DEFAULT '[]', reversed_by_user_id INTEGER, reversed_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, payment_id))", ()).await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (72)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }

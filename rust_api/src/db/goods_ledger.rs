@@ -51,7 +51,7 @@ pub struct GoodsUpdatePayload {
 pub async fn get_holding(db: &Connection, org_id: i64, entry_id: i64) -> Result<Value, AppError> {
     let sql = r#"
         SELECT g.id, g.client_id, COALESCE(c.name, '') AS client_name, g.description, g.quantity_milli, g.unit, g.entry_date,
-               g.ticket_ref, g.note, g.created_at,
+               g.ticket_ref, g.note, g.created_at, g.archived_at,
                COALESCE((SELECT SUM(o.quantity_milli) FROM goods_ledger_entries o WHERE o.org_id = g.org_id AND o.parent_entry_id = g.id AND o.direction = 'OUT'), 0) AS released_milli
         FROM goods_ledger_entries g
         LEFT JOIN clients c ON c.id = g.client_id AND c.org_id = g.org_id
@@ -66,7 +66,7 @@ pub async fn get_holding(db: &Connection, org_id: i64, entry_id: i64) -> Result<
         None => return Err(AppError::NotFound),
     };
 
-    let rel_sql = "SELECT id, parent_entry_id, quantity_milli, entry_date, note, created_at FROM goods_ledger_entries WHERE org_id = ? AND direction = 'OUT' AND parent_entry_id = ? ORDER BY entry_date ASC, id ASC";
+    let rel_sql = "SELECT id, parent_entry_id, quantity_milli, entry_date, note, archived_at, created_at FROM goods_ledger_entries WHERE org_id = ? AND direction = 'OUT' AND parent_entry_id = ? ORDER BY entry_date ASC, id ASC";
     let rel_stmt = db.prepare(rel_sql).await?;
     let mut rel_rows = rel_stmt
         .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(entry_id)])
@@ -136,7 +136,11 @@ pub async fn list_goods_ledger(
         ));
     }
 
-    let mut where_clauses = vec!["g.org_id = ?".to_string(), "g.direction = 'IN'".to_string()];
+    let mut where_clauses = vec![
+        "g.org_id = ?".to_string(),
+        "g.direction = 'IN'".to_string(),
+        "g.archived_at IS NULL".to_string(),
+    ];
     let mut params = vec![LibsqlValue::Integer(org_id)];
 
     if let Some(cid) = client_id {
@@ -499,6 +503,14 @@ pub async fn record_goods_release(
     }
 
     let holding = get_holding(db, org_id, parent_entry_id).await?;
+    if holding
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this holding before recording a release.".into(),
+        ));
+    }
     let held = holding
         .get("held_milli")
         .and_then(|v| v.as_i64())
@@ -577,6 +589,14 @@ pub async fn update_goods_entry(
     payload: GoodsUpdatePayload,
 ) -> Result<Value, AppError> {
     let holding = get_holding(db, org_id, goods_entry_id).await?;
+    if holding
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this holding before editing it.".into(),
+        ));
+    }
     let releases = holding.get("releases").and_then(|v| v.as_array());
     let has_releases = releases.map(|r| !r.is_empty()).unwrap_or(false);
 
@@ -641,95 +661,58 @@ pub async fn update_goods_entry(
 pub async fn delete_goods_entry(
     db: &Connection,
     org_id: i64,
-    user_id: i64,
+    _user_id: i64,
     goods_entry_id: i64,
 ) -> Result<(), AppError> {
-    let find_sql = "SELECT id, client_id, parent_entry_id, direction, description, quantity_milli FROM goods_ledger_entries WHERE org_id = ? AND id = ?";
-    let find_stmt = db.prepare(find_sql).await?;
-    let mut rows = find_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(goods_entry_id),
-        ])
-        .await?;
-    let entry = match rows.next().await? {
-        Some(r) => row_to_json(&r)?,
-        None => return Err(AppError::ResourceNotFound),
-    };
-
-    let direction = entry
-        .get("direction")
-        .and_then(|v| v.as_str())
-        .unwrap_or("IN");
-    let client_id = entry.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
-
-    if direction == "OUT" {
-        db.execute(
-            "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'OUT'",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(goods_entry_id),
-            ],
-        )
-        .await?;
-
-        emit_event(
-            db,
-            org_id,
-            "goods.deleted",
-            "goods_ledger_entries",
-            goods_entry_id,
-            Some(&json!({
-                "client_id": client_id,
-                "direction": "OUT",
-                "parent_entry_id": entry.get("parent_entry_id"),
-                "quantity_milli": entry.get("quantity_milli"),
-            })),
-            Some(user_id),
-        )
-        .await?;
-
-        return Ok(());
-    }
-
-    let rel_stmt = db
-        .prepare("SELECT 1 FROM goods_ledger_entries WHERE org_id = ? AND direction = 'OUT' AND parent_entry_id = ? LIMIT 1")
-        .await?;
-    let mut rel_rows = rel_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(goods_entry_id),
-        ])
-        .await?;
-    if rel_rows.next().await?.is_some() {
-        return Err(AppError::Conflict(
-            "Cannot delete a holding with releases against it".to_string(),
+    let record =
+        crate::db::verify_child(db, org_id, "goods_ledger_entries", goods_entry_id).await?;
+    if record.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this goods entry before deleting it.".into(),
         ));
     }
+    Err(AppError::Conflict("Goods ledger entries are posted history and cannot be deleted. Restore this record to review it.".into()))
+}
 
-    db.execute(
-        "DELETE FROM goods_ledger_entries WHERE org_id = ? AND id = ? AND direction = 'IN'",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(goods_entry_id),
-        ],
-    )
-    .await?;
-
+pub async fn set_goods_entry_archived(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(if archived { "UPDATE goods_ledger_entries SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" } else { "UPDATE goods_ledger_entries SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" }, [org_id, id]).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Goods entry not found or already in the requested state.".into(),
+        ));
+    }
     emit_event(
-        db,
+        &tx,
         org_id,
-        "goods.deleted",
+        if archived {
+            "goods.archived"
+        } else {
+            "goods.restored"
+        },
         "goods_ledger_entries",
-        goods_entry_id,
-        Some(&json!({
-            "client_id": client_id,
-            "direction": "IN",
-            "description": entry.get("description"),
-        })),
+        id,
+        None,
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
+    Ok(json!({"id": id, "archived": archived}))
+}
 
-    Ok(())
+pub async fn list_archived_goods(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
+    let mut rows = db.query("SELECT id, direction, description, entry_date FROM goods_ledger_entries WHERE org_id = ? AND archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC", [org_id]).await?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().await? {
+        records.push(row_to_json(&row)?);
+    }
+    Ok(records)
 }

@@ -129,7 +129,7 @@ pub async fn list_letters(
         r#"SELECT id, org_id, employee_id, client_id, candidate_name, letter_type, issue_date,
                   subject, signatory_name, signatory_title, details, meta_json, storage_key,
                   (length(COALESCE(body_html, '')) > 0) AS has_body,
-                  template_id, template_version, template_name, created_by_user_id, created_at, updated_at
+                  template_id, template_version, template_name, created_by_user_id, created_at, updated_at, archived_at
            FROM letters WHERE {} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"#,
         clauses.join(" AND ")
     );
@@ -435,7 +435,7 @@ pub async fn update_letter(
 
     let mut rows = conn
         .query(
-            "SELECT storage_key FROM letters WHERE id = ? AND org_id = ?",
+            "SELECT storage_key, archived_at FROM letters WHERE id = ? AND org_id = ?",
             [
                 LibsqlValue::Integer(letter_id),
                 LibsqlValue::Integer(ctx.org_id),
@@ -444,6 +444,11 @@ pub async fn update_letter(
         .await?;
 
     let old_storage_key = if let Some(r) = rows.next().await? {
+        if r.get::<Option<String>>(1)?.is_some() {
+            return Err(AppError::Conflict(
+                "Restore this letter before editing it.".into(),
+            ));
+        }
         r.get_value(0)?
             .as_text()
             .map(|s| s.to_string())
@@ -635,9 +640,12 @@ pub async fn delete_letter(
     }
     ctx.require_module(&conn, "letters").await?;
 
-    let mut rows = conn
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
         .query(
-            "SELECT storage_key FROM letters WHERE id = ? AND org_id = ?",
+            "SELECT storage_key, archived_at FROM letters WHERE id = ? AND org_id = ?",
             [
                 LibsqlValue::Integer(letter_id),
                 LibsqlValue::Integer(ctx.org_id),
@@ -646,6 +654,11 @@ pub async fn delete_letter(
         .await?;
 
     let storage_key = if let Some(r) = rows.next().await? {
+        if r.get::<Option<String>>(1)?.is_none() {
+            return Err(AppError::BadRequest(
+                "Archive this letter before deleting it.".into(),
+            ));
+        }
         r.get_value(0)?
             .as_text()
             .map(|s| s.to_string())
@@ -654,7 +667,15 @@ pub async fn delete_letter(
         return Err(AppError::ResourceNotFound);
     };
 
-    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
+    drop(rows);
+    if crate::db::references::has_references(&tx, ctx.org_id, letter_id, &["letter_id"], &[])
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This letter has linked records and must be retained.".into(),
+        ));
+    }
+    let mut uow = UnitOfWork::new(&tx, ctx.org_id);
     uow.add(
         "DELETE FROM letters WHERE id = ? AND org_id = ?",
         vec![
@@ -663,11 +684,65 @@ pub async fn delete_letter(
         ],
     );
     uow.event("letter.deleted", "letters", letter_id, json!({}));
-    uow.commit().await?;
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
 
     if !storage_key.is_empty() && state.storage.configured() {
         let _ = state.storage.delete(&storage_key).await;
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_letter_archived(
+    state: AppState,
+    ctx: OrgContext,
+    letter_id: i64,
+    archived: bool,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    if !ctx.can_manage() {
+        return Err(AppError::Forbidden);
+    }
+    ctx.require_module(&conn, "letters").await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(if archived { "UPDATE letters SET archived_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" } else { "UPDATE letters SET archived_at = NULL WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" }, [ctx.org_id, letter_id]).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Letter not found or already in the requested state.".into(),
+        ));
+    }
+    crate::db::emit_event(
+        &tx,
+        ctx.org_id,
+        if archived {
+            "letter.archived"
+        } else {
+            "letter.restored"
+        },
+        "letters",
+        letter_id,
+        None,
+        Some(ctx.user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({"id": letter_id, "archived": archived})))
+}
+
+pub async fn archive_letter(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, letter_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    set_letter_archived(state, ctx, letter_id, true).await
+}
+pub async fn restore_letter(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, letter_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    set_letter_archived(state, ctx, letter_id, false).await
 }

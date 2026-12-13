@@ -39,6 +39,60 @@ pub struct ReimbursementFilterQuery {
     pub project_id: Option<i64>,
 }
 
+pub async fn list_archived_financial_records_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, kind)): Path<(i64, String)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    Ok(Json(
+        crate::db::employee_financials::list_archived_financial_records(&conn, ctx.org_id, &kind)
+            .await?,
+    ))
+}
+pub async fn archive_financial_record_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, kind, id)): Path<(i64, String, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    Ok(Json(
+        crate::db::employee_financials::set_financial_record_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            &kind,
+            id,
+            true,
+        )
+        .await?,
+    ))
+}
+pub async fn restore_financial_record_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, kind, id)): Path<(i64, String, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    Ok(Json(
+        crate::db::employee_financials::set_financial_record_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            &kind,
+            id,
+            false,
+        )
+        .await?,
+    ))
+}
+
 // -------------------------------------------------------------------------
 // Advances
 // -------------------------------------------------------------------------

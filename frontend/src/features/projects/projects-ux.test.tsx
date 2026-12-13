@@ -59,10 +59,10 @@ test("first-use empty projects list shows a New project call to action", async (
   );
 });
 
-test("project row actions: Edit is inline, Delete is in the kebab behind a confirm that shows the server error", async () => {
+test("project archive action confirms and shows the server error", async () => {
   const { user } = await coreSetup("/org/21/projects");
   server.use(
-    http.delete(`${base}/organizations/21/projects/5`, () =>
+    http.post(`${base}/organizations/21/projects/5/archive`, () =>
       HttpResponse.json({ detail: "linked records" }, { status: 409 }),
     ),
   );
@@ -71,9 +71,9 @@ test("project row actions: Edit is inline, Delete is in the kebab behind a confi
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Delete project" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Actions for Site" }));
-  await user.click(screen.getByRole("menuitem", { name: "Delete project" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive project" }));
   await user.click(
-    await screen.findByRole("button", { name: "Confirm deletion" }),
+    await screen.findByRole("button", { name: "Confirm archive" }),
   );
   const dialog = screen.getByRole("alertdialog");
   await within(dialog).findByText(/conflicts with the current record/);

@@ -217,6 +217,60 @@ pub async fn get_document(
     Ok(Json(document))
 }
 
+async fn manage_archived_document(
+    state: AppState,
+    ctx: OrgContext,
+    document_id: i64,
+    operation: &str,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    let document = find_by_id(&conn, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let kind = document
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Internal("Document is missing its kind".into()))?;
+    ctx.require_module(&conn, document_module(kind)).await?;
+    if operation == "delete" {
+        crate::db::documents::delete_document(&conn, ctx.org_id, document_id, ctx.user_id).await?;
+        Ok(Json(serde_json::json!({"status": "deleted"})))
+    } else {
+        Ok(Json(
+            crate::db::documents::set_document_archived(
+                &conn,
+                ctx.org_id,
+                document_id,
+                ctx.user_id,
+                operation == "archive",
+            )
+            .await?,
+        ))
+    }
+}
+pub async fn archive_document(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    manage_archived_document(state, ctx, document_id, "archive").await
+}
+pub async fn restore_document(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    manage_archived_document(state, ctx, document_id, "restore").await
+}
+pub async fn remove_document(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, document_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    manage_archived_document(state, ctx, document_id, "delete").await
+}
+
 pub async fn create_document(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -350,6 +404,11 @@ pub async fn prepare_document_reference(
     let doc = find_by_id(&tx, ctx.org_id, document_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
+    if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore this document before changing it.".into(),
+        ));
+    }
     let kind = doc
         .get("kind")
         .and_then(Value::as_str)
@@ -465,6 +524,14 @@ pub async fn upload_document_pdf(
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
+    if document
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this document before changing its PDF.".into(),
+        ));
+    }
 
     let kind = document
         .get("kind")

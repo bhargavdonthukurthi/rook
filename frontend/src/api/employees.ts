@@ -203,6 +203,17 @@ export const employeesApi = {
       response: "void",
       refresh: false,
     }),
+  payRateRules: (a: ApiClient, c: RequestContext) => a.request(`${orgPath(c)}/pay-rate-rules`, { context: c, schema: z.array(z.object({ id: z.number().int(), rule_type: z.string() })) }),
+  archivedEmployeeFiles: (a: ApiClient, c: RequestContext, kind: "documents" | "attachments") => a.request(`${orgPath(c)}/employee-file-archives/${kind}`, { context: c, schema: z.array(z.object({ id: z.number().int(), name: z.string(), can_delete: z.boolean(), delete_reason: z.string().nullish(), deletion_pending: z.boolean() })) }),
+  archiveEmployeeFile: (a: ApiClient, c: RequestContext, kind: "documents" | "attachments", id: number) => a.request(`${orgPath(c)}/employee-file-archives/${kind}/${id}/archive`, { context: c, method: "POST", response: "void" }),
+  restoreEmployeeFile: (a: ApiClient, c: RequestContext, kind: "documents" | "attachments", id: number) => a.request(`${orgPath(c)}/employee-file-archives/${kind}/${id}/restore`, { context: c, method: "POST", response: "void" }),
+  removeArchivedEmployeeFile: (a: ApiClient, c: RequestContext, kind: "documents" | "attachments", id: number) => a.request(`${orgPath(c)}/employee-file-archives/${kind}/${id}`, { context: c, method: "DELETE", response: "void" }),
+  archivedCompensations: (a: ApiClient, c: RequestContext) => a.request(`${orgPath(c)}/compensation-archives`, { context: c, schema: z.array(z.object({ id: z.number().int(), employee_name: z.string(), effective_from: z.string(), effective_to: z.string().nullish() })) }),
+  archiveCompensation: (a: ApiClient, c: RequestContext, id: number) => a.request(`${orgPath(c)}/compensation-archives/${id}/archive`, { context: c, method: "POST", response: "void" }),
+  restoreCompensation: (a: ApiClient, c: RequestContext, id: number) => a.request(`${orgPath(c)}/compensation-archives/${id}/restore`, { context: c, method: "POST", response: "void" }),
+  archivedPayrollSetup: (a: ApiClient, c: RequestContext, kind: "groups" | "rules") => a.request(`${orgPath(c)}/payroll-setup-archives/${kind}`, { context: c, schema: z.array(z.object({ id: z.number().int(), name: z.string(), can_delete: z.boolean() })) }),
+  archivePayrollSetup: (a: ApiClient, c: RequestContext, kind: "groups" | "rules", id: number) => a.request(`${orgPath(c)}/payroll-setup-archives/${kind}/${id}/archive`, { context: c, method: "POST", response: "void" }),
+  restorePayrollSetup: (a: ApiClient, c: RequestContext, kind: "groups" | "rules", id: number) => a.request(`${orgPath(c)}/payroll-setup-archives/${kind}/${id}/restore`, { context: c, method: "POST", response: "void" }),
   payGroups: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
     a.request(`${orgPath(c)}/pay-groups`, {
       context: c,

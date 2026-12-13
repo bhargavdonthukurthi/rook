@@ -70,22 +70,43 @@ pub async fn save_project(
     user_id: i64,
 ) -> Result<Value, AppError> {
     // If updating, verify the project exists in this org (matching FastAPI verify_child)
-    if let Some(id) = project_id
-        && find_by_id(db, org_id, id).await?.is_none()
-    {
-        return Err(AppError::ResourceNotFound);
+    if let Some(id) = project_id {
+        let project = find_by_id(db, org_id, id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if project
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this project before editing it.".into(),
+            ));
+        }
     }
 
     // If client_id is specified, verify it belongs to this org (matching FastAPI verify_child)
     if let Some(cid) = payload.client_id {
         let check_stmt = db
-            .prepare("SELECT id FROM clients WHERE org_id = ? AND id = ?")
+            .prepare("SELECT id, archived_at FROM clients WHERE org_id = ? AND id = ?")
             .await?;
         let mut check_rows = check_stmt
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)])
             .await?;
-        if check_rows.next().await?.is_none() {
-            return Err(AppError::ResourceNotFound);
+        let client_row = check_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        let archived: Option<String> = client_row.get(1)?;
+        if archived.is_some() {
+            let existing_client = if let Some(id) = project_id {
+                find_by_id(db, org_id, id)
+                    .await?
+                    .and_then(|project| project.get("client_id").and_then(Value::as_i64))
+            } else {
+                None
+            };
+            if existing_client != Some(cid) {
+                return Err(AppError::Conflict(
+                    "Restore this client before assigning it to a project.".into(),
+                ));
+            }
         }
     }
 
@@ -227,30 +248,29 @@ pub async fn delete_project(
     project_id: i64,
     user_id: i64,
 ) -> Result<(), AppError> {
-    // Verify project belongs to org_id before deleting anything (prevent cross-tenant data loss)
-    if find_by_id(db, org_id, project_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let project = find_by_id(&tx, org_id, project_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if project.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this project before deleting it.".into(),
+        ));
     }
-
-    db.execute(
-        "DELETE FROM project_milestones WHERE project_id = ?",
-        [LibsqlValue::Integer(project_id)],
+    if crate::db::references::has_references(
+        &tx,
+        org_id,
+        project_id,
+        &["project_id"],
+        &["worker_budget_pending"],
     )
-    .await?;
-    db.execute(
-        "DELETE FROM project_expenses WHERE project_id = ?",
-        [LibsqlValue::Integer(project_id)],
-    )
-    .await?;
-    db.execute(
-        "UPDATE documents SET project_id = NULL WHERE org_id = ? AND project_id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(project_id),
-        ],
-    )
-    .await?;
-    db.execute(
+    .await?
+    {
+        return Err(AppError::Conflict("This project has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
+    }
+    tx.execute(
         "DELETE FROM projects WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
@@ -260,7 +280,7 @@ pub async fn delete_project(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "project.deleted",
         "projects",
@@ -269,8 +289,49 @@ pub async fn delete_project(
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(())
+}
+
+pub async fn set_project_archived(
+    db: &Connection,
+    org_id: i64,
+    project_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(
+        if archived { "UPDATE projects SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" }
+        else { "UPDATE projects SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" },
+        [org_id, project_id],
+    ).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Project not found or already in the requested state.".into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "project.archived"
+        } else {
+            "project.restored"
+        },
+        "projects",
+        project_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    find_by_id(db, org_id, project_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)
 }
 
 async fn get_org_currency(db: &Connection, org_id: i64) -> Result<String, AppError> {

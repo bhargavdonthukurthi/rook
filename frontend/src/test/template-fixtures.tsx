@@ -133,7 +133,7 @@ export async function setupTemplates(
   const refuse = () =>
     HttpResponse.json({ detail: "schema must be at most 65536 bytes" }, { status: world.putStatus });
   const record = async (request: Request) => {
-    const body = request.method === "DELETE" ? {} : ((await request.json()) as Record<string, unknown>);
+    const body = (request.method === "DELETE" || request.url.includes("/archive")) ? {} : ((await request.json()) as Record<string, unknown>);
     world.puts.push({ method: request.method, path: new URL(request.url).pathname, body });
     return body;
   };
@@ -222,7 +222,7 @@ export async function setupTemplates(
         ? HttpResponse.json(updated)
         : HttpResponse.json({ detail: "Resource not found" }, { status: 404 });
     }),
-    http.delete(`${root}/:tid`, async ({ request, params }) => {
+    http.post(`${root}/:tid/archive`, async ({ request, params }) => {
       await record(request);
       if (world.putStatus !== 200) return refuse();
       world.rows = world.rows.filter((row) => row.id !== params.tid);

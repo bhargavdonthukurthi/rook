@@ -5,6 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
 import {
   Button,
+  ConfirmDialog,
   buttonVariants,
   CurrencyAmount,
   DataTable,
@@ -44,6 +45,10 @@ import {
   type AnyDocumentRow,
 } from "./model";
 import { safeMessage } from "../../api/errors";
+import { documentsApi } from "../../api/documents";
+import { useAuth } from "../../auth/provider";
+import { canManage } from "../../auth/permissions";
+import { useResourceAction } from "../../api/resource-hooks";
 import { DraftImportDialog } from "./draft-import-dialog";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
@@ -121,6 +126,11 @@ export default function DocumentsPage() {
         ? "credit note"
         : "invoice";
   const { context, organization, role } = useWorkspace();
+  const { store } = useAuth();
+  const lifecycleError = useRef("");
+  const action = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
+  const [showArchived, setShowArchived] = useState(false);
+  const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const [importOpen, setImportOpen] = useState(false);
   const query = useAnyDocuments(kind);
@@ -244,7 +254,7 @@ export default function DocumentsPage() {
           cell: ({ row }) => {
             const doc = row.original;
             const items: RowActionItem[] =
-              canEdit && kind !== "credit_note"
+              canEdit && !doc.archived_at && kind !== "credit_note"
                 ? [
                     {
                       label: `Edit ${noun}`,
@@ -258,6 +268,10 @@ export default function DocumentsPage() {
                     },
                   ]
                 : [];
+            if (canManage(role)) {
+              items.push({ label: doc.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle({ doc, kind: doc.archived_at ? "restore" : "archive" }) });
+              if (doc.archived_at && doc.status === "draft") items.push({ label: "Delete permanently", destructive: true, onSelect: () => setLifecycle({ doc, kind: "delete" }) });
+            }
             return (
               <RowActions
                 subject={doc.reference || "Draft"}
@@ -274,7 +288,7 @@ export default function DocumentsPage() {
         "actions",
       ),
     ],
-    [path, kind, noun, organization.currency, canEdit, capabilities.projects],
+    [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
   );
 
   const rows = useMemo(() => query.data ?? [], [query.data]);
@@ -283,13 +297,14 @@ export default function DocumentsPage() {
   const scoped = useMemo(
     () =>
       rows.filter((r) => {
+        if (Boolean(r.archived_at) !== showArchived) return false;
         if (client && clientName(r) !== client) return false;
         const issued = r.issue_date.slice(0, 10);
         if (from && issued < from) return false;
         if (to && issued > to) return false;
         return true;
       }),
-    [rows, client, from, to],
+    [rows, client, from, to, showArchived],
   );
   const data = useMemo(
     () => filterDocuments(scoped, kind, status),
@@ -580,6 +595,7 @@ export default function DocumentsPage() {
             getRowId={(r) => String(r.id)}
             filters={
               <>
+                <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active {noun}s</option><option value="archived">Archived {noun}s</option></Select></FilterField>
                 <FilterField label="Client">
                   <Select
                     value={client}
@@ -635,6 +651,7 @@ export default function DocumentsPage() {
           onClose={() => setImportOpen(false)}
         />
       )}
+      {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "delete" ? "Delete" : lifecycle.kind === "archive" ? "Archive" : "Restore"} ${noun}?`} description={lifecycle.kind === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.doc.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle.kind === "delete" ? "Confirm deletion" : lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await action.run(() => lifecycle.kind === "delete" ? documentsApi.remove(store.api, context, lifecycle.doc.id) : documentsApi[lifecycle.kind](store.api, context, lifecycle.doc.id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); setLifecycle(null); }} />}
     </Tabs>
   );
 }

@@ -226,7 +226,32 @@ async fn test_upload_list_and_download_attachment() {
     let downloaded_bytes = resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&downloaded_bytes[..], file_bytes);
 
-    // 5. Delete attachment
+    // 5. Archive the linked document and file, then delete them in that order.
+    let doc_id = doc_arr[0]["id"].as_i64().unwrap();
+    for (kind, id) in [("documents", doc_id), ("attachments", att_id)] {
+        let req = Request::post(format!(
+            "/api/v1/organizations/{}/employee-file-archives/{}/{}/archive",
+            org_id, kind, id
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+        assert_eq!(
+            router.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    let req = Request::delete(format!(
+        "/api/v1/organizations/{}/employees/{}/documents/{}",
+        org_id, emp_id, doc_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/attachments/{}",
         org_id, att_id
@@ -390,7 +415,7 @@ async fn test_attachment_content_disposition_sanitization() {
 }
 
 #[tokio::test]
-async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
+async fn test_archived_document_and_file_can_be_deleted_with_storage_cleanup() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -400,10 +425,13 @@ async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
     let seen_bg = Arc::clone(&seen);
+    let deletes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let deletes_bg = Arc::clone(&deletes);
 
     let server_task = tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             let seen_req = Arc::clone(&seen_bg);
+            let deletes_req = Arc::clone(&deletes_bg);
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 8192];
                 let n = sock.read(&mut buf).await.unwrap_or(0);
@@ -413,9 +441,15 @@ async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
                         seen_req.lock().await.push(first_line.to_string());
                     }
                 }
-                let _ = sock
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .await;
+                let fail = n > 0
+                    && String::from_utf8_lossy(&buf[..n]).starts_with("DELETE ")
+                    && deletes_req.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                let reply: &[u8] = if fail {
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = sock.write_all(reply).await;
             });
         }
     });
@@ -449,6 +483,19 @@ async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
     assert_eq!(status, StatusCode::OK);
     let doc_id = docs.as_array().unwrap()[0]["id"].as_i64().unwrap();
 
+    for (kind, id) in [("documents", doc_id), ("attachments", att_id)] {
+        let req = Request::post(format!(
+            "/api/v1/organizations/{}/employee-file-archives/{}/{}/archive",
+            org_id, kind, id
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+        assert_eq!(
+            router.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+    }
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/employees/{}/documents/{}",
         org_id, emp_id, doc_id
@@ -458,6 +505,50 @@ async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
     .unwrap();
     let resp = router.clone().oneshot(req).await.unwrap();
     assert!(resp.status().is_success());
+
+    // Deleting the document preserves its file until the file is deleted explicitly.
+    let req = Request::delete(format!(
+        "/api/v1/organizations/{}/attachments/{}",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let restore = Request::post(format!(
+        "/api/v1/organizations/{}/employee-file-archives/attachments/{}/restore",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(restore).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let list = Request::get(format!(
+        "/api/v1/organizations/{}/employee-file-archives/attachments",
+        org_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    let (_, pending) = read_json(router.clone().oneshot(list).await.unwrap()).await;
+    assert_eq!(pending[0]["deletion_pending"], true);
+    let retry = Request::delete(format!(
+        "/api/v1/organizations/{}/attachments/{}",
+        org_id, att_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(retry).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
 
     // Attachment content endpoint must now 404.
     let req = Request::get(format!(
@@ -478,7 +569,7 @@ async fn test_delete_employee_document_cleans_linked_attachment_and_storage() {
     );
     assert!(
         recorded.iter().any(|l| l.starts_with("DELETE ")),
-        "expected storage DELETE on document removal, got {:?}",
+        "expected storage DELETE on file removal, got {:?}",
         recorded
     );
 

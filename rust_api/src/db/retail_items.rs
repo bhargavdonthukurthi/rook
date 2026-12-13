@@ -1150,6 +1150,14 @@ async fn update_item_in_transaction(
     inventory_enabled: bool,
 ) -> Result<Value, AppError> {
     let existing = get_item(db, org_id, item_id, false).await?;
+    if existing
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this item before editing it.".into(),
+        ));
+    }
 
     if let Some(ref s) = payload.sku {
         let check = db
@@ -1372,10 +1380,18 @@ pub async fn delete_item(
     user_id: i64,
     item_id: i64,
 ) -> Result<(), AppError> {
-    let _ = get_item(db, org_id, item_id, false).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let item = get_item(&tx, org_id, item_id, false).await?;
+    if item.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this item before deleting it.".into(),
+        ));
+    }
 
     // Check movements
-    let sm_check = db
+    let sm_check = tx
         .prepare("SELECT 1 FROM stock_movements WHERE org_id = ? AND item_id = ? LIMIT 1")
         .await?;
     let mut sm_rows = sm_check
@@ -1386,6 +1402,8 @@ pub async fn delete_item(
             "This item has stock movements and cannot be deleted; archive it instead".to_string(),
         ));
     }
+    drop(sm_rows);
+    drop(sm_check);
 
     // Check sales / invoices
     let patterns = [
@@ -1393,7 +1411,7 @@ pub async fn delete_item(
         format!("%\"itemId\":{}%", item_id),
     ];
     for p in &patterns {
-        let ae_check = db
+        let ae_check = tx
             .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND items_json LIKE ? LIMIT 1")
             .await?;
         let mut ae_rows = ae_check
@@ -1406,7 +1424,7 @@ pub async fn delete_item(
             ));
         }
 
-        let doc_check = db
+        let doc_check = tx
             .prepare("SELECT 1 FROM documents WHERE org_id = ? AND items_json LIKE ? LIMIT 1")
             .await?;
         let mut doc_rows = doc_check
@@ -1420,20 +1438,25 @@ pub async fn delete_item(
         }
     }
 
-    db.execute(
-        "DELETE FROM price_list_items WHERE org_id = ? AND item_id = ?",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
-    )
-    .await?;
+    let mut price_rows = tx
+        .query(
+            "SELECT 1 FROM price_list_items WHERE org_id = ? AND item_id = ? LIMIT 1",
+            [org_id, item_id],
+        )
+        .await?;
+    if price_rows.next().await?.is_some() {
+        return Err(AppError::Conflict("This item is used in a price list and cannot be deleted. Keep it archived to preserve its history.".into()));
+    }
+    drop(price_rows);
 
-    db.execute(
+    tx.execute(
         "DELETE FROM items WHERE org_id = ? AND id = ?",
         [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
     )
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "item.deleted",
         "items",
@@ -1442,6 +1465,7 @@ pub async fn delete_item(
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(())
 }

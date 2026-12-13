@@ -858,7 +858,7 @@ test("completed source link keeps the target receipt while refresh delays naviga
   await screen.findByRole("heading", { name: "INV36" });
   expect(creates).toBe(1);
 });
-test("contract rows use Edit plus a kebab: change-order transitions confirm first, Delete is last and a server error stays in the dialog", async () => {
+test("contract rows use Edit plus a kebab: change-order transitions confirm first, Archive is last and a server error stays in the dialog", async () => {
   handlers();
   let statusBody: unknown;
   let deletes = 0;
@@ -879,7 +879,7 @@ test("contract rows use Edit plus a kebab: change-order transitions confirm firs
         });
       },
     ),
-    http.delete(`${base}/organizations/21/contracts/1/change-orders/3`, () => {
+    http.post(`${base}/organizations/21/contract-record-archives/changes/3/archive`, () => {
       deletes++;
       return HttpResponse.json({ detail: "locked" }, { status: 409 });
     }),
@@ -896,7 +896,7 @@ test("contract rows use Edit plus a kebab: change-order transitions confirm firs
     "Submit",
     "Approve",
     "Cancel change order",
-    "Delete",
+    "Archive",
   ]);
   await user.click(screen.getByRole("menuitem", { name: "Submit" }));
   const confirm = await screen.findByRole("alertdialog");
@@ -909,7 +909,7 @@ test("contract rows use Edit plus a kebab: change-order transitions confirm firs
   await user.click(
     screen.getByRole("button", { name: "Actions for change order CO-01" }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
   const deleteDialog = await screen.findByRole("alertdialog");
   await user.click(
     within(deleteDialog).getByRole("button", { name: "Confirm change" }),

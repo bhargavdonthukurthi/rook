@@ -459,7 +459,7 @@ test("workforce obligation keeps currencies separate, annual monthly equivalent 
   expect(obligation).toHaveTextContent("1 variable/hourly");
   expect(obligation).toHaveTextContent("1 hidden");
 });
-test("termination submits dates and reassignment; restore preserves server lifecycle fields", async () => {
+test("termination submits dates and reassignment; reactivation preserves server lifecycle fields", async () => {
   handlers();
   let current = { ...row, direct_reports_count: 2 };
   let payload: Record<string, unknown> | undefined;
@@ -506,10 +506,10 @@ test("termination submits dates and reassignment; restore preserves server lifec
     expect(document.body.style.pointerEvents).not.toBe("none");
   });
   await user.click(await screen.findByRole("button", { name: "Actions" }));
-  await user.click(screen.getByRole("menuitem", { name: "Restore" }));
-  await user.click(screen.getByRole("button", { name: "Confirm restore" }));
+  await user.click(screen.getByRole("menuitem", { name: "Reactivate" }));
+  await user.click(screen.getByRole("button", { name: "Confirm reactivate" }));
   await waitFor(() => {
-    expect(screen.queryByRole("button", { name: "Confirm restore" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm reactivate" })).not.toBeInTheDocument();
     expect(document.body.style.pointerEvents).not.toBe("none");
   });
   expect(current).toMatchObject({
@@ -909,6 +909,9 @@ test("late committed delete of A invalidates captured resources without navigati
   handlers();
   let release: (() => void) | undefined;
   server.use(
+    http.get(`${base}/organizations/21/employees/7`, () =>
+      HttpResponse.json({ ...row, status: "Archived" }),
+    ),
     http.delete(`${base}/organizations/21/employees/7`, async () => {
       await new Promise<void>((resolve) => {
         release = resolve;

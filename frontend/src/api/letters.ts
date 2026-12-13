@@ -61,6 +61,10 @@ const multipart = (metadata: LetterPayload, pdf?: Blob, filename?: string) => {
   return body;
 };
 export const lettersApi = {
+  archiveRecord: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${path(c, id)}/archive`, { context: c, method: "POST", schema: z.object({ id: z.number().int(), archived: z.boolean() }), refresh: false }),
+  restoreRecord: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${path(c, id)}/restore`, { context: c, method: "POST", schema: z.object({ id: z.number().int(), archived: z.boolean() }), refresh: false }),
   list: (
     a: ApiClient,
     c: RequestContext,

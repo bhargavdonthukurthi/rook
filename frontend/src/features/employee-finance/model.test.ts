@@ -90,7 +90,7 @@ test("role and lifecycle floors follow backend without offering mutation on lock
     "create",
   ]);
   expect(financeActions("loans", "member", undefined, 100)).toEqual([]);
-  expect(financeActions("loans", "owner", "ACTIVE", 100)).toEqual(["repay"]);
+  expect(financeActions("loans", "owner", "ACTIVE", 100)).toEqual(["repay", "delete"]);
   expect(financeActions("reimbursements", "member", "DRAFT", 100)).toEqual([
     "edit",
     "submit",
@@ -98,11 +98,13 @@ test("role and lifecycle floors follow backend without offering mutation on lock
   expect(financeActions("reimbursements", "admin", "SUBMITTED", 100)).toEqual([
     "approve",
     "reject",
+    "delete",
   ]);
   expect(financeActions("reimbursements", "admin", "APPROVED", 100)).toEqual([
     "pay",
+    "delete",
   ]);
-  expect(financeActions("reimbursements", "owner", "PAID", 100)).toEqual([]);
+  expect(financeActions("reimbursements", "owner", "PAID", 100)).toEqual(["delete"]);
 });
 test("currency summary preserves source active predicates and no mixed sums; ledger does not trust mixed server running balance", () => {
   const a = (

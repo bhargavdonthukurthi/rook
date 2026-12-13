@@ -131,7 +131,8 @@ pub async fn upload_attachment(
         INSERT INTO employee_documents (
             org_id, employee_id, document_type, title, document_number_masked,
             status, file_url, attachment_id, notes, meta_json, created_at, updated_at
-        ) VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))
+        ) SELECT ?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now')
+        WHERE EXISTS (SELECT 1 FROM attachments WHERE org_id = ? AND id = ? AND archived_at IS NULL AND deletion_started_at IS NULL)
     "#;
     let file_url = format!(
         "/api/v1/organizations/{}/attachments/{}/content",
@@ -149,6 +150,8 @@ pub async fn upload_attachment(
                 LibsqlValue::Integer(att_id),
                 LibsqlValue::Text(notes),
                 LibsqlValue::Text(doc_meta.to_string()),
+                LibsqlValue::Integer(ctx.org_id),
+                LibsqlValue::Integer(att_id),
             ],
         )
         .await;
@@ -287,46 +290,14 @@ pub async fn delete_attachment(
     let conn = state.conn()?;
     ctx.require_module(&conn, "employees").await?;
     ctx.require_manage()?;
-
-    let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
-    let storage_key = row.get("storage_key").and_then(|v| v.as_str());
-
-    if let Some(key) = storage_key {
-        if state.storage.configured() {
-            let _ = state.storage.delete(key).await;
-        }
-    }
-
-    conn.execute(
-        "DELETE FROM attachments WHERE id = ? AND org_id = ?",
-        [
-            LibsqlValue::Integer(attachment_id),
-            LibsqlValue::Integer(ctx.org_id),
-        ],
-    )
-    .await?;
-
-    let _ = conn
-        .execute(
-            "DELETE FROM employee_documents WHERE org_id = ? AND attachment_id = ?",
-            [
-                LibsqlValue::Integer(ctx.org_id),
-                LibsqlValue::Integer(attachment_id),
-            ],
-        )
-        .await;
-
-    emit_event(
+    crate::db::employee_file_archives::delete_attachment(
         &conn,
+        &state.storage,
         ctx.org_id,
-        "attachment.deleted",
-        "attachments",
+        ctx.user_id,
         attachment_id,
-        None,
-        Some(ctx.user_id),
     )
     .await?;
-
     Ok(StatusCode::NO_CONTENT)
 }
 

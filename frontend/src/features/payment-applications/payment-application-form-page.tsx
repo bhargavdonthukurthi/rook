@@ -241,11 +241,13 @@ function PaymentApplicationFormContent({
   const clientsQuery = useQuery({
     queryKey: queryKey(context, "clients"),
     queryFn: ({ signal }) => clientsApi.list(store.api, context, signal),
+    select: (rows) => rows.filter((row) => !row.archived_at),
   });
 
   const projectsQuery = useQuery({
     queryKey: queryKey(context, "projects"),
     queryFn: ({ signal }) => projectsApi.list(store.api, context, signal),
+    select: (rows) => rows.filter((row) => !row.archived_at),
   });
 
   const contractsQuery = useQuery({

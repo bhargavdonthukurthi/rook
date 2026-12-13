@@ -265,7 +265,20 @@ async fn test_change_orders_crud_and_duplicate_validation() {
     assert_eq!(body["title"], "Additional Deep Excavation (Revised)");
     assert_eq!(body["amount_minor"], 1800000);
 
-    // 5. Delete change order
+    // 5. Archive before deleting an unprocessed change order.
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/contract-record-archives/changes/{}/archive",
+            co_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let del_req = Request::builder()
         .method("DELETE")
         .uri(format!(
@@ -362,7 +375,20 @@ async fn test_change_order_status_lifecycle_and_revised_contract_value() {
     assert_eq!(body["original_value_minor"], 10000000);
     assert_eq!(body["revised_value_minor"], 12000000);
 
-    // 5. Approved CO cannot be deleted directly -> 400 Bad Request
+    // 5. Archived approved change orders remain protected.
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/contract-record-archives/changes/{}/archive",
+            co_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::builder()
         .method("DELETE")
         .uri(format!(
@@ -375,12 +401,20 @@ async fn test_change_order_status_lifecycle_and_revised_contract_value() {
 
     let resp = app.clone().oneshot(req).await.unwrap();
     let (status, body) = read_json(resp).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("Approved change orders cannot be deleted")
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body["detail"].as_str().unwrap().contains("history"));
+    let restore = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/contract-record-archives/changes/{}/restore",
+            co_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(restore).await.unwrap().status(),
+        StatusCode::NO_CONTENT
     );
 
     // 6. Transition APPROVED -> CANCELLED
@@ -481,5 +515,53 @@ async fn test_unbilled_work_and_contract_invoice_generation() {
             .as_str()
             .unwrap()
             .contains("already invoiced")
+    );
+}
+
+#[tokio::test]
+async fn archived_contracts_cannot_be_used_for_billing_and_keep_linked_history() {
+    let (state, _, _, token) = setup_contracts_test_app().await;
+    let app = create_router(state.clone());
+    let request = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Authorization", format!("Bearer {}", token))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let archive = request(
+        "POST",
+        "/api/v1/organizations/1/contract-record-archives/contracts/1/archive",
+    );
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let conn = state.conn().unwrap();
+    assert!(matches!(
+        rust_api::db::contracts::get_unbilled_work(&conn, 1, 1).await,
+        Err(rust_api::error::AppError::Conflict(_))
+    ));
+    let delete = request(
+        "DELETE",
+        "/api/v1/organizations/1/contract-record-archives/contracts/1",
+    );
+    assert_eq!(
+        app.clone().oneshot(delete).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let restore = request(
+        "POST",
+        "/api/v1/organizations/1/contract-record-archives/contracts/1/restore",
+    );
+    assert_eq!(
+        app.oneshot(restore).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        rust_api::db::contracts::get_unbilled_work(&conn, 1, 1)
+            .await
+            .is_ok()
     );
 }

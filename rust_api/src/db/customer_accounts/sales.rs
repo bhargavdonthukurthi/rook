@@ -38,6 +38,15 @@ pub async fn record_sale_with_idempotency(
         res
     };
 
+    if client
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this client before recording a new sale.".into(),
+        ));
+    }
+
     let client_meta = parse_json_value(client.get("meta_json"), json!({}));
     let is_walk_in = client_meta
         .get("walk_in")

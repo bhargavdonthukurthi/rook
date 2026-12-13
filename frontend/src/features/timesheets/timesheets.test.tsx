@@ -105,10 +105,11 @@ function setup() {
         return HttpResponse.json(rows.find((r) => r.id === Number(params.id)));
       },
     ),
-    http.delete(`${base}/organizations/:org/timesheets/:id`, ({ params }) => {
+    http.post(`${base}/organizations/:org/timesheets/:id/archive`, ({ params }) => {
       deletes.push(Number(params.id));
+      const archived = rows.find((r) => r.id === Number(params.id));
       rows = rows.filter((r) => r.id !== Number(params.id));
-      return new HttpResponse(null, { status: 204 });
+      return HttpResponse.json(archived);
     }),
   );
 }
@@ -268,7 +269,7 @@ test("reject requires trimmed reason, approved locking uses status endpoint and 
     screen.queryByRole("button", { name: "Edit Ada Worker" }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("button", { name: "Delete week" }),
+    screen.queryByRole("button", { name: "Archive week" }),
   ).not.toBeInTheDocument();
 });
 test("late weekly save cannot close a replacement week or populate its form", async () => {
@@ -350,30 +351,31 @@ test("confirmed saves retain receipts after failed refresh without replaying wri
     await within(dialog).findByText(/2026-10-13.*Saved.*#42/),
   ).toBeVisible();
 });
-test("weekly delete partial receipts match persisted leftovers and never replay successful deletes", async () => {
+test("weekly archive partial receipts match persisted leftovers and never replay successful operations", async () => {
   setup();
   rows.push({ ...entry, id: 2, work_date: "2026-10-13" });
   server.use(
-    http.delete(`${base}/organizations/:org/timesheets/:id`, ({ params }) => {
+    http.post(`${base}/organizations/:org/timesheets/:id/archive`, ({ params }) => {
       deletes.push(Number(params.id));
       if (Number(params.id) === 2)
         return HttpResponse.json(
           { detail: "Cannot delete shift" },
           { status: 400 },
         );
+      const archived = rows.find((r) => r.id === Number(params.id));
       rows = rows.filter((r) => r.id !== Number(params.id));
-      return new HttpResponse(null, { status: 204 });
+      return HttpResponse.json(archived);
     }),
   );
   const { user } = await openWeek();
   await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive week" }));
   const dialog = screen.getByRole("dialog");
   await user.click(
-    within(dialog).getByRole("button", { name: "Confirm delete" }),
+    within(dialog).getByRole("button", { name: "Confirm archive" }),
   );
   expect(
-    await within(dialog).findByText(/2026-10-12.*Deleted.*#1/),
+    await within(dialog).findByText(/2026-10-12.*Archived.*#1/),
   ).toBeVisible();
   expect(await within(dialog).findByText(/2026-10-13.*Failed/)).toBeVisible();
   expect(deletes).toEqual([1, 2]);
@@ -657,7 +659,7 @@ test.each(["close", "worker", "week", "route"] as const)(
   },
 );
 
-test("weekly delete close and reopen after failed reload excludes known deleted IDs and retries only unfinished rows", async () => {
+test("weekly archive close and reopen after failed reload excludes completed IDs and retries only unfinished rows", async () => {
   setup();
   rows.push({ ...entry, id: 2, work_date: "2026-10-13" });
   let failReload = false,
@@ -668,7 +670,7 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
         ? HttpResponse.json({ detail: "Reload failed" }, { status: 503 })
         : HttpResponse.json(rows),
     ),
-    http.delete(`${base}/organizations/:org/timesheets/:id`, ({ params }) => {
+    http.post(`${base}/organizations/:org/timesheets/:id/archive`, ({ params }) => {
       const id = Number(params.id);
       deletes.push(id);
       failReload = true;
@@ -677,57 +679,58 @@ test("weekly delete close and reopen after failed reload excludes known deleted 
           { detail: "Cannot delete shift" },
           { status: 400 },
         );
+      const archived = rows.find((r) => r.id === id);
       rows = rows.filter((r) => r.id !== id);
-      return new HttpResponse(null, { status: 204 });
+      return HttpResponse.json(archived);
     }),
   );
   const { user } = await openWeek();
   await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive week" }));
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Confirm delete",
+      name: "Confirm archive",
     }),
   );
   expect(
     await within(screen.getByRole("dialog")).findByText(
-      /2026-10-12.*Deleted.*#1/,
+      /2026-10-12.*Archived.*#1/,
     ),
   ).toBeVisible();
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: /^Close$/ }),
   );
   expect(
-    screen.getByRole("region", { name: "Weekly deletion receipts" }),
-  ).toHaveTextContent("Deleted");
+    screen.getByRole("region", { name: "Weekly archive receipts" }),
+  ).toHaveTextContent("Archived");
   failSecond = false;
   failReload = false;
   await user.click(screen.getByRole("button", { name: /Try again|Retry/i }));
   await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete week" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive week" }));
   expect(screen.getByRole("dialog")).toHaveTextContent(
     "1 entry (8 h)",
   );
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Confirm delete",
+      name: "Confirm archive",
     }),
   );
   await waitFor(() => expect(deletes).toEqual([1, 2, 2]));
-  await within(screen.getByRole("dialog")).findByText(/2026-10-13.*Deleted.*#2/);
+  await within(screen.getByRole("dialog")).findByText(/2026-10-13.*Archived.*#2/);
   await waitFor(()=>expect(within(screen.getByRole("dialog")).getByRole("button",{name:/^Close$/})).toBeEnabled());
   await user.click(within(screen.getByRole("dialog")).getByRole("button",{name:/^Close$/}));
   await waitFor(() =>
     expect(
       within(
-        screen.getByRole("region", { name: "Weekly deletion receipts" }),
+        screen.getByRole("region", { name: "Weekly archive receipts" }),
       ).queryByText(/2026-10-13.*Failed/),
     ).not.toBeInTheDocument(),
   );
   expect(
     within(
-      screen.getByRole("region", { name: "Weekly deletion receipts" }),
-    ).getByText(/2026-10-13.*Deleted.*#2/),
+      screen.getByRole("region", { name: "Weekly archive receipts" }),
+    ).getByText(/2026-10-13.*Archived.*#2/),
   ).toBeVisible();
 });
 function onlyDatesInRange() {

@@ -4,11 +4,14 @@ pub mod auth;
 pub mod branding;
 pub mod clients;
 pub mod communications;
+pub mod compensation_archives;
+pub mod contract_archives;
 pub mod contracts;
 pub mod customer_accounts;
 pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
+pub mod employee_file_archives;
 pub mod employee_financials;
 pub mod employee_portal;
 pub mod employees;
@@ -23,8 +26,10 @@ pub mod organizations;
 pub mod payment_applications;
 pub mod payments;
 pub mod payroll;
+pub mod payroll_setup_archives;
 pub mod portal;
 pub mod price_lists;
+pub mod project_archives;
 pub mod projects;
 pub mod recurring;
 pub mod reports;
@@ -175,6 +180,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/clients/{client_id}",
             put(clients::update_client).delete(clients::delete_client),
         )
+        .route("/api/v1/organizations/{org_id}/clients/{client_id}/archive", post(clients::archive_client))
+        .route("/api/v1/organizations/{org_id}/clients/{client_id}/restore", post(clients::restore_client))
         .route(
             "/api/v1/organizations/{org_id}/clients/{client_id}/overview",
             get(clients::get_client_overview),
@@ -202,6 +209,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/projects/{project_id}/profitability",
             get(projects::get_project_profitability),
         )
+        .route("/api/v1/organizations/{org_id}/projects/{project_id}/archive", post(projects::archive_project))
+        .route("/api/v1/organizations/{org_id}/projects/{project_id}/restore", post(projects::restore_project))
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/expenses",
             get(expenses::list_expenses).post(expenses::create_expense),
@@ -226,6 +235,13 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/milestones/{milestone_id}",
             delete(milestones::delete_milestone_by_id),
         )
+        .route("/api/v1/organizations/{org_id}/project-record-archives/{kind}", get(project_archives::list))
+        .route("/api/v1/organizations/{org_id}/project-record-archives/{kind}/{id}/archive", post(project_archives::archive))
+        .route("/api/v1/organizations/{org_id}/project-record-archives/{kind}/{id}/restore", post(project_archives::restore))
+        .route("/api/v1/organizations/{org_id}/contract-record-archives/{kind}", get(contract_archives::list))
+        .route("/api/v1/organizations/{org_id}/contract-record-archives/{kind}/{id}", delete(contract_archives::delete))
+        .route("/api/v1/organizations/{org_id}/contract-record-archives/{kind}/{id}/archive", post(contract_archives::archive))
+        .route("/api/v1/organizations/{org_id}/contract-record-archives/{kind}/{id}/restore", post(contract_archives::restore))
         .route(
             "/api/v1/organizations/{org_id}/contracts",
             get(contracts::list_contracts).post(contracts::create_contract),
@@ -292,8 +308,10 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}",
-            get(documents::get_document).put(documents::update_document),
+            get(documents::get_document).put(documents::update_document).delete(documents::remove_document),
         )
+        .route("/api/v1/organizations/{org_id}/documents/{document_id}/archive", post(documents::archive_document))
+        .route("/api/v1/organizations/{org_id}/documents/{document_id}/restore", post(documents::restore_document))
         .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}/status",
             patch(documents::update_document_status).put(documents::update_document_status),
@@ -328,6 +346,8 @@ pub fn create_router(state: AppState) -> Router {
                 .put(letters::update_letter)
                 .delete(letters::delete_letter),
         )
+        .route("/api/v1/organizations/{org_id}/letters/{letter_id}/archive", post(letters::archive_letter))
+        .route("/api/v1/organizations/{org_id}/letters/{letter_id}/restore", post(letters::restore_letter))
         .route(
             "/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice",
             post(documents::convert_quote_to_invoice),
@@ -360,6 +380,11 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/payments/{payment_id}/allocations",
             get(payments::get_payment_allocations),
         )
+        .route("/api/v1/organizations/{org_id}/payment-archives", get(payments::archived))
+        .route("/api/v1/organizations/{org_id}/payment-reversals", get(payments::reversals))
+        .route("/api/v1/organizations/{org_id}/payments/{payment_id}/archive", post(payments::archive))
+        .route("/api/v1/organizations/{org_id}/payments/{payment_id}/restore", post(payments::restore))
+        .route("/api/v1/organizations/{org_id}/payments/{payment_id}/reverse", post(payments::reverse))
         .route(
             "/api/v1/organizations/{org_id}/payments/{payment_id}",
             delete(payments::remove_payment),
@@ -419,6 +444,13 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/employees/{employee_id}/documents/{doc_id}",
             delete(employees::delete_employee_document_handler),
         )
+        .route("/api/v1/organizations/{org_id}/employee-file-archives/{kind}", get(employee_file_archives::list))
+        .route("/api/v1/organizations/{org_id}/employee-file-archives/{kind}/{id}", delete(employee_file_archives::delete))
+        .route("/api/v1/organizations/{org_id}/employee-file-archives/{kind}/{id}/archive", post(employee_file_archives::archive))
+        .route("/api/v1/organizations/{org_id}/employee-file-archives/{kind}/{id}/restore", post(employee_file_archives::restore))
+        .route("/api/v1/organizations/{org_id}/compensation-archives", get(compensation_archives::list))
+        .route("/api/v1/organizations/{org_id}/compensation-archives/{id}/archive", post(compensation_archives::archive))
+        .route("/api/v1/organizations/{org_id}/compensation-archives/{id}/restore", post(compensation_archives::restore))
         .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}/compensations",
             get(employees::list_compensations_handler).post(employees::create_compensation_handler),
@@ -539,6 +571,9 @@ pub fn create_router(state: AppState) -> Router {
             get(employee_financials::get_employee_ledger_handler),
         )
         // Timesheets
+        .route("/api/v1/organizations/{org_id}/employee-financial-archives/{kind}", get(employee_financials::list_archived_financial_records_handler))
+        .route("/api/v1/organizations/{org_id}/employee-financial-archives/{kind}/{id}/archive", post(employee_financials::archive_financial_record_handler))
+        .route("/api/v1/organizations/{org_id}/employee-financial-archives/{kind}/{id}/restore", post(employee_financials::restore_financial_record_handler))
         .route(
             "/api/v1/organizations/{org_id}/timesheets",
             get(timesheets::list_timesheets_handler).post(timesheets::create_timesheet_handler),
@@ -547,6 +582,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/timesheets/summary",
             get(timesheets::get_timesheets_summary_handler),
         )
+        .route("/api/v1/organizations/{org_id}/timesheets/archived", get(timesheets::list_archived_timesheets_handler))
+        .route("/api/v1/organizations/{org_id}/timesheets/{timesheet_id}/archive", post(timesheets::archive_timesheet_handler))
+        .route("/api/v1/organizations/{org_id}/timesheets/{timesheet_id}/restore", post(timesheets::restore_timesheet_handler))
         .route(
             "/api/v1/organizations/{org_id}/timesheets/{timesheet_id}",
             get(timesheets::get_timesheet_handler)
@@ -627,6 +665,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/cancel",
             post(payroll::cancel_payroll_run_handler),
         )
+        .route("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/archive", post(payroll::archive_payroll_run_handler))
+        .route("/api/v1/organizations/{org_id}/payroll-runs/{run_id}/restore", post(payroll::restore_payroll_run_handler))
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/reverse-payment",
             post(payroll::reverse_payroll_payment_handler),
@@ -639,6 +679,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/payslips/{payslip_id}",
             get(payroll::get_payslip_handler).put(payroll::update_payslip_handler),
         )
+        .route("/api/v1/organizations/{org_id}/payroll-setup-archives/{kind}", get(payroll_setup_archives::list))
+        .route("/api/v1/organizations/{org_id}/payroll-setup-archives/{kind}/{id}/archive", post(payroll_setup_archives::archive))
+        .route("/api/v1/organizations/{org_id}/payroll-setup-archives/{kind}/{id}/restore", post(payroll_setup_archives::restore))
         .route(
             "/api/v1/organizations/{org_id}/pay-groups",
             get(payroll::list_pay_groups_handler).post(payroll::create_pay_group_handler),
@@ -741,6 +784,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/goods-ledger/summary",
             get(goods_ledger::goods_ledger_summary),
         )
+        .route("/api/v1/organizations/{org_id}/goods-ledger/archived", get(goods_ledger::list_archived_goods_handler))
+        .route("/api/v1/organizations/{org_id}/goods-ledger/{entry_id}/archive", post(goods_ledger::archive_goods_handler))
+        .route("/api/v1/organizations/{org_id}/goods-ledger/{entry_id}/restore", post(goods_ledger::restore_goods_handler))
         .route(
             "/api/v1/organizations/{org_id}/goods-ledger/receipts",
             post(goods_ledger::record_goods_receipt),
@@ -836,6 +882,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/tax-rates",
             get(tax_rates::list_tax_rates).post(tax_rates::create_tax_rate),
         )
+        .route("/api/v1/organizations/{org_id}/tax-rates/archived", get(tax_rates::list_archived_tax_rates))
+        .route("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}/archive", post(tax_rates::archive_tax_rate))
+        .route("/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}/restore", post(tax_rates::restore_tax_rate))
         .route(
             "/api/v1/organizations/{org_id}/tax-rates/{tax_rate_id}",
             put(tax_rates::update_tax_rate).delete(tax_rates::delete_tax_rate),
@@ -857,6 +906,9 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/document-imports/{job_id}/commit",
             post(document_imports::commit_import_job),
         )
+        .route("/api/v1/organizations/{org_id}/document-template-archives", get(document_templates::list_archived_document_templates))
+        .route("/api/v1/organizations/{org_id}/document-templates/{template_id}/archive", post(document_templates::archive_document_template))
+        .route("/api/v1/organizations/{org_id}/document-templates/{template_id}/restore", post(document_templates::restore_document_template))
         .route(
             "/api/v1/organizations/{org_id}/document-templates",
             get(document_templates::list_document_templates)
@@ -936,6 +988,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/bills",
             post(suppliers::create_bill),
         )
+        .route("/api/v1/organizations/{org_id}/suppliers/{supplier_id}/archive", post(suppliers::archive_supplier))
+        .route("/api/v1/organizations/{org_id}/suppliers/{supplier_id}/restore", post(suppliers::restore_supplier))
         .route(
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/payments",
             post(suppliers::create_payment),
@@ -962,6 +1016,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/recurring-invoices/{id}",
             patch(recurring::toggle).delete(recurring::remove),
         )
+        .route("/api/v1/organizations/{org_id}/recurring-invoices/{id}/archive", post(recurring::archive))
+        .route("/api/v1/organizations/{org_id}/recurring-invoices/{id}/restore", post(recurring::restore))
         .route(
             "/api/v1/organizations/{org_id}/recurring-invoices/{id}/generate",
             post(recurring::generate),

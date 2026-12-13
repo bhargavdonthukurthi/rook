@@ -11,7 +11,7 @@ import {
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
-test("project children create and delete with captured tenant,parent, dates and source percentage calculation", async () => {
+test("project children create and archive with captured tenant, parent, dates and source percentage calculation", async () => {
   let milestones = [coreMilestone],
     expenses = [coreExpense];
   const writes: unknown[] = [];
@@ -29,7 +29,7 @@ test("project children create and delete with captured tenant,parent, dates and 
         return HttpResponse.json(milestones[1]);
       },
     ),
-    http.delete(`${base}/organizations/21/projects/5/milestones/10`, () => {
+    http.post(`${base}/organizations/21/project-record-archives/milestones/10/archive`, () => {
       milestones = milestones.filter((m) => m.id !== 10);
       return new HttpResponse(null, { status: 204 });
     }),
@@ -67,9 +67,9 @@ test("project children create and delete with captured tenant,parent, dates and 
   await user.click(
     within(row).getByRole("button", { name: "Actions for Finish" }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
   await user.click(
-    await screen.findByRole("button", { name: "Confirm deletion" }),
+    await screen.findByRole("button", { name: "Confirm archive" }),
   );
   await waitFor(() => expect(screen.queryByText("Finish")).toBeNull());
   await user.click(screen.getByRole("tab", { name: /^Expenses/ }));

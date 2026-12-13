@@ -112,6 +112,7 @@ test("archiving offers Undo on the toast, which restores the item", async () => 
   await screen.findByText(bag.name);
   await user.click(screen.getByRole("button", { name: `Actions for ${bag.name}` }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await user.click(within(await screen.findByRole("alertdialog", { name: "Archive item" })).getByRole("button", { name: "Confirm archive" }));
   const toast = await screen.findByRole("region", { name: "Notifications" });
   expect(toast).toHaveTextContent(`${bag.name} archived.`);
   await user.click(within(toast).getByRole("button", { name: "Undo" }));

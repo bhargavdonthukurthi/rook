@@ -8,23 +8,25 @@ import { isAbort, safeMessage } from "./errors";
 import { clientsApi } from "./clients";
 import { projectsApi } from "./projects";
 import { settingsApi } from "./settings";
-export function useClients(enabled = true) {
+export function useClients(enabled = true, includeArchived = false) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "clients"),
     queryFn: ({ signal }) => clientsApi.list(store.api, context, signal),
+    select: (rows) => includeArchived ? rows : rows.filter((row) => !row.archived_at),
     enabled,
     retry: false,
   });
 }
-export function useProjects(enabled = true, clientId?: number) {
+export function useProjects(enabled = true, clientId?: number, includeArchived = false) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
     queryKey: queryKey(context, "projects", clientId ?? "all"),
     queryFn: ({ signal }) =>
       projectsApi.list(store.api, context, signal, clientId),
+    select: (rows) => includeArchived ? rows : rows.filter((row) => !row.archived_at),
     enabled,
     retry: false,
   });

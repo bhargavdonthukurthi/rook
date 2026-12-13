@@ -40,9 +40,10 @@ const STATUS_FILTERS = [
   "PAID",
   "CANCELLED",
   "REVERSED",
+  "ARCHIVED",
 ] as const;
 const statusOptionLabel = (value: string) =>
-  value === "ALL" ? "All statuses" : statusLabel("payroll", value);
+  value === "ALL" ? "All active statuses" : value === "ARCHIVED" ? "Archived" : statusLabel("payroll", value);
 
 export default function PayrollPage() {
   const { context, role, organization } = useWorkspace(),
@@ -52,9 +53,9 @@ export default function PayrollPage() {
     [status, setStatus] = useState<string>("ALL");
 
   const runs = q.data ?? [];
-  const shown = runs.filter((r) => status === "ALL" || r.status === status);
+  const shown = runs.filter((r) => status === "ARCHIVED" ? !!r.archived_at : !r.archived_at && (status === "ALL" || r.status === status));
   const activeRun = runs.find((r) =>
-    ["DRAFT", "CALCULATED", "APPROVED"].includes(r.status),
+    !r.archived_at && ["DRAFT", "CALCULATED", "APPROVED"].includes(r.status),
   );
   const runPath = (id: number) => `/org/${context.orgId}/payroll/${id}`;
   const year = Number(localCalendarDate(new Date()).slice(0, 4));

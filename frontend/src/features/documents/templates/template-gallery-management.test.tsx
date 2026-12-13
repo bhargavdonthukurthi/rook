@@ -233,12 +233,12 @@ test("the delete confirmation names the count when it is known", async () => {
   const card = await screen.findByRole("article", { name: "Standard quote" });
   await within(card).findByText("Used by 3 documents");
   await user.click(within(card).getByRole("button", { name: "Actions for Standard quote" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   const confirm = await screen.findByRole("alertdialog");
   expect(within(confirm).getByText(/3 documents were created from it; they keep their design\./)).toBeVisible();
   await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
   await user.click(within(screen.getByRole("article", { name: "Site quote" })).getByRole("button", { name: "Actions for Site quote" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   expect(await screen.findByText(/1 document was created from it; it keeps its design\./)).toBeVisible();
 });
 

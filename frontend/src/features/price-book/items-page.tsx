@@ -99,6 +99,7 @@ export default function ItemsPage() {
   const [importing, setImporting] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
+  const [archiving, setArchiving] = useState<Item | null>(null);
   const failure = useRef("");
   const action = useResourceAction((error) => {
     // A 409 on delete names its reason (stock history, or used on sales or invoices); the generic conflict text gets the
@@ -232,6 +233,7 @@ export default function ItemsPage() {
             ),
         },
       });
+    return archivedNow;
   }
 
   // Not memoized: the row actions close over `action.run`, whose identity follows the pending state.
@@ -402,23 +404,23 @@ export default function ItemsPage() {
               : {
                   label: "Archive",
                   icon: <Archive />,
-                  onSelect: () => void archiveItem(item),
+                  onSelect: () => window.setTimeout(() => setArchiving(item), 0),
                 },
-            {
+            ...(item.archived_at ? [{
               label: "Delete",
               icon: <Trash2 />,
               destructive: true,
               // Open the confirmation after the modal kebab menu has fully closed (Radix leaves pointer-events: none
               // on the body when a dialog opens in the same tick).
               onSelect: () => window.setTimeout(() => setDeleting(item), 0),
-            },
+            } satisfies RowActionItem] : []),
           );
         if (!canEdit && !canEditPriceOnly && items.length === 0) return null;
         return (
           <RowActions
             subject={item.name}
             primary={
-              canEdit
+              canEdit && !item.archived_at
                 ? {
                     label: "Edit",
                     icon: <Pencil />,
@@ -650,11 +652,14 @@ export default function ItemsPage() {
           close={() => setLabelsOpen(false)}
         />
       )}
+      {archiving && (
+        <ConfirmDialog open title="Archive item" description={`Archive ${archiving.name}? Existing stock history remains available.`} confirmLabel="Confirm archive" onOpenChange={(open) => { if (!open) setArchiving(null); }} onConfirm={async () => { if (!(await archiveItem(archiving))) throw new Error(failure.current || "The item could not be archived."); }} />
+      )}
       {deleting && (
         <ConfirmDialog
           open
           title="Delete item"
-          description={`Delete ${deleting.name}? Items that have stock history cannot be deleted; archive them instead.`}
+          description={`Delete ${deleting.name}? Items with stock history cannot be deleted.`}
           confirmLabel="Confirm deletion"
           onConfirm={async () => {
             failure.current = "";

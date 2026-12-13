@@ -21,6 +21,7 @@ import {
   buttonVariants,
   Checkbox,
   DataTable,
+  FilterField,
   InlineAlert,
   ConfirmDialog,
   Dialog,
@@ -383,6 +384,8 @@ function History() {
   const { context, role } = useWorkspace();
   const download = useOwnedAction("letter-history", []);
   const [removing, setRemoving] = useState<LetterRow | null>(null);
+  const [lifecycle, setLifecycle] = useState<{ letter: LetterRow; kind: "archive" | "restore" } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const recovery = useWriteRecovery("letters:archive");
   // Failures are re-thrown into the ConfirmDialog so it shows the server message.
   const failure = useRef<unknown>(null);
@@ -432,7 +435,7 @@ function History() {
         resultCount={
           q.isLoading || q.isError
             ? undefined
-            : `${q.data?.length ?? 0} archived ${q.data?.length === 1 ? "letter" : "letters"}`
+            : `${(q.data ?? []).filter((letter) => Boolean(letter.archived_at) === showArchived).length} letters`
         }
       />
       {recovery.state.required && (
@@ -444,13 +447,14 @@ function History() {
       <DataTable<LetterRow>
         mode="client"
         label="Letter history"
-        data={q.data ?? []}
+        data={(q.data ?? []).filter((letter) => Boolean(letter.archived_at) === showArchived)}
+        filters={<FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active letters</option><option value="archived">Archived letters</option></Select></FilterField>}
         getRowId={(r) => String(r.id)}
         loading={q.isLoading}
         error={q.isError ? safeMessage(q.error) : undefined}
         onRetry={() => void q.refetch()}
-        emptyTitle="No letters archived yet"
-        emptyDescription="Generated letters are archived here with their PDFs."
+        emptyTitle={showArchived ? "No archived letters" : "No saved letters"}
+        emptyDescription={showArchived ? "Archived letters will appear here." : "Saved letters appear here with their PDFs."}
         columns={[
           tableTextColumn({ accessorKey: "candidate_name", header: "Recipient" }),
           tableTextColumn({ accessorKey: "subject", header: "Subject" }),
@@ -508,7 +512,7 @@ function History() {
                   }
                   items={[
                     // A letter written in the composer can be opened there again.
-                    ...(composed(letter)
+                    ...(composed(letter) && !letter.archived_at
                       ? [
                           {
                             label: "Open in composer",
@@ -519,12 +523,14 @@ function History() {
                       : []),
                     ...(canManage(role)
                       ? [
+                          { label: letter.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle({ letter, kind: letter.archived_at ? "restore" : "archive" }) },
+                          ...(letter.archived_at ? [
                           {
                             label: "Delete",
                             icon: <Trash2 />,
                             destructive: true,
                             onSelect: () => setRemoving(letter),
-                          },
+                          }] : []),
                         ]
                       : []),
                   ]}
@@ -539,6 +545,7 @@ function History() {
       {download.error && (
         <InlineAlert tone="error">{download.error}</InlineAlert>
       )}
+      {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} letter?`} description={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} the letter for ${lifecycle.letter.candidate_name || "this recipient"}? Its PDF and history remain available.`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { const ok = await removal.run(() => lifecycle.kind === "archive" ? lettersApi.archiveRecord(store.api, context, lifecycle.letter.id) : lettersApi.restoreRecord(store.api, context, lifecycle.letter.id), ["letters"], "Letter updated."); if (!ok) throw failure.current instanceof Error ? failure.current : new Error("The letter could not be updated."); setLifecycle(null); }} />}
       {removing && (
         <ConfirmDialog
           open

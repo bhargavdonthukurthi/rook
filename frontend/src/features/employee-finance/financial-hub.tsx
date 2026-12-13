@@ -139,7 +139,7 @@ const recordName = (row: FinanceRecord) =>
 const actLabel: Record<FinanceAction, string> = {
   create: "New",
   edit: "Edit",
-  delete: "Delete",
+  delete: "Archive",
   disburse: "Disburse",
   repay: "Repay",
   submit: "Submit",

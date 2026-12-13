@@ -32,6 +32,7 @@ pub async fn export_org(
         "projects",
         "documents",
         "invoice_payments",
+        "payment_reversals",
         "letters",
         "tax_rates",
         "items",

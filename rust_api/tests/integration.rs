@@ -216,6 +216,30 @@ async fn setup_test_db() -> AppState {
     .await
     .unwrap();
 
+    // Mirror migration 72 in this hand-built schema.
+    for table in [
+        "clients",
+        "projects",
+        "documents",
+        "project_milestones",
+        "project_expenses",
+        "employee_compensation",
+        "employee_documents",
+    ] {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN archived_at TEXT"),
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    conn.execute(
+        "ALTER TABLE employees ADD COLUMN archived_previous_status TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+
     // Seed Users
     // User 1: Regular owner of Org 1
     conn.execute(
@@ -1266,7 +1290,23 @@ async fn test_owner_can_create_update_and_delete_client_with_events() {
 
     assert_eq!(response_put.status(), StatusCode::OK);
 
-    // 3. Delete client
+    // 3. Archive before permanent deletion.
+    let archive_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/organizations/1/clients/{}/archive",
+                    new_id
+                ))
+                .header("Authorization", format!("Bearer {}", token_user1))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(archive_response.status(), StatusCode::OK);
     let response_del = app
         .clone()
         .oneshot(
@@ -1314,7 +1354,12 @@ async fn test_owner_can_create_update_and_delete_client_with_events() {
     }
     assert_eq!(
         events,
-        vec!["client.created", "client.updated", "client.deleted"]
+        vec![
+            "client.created",
+            "client.updated",
+            "client.archived",
+            "client.deleted"
+        ]
     );
 }
 
@@ -1923,17 +1968,17 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         doc_id
     )));
 
-    // 4. Test delete events
-    rust_api::db::employees::delete_employee(&conn, 1, Some(1), emp_id)
+    // 4. Test archive events while preserving history.
+    rust_api::db::employees::archive_employee(&conn, 1, Some(1), emp_id)
         .await
         .unwrap();
-    rust_api::db::documents::delete_document(&conn, 1, doc_id, 1)
+    rust_api::db::documents::set_document_archived(&conn, 1, doc_id, 1, true)
         .await
         .unwrap();
 
     let mut del_rows = state
         .query(
-            "SELECT event_type, entity_type, entity_id FROM events WHERE event_type IN ('employee.deleted', 'document.deleted')",
+            "SELECT event_type, entity_type, entity_id FROM events WHERE event_type IN ('employee.archived', 'document.archived')",
             (),
         )
         .await
@@ -1944,8 +1989,8 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         let j = rust_api::db::row_to_json(&row).unwrap();
         del_events.push(j["event_type"].as_str().unwrap().to_string());
     }
-    assert!(del_events.contains(&"employee.deleted".to_string()));
-    assert!(del_events.contains(&"document.deleted".to_string()));
+    assert!(del_events.contains(&"employee.archived".to_string()));
+    assert!(del_events.contains(&"document.archived".to_string()));
 }
 
 #[tokio::test]

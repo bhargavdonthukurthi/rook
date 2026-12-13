@@ -129,6 +129,7 @@ pub fn shape_contract(row: &Value, approved_change_orders_minor: i64) -> Value {
     json!({
         "id": row.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
         "org_id": row.get("org_id").and_then(|v| v.as_i64()).unwrap_or(0),
+        "archived_at": row.get("archived_at"),
         "project_id": row.get("project_id").and_then(|v| v.as_i64()).unwrap_or(0),
         "client_id": row.get("client_id"),
         "contract_number": row.get("contract_number").and_then(|v| v.as_str()).unwrap_or(""),
@@ -214,7 +215,7 @@ pub async fn list_contracts(
         FROM contracts c
         JOIN projects p ON p.id = c.project_id
         LEFT JOIN clients cl ON cl.id = c.client_id
-        WHERE c.org_id = ?
+        WHERE c.org_id = ? AND c.archived_at IS NULL
     "#.to_string();
 
     let mut args = vec![LibsqlValue::Integer(org_id)];
@@ -283,7 +284,22 @@ pub async fn save_contract(
     payload: ContractPayload,
     contract_id: Option<i64>,
 ) -> Result<Value, AppError> {
-    // Verify project belongs to org_id
+    if let Some(id) = contract_id {
+        crate::db::contract_archives::require_active(db, org_id, "contracts", id).await?;
+    }
+
+    // Verify the project is available for new and edited contracts.
+    let project = crate::db::projects::find_by_id(db, org_id, payload.project_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if project
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore the project before changing its contracts.".into(),
+        ));
+    }
     let p_stmt = db
         .prepare("SELECT client_id FROM projects WHERE org_id = ? AND id = ?")
         .await?;
@@ -491,77 +507,7 @@ pub async fn delete_contract(
     user_id: i64,
     contract_id: i64,
 ) -> Result<(), AppError> {
-    let check_stmt = db
-        .prepare("SELECT 1 FROM contracts WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut check_rows = check_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(contract_id),
-        ])
-        .await?;
-    if check_rows.next().await?.is_none() {
-        return Err(AppError::ResourceNotFound);
-    }
-
-    let inv_stmt = db
-        .prepare("SELECT COUNT(*) as cnt FROM documents WHERE org_id = ? AND contract_id = ? AND status != 'void'")
-        .await?;
-    let mut inv_rows = inv_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(contract_id),
-        ])
-        .await?;
-    if let Some(row) = inv_rows.next().await? {
-        let r = row_to_json(&row)?;
-        let cnt = r.get("cnt").and_then(|v| v.as_i64()).unwrap_or(0);
-        if cnt > 0 {
-            return Err(AppError::Conflict(
-                "Cannot delete contract with active billed invoices".to_string(),
-            ));
-        }
-    }
-
-    db.execute(
-        "DELETE FROM contract_items WHERE org_id = ? AND contract_id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(contract_id),
-        ],
-    )
-    .await?;
-
-    db.execute(
-        "DELETE FROM contract_change_orders WHERE org_id = ? AND contract_id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(contract_id),
-        ],
-    )
-    .await?;
-
-    db.execute(
-        "DELETE FROM contracts WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(contract_id),
-        ],
-    )
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "contract.deleted",
-        "contracts",
-        contract_id,
-        None,
-        Some(user_id),
-    )
-    .await?;
-
-    Ok(())
+    crate::db::contract_archives::delete(db, org_id, user_id, "contracts", contract_id).await
 }
 
 pub async fn list_contract_items(
@@ -580,7 +526,7 @@ pub async fn list_contract_items(
         .unwrap_or("₹");
 
     let stmt = db
-        .prepare("SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? ORDER BY sort_order ASC, id ASC")
+        .prepare("SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND archived_at IS NULL ORDER BY sort_order ASC, id ASC")
         .await?;
     let mut rows = stmt
         .query([
@@ -604,6 +550,11 @@ pub async fn save_contract_item(
     payload: ContractItemPayload,
     item_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    crate::db::contract_archives::require_active(db, org_id, "contracts", contract_id).await?;
+    if let Some(id) = item_id {
+        crate::db::contract_archives::require_active(db, org_id, "items", id).await?;
+    }
+
     let c = get_contract(db, org_id, contract_id).await?;
     let contract = match c {
         Some(val) => val,
@@ -742,46 +693,7 @@ pub async fn delete_contract_item(
     user_id: i64,
     item_id: i64,
 ) -> Result<(), AppError> {
-    let check_stmt = db
-        .prepare("SELECT billed_amount_minor FROM contract_items WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut check_rows = check_stmt
-        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)])
-        .await?;
-    let billed_m = match check_rows.next().await? {
-        Some(row) => {
-            let r = row_to_json(&row)?;
-            r.get("billed_amount_minor")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0)
-        }
-        None => return Err(AppError::ResourceNotFound),
-    };
-
-    if billed_m > 0 {
-        return Err(AppError::Conflict(
-            "Cannot delete contract item that has already been billed".to_string(),
-        ));
-    }
-
-    db.execute(
-        "DELETE FROM contract_items WHERE org_id = ? AND id = ?",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(item_id)],
-    )
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "contract_item.deleted",
-        "contract_items",
-        item_id,
-        None,
-        Some(user_id),
-    )
-    .await?;
-
-    Ok(())
+    crate::db::contract_archives::delete(db, org_id, user_id, "items", item_id).await
 }
 
 fn default_co_status() -> String {
@@ -894,7 +806,7 @@ pub async fn list_change_orders(
     };
 
     let stmt = db
-        .prepare("SELECT * FROM contract_change_orders WHERE org_id = ? AND contract_id = ? ORDER BY id DESC")
+        .prepare("SELECT * FROM contract_change_orders WHERE org_id = ? AND contract_id = ? AND archived_at IS NULL ORDER BY id DESC")
         .await?;
     let mut rows = stmt
         .query([
@@ -919,6 +831,11 @@ pub async fn save_change_order(
     payload: ChangeOrderPayload,
     change_order_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    crate::db::contract_archives::require_active(db, org_id, "contracts", contract_id).await?;
+    if let Some(id) = change_order_id {
+        crate::db::contract_archives::require_active(db, org_id, "changes", id).await?;
+    }
+
     let c_stmt = db
         .prepare("SELECT currency FROM contracts WHERE org_id = ? AND id = ?")
         .await?;
@@ -1060,7 +977,7 @@ pub async fn save_change_order(
                     change_order_number = ?, title = ?, description = ?, amount_minor = ?,
                     time_extension_days = ?, status = ?, requested_date = ?, effective_date = ?,
                     meta_json = ?, updated_at = datetime('now')
-                WHERE org_id = ? AND id = ?
+                WHERE org_id = ? AND id = ? AND archived_at IS NULL
             "#;
             let upd_stmt = db.prepare(update_sql).await?;
             upd_stmt
@@ -1124,6 +1041,8 @@ pub async fn update_change_order_status(
     change_order_id: i64,
     new_status: &str,
 ) -> Result<Value, AppError> {
+    crate::db::contract_archives::require_active(db, org_id, "changes", change_order_id).await?;
+
     let co_stmt = db
         .prepare("SELECT * FROM contract_change_orders WHERE org_id = ? AND id = ?")
         .await?;
@@ -1143,6 +1062,7 @@ pub async fn update_change_order_status(
     };
 
     let contract_id = co.get("contract_id").and_then(|v| v.as_i64()).unwrap_or(0);
+    crate::db::contract_archives::require_active(db, org_id, "contracts", contract_id).await?;
     let c_stmt = db
         .prepare("SELECT currency FROM contracts WHERE org_id = ? AND id = ?")
         .await?;
@@ -1283,58 +1203,7 @@ pub async fn delete_change_order(
     user_id: i64,
     change_order_id: i64,
 ) -> Result<(), AppError> {
-    let check_stmt = db
-        .prepare("SELECT status FROM contract_change_orders WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut check_rows = check_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(change_order_id),
-        ])
-        .await?;
-    let status = match check_rows.next().await? {
-        Some(row) => {
-            let cr = row_to_json(&row)?;
-            cr.get("status")
-                .and_then(|v| v.as_str())
-                .unwrap_or("DRAFT")
-                .to_string()
-        }
-        None => {
-            return Err(AppError::CustomNotFound(
-                "Change order not found".to_string(),
-            ));
-        }
-    };
-
-    if status == "APPROVED" {
-        return Err(AppError::BadRequest(
-            "Approved change orders cannot be deleted. Transition to CANCELLED instead."
-                .to_string(),
-        ));
-    }
-
-    db.execute(
-        "DELETE FROM contract_change_orders WHERE org_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(change_order_id),
-        ],
-    )
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "change_order.deleted",
-        "contract_change_orders",
-        change_order_id,
-        None,
-        Some(user_id),
-    )
-    .await?;
-
-    Ok(())
+    crate::db::contract_archives::delete(db, org_id, user_id, "changes", change_order_id).await
 }
 
 pub async fn get_unbilled_work(
@@ -1342,6 +1211,7 @@ pub async fn get_unbilled_work(
     org_id: i64,
     contract_id: i64,
 ) -> Result<Value, AppError> {
+    crate::db::contract_archives::require_active(db, org_id, "contracts", contract_id).await?;
     let contract = get_contract(db, org_id, contract_id)
         .await?
         .ok_or_else(|| AppError::CustomNotFound("Contract not found".to_string()))?;
@@ -1363,7 +1233,7 @@ pub async fn get_unbilled_work(
         FROM timesheets t
         JOIN employees e ON e.id = t.employee_id
         WHERE t.org_id = ? AND (t.contract_id = ? OR (t.contract_id IS NULL AND t.project_id = ?))
-          AND t.status = 'APPROVED' AND t.invoice_id IS NULL AND t.is_billable = 1
+          AND t.status = 'APPROVED' AND t.invoice_id IS NULL AND t.is_billable = 1 AND t.archived_at IS NULL
         ORDER BY t.work_date ASC
     "#;
     let ts_stmt = db.prepare(ts_sql).await?;
@@ -1392,7 +1262,7 @@ pub async fn get_unbilled_work(
     let ms_sql = r#"
         SELECT m.* FROM project_milestones m
         WHERE m.project_id = ? AND (m.contract_id = ? OR m.contract_id IS NULL)
-          AND m.status != 'Billed' AND m.invoice_id IS NULL
+          AND m.status != 'Billed' AND m.invoice_id IS NULL AND m.archived_at IS NULL
         ORDER BY m.id ASC
     "#;
     let ms_stmt = db.prepare(ms_sql).await?;
@@ -1418,7 +1288,7 @@ pub async fn get_unbilled_work(
     }
 
     // 3. Unbilled SOV Items
-    let ci_sql = "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND progress_percent > 0 ORDER BY sort_order ASC, id ASC";
+    let ci_sql = "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND archived_at IS NULL AND progress_percent > 0 ORDER BY sort_order ASC, id ASC";
     let ci_stmt = db.prepare(ci_sql).await?;
     let mut ci_rows = ci_stmt
         .query([
@@ -1475,6 +1345,7 @@ pub async fn generate_contract_invoice(
         .contract_id
         .ok_or_else(|| AppError::BadRequest("Contract ID required".to_string()))?;
 
+    crate::db::contract_archives::require_active(db, org_id, "contracts", contract_id).await?;
     let contract = get_contract(db, org_id, contract_id)
         .await?
         .ok_or_else(|| AppError::CustomNotFound("Contract not found".to_string()))?;
@@ -1571,7 +1442,7 @@ pub async fn generate_contract_invoice(
         let sql = format!(
             "SELECT t.*, e.name as employee_name FROM timesheets t \
              JOIN employees e ON e.id = t.employee_id \
-             WHERE t.org_id = ? AND t.id IN ({})",
+             WHERE t.org_id = ? AND t.archived_at IS NULL AND t.id IN ({})",
             placeholders
         );
         let stmt = db.prepare(&sql).await?;
@@ -1627,7 +1498,7 @@ pub async fn generate_contract_invoice(
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT * FROM project_milestones WHERE project_id = ? AND id IN ({})",
+            "SELECT * FROM project_milestones WHERE project_id = ? AND archived_at IS NULL AND id IN ({})",
             placeholders
         );
         let stmt = db.prepare(&sql).await?;
@@ -1664,7 +1535,7 @@ pub async fn generate_contract_invoice(
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND id IN ({})",
+            "SELECT * FROM contract_items WHERE org_id = ? AND contract_id = ? AND archived_at IS NULL AND id IN ({})",
             placeholders
         );
         let stmt = db.prepare(&sql).await?;
@@ -1752,6 +1623,10 @@ pub async fn generate_contract_invoice(
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
 
+    crate::db::contract_archives::require_active(&tx, org_id, "contracts", contract_id).await?;
+    for item_id in &payload.contract_item_ids {
+        crate::db::contract_archives::require_active(&tx, org_id, "items", *item_id).await?;
+    }
     let ref_code = String::new();
     let items_json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
 
@@ -1846,7 +1721,7 @@ pub async fn generate_contract_invoice(
             .join(",");
         let sql = format!(
             "UPDATE timesheets SET status = 'LOCKED', invoice_id = ?, billed_at = datetime('now'), updated_at = datetime('now') \
-             WHERE org_id = ? AND invoice_id IS NULL AND id IN ({})",
+             WHERE org_id = ? AND invoice_id IS NULL AND archived_at IS NULL AND id IN ({})",
             placeholders
         );
         let mut args = vec![
@@ -1874,7 +1749,7 @@ pub async fn generate_contract_invoice(
             .join(",");
         let sql = format!(
             "UPDATE project_milestones SET status = 'Billed', invoice_id = ? \
-             WHERE project_id = ? AND invoice_id IS NULL AND id IN ({})",
+             WHERE project_id = ? AND invoice_id IS NULL AND archived_at IS NULL AND id IN ({})",
             placeholders
         );
         let mut args = vec![
@@ -1910,7 +1785,7 @@ pub async fn generate_contract_invoice(
                     billed_amount_minor = billed_amount_minor + ?,
                     progress_percent = ?,
                     status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
-                WHERE org_id = ? AND id = ?
+                WHERE org_id = ? AND id = ? AND archived_at IS NULL
             "#;
             tx.execute(
                 sql,
@@ -1928,7 +1803,7 @@ pub async fn generate_contract_invoice(
                 UPDATE contract_items SET
                     billed_amount_minor = billed_amount_minor + ?,
                     status = CASE WHEN billed_amount_minor + ? >= total_amount_minor THEN 'BILLED' ELSE 'IN_PROGRESS' END
-                WHERE org_id = ? AND id = ?
+                WHERE org_id = ? AND id = ? AND archived_at IS NULL
             "#;
             tx.execute(
                 sql,

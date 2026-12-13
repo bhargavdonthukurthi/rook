@@ -4,6 +4,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use serde::Deserialize;
 use serde_json::Value as JsonValue;
 
 use crate::auth::OrgContext;
@@ -133,8 +134,12 @@ pub async fn create_document_template(
     ctx.require_role(&["owner", "admin"])?;
     require_template_kind_module(&ctx, &conn, &payload.kind).await?;
     require_schema_capabilities(&ctx, &conn, &payload.schema_).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let template =
-        document_templates::create_template(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
+        document_templates::create_template(&tx, ctx.org_id, Some(ctx.user_id), payload).await?;
+    tx.commit().await?;
     Ok(Json(template))
 }
 
@@ -153,8 +158,11 @@ pub async fn set_document_template_default(
             require_schema_capabilities(&ctx, &conn, schema).await?;
         }
     }
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let res = document_templates::set_default(
-        &conn,
+        &tx,
         ctx.org_id,
         Some(ctx.user_id),
         &kind,
@@ -162,6 +170,7 @@ pub async fn set_document_template_default(
         payload.category.as_deref(),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(res))
 }
 
@@ -204,14 +213,18 @@ pub async fn update_document_template(
             require_schema_capabilities(&ctx, &conn, new_schema).await?;
         }
     }
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let template = document_templates::update_template(
-        &conn,
+        &tx,
         ctx.org_id,
         Some(ctx.user_id),
         &template_id,
         payload,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(template))
 }
 
@@ -273,8 +286,11 @@ pub async fn restore_document_template_version(
     let current = document_templates::get_template(&conn, ctx.org_id, &template_id).await?;
     let kind = current.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     require_template_kind_module(&ctx, &conn, kind).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let restored = document_templates::restore_version(
-        &conn,
+        &tx,
         ctx.org_id,
         Some(ctx.user_id),
         &template_id,
@@ -282,6 +298,7 @@ pub async fn restore_document_template_version(
         payload.version,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(restored))
 }
 
@@ -314,8 +331,11 @@ pub async fn set_client_template_default(
             require_schema_capabilities(&ctx, &conn, schema).await?;
         }
     }
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let defaults = document_templates::set_client_default(
-        &conn,
+        &tx,
         ctx.org_id,
         Some(ctx.user_id),
         client_id,
@@ -323,5 +343,52 @@ pub async fn set_client_template_default(
         payload.template_id.as_deref(),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(defaults))
+}
+
+#[derive(Deserialize)]
+pub struct ArchiveTemplateQuery {
+    pub version: Option<i64>,
+}
+
+pub async fn list_archived_document_templates(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<JsonValue>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
+    Ok(Json(
+        crate::db::template_archives::list(&conn, ctx.org_id).await?,
+    ))
+}
+async fn set_template_archived(
+    state: AppState,
+    ctx: OrgContext,
+    id: String,
+    archive: bool,
+    version: Option<i64>,
+) -> Result<StatusCode, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_any_module(&conn, DOC_TEMPLATE_MODULES).await?;
+    crate::db::template_archives::set(&conn, ctx.org_id, ctx.user_id, &id, archive, version)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub async fn archive_document_template(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, String)>,
+    axum::extract::Query(query): axum::extract::Query<ArchiveTemplateQuery>,
+) -> Result<StatusCode, AppError> {
+    set_template_archived(state, ctx, id, true, query.version).await
+}
+pub async fn restore_document_template(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, String)>,
+) -> Result<StatusCode, AppError> {
+    set_template_archived(state, ctx, id, false, None).await
 }

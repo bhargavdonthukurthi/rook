@@ -67,7 +67,7 @@ test("the letters page offers Compose a letter", async () => {
   expect(link).toHaveAttribute("href", "/org/21/letters/compose");
 });
 
-test("a composed letter shows type, recipient, subject and date, opens in the composer and warns before deleting its PDF", async () => {
+test("a composed letter shows type, recipient, subject and date, opens in the composer and offers archive while preserving its PDF", async () => {
   const { user } = await history("owner");
   expect(await screen.findByText("Ada Lovelace")).toBeVisible();
   expect(screen.getByText("Offer of Employment")).toBeVisible();
@@ -77,10 +77,10 @@ test("a composed letter shows type, recipient, subject and date, opens in the co
     "href",
     "/org/21/letters/compose?letter=5",
   );
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(
-    within(dialog).getByText("Deleting a saved letter also deletes its PDF. This cannot be undone."),
+    within(dialog).getByText(/Its PDF and history remain available/),
   ).toBeVisible();
 });
 
@@ -89,10 +89,10 @@ test("a letter generated the old way keeps its row actions and its own delete wo
   await screen.findByText("Bob Older");
   await user.click(screen.getByRole("button", { name: /^Actions for .*Bob Older/ }));
   expect(screen.queryByRole("menuitem", { name: "Open in composer" })).toBeNull();
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
   expect(
     within(await screen.findByRole("alertdialog")).getByText(
-      "Deletes the archived letter and its stored PDF.",
+      /Its PDF and history remain available/,
     ),
   ).toBeVisible();
 });

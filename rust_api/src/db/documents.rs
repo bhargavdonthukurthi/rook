@@ -1283,7 +1283,7 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
     round_off, currency, total, total_minor, balance_due, balance_due_minor, subtotal_minor, \
-    discount_amount_minor, tax_amount_minor, meta_json, created_at, updated_at";
+    discount_amount_minor, tax_amount_minor, meta_json, archived_at, created_at, updated_at";
 
 pub async fn list_by_org_and_kind(
     db: &Connection,
@@ -1575,6 +1575,14 @@ pub async fn save_document_with_modules(
             None => return Err(AppError::ResourceNotFound),
         };
         let skind = source.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if source
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore the source quote before creating an invoice.".into(),
+            ));
+        }
         let sstatus = source.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if skind != "quote" || sstatus != "approved" {
             return Err(AppError::UnprocessableEntity(
@@ -1607,11 +1615,35 @@ pub async fn save_document_with_modules(
     } else {
         None
     };
+    if previous
+        .as_ref()
+        .and_then(|row| row.get("archived_at"))
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this document before editing it.".into(),
+        ));
+    }
 
     let prev_client_id = previous
         .as_ref()
         .and_then(|p| p.get("client_id"))
         .and_then(|v| v.as_i64());
+    if let Some(cid) = payload.client_id
+        && Some(cid) != prev_client_id
+    {
+        let client = crate::db::clients::find_by_id(db, org_id, cid)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if client
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this client before assigning it to a document.".into(),
+            ));
+        }
+    }
     if let Some(cid) = payload.client_id
         && Some(cid) != prev_client_id
         && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "clients").await?
@@ -1623,6 +1655,21 @@ pub async fn save_document_with_modules(
         .as_ref()
         .and_then(|p| p.get("project_id"))
         .and_then(|v| v.as_i64());
+    if let Some(pid) = payload.project_id
+        && Some(pid) != prev_project_id
+    {
+        let project = crate::db::projects::find_by_id(db, org_id, pid)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if project
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this project before assigning it to a document.".into(),
+            ));
+        }
+    }
     if let Some(pid) = payload.project_id
         && Some(pid) != prev_project_id
         && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await?
@@ -2910,6 +2957,14 @@ pub async fn set_document_status(
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
+    if document
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this document before changing its status.".into(),
+        ));
+    }
 
     let kind = document
         .get("kind")
@@ -3189,11 +3244,43 @@ pub async fn delete_document(
     document_id: i64,
     user_id: i64,
 ) -> Result<(), AppError> {
-    if find_by_id(db, org_id, document_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let doc = find_by_id(&tx, org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if doc.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this document before deleting it.".into(),
+        ));
     }
-
-    db.execute(
+    if doc.get("status").and_then(Value::as_str) != Some("draft")
+        || doc
+            .get("storage_key")
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.is_empty())
+    {
+        return Err(AppError::Conflict("Only an unlinked draft without a saved PDF can be deleted. Keep this document archived to preserve its history.".into()));
+    }
+    if crate::db::references::has_references(
+        &tx,
+        org_id,
+        document_id,
+        &[
+            "document_id",
+            "invoice_id",
+            "quote_id",
+            "credited_document_id",
+            "committed_document_id",
+        ],
+        &["worker_invoice_pending"],
+    )
+    .await?
+    {
+        return Err(AppError::Conflict("This document has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
+    }
+    tx.execute(
         "DELETE FROM documents WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
@@ -3203,7 +3290,7 @@ pub async fn delete_document(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "document.deleted",
         "documents",
@@ -3212,8 +3299,45 @@ pub async fn delete_document(
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(())
+}
+
+pub async fn set_document_archived(
+    db: &Connection,
+    org_id: i64,
+    document_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(if archived { "UPDATE documents SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" } else { "UPDATE documents SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" }, [org_id, document_id]).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Document not found or already in the requested state.".into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "document.archived"
+        } else {
+            "document.restored"
+        },
+        "documents",
+        document_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    find_by_id(db, org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)
 }
 
 #[cfg(test)]

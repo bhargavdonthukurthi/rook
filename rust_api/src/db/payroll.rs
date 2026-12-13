@@ -38,7 +38,9 @@ pub fn shape_pay_group(row: Value) -> Value {
 
 pub async fn list_pay_groups(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
     let stmt = db
-        .prepare("SELECT * FROM pay_groups WHERE org_id = ? ORDER BY name ASC")
+        .prepare(
+            "SELECT * FROM pay_groups WHERE org_id = ? AND archived_at IS NULL ORDER BY name ASC",
+        )
         .await?;
     let mut rows = stmt.query([org_id]).await?;
     let mut out = Vec::new();
@@ -59,6 +61,10 @@ pub async fn save_pay_group(
     payload: &Value,
     group_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let db = &tx;
     let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let frequency = payload
         .get("frequency")
@@ -87,7 +93,15 @@ pub async fn save_pay_group(
     let final_id: i64;
 
     if let Some(gid) = group_id {
-        crate::db::verify_child(db, org_id, "pay_groups", gid).await?;
+        let group = crate::db::verify_child(db, org_id, "pay_groups", gid).await?;
+        if group
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this pay group before editing it.".into(),
+            ));
+        }
         uow.add(
             "UPDATE pay_groups SET \
                 name = ?, frequency = ?, standard_hours_per_day = ?, \
@@ -110,7 +124,7 @@ pub async fn save_pay_group(
             gid,
             json!({ "name": name, "frequency": frequency }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = gid;
     } else {
         let _step = uow.add(
@@ -134,25 +148,16 @@ pub async fn save_pay_group(
             crate::db::uow::EntityId::Latest("pay_groups"),
             json!({ "name": name, "frequency": frequency }),
         );
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
-    get_pay_group(db, org_id, final_id).await
+    let result = get_pay_group(db, org_id, final_id).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn delete_pay_group(db: &Connection, org_id: i64, group_id: i64) -> Result<(), AppError> {
-    crate::db::verify_child(db, org_id, "pay_groups", group_id).await?;
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
-        "DELETE FROM pay_groups WHERE id = ? AND org_id = ?",
-        vec![
-            libsql::Value::Integer(group_id),
-            libsql::Value::Integer(org_id),
-        ],
-    );
-    uow.event("pay_group.deleted", "pay_groups", group_id, json!({}));
-    uow.commit().await?;
-    Ok(())
+    crate::db::payroll_setup_archives::delete(db, org_id, "groups", group_id).await
 }
 
 // =========================================================================
@@ -190,7 +195,8 @@ pub async fn list_pay_rate_rules(
     rule_type: Option<&str>,
     is_active: Option<bool>,
 ) -> Result<Vec<Value>, AppError> {
-    let mut sql = String::from("SELECT * FROM pay_rate_rules WHERE org_id = ?");
+    let mut sql =
+        String::from("SELECT * FROM pay_rate_rules WHERE org_id = ? AND archived_at IS NULL");
     let mut params = vec![libsql::Value::Integer(org_id)];
 
     if let Some(emp_id) = employee_id {
@@ -229,6 +235,10 @@ pub async fn save_pay_rate_rule(
     payload: &Value,
     rule_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let db = &tx;
     let rule_type = payload
         .get("rule_type")
         .and_then(|v| v.as_str())
@@ -283,7 +293,15 @@ pub async fn save_pay_rate_rule(
     let final_id: i64;
 
     if let Some(rid) = rule_id {
-        crate::db::verify_child(db, org_id, "pay_rate_rules", rid).await?;
+        let rule = crate::db::verify_child(db, org_id, "pay_rate_rules", rid).await?;
+        if rule
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this pay rate rule before editing it.".into(),
+            ));
+        }
         uow.add(
             "UPDATE pay_rate_rules SET \
                 rule_type = ?, employee_id = ?, project_id = ?, location = ?, role = ?, \
@@ -313,7 +331,7 @@ pub async fn save_pay_rate_rule(
             rid,
             json!({ "rule_type": rule_type }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
         final_id = rid;
     } else {
         let _step = uow.add(
@@ -354,18 +372,22 @@ pub async fn save_pay_rate_rule(
                 "project_id": project_id
             }),
         );
-        final_id = uow.commit().await?;
+        final_id = uow.commit_in_transaction().await?;
     }
 
     let stmt = db
         .prepare("SELECT * FROM pay_rate_rules WHERE org_id = ? AND id = ?")
         .await?;
     let mut rows = stmt.query([org_id, final_id]).await?;
-    if let Some(r) = rows.next().await? {
-        Ok(shape_pay_rate_rule(row_to_json(&r)?))
+    let result = if let Some(r) = rows.next().await? {
+        shape_pay_rate_rule(row_to_json(&r)?)
     } else {
-        Err(AppError::ResourceNotFound)
-    }
+        return Err(AppError::ResourceNotFound);
+    };
+    drop(rows);
+    drop(stmt);
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn delete_pay_rate_rule(
@@ -373,23 +395,7 @@ pub async fn delete_pay_rate_rule(
     org_id: i64,
     rule_id: i64,
 ) -> Result<(), AppError> {
-    crate::db::verify_child(db, org_id, "pay_rate_rules", rule_id).await?;
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
-        "DELETE FROM pay_rate_rules WHERE id = ? AND org_id = ?",
-        vec![
-            libsql::Value::Integer(rule_id),
-            libsql::Value::Integer(org_id),
-        ],
-    );
-    uow.event(
-        "pay_rate_rule.deleted",
-        "pay_rate_rules",
-        rule_id,
-        json!({}),
-    );
-    uow.commit().await?;
-    Ok(())
+    crate::db::payroll_setup_archives::delete(db, org_id, "rules", rule_id).await
 }
 
 // =========================================================================
@@ -672,6 +678,14 @@ async fn save_payroll_run_in_transaction(
 
     if let Some(rid) = run_id {
         let existing = crate::db::verify_child(db, org_id, "payroll_runs", rid).await?;
+        if existing
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this pay run before editing it.".into(),
+            ));
+        }
         let ex_status = existing
             .get("status")
             .and_then(|v| v.as_str())
@@ -810,7 +824,17 @@ pub async fn calculate_payroll_run(
     payload: Option<&Value>,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    let original_db = db;
+    let tx = original_db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let db: &Connection = &tx;
     let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    if run.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore this pay run before calculating it.".into(),
+        ));
+    }
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
@@ -931,7 +955,7 @@ pub async fn calculate_payroll_run(
 
     // 3. Timesheets
     let ts_stmt = db
-        .prepare("SELECT * FROM timesheets WHERE org_id = ? AND work_date >= ? AND work_date <= ?")
+        .prepare("SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL) AND work_date >= ? AND work_date <= ?")
         .await?;
     let mut ts_rows = ts_stmt
         .query([
@@ -1149,16 +1173,13 @@ pub async fn calculate_payroll_run(
 
         let overridden_ts: Vec<Value> = payable_ts
             .iter()
-            .filter(|t| {
-                let meta_has_override = match t.get("meta_json") {
-                    Some(Value::Object(m)) => m.contains_key("cap_override"),
-                    Some(Value::String(s)) => serde_json::from_str::<Value>(s)
-                        .ok()
-                        .and_then(|v| v.as_object().map(|m| m.contains_key("cap_override")))
-                        .unwrap_or(false),
-                    _ => false,
-                };
-                meta_has_override
+            .filter(|t| match t.get("meta_json") {
+                Some(Value::Object(m)) => m.contains_key("cap_override"),
+                Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                    .ok()
+                    .and_then(|v| v.as_object().map(|m| m.contains_key("cap_override")))
+                    .unwrap_or(false),
+                _ => false,
             })
             .cloned()
             .collect();
@@ -1849,9 +1870,10 @@ pub async fn calculate_payroll_run(
         }),
     );
 
-    uow.commit().await?;
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
 
-    get_payroll_run(db, org_id, run_id).await
+    get_payroll_run(original_db, org_id, run_id).await
 }
 
 pub async fn approve_payroll_run(
@@ -1860,7 +1882,15 @@ pub async fn approve_payroll_run(
     run_id: i64,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
-    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let run = crate::db::verify_child(&tx, org_id, "payroll_runs", run_id).await?;
+    if run.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore this pay run before approving it.".into(),
+        ));
+    }
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "CALCULATED" {
         return Err(AppError::BadRequest(format!(
@@ -1876,7 +1906,7 @@ pub async fn approve_payroll_run(
         .unwrap_or("");
     let period_end = run.get("period_end").and_then(|v| v.as_str()).unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
+    let mut uow = UnitOfWork::new(&tx, org_id);
     uow.add(
         "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), \
          updated_at = datetime('now') WHERE id = ? AND org_id = ?",
@@ -1910,7 +1940,8 @@ pub async fn approve_payroll_run(
         run_id,
         json!({ "run_number": run_num }),
     );
-    uow.commit().await?;
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
 
     get_payroll_run(db, org_id, run_id).await
 }
@@ -2280,19 +2311,26 @@ pub async fn reverse_payroll_payment(
         .await?;
     let mut run_rows = tx
         .query(
-            "SELECT status, currency, paid_date FROM payroll_runs WHERE id = ? AND org_id = ?",
+            "SELECT status, currency, paid_date, archived_at FROM payroll_runs WHERE id = ? AND org_id = ?",
             [run_id, org_id],
         )
         .await?;
-    let (status, currency, paid_date): (String, String, String) = match run_rows.next().await? {
-        Some(row) => (
-            row.get(0)?,
-            row.get(1)?,
-            row.get::<Option<String>>(2)?.unwrap_or_default(),
-        ),
-        None => return Err(AppError::NotFound),
-    };
+    let (status, currency, paid_date, archived_at): (String, String, String, Option<String>) =
+        match run_rows.next().await? {
+            Some(row) => (
+                row.get(0)?,
+                row.get(1)?,
+                row.get::<Option<String>>(2)?.unwrap_or_default(),
+                row.get(3)?,
+            ),
+            None => return Err(AppError::NotFound),
+        };
     drop(run_rows);
+    if archived_at.is_some() {
+        return Err(AppError::Conflict(
+            "Restore this pay run before reversing its payment.".into(),
+        ));
+    }
     if status != "PAID" {
         return Err(AppError::Conflict(
             "Only a paid payroll record can be reversed.".into(),
@@ -2414,7 +2452,15 @@ pub async fn cancel_payroll_run(
     run_id: i64,
     _user_id: Option<i64>,
 ) -> Result<Value, AppError> {
-    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let run = crate::db::verify_child(&tx, org_id, "payroll_runs", run_id).await?;
+    if run.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore this pay run before cancelling it.".into(),
+        ));
+    }
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if matches!(status, "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
@@ -2424,7 +2470,7 @@ pub async fn cancel_payroll_run(
 
     let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
+    let mut uow = UnitOfWork::new(&tx, org_id);
     uow.add(
         "UPDATE payroll_runs SET status = 'CANCELLED', updated_at = datetime('now') WHERE id = ? AND org_id = ?",
         vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
@@ -2439,7 +2485,8 @@ pub async fn cancel_payroll_run(
         run_id,
         json!({ "run_number": run_num }),
     );
-    uow.commit().await?;
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
 
     get_payroll_run(db, org_id, run_id).await
 }
@@ -2450,7 +2497,15 @@ pub async fn delete_payroll_run(
     run_id: i64,
     _user_id: Option<i64>,
 ) -> Result<(), AppError> {
-    let run = crate::db::verify_child(db, org_id, "payroll_runs", run_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let run = crate::db::verify_child(&tx, org_id, "payroll_runs", run_id).await?;
+    if run.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this pay run before deleting it.".into(),
+        ));
+    }
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
         return Err(AppError::BadRequest(
@@ -2461,29 +2516,75 @@ pub async fn delete_payroll_run(
 
     let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    tx.execute(
         "DELETE FROM payslips WHERE payroll_run_id = ? AND org_id = ?",
         vec![
             libsql::Value::Integer(run_id),
             libsql::Value::Integer(org_id),
         ],
-    );
-    uow.add(
+    )
+    .await?;
+    tx.execute(
         "DELETE FROM payroll_runs WHERE id = ? AND org_id = ?",
         vec![
             libsql::Value::Integer(run_id),
             libsql::Value::Integer(org_id),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
         "payroll.run_deleted",
         "payroll_runs",
         run_id,
-        json!({ "run_number": run_num }),
-    );
-    uow.commit().await?;
+        Some(&json!({ "run_number": run_num })),
+        _user_id,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+pub async fn set_payroll_run_archived(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let run = crate::db::verify_child(&tx, org_id, "payroll_runs", run_id).await?;
+    let current = run.get("archived_at").is_some_and(|value| !value.is_null());
+    if current == archived {
+        return Err(AppError::Conflict(
+            "This pay run is already in the requested state.".into(),
+        ));
+    }
+    if archived && run.get("status").and_then(Value::as_str) == Some("APPROVED") {
+        return Err(AppError::Conflict(
+            "Cancel or record payment for this approved run before archiving it.".into(),
+        ));
+    }
+    tx.execute(if archived { "UPDATE payroll_runs SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?" } else { "UPDATE payroll_runs SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ?" }, [org_id, run_id]).await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "payroll.run_archived"
+        } else {
+            "payroll.run_restored"
+        },
+        "payroll_runs",
+        run_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    get_payroll_run(db, org_id, run_id).await
 }
 
 // =========================================================================

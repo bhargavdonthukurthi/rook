@@ -135,10 +135,10 @@ export function PayGroupsManager({
   const remove = async (group: PayGroup) => {
     const ok = await action.run(
       async () => {
-        await employeesApi.removePayGroup(store.api, context, group.id);
+        await employeesApi.archivePayrollSetup(store.api, context, "groups", group.id);
       },
       ["pay-groups"],
-      "Pay group deleted.",
+      "Pay group archived.",
     );
     if (!ok) return;
     setConfirming(null);
@@ -263,15 +263,14 @@ export function PayGroupsManager({
                     }
                   >
                     <Trash2 aria-hidden="true" />
-                    Delete {group.name}
+                    Archive {group.name}
                   </Button>
                 </div>
               </div>
               {confirming === group.id && (
                 <div className="pay-group-confirm">
                   <InlineAlert tone="warning">
-                    Delete this pay group? Assigned employees will lose this
-                    schedule reference. This cannot be undone.
+                    Archive this pay group? Existing employee history remains available, and the group can be restored in Cleanup.
                   </InlineAlert>
                   <div className="pay-group-row-actions">
                     <Button
@@ -288,7 +287,7 @@ export function PayGroupsManager({
                       pending={action.pending}
                       onClick={() => void remove(group)}
                     >
-                      Confirm delete
+                      Confirm archive
                     </Button>
                   </div>
                 </div>

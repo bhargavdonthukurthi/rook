@@ -208,21 +208,16 @@ function ContractSection({
               canManage(role)
                 ? [
                     {
-                      label: "Delete",
+                      label: "Archive",
                       icon: <Trash2 />,
                       destructive: true,
                       disabled: action.pending,
                       onSelect: () =>
                         setConfirm({
-                          title: "Delete SOV item",
-                          description: `Delete ${row.original.description}? The server rejects deletion of billed items.`,
+                          title: "Archive SOV item",
+                          description: `Archive ${row.original.description}? Its billing history remains available.`,
                           perform: () =>
-                            billingApi.deleteItem(
-                              store.api,
-                              context,
-                              c.id,
-                              row.original.id,
-                            ),
+                            billingApi.archiveRecord(store.api, context, "items", row.original.id),
                         }),
                     },
                   ]
@@ -296,24 +291,19 @@ function ContractSection({
             }))
           : [];
         const removal: RowActionItem[] =
-          canManage(role) && order.status !== "APPROVED"
+          canManage(role)
             ? [
                 {
-                  label: "Delete",
+                  label: "Archive",
                   icon: <Trash2 />,
                   destructive: true,
                   disabled: action.pending,
                   onSelect: () =>
                     setConfirm({
-                      title: "Delete change order",
-                      description: `Delete ${order.change_order_number}?`,
+                      title: "Archive change order",
+                      description: `Archive ${order.change_order_number}? Its history remains available.`,
                       perform: () =>
-                        billingApi.deleteChange(
-                          store.api,
-                          context,
-                          c.id,
-                          order.id,
-                        ),
+                        billingApi.archiveRecord(store.api, context, "changes", order.id),
                     }),
                 },
               ]
@@ -357,16 +347,16 @@ function ContractSection({
                 subject={`contract ${c.contract_number}`}
                 items={[
                   {
-                    label: "Delete contract",
+                    label: "Archive contract",
                     icon: <Trash2 />,
                     destructive: true,
                     disabled: action.pending,
                     onSelect: () =>
                       setConfirm({
-                        title: "Delete contract",
-                        description: `Delete ${c.title}? All SOV and change orders will be deleted. Active billed invoices prevent deletion.`,
+                        title: "Archive contract",
+                        description: `Archive ${c.title}? Its related records and billing history remain available.`,
                         perform: () =>
-                          billingApi.deleteContract(store.api, context, c.id),
+                          billingApi.archiveRecord(store.api, context, "contracts", c.id),
                       }),
                   },
                 ]}

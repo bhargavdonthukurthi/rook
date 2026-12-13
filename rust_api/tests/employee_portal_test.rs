@@ -610,7 +610,11 @@ async fn uae_sun_thu_org_accepts_sunday_week_start_and_enforces_caps() {
     )
     .await;
 
-    let me = json_of(&h.call("GET", &format!("{ORG}/me"), Some(worker), None).await.text);
+    let me = json_of(
+        &h.call("GET", &format!("{ORG}/me"), Some(worker), None)
+            .await
+            .text,
+    );
     assert_eq!(me["standards"]["work_week_schedule"], "sun_thu");
     assert_eq!(me["standards"]["week_start_day"], 6);
     assert_eq!(me["standards"]["max_daily"], 10.0);
@@ -634,7 +638,12 @@ async fn uae_sun_thu_org_accepts_sunday_week_start_and_enforces_caps() {
             ),
         )
         .await;
-    assert_eq!(over.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", over.text);
+    assert_eq!(
+        over.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        over.text
+    );
     assert_eq!(json_of(&over.text)["detail"]["code"], "CAP_EXCEEDED");
 
     // Within-cap 8h on Sunday saves and submits.

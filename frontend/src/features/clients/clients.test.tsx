@@ -19,7 +19,7 @@ const inactiveClient = {
   status: "Inactive",
   meta_json: {},
 };
-test("client edit/delete/new invoice retains legal and display metadata and real list updates", async () => {
+test("client edit/archive/new invoice retains metadata and updates the list", async () => {
   let clients = [coreClient],
     body: Record<string, unknown> | undefined;
   const { user } = await coreSetup("/org/21/clients");
@@ -32,9 +32,10 @@ test("client edit/delete/new invoice retains legal and display metadata and real
       clients = [{ ...coreClient, ...body }];
       return HttpResponse.json(clients[0]);
     }),
-    http.delete(`${base}/organizations/21/clients/4`, () => {
-      clients = [];
-      return new HttpResponse(null, { status: 204 });
+    http.post(`${base}/organizations/21/clients/4/archive`, () => {
+      const archived = { ...clients[0]!, archived_at: "2026-10-02" };
+      clients = [archived];
+      return HttpResponse.json(archived);
     }),
   );
   // Row actions name the row (RowActions `subject`): one inline Edit, the rest in the kebab.
@@ -61,8 +62,8 @@ test("client edit/delete/new invoice retains legal and display metadata and real
     "href",
     "/org/21/invoices/new?clientId=4",
   );
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
-  await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+  await user.click(screen.getByRole("button", { name: "Confirm archive" }));
   await waitFor(() => expect(screen.queryByText("Changed Short")).toBeNull());
   await waitFor(() =>
     expect(document.body.style.pointerEvents).not.toBe("none"),
@@ -75,14 +76,14 @@ test("row actions: viewer has none, member edits without delete, owner gets dest
   expect(screen.queryByRole("button", { name: /^Actions for / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Add client" })).toBeNull();
 });
-test("row actions menu lists New invoice then Delete after a separator for owners and hides Delete for members", async () => {
+test("active clients offer New invoice and Archive to owners", async () => {
   const owner = await coreSetup("/org/21/clients");
   await owner.user.click(
     await screen.findByRole("button", { name: "Actions for Short Client" }),
   );
   const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-  expect(items).toEqual(["New invoice", "Delete"]);
-  expect(screen.getByRole("separator")).toBeInTheDocument();
+  expect(items).toEqual(["New invoice", "Archive"]);
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   await owner.user.keyboard("{Escape}");
 });
 test("members can edit and start an invoice but cannot delete clients", async () => {
@@ -96,18 +97,18 @@ test("members can edit and start an invoice but cannot delete clients", async ()
   expect(screen.getByRole("menuitem", { name: "New invoice" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
 });
-test("delete failure keeps the confirmation open and surfaces the server message", async () => {
+test("archive failure keeps the confirmation open and surfaces the server message", async () => {
   const { user } = await coreSetup("/org/21/clients");
   server.use(
-    http.delete(`${base}/organizations/21/clients/4`, () =>
+    http.post(`${base}/organizations/21/clients/4/archive`, () =>
       HttpResponse.json({ detail: "linked records" }, { status: 409 }),
     ),
   );
   await user.click(
     await screen.findByRole("button", { name: "Actions for Short Client" }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Delete" }));
-  await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+  await user.click(screen.getByRole("button", { name: "Confirm archive" }));
   const confirm = await screen.findByRole("alertdialog");
   expect(
     await within(confirm).findByText(

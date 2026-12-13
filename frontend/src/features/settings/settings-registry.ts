@@ -267,6 +267,17 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
       "api tokens integrations keys developer webhooks endpoints rest programmatic access secret",
   },
   {
+    id: "cleanup",
+    label: "Cleanup",
+    subtitle: "Review archived records",
+    icon: Database,
+    scope: "common",
+    group: "workspace",
+    groupTitle: "Workspace",
+    allowed: (role) => role === "owner",
+    keywords: "archive restore delete cleanup records",
+  },
+  {
     id: "data",
     label: "Data & Export",
     subtitle: "Full workspace JSON export & organization lifecycle",

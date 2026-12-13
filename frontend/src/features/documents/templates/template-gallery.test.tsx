@@ -174,11 +174,11 @@ test("Delete says what happens to documents and the default, then removes the te
   const { user, world } = await setupTemplates(GALLERY, { world: worldWith() });
   await screen.findByText("Standard quote");
   await user.click(screen.getByRole("button", { name: "Actions for Standard quote" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   const confirm = await screen.findByRole("alertdialog");
   expect(within(confirm).getByText(/Documents already using it keep their design\./)).toBeVisible();
   expect(within(confirm).getByText(/default for new quotes/)).toBeVisible();
-  await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
+  await user.click(within(confirm).getByRole("button", { name: "Confirm archive" }));
   await waitFor(() => expect(screen.queryByRole("heading", { name: "Standard quote" })).toBeNull());
   const saved = savedLibrary(world);
   expect(saved.items.map((item) => item.id)).toEqual(["q2", "i1"]);
@@ -377,7 +377,7 @@ test("a template the app cannot open is listed as needing repair, counts as a sl
   const { user } = await setupTemplates(GALLERY, { world });
   const card = await screen.findByRole("article", { name: "Old quote" });
   expect(within(card).getByText("Needs repair")).toBeVisible();
-  expect(within(card).getByText("This template can't be opened. You can delete it.")).toBeVisible();
+  expect(within(card).getByText("This template can't be opened. You can archive it.")).toBeVisible();
   // No way to open, use or copy it.
   expect(within(card).queryByRole("link")).toBeNull();
   expect(within(card).queryByRole("button", { name: /Edit|Use|Duplicate|default/ })).toBeNull();
@@ -390,15 +390,15 @@ test("a template the app cannot open is listed as needing repair, counts as a sl
 
   const urls: string[] = [];
   server.use(
-    http.delete(`${base}/organizations/:id/document-templates/:tid`, ({ request, params }) => {
+    http.post(`${base}/organizations/:id/document-templates/:tid/archive`, ({ request, params }) => {
       urls.push(request.url);
       world.rows = world.rows.filter((row) => row.id !== params.tid);
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  await user.click(await screen.findByRole("button", { name: "Delete Old quote" }));
+  await user.click(await screen.findByRole("button", { name: "Archive Old quote" }));
   const confirm = await screen.findByRole("alertdialog");
-  await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
+  await user.click(within(confirm).getByRole("button", { name: "Confirm archive" }));
   await waitFor(() => expect(screen.queryByRole("article", { name: "Old quote" })).toBeNull());
   // The delete carries the version the screen holds, so a template changed meanwhile is refused.
   expect(urls).toHaveLength(1);
@@ -435,16 +435,16 @@ test("a stale delete of a template that needs repair says someone else changed i
   const { user } = await setupTemplates(GALLERY, { world });
   await screen.findByRole("article", { name: "Old quote" });
   server.use(
-    http.delete(`${base}/organizations/:id/document-templates/:tid`, () =>
+    http.post(`${base}/organizations/:id/document-templates/:tid/archive`, () =>
       HttpResponse.json(
         { detail: "This template was changed elsewhere; reload it and try again" },
         { status: 409 },
       ),
     ),
   );
-  await user.click(screen.getByRole("button", { name: "Delete Old quote" }));
+  await user.click(screen.getByRole("button", { name: "Archive Old quote" }));
   const confirm = await screen.findByRole("alertdialog");
-  await user.click(within(confirm).getByRole("button", { name: "Delete template" }));
+  await user.click(within(confirm).getByRole("button", { name: "Confirm archive" }));
   expect(await within(confirm).findByText("This template was changed by someone else.")).toBeVisible();
   expect(screen.getByRole("article", { name: "Old quote", hidden: true })).toBeInTheDocument();
 });

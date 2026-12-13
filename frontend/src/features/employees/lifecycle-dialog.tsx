@@ -33,7 +33,7 @@ export function LifecycleDialog({
   onSaved,
 }: {
   employee: Employee;
-  kind: "terminate" | "archive" | "restore" | "delete";
+  kind: "terminate" | "archive" | "restore" | "reactivate" | "delete";
   close: () => void;
   onSaved?: (row: Employee | undefined) => void;
 }) {
@@ -74,7 +74,7 @@ export function LifecycleDialog({
               store.api,
               context,
               employee.id,
-              kind,
+              kind === "reactivate" ? "restore" : kind,
               kind === "terminate"
                 ? {
                     leaving_date: v.leaving_date,
@@ -106,8 +106,10 @@ export function LifecycleDialog({
         description={
           kind === "delete"
             ? `Permanently delete ${employee.name}? History or direct reports can prevent deletion; archive or terminate to preserve history.`
-            : kind === "restore"
-              ? `Restore ${employee.name} to Active? Clear any leaving date in the employee record first.`
+            : kind === "restore" || kind === "reactivate"
+              ? employee.status === "Archived"
+                ? `Restore ${employee.name}? Their employment status will be preserved.`
+                : `Reactivate ${employee.name}? Clear their leaving date first. Their history will remain available.`
               : `Archive ${employee.name}? Historical records remain available.`
         }
         confirmLabel={`Confirm ${kind}`}

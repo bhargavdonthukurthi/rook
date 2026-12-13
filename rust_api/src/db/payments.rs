@@ -100,7 +100,7 @@ pub async fn list_payments(
             return Err(AppError::ResourceNotFound);
         }
         let stmt = db
-            .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND invoice_id = ? ORDER BY payment_date DESC, id DESC")
+            .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND invoice_id = ? AND archived_at IS NULL ORDER BY payment_date DESC, id DESC")
             .await?;
         let mut rows = stmt
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(iid)])
@@ -122,7 +122,7 @@ pub async fn list_payments(
                 d.currency, d.reference AS invoice_ref, d.recipient AS client_name \
             FROM invoice_payments p \
             JOIN documents d ON d.id = p.invoice_id \
-            WHERE p.org_id = ? \
+            WHERE p.org_id = ? AND p.archived_at IS NULL \
             ORDER BY p.payment_date DESC, p.id DESC"
         );
         let stmt = db.prepare(&sql).await?;
@@ -311,7 +311,7 @@ pub async fn add_payment(
     row_to_json(&p_row)
 }
 
-pub async fn delete_payment(
+pub async fn reverse_payment(
     db: &Connection,
     org_id: i64,
     user_id: i64,
@@ -337,6 +337,50 @@ pub async fn delete_payment(
         }
     };
 
+    if payment.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::Conflict(
+            "Archive this payment before reversing it.".into(),
+        ));
+    }
+    if payment
+        .get("payment_group_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+        || payment
+            .get("unapplied_minor")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            != 0
+    {
+        return Err(AppError::Conflict(
+            "Grouped payments cannot be reversed individually.".into(),
+        ));
+    }
+    if crate::db::references::has_references(
+        &tx,
+        org_id,
+        payment_id,
+        &["payment_id"],
+        &["payment_allocations", "payment_reversals"],
+    )
+    .await?
+    {
+        return Err(AppError::Conflict(
+            "This payment is linked to protected records and cannot be reversed here.".into(),
+        ));
+    }
+    let mut allocation_rows = tx
+        .query(
+            "SELECT * FROM payment_allocations WHERE org_id = ? AND payment_id = ? ORDER BY id",
+            [org_id, payment_id],
+        )
+        .await?;
+    let mut allocations = Vec::new();
+    while let Some(row) = allocation_rows.next().await? {
+        allocations.push(row_to_json(&row)?);
+    }
+    drop(allocation_rows);
+
     let invoice_id = payment
         .get("invoice_id")
         .and_then(|v| v.as_i64())
@@ -346,6 +390,15 @@ pub async fn delete_payment(
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
+
+    if invoice
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore the invoice before reversing its payment.".into(),
+        ));
+    }
 
     let currency = invoice
         .get("currency")
@@ -390,15 +443,18 @@ pub async fn delete_payment(
     );
     let balance_due = from_minor(balance_minor, exp);
 
-    let _ = tx
-        .execute(
-            "DELETE FROM payment_allocations WHERE org_id = ? AND payment_id = ?",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(payment_id),
-            ],
-        )
-        .await;
+    tx.execute(
+        "INSERT INTO payment_reversals (org_id, payment_id, invoice_id, amount_minor, currency, payment_json, allocations_json, reversed_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(payment_id), LibsqlValue::Integer(invoice_id), LibsqlValue::Integer(payment_amount_minor), LibsqlValue::Text(currency.clone()), LibsqlValue::Text(payment.to_string()), LibsqlValue::Text(Value::Array(allocations).to_string()), LibsqlValue::Integer(user_id)],
+    ).await?;
+    tx.execute(
+        "DELETE FROM payment_allocations WHERE org_id = ? AND payment_id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(payment_id),
+        ],
+    )
+    .await?;
 
     let deleted = tx
         .execute(
@@ -428,7 +484,7 @@ pub async fn delete_payment(
     emit_event(
         &tx,
         org_id,
-        "payment.deleted",
+        "payment.reversed",
         "documents",
         invoice_id,
         Some(&json!({

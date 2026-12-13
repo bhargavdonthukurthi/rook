@@ -113,3 +113,53 @@ pub async fn delete_goods_entry(
     db_delete_goods(&conn, ctx.org_id, ctx.user_id, goods_entry_id).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+pub async fn list_archived_goods_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
+    Ok(Json(
+        crate::db::goods_ledger::list_archived_goods(&conn, ctx.org_id).await?,
+    ))
+}
+pub async fn archive_goods_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, entry_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
+    Ok(Json(
+        crate::db::goods_ledger::set_goods_entry_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            entry_id,
+            true,
+        )
+        .await?,
+    ))
+}
+pub async fn restore_goods_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, entry_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "goods_ledger").await?;
+    Ok(Json(
+        crate::db::goods_ledger::set_goods_entry_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            entry_id,
+            false,
+        )
+        .await?,
+    ))
+}

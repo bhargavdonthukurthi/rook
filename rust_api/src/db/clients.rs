@@ -58,6 +58,19 @@ pub async fn save_client(
     client_id: Option<i64>,
     user_id: i64,
 ) -> Result<Value, AppError> {
+    if let Some(id) = client_id {
+        let existing = find_by_id(db, org_id, id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if existing
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this client before editing it.".into(),
+            ));
+        }
+    }
     let meta_json_str =
         serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
 
@@ -147,12 +160,36 @@ pub async fn delete_client(
     client_id: i64,
     user_id: i64,
 ) -> Result<(), AppError> {
-    // Verify client exists and belongs to org_id (matching FastAPI verify_child)
-    if find_by_id(db, org_id, client_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let client = find_by_id(&tx, org_id, client_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if client.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this client before deleting it.".into(),
+        ));
     }
-
-    db.execute(
+    let mut walk_in = tx.query("SELECT 1 FROM clients WHERE org_id = ? AND id = ? AND json_valid(meta_json) AND json_extract(meta_json, '$.walk_in') = 1", [org_id, client_id]).await?;
+    if walk_in.next().await?.is_some() {
+        return Err(AppError::Conflict(
+            "The walk-in customer cannot be deleted.".into(),
+        ));
+    }
+    drop(walk_in);
+    if crate::db::references::has_references(
+        &tx,
+        org_id,
+        client_id,
+        &["client_id"],
+        &["customer_account_summary", "customer_account_dirty"],
+    )
+    .await?
+    {
+        return Err(AppError::Conflict("This client has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
+    }
+    tx.execute(
         "DELETE FROM clients WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
@@ -163,7 +200,7 @@ pub async fn delete_client(
 
     // Domain event
     emit_event(
-        db,
+        &tx,
         org_id,
         "client.deleted",
         "clients",
@@ -172,6 +209,50 @@ pub async fn delete_client(
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(())
+}
+
+pub async fn set_client_archived(
+    db: &Connection,
+    org_id: i64,
+    client_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut system_rows = tx.query("SELECT 1 FROM clients WHERE org_id = ? AND id = ? AND json_valid(meta_json) AND json_extract(meta_json, '$.walk_in') = 1", [org_id, client_id]).await?;
+    if system_rows.next().await?.is_some() {
+        return Err(AppError::Conflict(
+            "The walk-in customer cannot be archived.".into(),
+        ));
+    }
+    drop(system_rows);
+    let changed = tx.execute(if archived { "UPDATE clients SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" } else { "UPDATE clients SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" }, [org_id, client_id]).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Client not found or already in the requested state.".into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "client.archived"
+        } else {
+            "client.restored"
+        },
+        "clients",
+        client_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    find_by_id(db, org_id, client_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)
 }

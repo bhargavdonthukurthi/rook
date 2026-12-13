@@ -36,6 +36,12 @@ export type FinanceActionBody =
   | ReimbursementPayPayload
   | ReimbursementRejectPayload;
 export const financeApi = {
+  archived: (a: ApiClient, c: RequestContext, kind: FinanceKind, signal?: AbortSignal) =>
+    a.request(`${orgPath(c)}/employee-financial-archives/${kind}`, { context: c, signal, schema: z.array(z.object({ id: z.number().int(), reference: z.string(), employee_name: z.string(), status: z.string() })) }),
+  archive: (a: ApiClient, c: RequestContext, kind: FinanceKind, id: number) =>
+    a.request(`${orgPath(c)}/employee-financial-archives/${kind}/${id}/archive`, { context: c, method: "POST", schema: schemas[kind], refresh: false }),
+  restore: (a: ApiClient, c: RequestContext, kind: FinanceKind, id: number) =>
+    a.request(`${orgPath(c)}/employee-financial-archives/${kind}/${id}/restore`, { context: c, method: "POST", schema: schemas[kind], refresh: false }),
   list: (
     a: ApiClient,
     c: RequestContext,
