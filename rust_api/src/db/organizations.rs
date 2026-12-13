@@ -1354,8 +1354,7 @@ mod tests {
     #[test]
     fn subcontractor_preset_enables_milestone_billing_and_seal_stamping() {
         let resolved = resolve_preset("subcontractor", "free", None, None, None, None).unwrap();
-        let meta: JsonValue = serde_json::from_str(&resolved.meta_json_str).unwrap();
-        assert_eq!(meta["features"]["milestone_billing"], json!(true));
-        assert_eq!(meta["features"]["seal_stamping"], json!(true));
+        assert_eq!(resolved.meta_json["features"]["milestone_billing"], json!(true));
+        assert_eq!(resolved.meta_json["features"]["seal_stamping"], json!(true));
     }
 }
