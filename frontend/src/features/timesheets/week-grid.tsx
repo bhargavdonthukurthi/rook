@@ -13,11 +13,12 @@ import { formatHours } from "../../domain/number-format";
 import { localCalendarDate } from "../../domain/dates";
 import type { Project } from "../../api/resource-schemas";
 import {
-  dayNames,
+  dayNamesFor,
   emptyRow,
   formatShortDate,
   hours,
   isRestDay,
+  parseHours,
   sumHours,
   type Standards,
   type WeekRow,
@@ -35,11 +36,24 @@ type CellCoordinate = { row: number; day: number };
 const cellSelector = ({ row, day }: CellCoordinate) =>
   `[data-week-cell="${row}-${day}"]`;
 
-/** Spreadsheet clipboard text -> rows of cells. A single plain value is not a block and returns undefined. */
+/** Sanitizes one pasted spreadsheet cell: trims spaces, currency prefixes, and trailing h/hrs suffixes. */
+export function sanitizePastedCell(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return trimmed
+    .replace(/^[₹$€£]\s*/i, "")
+    .replace(/\bAED\b\s*/gi, "")
+    .replace(/\s*(hrs?|hours?|h)$/i, "")
+    .trim();
+}
+
+/** Spreadsheet clipboard text -> rows of sanitized cells. A single plain value is not a block and returns undefined. */
 export function parseClipboardBlock(text: string): string[][] | undefined {
   const normalized = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
   if (!/[\t\n]/.test(normalized)) return undefined;
-  return normalized.split("\n").map((line) => line.split("\t").map((cell) => cell.trim()));
+  return normalized
+    .split("\n")
+    .map((line) => line.split("\t").map((cell) => sanitizePastedCell(cell)));
 }
 
 /**
@@ -82,7 +96,13 @@ export function WeekGrid({
 }) {
   const tableRef = useRef<HTMLTableElement>(null);
   const [pasteMessage, setPasteMessage] = useState("");
+  const [pasteWarning, setPasteWarning] = useState("");
+  const [lastRestPaste, setLastRestPaste] = useState<
+    { row: number; day: number; value: string }[]
+  >([]);
   const today = localCalendarDate(new Date());
+  const weekDayNames = dayNamesFor(standards);
+  const maxDaily = Math.min(24, standards.maxDaily ?? 24);
 
   const projectName = (projectId: number | null | undefined) =>
     projectId == null
@@ -186,6 +206,8 @@ export function WeekGrid({
     event.preventDefault();
     let filled = 0;
     let skipped = 0;
+    let overCapCount = 0;
+    const restCells: { row: number; day: number; value: string }[] = [];
     const overflow: WeekRow[] = [];
     block.forEach((cells, i) => {
       const target = r + i;
@@ -196,27 +218,44 @@ export function WeekGrid({
           skipped += 1;
           return;
         }
+        const parsed = parseHours(cell);
+        if (parsed !== null && parsed > maxDaily) {
+          overCapCount += 1;
+        }
         if (newRow) {
           newRow.hours[day] = cell;
           filled += 1;
+          if (parsed && parsed > 0 && isRestDay(day, standards)) {
+            restCells.push({ row: target, day, value: cell });
+          }
         } else if (inputsLocked || restrictedCell(target, day)) {
           skipped += 1;
         } else {
           form.setValue(`rows.${target}.hours.${day}`, cell, {
             shouldDirty: true,
+            shouldValidate: true,
           });
           filled += 1;
+          if (parsed && parsed > 0 && isRestDay(day, standards)) {
+            restCells.push({ row: target, day, value: cell });
+          }
         }
       });
       if (newRow) overflow.push(newRow);
     });
     if (overflow.length > 0) onAppendRows(overflow);
+    setLastRestPaste(restCells);
     setPasteMessage(
       `Pasted ${filled} ${filled === 1 ? "cell" : "cells"}${
         overflow.length > 0
           ? `, adding ${overflow.length} ${overflow.length === 1 ? "row" : "rows"}`
           : ""
-      }${skipped > 0 ? `; ${skipped} locked or out-of-range ${skipped === 1 ? "cell was" : "cells were"} skipped` : ""}.`,
+      }${overCapCount > 0 ? `; ${overCapCount} ${overCapCount === 1 ? "cell exceeds" : "cells exceed"} the ${maxDaily}h daily limit` : ""}${skipped > 0 ? `; ${skipped} locked or out-of-range ${skipped === 1 ? "cell was" : "cells were"} skipped` : ""}.`,
+    );
+    setPasteWarning(
+      restCells.length > 0
+        ? `Pasting into non-working rest days (${restCells.length} ${restCells.length === 1 ? "cell" : "cells"}). Keep these entries or clear rest days.`
+        : "",
     );
   };
 
@@ -230,7 +269,7 @@ export function WeekGrid({
         if (cell?.message)
           invalid.push({
             key: `${r}-${d}`,
-            text: `${rowLabel(r)}, ${dayNames[d]}: ${cell.message} Enter hours like 7.5 or 7:30.`,
+            text: `${rowLabel(r)}, ${weekDayNames[d]}: ${cell.message} Enter hours like 7.5 or 7:30.`,
           });
       });
     });
@@ -262,7 +301,7 @@ export function WeekGrid({
                     date === today && "week-grid-today",
                   )}
                 >
-                  <span>{dayNames[d]}</span>
+                  <span>{weekDayNames[d]}</span>
                   <span className="week-grid-date">{formatShortDate(date)}</span>
                   {isRestDay(d, standards) && (
                     <span className="sr-only"> (rest day)</span>
@@ -307,8 +346,12 @@ export function WeekGrid({
                   {days.map((date, d) => {
                     const rest = isRestDay(d, standards);
                     const cellRestricted = restrictedCell(r, d);
+                    const cellHours = hours(rows[r]?.hours[d]);
+                    const dayExceedsCap =
+                      maxDaily < 24 && preview.days[d]! > maxDaily;
                     const invalidCell =
-                      !!form.formState.errors.rows?.[r]?.hours?.[d];
+                      !!form.formState.errors.rows?.[r]?.hours?.[d] ||
+                      (dayExceedsCap && cellHours > 0);
                     const reg = form.register(`rows.${r}.hours.${d}`);
                     return (
                       <td key={date} className={cn(rest && "week-grid-rest")}>
@@ -320,7 +363,7 @@ export function WeekGrid({
                           inputMode="decimal"
                           autoComplete="off"
                           data-week-cell={`${r}-${d}`}
-                          aria-label={`${rowLabel(r)} ${dayNames[d]} hours`}
+                          aria-label={`${rowLabel(r)} ${weekDayNames[d]} hours`}
                           aria-invalid={invalidCell || undefined}
                           aria-describedby={
                             invalidCell ? "week-grid-errors" : undefined
@@ -380,6 +423,32 @@ export function WeekGrid({
         <p role="status" className="field-hint">
           {pasteMessage}
         </p>
+      )}
+      {pasteWarning && lastRestPaste.length > 0 && (
+        <InlineAlert
+          tone="warning"
+          title="Rest-day paste detected"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                for (const item of lastRestPaste) {
+                  form.setValue(`rows.${item.row}.hours.${item.day}`, "", {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  });
+                }
+                setLastRestPaste([]);
+                setPasteWarning("");
+              }}
+            >
+              Skip rest days
+            </Button>
+          }
+        >
+          {pasteWarning}
+        </InlineAlert>
       )}
       {invalid.length > 0 && (
         <div id="week-grid-errors">

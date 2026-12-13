@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, Pencil, Send } from "lucide-react";
 import {
+  Badge,
   Button,
   ButtonGroup,
   ConfirmDialog,
@@ -22,10 +23,12 @@ import { formatHours } from "../../domain/number-format";
 import { useOwnedAction } from "../../api/owned-action";
 import { timesheetResources, useTimesheets } from "../timesheets/public";
 import {
-  dayNames,
+  dayNamesFor,
   formatShortDate,
   isRestDay,
+  scheduleSummaryLabel,
   shiftDate,
+  standards as resolveStandards,
   sumHours,
   weekDates,
   weeklyStatus,
@@ -39,14 +42,19 @@ const WEEK_PARAM = "week";
 
 /** This week and last week are the only ones a worker can change; older weeks belong to their manager. */
 export function MyTimesheetPage({ me }: { me: Me }) {
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
   const { store } = useAuth();
   const [params, setParams] = useSearchParams();
-  const thisWeek = weekDates(localCalendarDate(new Date()))[0]!;
+  const standards = resolveStandards(organization.meta_json, {
+    standard_hours_per_day: me.standards.daily,
+    standard_hours_per_week: me.standards.weekly,
+  });
+  const weekDayNames = dayNamesFor(standards);
+  const thisWeek = weekDates(localCalendarDate(new Date()), standards)[0]!;
   const lastWeek = shiftDate(thisWeek, -7);
   const requested = params.get(WEEK_PARAM);
   const week = requested === lastWeek ? lastWeek : thisWeek;
-  const days = weekDates(week);
+  const days = weekDates(week, standards);
   const [editing, setEditing] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
 
@@ -62,10 +70,6 @@ export function MyTimesheetPage({ me }: { me: Me }) {
   const status = weeklyStatus(rows);
   const total = sumHours(rows.map((e) => e.total_hours));
   const overtime = sumHours(rows.map((e) => e.overtime_hours));
-  const standards = {
-    daily: me.standards.daily,
-    weekly: me.standards.weekly,
-  };
   const submittable = rows.some((e) => e.status === "DRAFT" || e.status === "REJECTED");
   const rejected = rows.find((e) => e.status === "REJECTED" && e.rejection_reason);
   const locked = rows.length > 0 && rows.every((e) => e.status === "APPROVED" || e.status === "LOCKED");
@@ -109,6 +113,7 @@ export function MyTimesheetPage({ me }: { me: Me }) {
             <span className="field-hint"> including {formatHours(overtime)} overtime</span>
           )}
         </p>
+        <Badge tone="neutral">{scheduleSummaryLabel(standards)}</Badge>
 
         {rejected && (
           <InlineAlert tone="warning">
@@ -138,7 +143,7 @@ export function MyTimesheetPage({ me }: { me: Me }) {
               return (
                 <li key={date} className={`my-day${rest ? " is-rest" : ""}${date === localCalendarDate(new Date()) ? " is-today" : ""}`}>
                   <span className="my-day-name">
-                    {dayNames[i]} <span className="field-hint">{formatShortDate(date)}</span>
+                    {weekDayNames[i]} <span className="field-hint">{formatShortDate(date)}</span>
                   </span>
                   <span className="my-day-projects">
                     {day.length
@@ -171,7 +176,7 @@ export function MyTimesheetPage({ me }: { me: Me }) {
       </section>
 
       {me.team.enabled && (
-        <TeamApprovals from={lastWeek} to={weekDates(thisWeek)[6]!} />
+        <TeamApprovals from={lastWeek} to={weekDates(thisWeek, standards)[6]!} />
       )}
 
       {editing && (

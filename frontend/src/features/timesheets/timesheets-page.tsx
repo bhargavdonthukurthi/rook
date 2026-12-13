@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  Badge,
   Button,
   ButtonGroup,
   ConfirmDialog,
@@ -75,8 +76,10 @@ import {
   shiftDate,
   weeklyStatus,
   formatDayHeading,
-  dayNames,
+  dayNamesFor,
+  hasCapOverride,
   isRestDay,
+  scheduleSummaryLabel,
   standards,
   sumHours,
   type Timesheet,
@@ -144,7 +147,8 @@ const VIEWS = ["monthly", "weekly"] as const;
 type View = (typeof VIEWS)[number];
 
 function TimesheetsWorkspace() {
-  const { role, modules } = useWorkspace();
+  const { role, modules, organization } = useWorkspace();
+  const orgStandards = standards(organization.meta_json);
   const [params, setParams] = useSearchParams();
   const linkedEmployee = Number(params.get("employee_id"));
   const linkedProject = Number(params.get("project_id"));
@@ -166,19 +170,19 @@ function TimesheetsWorkspace() {
           [VIEW_PARAM]: next === defaultView ? null : next,
         };
         if (next === "monthly") {
-          const week = parseWeekParam(current.get(WEEK_PARAM), today);
+          const week = parseWeekParam(current.get(WEEK_PARAM), today, orgStandards);
           // A week that straddles two months keeps the month already chosen.
           const chosen = parseMonthParam(current.get(MONTH_PARAM), today);
-          const month = weekDates(week).some((day) => day.startsWith(chosen))
+          const month = weekDates(week, orgStandards).some((day) => day.startsWith(chosen))
             ? chosen
             : week.slice(0, 7);
           patch[MONTH_PARAM] = month === today.slice(0, 7) ? null : month;
         } else {
           const month = parseMonthParam(current.get(MONTH_PARAM), today);
           const kept = current.get(WEEK_PARAM);
-          const keptWeek = kept ? parseWeekParam(kept, today) : undefined;
+          const keptWeek = kept ? parseWeekParam(kept, today, orgStandards) : undefined;
           if (month === today.slice(0, 7)) patch[WEEK_PARAM] = keptWeek && keptWeek.slice(0, 7) === month ? keptWeek : null;
-          else patch[WEEK_PARAM] = keptWeek && keptWeek.slice(0, 7) === month ? keptWeek : weekDates(`${month}-01`)[0]!;
+          else patch[WEEK_PARAM] = keptWeek && keptWeek.slice(0, 7) === month ? keptWeek : weekDates(`${month}-01`, orgStandards)[0]!;
         }
         return patchParams(current, patch);
       },
@@ -237,15 +241,20 @@ function Timesheets({
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
   };
   const { context, modules, role, organization } = useWorkspace();
+  const orgStandards = standards(organization.meta_json);
+  const weekDayNames = dayNamesFor(orgStandards);
   const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
   const today = localCalendarDate(new Date());
-  const week = parseWeekParam(params.get(WEEK_PARAM), today);
-  const currentWeek = weekDates(today)[0]!;
+  const week = parseWeekParam(params.get(WEEK_PARAM), today, orgStandards);
+  const currentWeek = weekDates(today, orgStandards)[0]!;
   const setWeek = (next: string) =>
     setParams(
       (current) =>
         patchParams(current, {
-          [WEEK_PARAM]: weekDates(next)[0] === currentWeek ? null : weekDates(next)[0]!,
+          [WEEK_PARAM]:
+            weekDates(next, orgStandards)[0] === currentWeek
+              ? null
+              : weekDates(next, orgStandards)[0]!,
         }),
       { replace: true },
     );
@@ -278,7 +287,7 @@ function Timesheets({
 
   const filter = {
     start_date: week,
-    end_date: weekDates(week)[6],
+    end_date: weekDates(week, orgStandards)[6],
     employee_id: employee ? Number(employee) : undefined,
     project_id: project ? Number(project) : undefined,
   };
@@ -288,7 +297,7 @@ function Timesheets({
     employees = useEmployees(modules.includes("employees")),
     projects = useProjects(modules.includes("projects")),
     leaves = useLeaves(
-      { start_date: week, end_date: weekDates(week)[6]! },
+      { start_date: week, end_date: weekDates(week, orgStandards)[6]! },
       modules.includes("employees"),
     );
   const weekLeaves = leaves.data ?? [];
@@ -327,9 +336,9 @@ function Timesheets({
           w.status === "Active" &&
           !loggedWorkers.has(w.id) &&
           // A worker on leave for every workday so far has nothing missing.
-          weekDates(week).some(
+          weekDates(week, orgStandards).some(
             (date, i) =>
-              !isRestDay(i, standards(organization.meta_json)) &&
+              !isRestDay(i, orgStandards) &&
               date <= today &&
               !leaveOn(weekLeaves, w.id, date),
           ),
@@ -384,9 +393,7 @@ function Timesheets({
 
   const currency = normalizeCurrency(organization.currency),
     metrics = summary.data;
-  // Rest days follow the organization's working-day setting (the week editor uses the same helper).
-  const orgStandards = standards(organization.meta_json);
-  const dates = weekDates(week);
+  const dates = weekDates(week, orgStandards);
   const weekEnd = dates[6]!;
   // The day view opens on today when it falls in this week, otherwise on the first day.
   const activeDay = dayIndex ?? Math.max(0, dates.indexOf(today));
@@ -732,6 +739,17 @@ function Timesheets({
         )}
 
         <div className="timesheets-layout-bar">
+          <div className="timesheets-policy-bar">
+            <Badge tone="neutral">{scheduleSummaryLabel(orgStandards)}</Badge>
+            {canManage(role) && (
+              <Link
+                to={`/org/${context.orgId}/settings/workforce`}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Workweek &amp; caps
+              </Link>
+            )}
+          </div>
           <ButtonGroup label="Week layout">
             <Button
               variant="secondary"
@@ -816,7 +834,7 @@ function Timesheets({
               const rest = isRestDay(i, orgStandards);
               return tableAmountColumn<WeeklyRow>({
                 id: date,
-                header: formatDayHeading(date, i),
+                header: formatDayHeading(date, i, orgStandards),
                 accessorFn: (r) =>
                   sumHours(
                     r.entries
@@ -829,6 +847,9 @@ function Timesheets({
                   );
                   const total = sumHours(day.map((e) => e.total_hours));
                   const overtime = sumHours(day.map((e) => e.overtime_hours));
+                  const rejection = day.find(
+                    (e) => e.status === "REJECTED" && e.rejection_reason,
+                  )?.rejection_reason;
                   const leave = leaveOn(weekLeaves, row.original.employee_id, date);
                   const missing = !rest && total === 0 && date <= today && !leave;
                   const open = canEditWorker(row.original)
@@ -864,6 +885,11 @@ function Timesheets({
                       </span>
                     );
                   } else {
+                    const pendingDot = day.some((e) => e.status === "REJECTED")
+                      ? "dot-REJECTED"
+                      : day.some((e) => e.status === "SUBMITTED")
+                        ? "dot-SUBMITTED"
+                        : null;
                     content = (
                       <span
                         className={
@@ -871,14 +897,23 @@ function Timesheets({
                             ? "timesheets-num timesheets-chip is-overtime"
                             : "timesheets-num timesheets-chip"
                         }
-                        title={day
-                          .map(
+                        title={[
+                          ...day.map(
                             (e) =>
                               `${e.project_name || "General / Overhead"}: ${formatHours(e.total_hours)}`,
-                          )
+                          ),
+                          rejection ? `Rejected: ${rejection}` : null,
+                        ]
+                          .filter(Boolean)
                           .join("\n")}
                       >
                         {formatHours(total)}
+                        {pendingDot && (
+                          <span
+                            className={`timesheets-cell-dot ${pendingDot}`}
+                            aria-hidden="true"
+                          />
+                        )}
                         {overtime > 0 && (
                           <span className="sr-only"> (includes overtime)</span>
                         )}
@@ -890,7 +925,7 @@ function Timesheets({
                       variant="ghost"
                       size="sm"
                       className="timesheets-cell"
-                      aria-label={`Edit ${row.original.employee_name} ${dayNames[i]}`}
+                      aria-label={`Edit ${row.original.employee_name} ${weekDayNames[i]}`}
                       onClick={open}
                     >
                       {content}
@@ -906,13 +941,18 @@ function Timesheets({
               header: "Total",
               accessorFn: (r) =>
                 sumHours(r.entries.map((e) => e.total_hours)),
-              cell: ({ row }) => (
-                <strong className="timesheets-num">
-                  {formatHours(
-                    sumHours(row.original.entries.map((e) => e.total_hours)),
-                  )}
-                </strong>
-              ),
+              cell: ({ row }) => {
+                const tot = sumHours(row.original.entries.map((e) => e.total_hours));
+                const ot = sumHours(row.original.entries.map((e) => e.overtime_hours));
+                return (
+                  <div className="timesheets-num text-right">
+                    <strong>{formatHours(tot)}</strong>
+                    {ot > 0 && (
+                      <span className="field-hint"> ({formatHours(ot)} OT)</span>
+                    )}
+                  </div>
+                );
+              },
             }),
             tableAmountColumn({
               id: "billable",
@@ -943,16 +983,26 @@ function Timesheets({
             tableTokenColumn({
               id: "status",
               header: "Status",
-              cell: ({ row }) => (
-                row.original.entries.length === 0 ? (
+              cell: ({ row }) => {
+                const override = row.original.entries
+                  .map((e) => hasCapOverride(e))
+                  .find(Boolean);
+                return row.original.entries.length === 0 ? (
                   <span className="field-hint">No hours</span>
                 ) : (
-                  <StatusBadge
-                    domain="timesheet"
-                    value={weeklyStatus(row.original.entries)}
-                  />
-                )
-              ),
+                  <span className="timesheets-state">
+                    <StatusBadge
+                      domain="timesheet"
+                      value={weeklyStatus(row.original.entries)}
+                    />
+                    {override && (
+                      <Badge tone="warning" title={override.reason}>
+                        Cap Override
+                      </Badge>
+                    )}
+                  </span>
+                );
+              },
             }),
             tableTokenColumn(
               {
@@ -1070,7 +1120,7 @@ function Timesheets({
               ...dates.map((date, i) =>
                 tableAmountColumn<(typeof totals)[number]>({
                   id: date,
-                  header: formatDayHeading(date, i),
+                  header: formatDayHeading(date, i, orgStandards),
                   cell: ({ row }) => (
                     <span className="timesheets-num">
                       {row.original.days[i]! > 0

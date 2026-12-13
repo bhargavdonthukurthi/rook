@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { idSchema } from "../../api/contracts";
 import { rowNumber, rowText } from "../../api/resource-schemas";
-import { shiftDate, isRestDay, type Standards } from "./model";
+import { shiftDate, isRestDate, type Standards } from "./model";
 
 export const leaveSchema = z.object({
   id: idSchema,
@@ -38,13 +38,11 @@ export function leaveOn(
 export const leaveLabel = (leave: Leave) =>
   leave.leave_type === UNPAID_LEAVE ? "Unpaid leave" : "Leave";
 
-const weekdayIndex = (date: string) =>
-  (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-
 /** Working days in an inclusive range, following the organization's rest days. */
 export function countWorkdays(from: string, to: string, s: Standards): number {
+  if (from > to) return 0;
   let count = 0;
   for (let d = from; d <= to; d = shiftDate(d, 1))
-    if (!isRestDay(weekdayIndex(d), s)) count++;
+    if (!isRestDate(d, s)) count++;
   return count;
 }

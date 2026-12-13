@@ -4,8 +4,10 @@ import { timesheetSchema } from "./model";
 import {
   monthRange,
   buildMonthlyRoster,
+  expectedHoursForWorker,
   submittedEntryIds,
 } from "./monthly-model";
+import { standards } from "./model";
 const employee = (id: number) =>
   employeeSchema.parse({ id, name: "Same name" });
 const entry = (
@@ -73,5 +75,26 @@ describe("monthly recorded time", () => {
     );
     expect(submittedEntryIds(rows, [1, 1])).toEqual([1]);
     expect(submittedEntryIds(rows, [])).toEqual([]);
+  });
+  it("prorates expected monthly hours by joining_date and leaving_date under org workweek", () => {
+    const monFri = standards({ standard_hours_per_day: 8, work_week_schedule: "mon_fri" });
+    // March 2026: Mon 2026-03-16 .. Fri 2026-03-20 = 5 workdays -> 40h
+    expect(
+      expectedHoursForWorker(
+        { joining_date: "2026-03-16", leaving_date: "2026-03-20" },
+        "2026-03-01",
+        "2026-03-31",
+        monFri,
+      ),
+    ).toBe(40);
+    // Worker joined after month end -> 0 expected hours
+    expect(
+      expectedHoursForWorker(
+        { joining_date: "2026-04-01", leaving_date: null },
+        "2026-03-01",
+        "2026-03-31",
+        monFri,
+      ),
+    ).toBe(0);
   });
 });

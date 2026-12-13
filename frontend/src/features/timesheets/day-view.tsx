@@ -1,4 +1,6 @@
+import { useState } from "react";
 import {
+  Badge,
   Button,
   ButtonGroup,
   DataTable,
@@ -11,9 +13,10 @@ import { Pencil } from "lucide-react";
 import { leaveLabel, leaveOn, type Leave } from "./leave-model";
 import { formatHours } from "../../domain/number-format";
 import {
-  dayNames,
+  dayNamesFor,
   formatDayHeading,
   formatShortDate,
+  hasCapOverride,
   isRestDay,
   sumHours,
   weeklyStatus,
@@ -67,8 +70,12 @@ export function DayView({
   error,
   onRetry,
 }: Props) {
+  const [dayFilter, setDayFilter] = useState<
+    "all" | "missing" | "logged" | "leave" | "submitted"
+  >("all");
   const date = dates[dayIndex]!;
   const rest = isRestDay(dayIndex, standards);
+  const weekDayNames = dayNamesFor(standards);
   const rows: DayRow[] = workers.map((w) => {
     const day = w.entries.filter((e) => e.work_date === date);
     const hours = sumHours(day.map((e) => e.total_hours));
@@ -101,7 +108,20 @@ export function DayView({
   const logged = rows.filter((r) => r.state === "logged");
   const missing = rows.filter((r) => r.state === "missing");
   const onLeave = rows.filter((r) => r.state === "leave");
+  const submitted = rows.filter((r) =>
+    r.day.some((e) => e.status === "SUBMITTED"),
+  );
   const overtime = sumHours(rows.map((r) => r.overtime));
+  const filteredRows =
+    dayFilter === "all"
+      ? rows
+      : dayFilter === "missing"
+        ? missing
+        : dayFilter === "logged"
+          ? logged
+          : dayFilter === "leave"
+            ? onLeave
+            : submitted;
 
   return (
     <div className="timesheets-day-view">
@@ -113,15 +133,36 @@ export function DayView({
               variant="secondary"
               size="sm"
               aria-pressed={i === dayIndex}
-              aria-label={formatDayHeading(d, i)}
+              aria-label={formatDayHeading(d, i, standards)}
               onClick={() => onDayIndex(i)}
             >
-              {dayNames[i]} {Number(d.slice(8, 10))}
+              {weekDayNames[i]} {Number(d.slice(8, 10))}
+            </Button>
+          ))}
+        </ButtonGroup>
+        <ButtonGroup label="Filter day roster">
+          {(
+            [
+              ["all", `All (${rows.length})`],
+              ["missing", `Missing (${missing.length})`],
+              ["logged", `Logged (${logged.length})`],
+              ["leave", `Leave (${onLeave.length})`],
+              ["submitted", `Submitted (${submitted.length})`],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              variant="secondary"
+              size="sm"
+              aria-pressed={dayFilter === key}
+              onClick={() => setDayFilter(key)}
+            >
+              {label}
             </Button>
           ))}
         </ButtonGroup>
         <p className="timesheets-day-summary" role="status">
-          {formatDayHeading(date, dayIndex)}: {logged.length}{" "}
+          {formatDayHeading(date, dayIndex, standards)}: {logged.length}{" "}
           {logged.length === 1 ? "worker" : "workers"} logged{" "}
           {formatHours(sumHours(rows.map((r) => r.hours)))}
           {overtime > 0 && <>, including {formatHours(overtime)} of overtime</>}
@@ -133,7 +174,7 @@ export function DayView({
       <DataTable<DayRow>
           mode="client"
           label="Daily timesheets"
-          data={rows}
+          data={filteredRows}
           getRowId={(r) => r.key}
           loading={loading}
           error={error}
@@ -193,9 +234,17 @@ export function DayView({
               header: "Status",
               cell: ({ row }) => {
                 const r = row.original;
+                const override = r.day.map((e) => hasCapOverride(e)).find(Boolean);
                 if (r.state === "logged")
                   return (
-                    <StatusBadge domain="timesheet" value={weeklyStatus(r.day)} />
+                    <span className="timesheets-state">
+                      <StatusBadge domain="timesheet" value={weeklyStatus(r.day)} />
+                      {override && (
+                        <Badge tone="warning" title={override.reason}>
+                          Cap Override
+                        </Badge>
+                      )}
+                    </span>
                   );
                 if (r.state === "missing")
                   return <span className="timesheets-chip is-missing">Missing</span>;
@@ -222,7 +271,7 @@ export function DayView({
                     <Button
                       variant="secondary"
                       size="sm"
-                      aria-label={`Edit ${row.original.employee_name} ${dayNames[dayIndex]}`}
+                      aria-label={`Edit ${row.original.employee_name} ${weekDayNames[dayIndex]}`}
                       onClick={() => onEdit(row.original.employee_id)}
                     >
                       <Pencil aria-hidden="true" />

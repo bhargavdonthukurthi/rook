@@ -8,12 +8,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
 import { Check, Copy } from "lucide-react";
 import {
+  Badge,
   ConfirmDialog,
   Dialog,
   DialogClose,
   Button,
   FormField,
   InlineAlert,
+  Input,
   LoadingState,
   ErrorState,
   Select,
@@ -29,8 +31,12 @@ import { useOwnedAction } from "../../api/owned-action";
 import { useTimesheets, timesheetResources, weekRecoveryKey } from "./hooks";
 import {
   buildRows,
+  buildWeekFormSchema,
+  dayNamesFor,
   emptyRow,
+  isRestDay,
   planCopyWeek,
+  scheduleSummaryLabel,
   shiftDate,
   weekDates,
   standards,
@@ -38,7 +44,6 @@ import {
   previewWeek,
   weekOperations,
   weekFormSchema,
-  dayNames,
   formatShortDate,
   type Timesheet,
   type WeekRow,
@@ -268,10 +273,31 @@ function WeekEditor({
     text: string;
   }>();
 
-  const initial = buildRows(persisted, week, initialProjectId ?? null);
+  const s = standards(organization.meta_json, employee?.active_compensation);
+  const weekSchema = buildWeekFormSchema(
+    s.maxEnforcement === "admin_override" && ["owner", "admin"].includes(role)
+      ? 24
+      : (s.maxDaily ?? 24),
+  );
+  const initial = buildRows(persisted, week, initialProjectId ?? null, s);
+  const existingOverride = persisted
+    .map((e) => {
+      const ov =
+        e.meta_json && typeof e.meta_json === "object"
+          ? (e.meta_json as Record<string, unknown>).cap_override
+          : undefined;
+      return ov && typeof ov === "object"
+        ? String((ov as Record<string, unknown>).reason ?? "")
+        : "";
+    })
+    .find(Boolean) ?? "";
   const form = useForm<z.infer<typeof weekFormSchema>>({
-    resolver: zodResolver(weekFormSchema),
-    defaultValues: { notes: persisted[0]?.notes ?? "", rows: initial },
+    resolver: zodResolver(weekSchema),
+    defaultValues: {
+      notes: persisted[0]?.notes ?? "",
+      overrideReason: existingOverride,
+      rows: initial,
+    },
   });
 
   const { fields, append, remove } = useFieldArray({
@@ -286,11 +312,21 @@ function WeekEditor({
     existing: initial.find((old) => old.key === r.key)?.existing ?? {},
   })) as WeekRow[];
 
-  const s = standards(organization.meta_json, employee?.active_compensation);
   const sundayMultiplier = Number(employee?.active_compensation?.meta_json?.sunday_multiplier) || 0;
-  const days = weekDates(week);
+  const days = weekDates(week, s);
+  const weekDayNames = dayNamesFor(s);
   const count = workingDays(s);
   const preview = previewWeek(rows, s);
+  const maxDaily = Math.min(24, s.maxDaily ?? 24);
+  const maxWeekly = s.maxWeekly ?? 0;
+  const isAdminUser = ["owner", "admin"].includes(role);
+  const overDailyCap =
+    maxDaily < 24 && preview.days.some((d) => d > maxDaily + 1e-9);
+  const overWeeklyCap = maxWeekly > 0 && preview.total > maxWeekly + 1e-9;
+  const requiresOverrideReason =
+    s.maxEnforcement === "admin_override" &&
+    isAdminUser &&
+    (overDailyCap || overWeeklyCap);
 
   const invalidStandards = s.daily < 0 || s.weekly < 0;
   const immutable = role === "viewer";
@@ -331,10 +367,10 @@ function WeekEditor({
       const previous = await weekApiFor(role).list(store.api, context, {
         employee_id: employeeId,
         start_date: from,
-        end_date: weekDates(from)[6],
+        end_date: weekDates(from, s)[6],
       });
       if (!action.current()) return;
-      const plan = planCopyWeek(rows, buildRows(previous, from), restrictedCell);
+      const plan = planCopyWeek(rows, buildRows(previous, from, null, s), restrictedCell);
       for (const { row, projectId } of plan.retarget)
         form.setValue(`rows.${row}.projectId`, projectId, { shouldDirty: true });
       for (const { row, day, text } of plan.fills)
@@ -373,7 +409,8 @@ function WeekEditor({
       setRemoved([]);
       form.reset({
         notes: data[0]?.notes ?? "",
-        rows: buildRows(data, week, initialProjectId ?? null),
+        overrideReason: existingOverride,
+        rows: buildRows(data, week, initialProjectId ?? null, s),
       });
       setNeedsReload(false);
       return true;
@@ -405,21 +442,42 @@ function WeekEditor({
           }
           setNeedsReload(true);
           recovery.recovery.begin();
-          const { receipts: result, rejected } = await executeWeekAtomic(
-            ops,
-            (entries, deleteIds) =>
-              weekApiFor(role).saveWeek(store.api, context, {
-                employee_id: employeeId,
-                week_start: week,
-                entries,
-                delete_ids: deleteIds,
-              }),
+          const overrideReason = v.overrideReason?.trim() || undefined;
+          const {
+            receipts: result,
+            rejected,
+            structuredDetail,
+          } = await executeWeekAtomic(ops, (entries, deleteIds) =>
+            weekApiFor(role).saveWeek(store.api, context, {
+              employee_id: employeeId,
+              week_start: week,
+              entries,
+              delete_ids: deleteIds,
+              ...(overrideReason ? { override_reason: overrideReason } : {}),
+            }),
           );
           if (rejected) {
             // The server refused the whole week and wrote nothing: keep what was typed.
             recovery.recovery.clear();
             if (!action.current()) return;
             setNeedsReload(false);
+            if (structuredDetail?.date) {
+              const dayIdx = days.indexOf(structuredDetail.date);
+              const rowIdx =
+                typeof structuredDetail.row_index === "number" &&
+                structuredDetail.row_index >= 0 &&
+                structuredDetail.row_index < rows.length
+                  ? structuredDetail.row_index
+                  : rows.findIndex((r) => Number(r.hours[dayIdx]) > 0);
+              if (dayIdx >= 0 && rowIdx >= 0) {
+                const cellName = `rows.${rowIdx}.hours.${dayIdx}` as const;
+                form.setError(cellName, {
+                  type: "server",
+                  message: structuredDetail.message,
+                });
+                form.setFocus(cellName);
+              }
+            }
             action.setError(result[0]?.error ?? "The week could not be saved.");
             return;
           }
@@ -448,20 +506,22 @@ function WeekEditor({
           size="sm"
           disabled={inputsLocked}
           onClick={() => {
-            // The first row takes the standard day on every working day and is blank on rest days.
+            // Fill the first row with standard daily hours on every active working day, keeping rest days blank.
             for (let d = 0; d < 7; d++) {
               if (!restrictedCell(0, d)) {
                 form.setValue(
                   `rows.0.hours.${d}`,
-                  d < count ? String(s.daily) : "",
-                  { shouldDirty: true },
+                  !isRestDay(d, s) ? String(s.daily) : "",
+                  { shouldDirty: true, shouldValidate: true },
                 );
               }
             }
           }}
         >
           Fill first row: {formatHours(s.daily)}{" "}
-          {count === 1 ? "Mon" : `Mon–${dayNames[count - 1]}`}
+          {count === 1
+            ? weekDayNames.find((_, i) => !isRestDay(i, s)) ?? weekDayNames[0]
+            : `${weekDayNames[0]}–${weekDayNames.filter((_, i) => !isRestDay(i, s)).at(-1) ?? weekDayNames[count - 1]}`}
         </Button>
         <Button
           variant="secondary"
@@ -552,17 +612,46 @@ function WeekEditor({
       )}
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
 
+      {requiresOverrideReason && (
+        <div className="form-field">
+          <label htmlFor="week-override-reason" className="field-label">
+            Cap Override Reason (Required above{" "}
+            {overDailyCap ? `${maxDaily}h/day` : `${maxWeekly}h/week`})
+          </label>
+          <Input
+            id="week-override-reason"
+            placeholder="e.g. Emergency concrete pour or approved client deadline"
+            {...form.register("overrideReason")}
+          />
+          <p className="field-hint">
+            Logged to the compliance audit trail and flagged in Payroll exports.
+          </p>
+        </div>
+      )}
+
       <div className="week-footer">
-        <p className="week-footer-total">
-          Total <strong>{formatHours(preview.total)}</strong>
-          {preview.overtime > 0 && (
-            <span className="field-hint">
-              {" "}
-              ({formatHours(preview.regular)} regular +{" "}
-              {formatHours(preview.overtime)} overtime)
-            </span>
-          )}
-        </p>
+        <div className="week-footer-meta">
+          <p className="week-footer-total">
+            Total <strong>{formatHours(preview.total)}</strong>
+            {preview.overtime > 0 && (
+              <span className="field-hint">
+                {" "}
+                ({formatHours(preview.regular)} regular +{" "}
+                {formatHours(preview.overtime)} overtime)
+              </span>
+            )}
+          </p>
+          <div className="week-footer-caps">
+            <Badge tone="neutral">{scheduleSummaryLabel(s)}</Badge>
+            {(overDailyCap || overWeeklyCap) && (
+              <Badge tone="warning">
+                {s.maxEnforcement === "admin_override" && isAdminUser
+                  ? "Requires cap override reason"
+                  : "Exceeds configured hour cap"}
+              </Badge>
+            )}
+          </div>
+        </div>
         <div className="week-footer-actions">
           <DialogClose>
             <Button variant="secondary" disabled={action.pending}>

@@ -1,12 +1,275 @@
-use chrono::{Datelike, NaiveDate, Utc};
+use chrono::{Datelike, Duration, NaiveDate, Utc};
 use std::collections::{HashMap, HashSet};
 
-use libsql::Connection;
+use libsql::{Connection, TransactionBehavior};
 use serde_json::{Value, json};
 
 use crate::db::row::{row_to_json, row_to_json_map};
 use crate::db::uow::UnitOfWork;
 use crate::error::AppError;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct OrgWorkforcePolicy {
+    pub work_week_schedule: String,
+    pub week_start_day: u32,
+    pub work_days_of_week: Vec<u32>,
+    pub std_daily: f64,
+    pub std_weekly: f64,
+    pub max_daily: f64,
+    pub max_weekly: f64,
+    pub max_enforcement: String,
+    pub allow_rest_day_logging: bool,
+    pub overtime_mode: String,
+    pub ot_multiplier: f64,
+    pub weekend_ot_multiplier: f64,
+    pub half_day_threshold: f64,
+    pub team_lead_approval: bool,
+    pub require_timesheet_approval_for_payroll: bool,
+}
+
+impl Default for OrgWorkforcePolicy {
+    fn default() -> Self {
+        Self {
+            work_week_schedule: "mon_fri".to_string(),
+            week_start_day: 0,
+            work_days_of_week: vec![0, 1, 2, 3, 4],
+            std_daily: 8.0,
+            std_weekly: 40.0,
+            max_daily: 24.0,
+            max_weekly: 0.0,
+            max_enforcement: "hard_block".to_string(),
+            allow_rest_day_logging: true,
+            overtime_mode: "daily".to_string(),
+            ot_multiplier: 1.5,
+            weekend_ot_multiplier: 1.5,
+            half_day_threshold: 4.0,
+            team_lead_approval: false,
+            require_timesheet_approval_for_payroll: false,
+        }
+    }
+}
+
+impl OrgWorkforcePolicy {
+    pub fn is_rest_day(&self, date: NaiveDate) -> bool {
+        let wd = date.weekday().num_days_from_monday();
+        !self.work_days_of_week.contains(&wd)
+    }
+
+    pub fn week_window(&self, date: NaiveDate) -> (NaiveDate, NaiveDate) {
+        let wd = i64::from(date.weekday().num_days_from_monday());
+        let start_wd = i64::from(self.week_start_day % 7);
+        let offset = (wd - start_wd).rem_euclid(7);
+        let start = date - Duration::days(offset);
+        (start, start + Duration::days(6))
+    }
+
+    pub fn snapshot_json(&self) -> Value {
+        json!({
+            "std_daily": self.std_daily,
+            "std_weekly": self.std_weekly,
+            "ot_multiplier": self.ot_multiplier,
+            "weekend_ot_multiplier": self.weekend_ot_multiplier,
+            "overtime_mode": self.overtime_mode,
+            "work_week_schedule": self.work_week_schedule,
+            "week_start_day": self.week_start_day,
+        })
+    }
+}
+
+fn parse_meta_object(val: Option<&Value>) -> serde_json::Map<String, Value> {
+    match val {
+        Some(Value::Object(m)) => m.clone(),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
+        _ => serde_json::Map::new(),
+    }
+}
+
+fn meta_f64(map: &serde_json::Map<String, Value>, key: &str) -> Option<f64> {
+    match map.get(key) {
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|x| x.is_finite()),
+        _ => None,
+    }
+}
+
+fn meta_bool(map: &serde_json::Map<String, Value>, key: &str) -> Option<bool> {
+    map.get(key).and_then(|v| v.as_bool())
+}
+
+fn preset_work_days(schedule: &str) -> (Vec<u32>, u32) {
+    match schedule {
+        "sun_thu" => (vec![6, 0, 1, 2, 3], 6),
+        "sun_fri" => (vec![6, 0, 1, 2, 3, 4], 6),
+        "mon_sat" => (vec![0, 1, 2, 3, 4, 5], 0),
+        _ => (vec![0, 1, 2, 3, 4], 0),
+    }
+}
+
+fn default_schedule_from_meta(meta: &serde_json::Map<String, Value>) -> &'static str {
+    let raw = meta
+        .get("country")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_uppercase();
+    if matches!(
+        raw.as_str(),
+        "AE" | "ARE" | "UAE" | "UNITED ARAB EMIRATES" | "SA" | "SAU" | "SAUDI ARABIA"
+    ) {
+        "sun_thu"
+    } else if matches!(raw.as_str(), "IN" | "IND" | "INDIA") {
+        "mon_sat"
+    } else {
+        "mon_fri"
+    }
+}
+
+pub fn policy_from_meta_json(raw_meta: Option<&Value>) -> OrgWorkforcePolicy {
+    let meta = parse_meta_object(raw_meta);
+    let schedule = meta
+        .get("work_week_schedule")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| default_schedule_from_meta(&meta).to_string());
+
+    let (preset_days, preset_start) = preset_work_days(&schedule);
+    let work_days_of_week = meta
+        .get("work_days_of_week")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            let mut days: Vec<u32> = arr
+                .iter()
+                .filter_map(|x| x.as_u64().and_then(|d| u32::try_from(d).ok()))
+                .filter(|d| *d < 7)
+                .collect();
+            days.sort_unstable();
+            days.dedup();
+            days
+        })
+        .filter(|days| !days.is_empty())
+        .unwrap_or(preset_days);
+
+    let week_start_day = meta
+        .get("week_start_day")
+        .and_then(|v| v.as_u64())
+        .and_then(|d| u32::try_from(d).ok())
+        .filter(|d| *d == 0 || *d == 6)
+        .unwrap_or(preset_start);
+
+    let std_daily = meta_f64(&meta, "standard_hours_per_day")
+        .filter(|v| *v > 0.0 && *v <= 24.0)
+        .unwrap_or(8.0);
+    let default_weekly = ((work_days_of_week.len() as f64) * std_daily).max(std_daily);
+    let std_weekly = meta_f64(&meta, "standard_hours_per_week")
+        .filter(|v| *v > 0.0 && *v <= 168.0)
+        .unwrap_or(default_weekly);
+
+    let max_daily = meta_f64(&meta, "max_hours_per_day")
+        .filter(|v| *v > 0.0 && *v <= 24.0)
+        .unwrap_or(24.0);
+    let max_weekly = meta_f64(&meta, "max_hours_per_week")
+        .filter(|v| *v >= 0.0 && *v <= 168.0)
+        .unwrap_or(0.0);
+
+    let max_enforcement = match meta
+        .get("max_hours_enforcement")
+        .and_then(|v| v.as_str())
+        .unwrap_or("hard_block")
+    {
+        "admin_override" => "admin_override".to_string(),
+        _ => "hard_block".to_string(),
+    };
+
+    let allow_rest_day_logging = meta_bool(&meta, "allow_rest_day_logging").unwrap_or(true);
+    let overtime_mode = match meta
+        .get("overtime_calculation_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("daily")
+    {
+        "weekly" => "weekly".to_string(),
+        "both" => "both".to_string(),
+        _ => "daily".to_string(),
+    };
+
+    let ot_multiplier = meta_f64(&meta, "overtime_multiplier")
+        .filter(|v| *v >= 1.0 && *v <= 5.0)
+        .unwrap_or(1.5);
+    let weekend_ot_multiplier = meta_f64(&meta, "weekend_overtime_multiplier")
+        .filter(|v| *v >= 1.0 && *v <= 5.0)
+        .unwrap_or(ot_multiplier);
+    let half_day_threshold = meta_f64(&meta, "half_day_hours_threshold")
+        .filter(|v| *v > 0.0 && *v <= std_daily)
+        .unwrap_or((std_daily / 2.0).max(0.5));
+
+    OrgWorkforcePolicy {
+        work_week_schedule: schedule,
+        week_start_day,
+        work_days_of_week,
+        std_daily,
+        std_weekly,
+        max_daily,
+        max_weekly,
+        max_enforcement,
+        allow_rest_day_logging,
+        overtime_mode,
+        ot_multiplier,
+        weekend_ot_multiplier,
+        half_day_threshold,
+        team_lead_approval: meta_bool(&meta, "team_lead_approval").unwrap_or(false),
+        require_timesheet_approval_for_payroll: meta_bool(
+            &meta,
+            "require_timesheet_approval_for_payroll",
+        )
+        .unwrap_or(false),
+    }
+}
+
+pub async fn load_org_workforce_policy(
+    db: &Connection,
+    org_id: i64,
+) -> Result<OrgWorkforcePolicy, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT meta_json FROM orgs WHERE id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    let meta = match rows.next().await? {
+        Some(r) => r
+            .get::<String>(0)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok()),
+        None => None,
+    };
+    while rows.next().await?.is_some() {}
+    Ok(policy_from_meta_json(meta.as_ref()))
+}
+
+pub async fn is_period_locked_by_payroll(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+) -> Result<bool, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT 1 FROM payroll_runs pr \
+             JOIN payslips ps ON ps.payroll_run_id = pr.id AND ps.org_id = pr.org_id \
+             WHERE pr.org_id = ? AND ps.employee_id = ? \
+             AND pr.status IN ('APPROVED', 'PAID') \
+             AND ps.period_start <= ? AND ps.period_end >= ? LIMIT 1",
+            libsql::params![org_id, employee_id, work_date, work_date],
+        )
+        .await?;
+    let locked = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    Ok(locked)
+}
 
 pub fn is_sunday(work_date: &str) -> bool {
     let s = if work_date.len() >= 10 {
@@ -269,7 +532,8 @@ pub struct ResolvedTimesheetRates {
     pub billable_amount_minor: i64,
 }
 
-pub async fn resolve_timesheet_rates(
+#[allow(clippy::too_many_arguments)]
+pub async fn resolve_timesheet_rates_with_policy(
     db: &Connection,
     org_id: i64,
     employee_id: i64,
@@ -282,6 +546,8 @@ pub async fn resolve_timesheet_rates(
     is_billable: bool,
     project_id: Option<i64>,
     location: Option<&str>,
+    policy: &OrgWorkforcePolicy,
+    existing_snapshot: Option<&Value>,
 ) -> Result<ResolvedTimesheetRates, AppError> {
     let emp = crate::db::verify_child(db, org_id, "employees", employee_id).await?;
     let role = emp.get("role").and_then(|v| v.as_str());
@@ -298,6 +564,11 @@ pub async fn resolve_timesheet_rates(
     )
     .await?;
 
+    let snapshot_map = existing_snapshot.and_then(|v| v.as_object());
+    let snap_daily = snapshot_map.and_then(|m| meta_f64(m, "std_daily"));
+    let snap_ot_mult = snapshot_map.and_then(|m| meta_f64(m, "ot_multiplier"));
+    let snap_weekend_mult = snapshot_map.and_then(|m| meta_f64(m, "weekend_ot_multiplier"));
+
     let mut cost_rate_minor = rate_res
         .get("rate_minor")
         .and_then(|v| v.as_i64())
@@ -311,18 +582,33 @@ pub async fn resolve_timesheet_rates(
         .and_then(|v| v.as_str())
         .unwrap_or("hourly")
         .to_lowercase();
-    let threshold = rate_res
-        .get("standard_hours_per_day")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(8.0);
+    let rate_source = rate_res
+        .get("rate_source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let threshold = if rate_source == "PAY_AGREEMENT" {
+        rate_res
+            .get("standard_hours_per_day")
+            .and_then(|v| v.as_f64())
+            .or(snap_daily)
+            .unwrap_or(policy.std_daily)
+    } else {
+        snap_daily.unwrap_or(policy.std_daily)
+    };
+    let ot_mult = snap_ot_mult.unwrap_or(policy.ot_multiplier);
+    let weekend_mult = snap_weekend_mult.unwrap_or(policy.weekend_ot_multiplier);
 
     if cost_rate_minor > 0 {
         let raw_cost_rate = cost_rate_minor;
         if pay_type == "monthly_salary" || pay_type == "monthly_with_lop" {
-            let std_week = rate_res
-                .get("standard_hours_per_week")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(40.0);
+            let std_week = if rate_source == "PAY_AGREEMENT" {
+                rate_res
+                    .get("standard_hours_per_week")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(policy.std_weekly)
+            } else {
+                policy.std_weekly
+            };
             let monthly_hours = if std_week > 0.0 {
                 std_week * 52.0 / 12.0
             } else {
@@ -333,14 +619,18 @@ pub async fn resolve_timesheet_rates(
                 cost_ot_rate_minor =
                     1.max(((cost_ot_rate_minor as f64) / monthly_hours).round() as i64);
             } else if cost_ot_rate_minor <= 0 {
-                cost_ot_rate_minor = ((cost_rate_minor as f64) * 1.5).round() as i64;
+                cost_ot_rate_minor = ((cost_rate_minor as f64) * ot_mult).round() as i64;
             }
             cost_ot_rate_minor = cost_ot_rate_minor.max(cost_rate_minor);
         } else if pay_type == "annual_salary" {
-            let std_week = rate_res
-                .get("standard_hours_per_week")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(40.0);
+            let std_week = if rate_source == "PAY_AGREEMENT" {
+                rate_res
+                    .get("standard_hours_per_week")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(policy.std_weekly)
+            } else {
+                policy.std_weekly
+            };
             let annual_hours = if std_week > 0.0 {
                 std_week * 52.0
             } else {
@@ -351,18 +641,24 @@ pub async fn resolve_timesheet_rates(
                 cost_ot_rate_minor =
                     1.max(((cost_ot_rate_minor as f64) / annual_hours).round() as i64);
             } else if cost_ot_rate_minor <= 0 {
-                cost_ot_rate_minor = ((cost_rate_minor as f64) * 1.5).round() as i64;
+                cost_ot_rate_minor = ((cost_rate_minor as f64) * ot_mult).round() as i64;
             }
             cost_ot_rate_minor = cost_ot_rate_minor.max(cost_rate_minor);
         } else if pay_type == "daily" || pay_type == "shift" {
-            let std_day = if threshold > 0.0 { threshold } else { 8.0 };
+            let std_day = if threshold > 0.0 {
+                threshold
+            } else {
+                policy.std_daily
+            };
             cost_rate_minor = 1.max(((cost_rate_minor as f64) / std_day).round() as i64);
             if cost_ot_rate_minor >= (raw_cost_rate / 2) {
                 cost_ot_rate_minor = 1.max(((cost_ot_rate_minor as f64) / std_day).round() as i64);
             } else if cost_ot_rate_minor <= 0 {
-                cost_ot_rate_minor = ((cost_rate_minor as f64) * 1.5).round() as i64;
+                cost_ot_rate_minor = ((cost_rate_minor as f64) * ot_mult).round() as i64;
             }
             cost_ot_rate_minor = cost_ot_rate_minor.max(cost_rate_minor);
+        } else if cost_ot_rate_minor <= 0 {
+            cost_ot_rate_minor = ((cost_rate_minor as f64) * ot_mult).round() as i64;
         }
     }
 
@@ -379,11 +675,23 @@ pub async fn resolve_timesheet_rates(
 
     let bill_rate = billing_rate_minor.unwrap_or(0);
     let bill_ot_rate =
-        billing_overtime_rate_minor.unwrap_or_else(|| ((bill_rate as f64) * 1.5).round() as i64);
+        billing_overtime_rate_minor.unwrap_or_else(|| ((bill_rate as f64) * ot_mult).round() as i64);
 
     let sun_factor = sunday_cost_factor(&rate_res, work_date);
-    let cost_amount_minor = if (sun_factor - 1.0).abs() > 0.0001 {
-        ((reg + ot) * (cost_rate_minor as f64) * sun_factor).round() as i64
+    let rest_factor = if (sun_factor - 1.0).abs() > 0.0001 {
+        sun_factor
+    } else if rate_source != "PAY_AGREEMENT"
+        && NaiveDate::parse_from_str(work_date, "%Y-%m-%d")
+            .map(|d| policy.is_rest_day(d))
+            .unwrap_or(false)
+        && (weekend_mult - ot_mult).abs() > 0.0001
+    {
+        weekend_mult
+    } else {
+        1.0
+    };
+    let cost_amount_minor = if (rest_factor - 1.0).abs() > 0.0001 {
+        ((reg + ot) * (cost_rate_minor as f64) * rest_factor).round() as i64
     } else {
         (reg * (cost_rate_minor as f64) + ot * (cost_ot_rate_minor as f64)).round() as i64
     };
@@ -405,6 +713,41 @@ pub async fn resolve_timesheet_rates(
         cost_amount_minor,
         billable_amount_minor,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn resolve_timesheet_rates(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    total_hours: f64,
+    regular_hours: Option<f64>,
+    overtime_hours: Option<f64>,
+    billing_rate_minor: Option<i64>,
+    billing_overtime_rate_minor: Option<i64>,
+    is_billable: bool,
+    project_id: Option<i64>,
+    location: Option<&str>,
+) -> Result<ResolvedTimesheetRates, AppError> {
+    let policy = load_org_workforce_policy(db, org_id).await?;
+    resolve_timesheet_rates_with_policy(
+        db,
+        org_id,
+        employee_id,
+        work_date,
+        total_hours,
+        regular_hours,
+        overtime_hours,
+        billing_rate_minor,
+        billing_overtime_rate_minor,
+        is_billable,
+        project_id,
+        location,
+        &policy,
+        None,
+    )
+    .await
 }
 
 pub fn shape_timesheet(row: Value, is_admin: bool) -> Value {
@@ -604,6 +947,11 @@ pub fn validate_entry_fields(
 pub struct BatchContext {
     pub exclude_ids: HashSet<i64>,
     pub pending_hours: HashMap<(i64, String), f64>,
+    pub pending_week_hours: HashMap<(i64, String), f64>,
+    pub pending_week_regular: HashMap<(i64, String), f64>,
+    pub override_reason: Option<String>,
+    pub entry_index: Option<usize>,
+    pub row_index: Option<usize>,
 }
 
 /// A validated, rate-resolved write that has not been executed yet.
@@ -612,15 +960,23 @@ pub struct PreparedSave {
     sql: String,
     params: Vec<libsql::Value>,
     event_payload: Value,
+    cap_override_event: Option<Value>,
 }
 
 impl PreparedSave {
     fn queue(self, uow: &mut UnitOfWork<'_>, user_id: i64, single: bool) {
         let mut payload = self.event_payload;
+        let emp_id = payload
+            .get("employee_id")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
         match self.id {
             Some(tid) => {
                 uow.add(self.sql, self.params);
                 uow.event("timesheet.updated", "timesheets", tid, payload);
+                if let Some(ov) = self.cap_override_event {
+                    uow.event("timesheet.cap_overridden", "timesheets", tid, ov);
+                }
             }
             None => {
                 uow.add(self.sql, self.params);
@@ -632,6 +988,9 @@ impl PreparedSave {
                         crate::db::uow::EntityId::Latest("timesheets"),
                         payload,
                     );
+                }
+                if let Some(ov) = self.cap_override_event {
+                    uow.event("timesheet.cap_overridden", "employees", emp_id, ov);
                 }
             }
         }
@@ -664,6 +1023,58 @@ async fn logged_hours_excluding(
     Ok(sum)
 }
 
+async fn weekly_totals_excluding(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    start_date: &str,
+    end_date: &str,
+    exclude_ids: &HashSet<i64>,
+) -> Result<(f64, f64), AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT id, total_hours, regular_hours FROM timesheets \
+             WHERE org_id = ? AND employee_id = ? AND work_date >= ? AND work_date <= ?",
+        )
+        .await?;
+    let mut rows = stmt
+        .query(libsql::params![org_id, employee_id, start_date, end_date])
+        .await?;
+    let mut tot = 0.0;
+    let mut reg = 0.0;
+    while let Some(r) = rows.next().await? {
+        let id: i64 = r.get(0)?;
+        if !exclude_ids.contains(&id) {
+            tot += r.get::<f64>(1)?;
+            reg += r.get::<f64>(2)?;
+        }
+    }
+    Ok((tot, reg))
+}
+
+fn cap_detail_error(
+    code: &str,
+    work_date: &str,
+    row_index: Option<usize>,
+    entry_index: Option<usize>,
+    attempted_total: f64,
+    max_allowed: f64,
+    message: String,
+) -> AppError {
+    let field = entry_index
+        .map(|i| format!("entries[{i}].hours"))
+        .unwrap_or_else(|| "total_hours".to_string());
+    AppError::UnprocessableDetail(json!({
+        "code": code,
+        "date": work_date,
+        "row_index": row_index,
+        "field": field,
+        "attempted_total": (attempted_total * 100.0).round() / 100.0,
+        "max_allowed": (max_allowed * 100.0).round() / 100.0,
+        "message": message,
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare_timesheet_save(
     db: &Connection,
@@ -673,6 +1084,31 @@ pub async fn prepare_timesheet_save(
     user_id: i64,
     is_admin: bool,
     batch: &mut BatchContext,
+) -> Result<PreparedSave, AppError> {
+    let policy = load_org_workforce_policy(db, org_id).await?;
+    prepare_timesheet_save_with_policy(
+        db,
+        org_id,
+        payload,
+        timesheet_id,
+        user_id,
+        is_admin,
+        batch,
+        &policy,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_timesheet_save_with_policy(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    timesheet_id: Option<i64>,
+    user_id: i64,
+    is_admin: bool,
+    batch: &mut BatchContext,
+    policy: &OrgWorkforcePolicy,
 ) -> Result<PreparedSave, AppError> {
     let employee_id = payload
         .get("employee_id")
@@ -691,8 +1127,8 @@ pub async fn prepare_timesheet_save(
         let ex = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
         let ex_status = ex.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if ex_status == "LOCKED" {
-            return Err(AppError::BadRequest(
-                "Locked timesheets cannot be modified".to_string(),
+            return Err(AppError::CustomForbidden(
+                "Period locked: locked timesheets cannot be modified".to_string(),
             ));
         }
         if ex_status == "APPROVED" && !is_admin {
@@ -752,6 +1188,24 @@ pub async fn prepare_timesheet_save(
         .unwrap_or(0);
     validate_entry_fields(work_date, tot_hours, break_minutes)?;
 
+    if is_period_locked_by_payroll(db, org_id, employee_id, work_date).await? {
+        return Err(AppError::CustomForbidden(
+            "Period locked by approved payroll run".to_string(),
+        ));
+    }
+    if let Some(ex_date) = existing
+        .as_ref()
+        .and_then(|ex| ex.get("work_date").and_then(|v| v.as_str()))
+    {
+        if ex_date != work_date
+            && is_period_locked_by_payroll(db, org_id, employee_id, ex_date).await?
+        {
+            return Err(AppError::CustomForbidden(
+                "Period locked by approved payroll run".to_string(),
+            ));
+        }
+    }
+
     let mut exclude_ids = batch.exclude_ids.clone();
     if let Some(tid) = timesheet_id {
         exclude_ids.insert(tid);
@@ -760,13 +1214,147 @@ pub async fn prepare_timesheet_save(
     let already_logged = logged_hours_excluding(db, org_id, employee_id, work_date, &exclude_ids)
         .await?
         + batch.pending_hours.get(&day_key).copied().unwrap_or(0.0);
-    if already_logged + tot_hours > MAX_HOURS_PER_DAY + 1e-9 {
+    let day_total = already_logged + tot_hours;
+    if day_total > MAX_HOURS_PER_DAY + 1e-9 {
         return Err(AppError::BadRequest(format!(
             "A worker cannot log more than {MAX_HOURS_PER_DAY} hours on {work_date} \
              ({already_logged} h already logged)"
         )));
     }
+
+    let parsed_date = NaiveDate::parse_from_str(work_date, "%Y-%m-%d").map_err(|_| {
+        AppError::BadRequest("work_date must be a valid date (YYYY-MM-DD)".to_string())
+    })?;
+    if !policy.allow_rest_day_logging
+        && tot_hours > 0.0
+        && policy.is_rest_day(parsed_date)
+        && !is_admin
+    {
+        return Err(cap_detail_error(
+            "REST_DAY_RESTRICTED",
+            work_date,
+            batch.row_index,
+            batch.entry_index,
+            tot_hours,
+            0.0,
+            format!("Rest-day logging is turned off by workspace policy ({work_date})."),
+        ));
+    }
+
+    let (week_start_d, week_end_d) = policy.week_window(parsed_date);
+    let week_start_str = week_start_d.format("%Y-%m-%d").to_string();
+    let week_end_str = week_end_d.format("%Y-%m-%d").to_string();
+    let week_key = (employee_id, week_start_str.clone());
+    let (db_week_tot, db_week_reg) = if policy.max_weekly > 0.0 || policy.overtime_mode != "daily"
+    {
+        weekly_totals_excluding(
+            db,
+            org_id,
+            employee_id,
+            &week_start_str,
+            &week_end_str,
+            &exclude_ids,
+        )
+        .await?
+    } else {
+        (0.0, 0.0)
+    };
+    let week_total = db_week_tot
+        + batch.pending_week_hours.get(&week_key).copied().unwrap_or(0.0)
+        + tot_hours;
+    let prior_week_reg = db_week_reg
+        + batch
+            .pending_week_regular
+            .get(&week_key)
+            .copied()
+            .unwrap_or(0.0);
+
+    let daily_exceeded =
+        policy.max_daily < MAX_HOURS_PER_DAY && day_total > policy.max_daily + 1e-9;
+    let weekly_exceeded = policy.max_weekly > 0.0 && week_total > policy.max_weekly + 1e-9;
+
+    let mut override_record: Option<Value> = None;
+    let mut cap_override_event: Option<Value> = None;
+    if daily_exceeded || weekly_exceeded {
+        let entry_reason = payload
+            .get("override_reason")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                batch
+                    .override_reason
+                    .as_deref()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+            });
+        let (code, attempted, cap, msg) = if daily_exceeded {
+            (
+                "CAP_EXCEEDED",
+                day_total,
+                policy.max_daily,
+                format!(
+                    "Daily total of {:.2}h on {} exceeds maximum allowed limit of {:.2}h.",
+                    day_total, work_date, policy.max_daily
+                ),
+            )
+        } else {
+            (
+                "WEEK_CAP_EXCEEDED",
+                week_total,
+                policy.max_weekly,
+                format!(
+                    "Weekly total of {:.2}h (week of {}) exceeds maximum allowed limit of {:.2}h.",
+                    week_total, week_start_str, policy.max_weekly
+                ),
+            )
+        };
+
+        if policy.max_enforcement == "admin_override" && is_admin {
+            let Some(reason) = entry_reason else {
+                return Err(cap_detail_error(
+                    "OVERRIDE_REASON_REQUIRED",
+                    work_date,
+                    batch.row_index,
+                    batch.entry_index,
+                    attempted,
+                    cap,
+                    format!("{msg} Provide an override reason to save above the limit."),
+                ));
+            };
+            override_record = Some(json!({
+                "overridden_by": user_id,
+                "overridden_at": Utc::now().to_rfc3339(),
+                "reason": reason,
+                "daily_cap": policy.max_daily,
+                "weekly_cap": policy.max_weekly,
+                "attempted_hours": (attempted * 100.0).round() / 100.0,
+            }));
+            cap_override_event = Some(json!({
+                "employee_id": employee_id,
+                "work_date": work_date,
+                "reason": reason,
+                "attempted_hours": (attempted * 100.0).round() / 100.0,
+                "daily_cap": policy.max_daily,
+                "weekly_cap": policy.max_weekly,
+            }));
+        } else {
+            return Err(cap_detail_error(
+                code,
+                work_date,
+                batch.row_index,
+                batch.entry_index,
+                attempted,
+                cap,
+                msg,
+            ));
+        }
+    }
+
     *batch.pending_hours.entry(day_key).or_insert(0.0) += tot_hours;
+    if policy.max_weekly > 0.0 || policy.overtime_mode != "daily" {
+        *batch.pending_week_hours.entry(week_key.clone()).or_insert(0.0) += tot_hours;
+    }
 
     let is_billable = payload
         .get("is_billable")
@@ -786,14 +1374,52 @@ pub async fn prepare_timesheet_save(
     let start_time = payload.get("start_time").and_then(|v| v.as_str());
     let end_time = payload.get("end_time").and_then(|v| v.as_str());
 
-    let rates = resolve_timesheet_rates(
+    let existing_meta = existing
+        .as_ref()
+        .map(|ex| parse_meta_object(ex.get("meta_json")))
+        .unwrap_or_default();
+    let existing_snapshot = existing_meta.get("policy_snapshot").cloned();
+    let active_ot_mode = existing_snapshot
+        .as_ref()
+        .and_then(|v| v.get("overtime_mode"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(policy.overtime_mode.as_str());
+    let active_std_daily = existing_snapshot
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .and_then(|m| meta_f64(m, "std_daily"))
+        .unwrap_or(policy.std_daily);
+    let active_std_weekly = existing_snapshot
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .and_then(|m| meta_f64(m, "std_weekly"))
+        .unwrap_or(policy.std_weekly);
+
+    let req_reg = payload.get("regular_hours").and_then(|v| v.as_f64());
+    let req_ot = payload.get("overtime_hours").and_then(|v| v.as_f64());
+    let (computed_reg, computed_ot) = if req_reg.is_some() && req_ot.is_some() {
+        (req_reg, req_ot)
+    } else if active_ot_mode == "weekly" {
+        let rem_week = (active_std_weekly - prior_week_reg).max(0.0);
+        let reg = tot_hours.min(rem_week);
+        (Some(reg), Some((tot_hours - reg).max(0.0)))
+    } else if active_ot_mode == "both" {
+        let daily_reg = tot_hours.min(active_std_daily);
+        let rem_week = (active_std_weekly - prior_week_reg).max(0.0);
+        let reg = daily_reg.min(rem_week);
+        (Some(reg), Some((tot_hours - reg).max(0.0)))
+    } else {
+        (None, None)
+    };
+
+    let rates = resolve_timesheet_rates_with_policy(
         db,
         org_id,
         employee_id,
         work_date,
         tot_hours,
-        payload.get("regular_hours").and_then(|v| v.as_f64()),
-        payload.get("overtime_hours").and_then(|v| v.as_f64()),
+        computed_reg,
+        computed_ot,
         payload.get("billing_rate_minor").and_then(|v| v.as_i64()),
         payload
             .get("billing_overtime_rate_minor")
@@ -801,12 +1427,21 @@ pub async fn prepare_timesheet_save(
         is_billable,
         project_id,
         Some(location),
+        policy,
+        existing_snapshot.as_ref(),
     )
     .await?;
+
+    *batch.pending_week_regular.entry(week_key).or_insert(0.0) += rates.regular_hours;
 
     let mut cost_rate_m = rates.cost_rate_minor;
     let mut cost_ot_m = rates.cost_overtime_rate_minor;
     let mut cost_amount_m = rates.cost_amount_minor;
+    let active_ot_mult = existing_snapshot
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .and_then(|m| meta_f64(m, "ot_multiplier"))
+        .unwrap_or(policy.ot_multiplier);
 
     if is_admin {
         if let Some(cr) = payload.get("cost_rate_minor").and_then(|v| v.as_i64()) {
@@ -814,18 +1449,28 @@ pub async fn prepare_timesheet_save(
             cost_ot_m = payload
                 .get("cost_overtime_rate_minor")
                 .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| ((cost_rate_m as f64) * 1.5).round() as i64);
+                .unwrap_or_else(|| ((cost_rate_m as f64) * active_ot_mult).round() as i64);
             cost_amount_m = (rates.regular_hours * (cost_rate_m as f64)
                 + rates.overtime_hours * (cost_ot_m as f64))
                 .round() as i64;
         }
     }
 
-    let meta_str = match payload.get("meta_json") {
-        Some(Value::Object(m)) => serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()),
-        Some(Value::String(s)) => s.clone(),
-        _ => "{}".to_string(),
+    let mut meta_map = if payload.get("meta_json").is_some() {
+        parse_meta_object(payload.get("meta_json"))
+    } else {
+        existing_meta.clone()
     };
+    let snapshot_val = existing_snapshot.unwrap_or_else(|| policy.snapshot_json());
+    meta_map
+        .entry("policy_snapshot".to_string())
+        .or_insert(snapshot_val);
+    if let Some(ov) = override_record {
+        meta_map.insert("cap_override".to_string(), ov);
+    } else if !daily_exceeded && !weekly_exceeded {
+        meta_map.remove("cap_override");
+    }
+    let meta_str = Value::Object(meta_map).to_string();
 
     let opt_i64 = |v: Option<i64>| v.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null);
     let opt_text = |v: Option<&str>| {
@@ -893,6 +1538,7 @@ pub async fn prepare_timesheet_save(
             sql,
             params,
             event_payload,
+            cap_override_event,
         })
     } else {
         // `meta_json` is last in the shared params, so the status columns follow it.
@@ -919,6 +1565,7 @@ pub async fn prepare_timesheet_save(
             sql,
             params: insert_params,
             event_payload,
+            cap_override_event,
         })
     }
 }
@@ -931,26 +1578,38 @@ pub async fn save_timesheet(
     timesheet_id: Option<i64>,
     is_admin: bool,
 ) -> Result<Value, AppError> {
-    let mut batch = BatchContext::default();
-    let prepared = prepare_timesheet_save(
-        db,
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+    let policy = load_org_workforce_policy(&tx, org_id).await?;
+    let mut batch = BatchContext {
+        override_reason: payload
+            .get("override_reason")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        ..Default::default()
+    };
+    let prepared = prepare_timesheet_save_with_policy(
+        &tx,
         org_id,
         payload,
         timesheet_id,
         user_id,
         is_admin,
         &mut batch,
+        &policy,
     )
     .await?;
-    let mut uow = UnitOfWork::new(db, org_id);
+    let mut uow = UnitOfWork::new(&tx, org_id);
     let existing_id = prepared.id;
     prepared.queue(&mut uow, user_id, true);
-    let committed_id = uow.commit().await?;
+    let committed_id = uow.commit_in_transaction().await?;
+    tx.commit().await?;
     get_timesheet(db, org_id, existing_id.unwrap_or(committed_id), is_admin).await
 }
 
-/// Saves one worker's whole week (creates, edits and removals) in a single
-/// transaction, so a failure leaves the week exactly as it was.
+/// Saves one worker's whole week (creates, edits and removals) inside a single
+/// immediate write transaction, so parallel project saves cannot bypass caps.
 pub async fn save_timesheet_week(
     db: &Connection,
     org_id: i64,
@@ -999,7 +1658,13 @@ pub async fn save_timesheet_week(
         )));
     }
 
-    let mut batch = BatchContext::default();
+    let mut batch = BatchContext {
+        override_reason: payload
+            .get("override_reason")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        ..Default::default()
+    };
     let mut touched = HashSet::new();
     for tid in &delete_ids {
         if !touched.insert(*tid) {
@@ -1020,13 +1685,17 @@ pub async fn save_timesheet_week(
         }
     }
 
-    let mut uow = UnitOfWork::new(db, org_id);
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+    let policy = load_org_workforce_policy(&tx, org_id).await?;
+    let mut uow = UnitOfWork::new(&tx, org_id);
     let mut created = 0_i64;
     let mut updated = 0_i64;
     let mut deleted = 0_i64;
 
     for tid in &delete_ids {
-        let row = crate::db::verify_child(db, org_id, "timesheets", *tid).await?;
+        let row = crate::db::verify_child(&tx, org_id, "timesheets", *tid).await?;
         let owner = row.get("employee_id").and_then(|v| v.as_i64());
         let date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
         if owner != Some(employee_id) || !in_week(date) {
@@ -1040,6 +1709,11 @@ pub async fn save_timesheet_week(
                 "Cannot delete approved or locked timesheets".to_string(),
             ));
         }
+        if is_period_locked_by_payroll(&tx, org_id, employee_id, date).await? {
+            return Err(AppError::CustomForbidden(
+                "Period locked by approved payroll run".to_string(),
+            ));
+        }
         uow.add(
             "DELETE FROM timesheets WHERE org_id = ? AND id = ?",
             vec![libsql::Value::Integer(org_id), libsql::Value::Integer(*tid)],
@@ -1048,7 +1722,7 @@ pub async fn save_timesheet_week(
         deleted += 1;
     }
 
-    for entry in &entries {
+    for (idx, entry) in entries.iter().enumerate() {
         let mut entry = entry.clone();
         let existing_id = entry.get("id").and_then(|v| v.as_i64());
         let date = entry
@@ -1062,7 +1736,7 @@ pub async fn save_timesheet_week(
             )));
         }
         if let Some(tid) = existing_id {
-            let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+            let row = crate::db::verify_child(&tx, org_id, "timesheets", tid).await?;
             let owner = row.get("employee_id").and_then(|v| v.as_i64());
             let old_date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
             if owner != Some(employee_id) || !in_week(old_date) {
@@ -1072,14 +1746,20 @@ pub async fn save_timesheet_week(
             }
         }
         entry["employee_id"] = json!(employee_id);
-        let prepared = prepare_timesheet_save(
-            db,
+        batch.entry_index = Some(idx);
+        batch.row_index = entry
+            .get("row_index")
+            .and_then(|v| v.as_u64())
+            .and_then(|v| usize::try_from(v).ok());
+        let prepared = prepare_timesheet_save_with_policy(
+            &tx,
             org_id,
             &entry,
             existing_id,
             user_id,
             is_admin,
             &mut batch,
+            &policy,
         )
         .await?;
         if prepared.id.is_some() {
@@ -1103,8 +1783,9 @@ pub async fn save_timesheet_week(
                 "saved_by": user_id
             }),
         );
-        uow.commit().await?;
+        uow.commit_in_transaction().await?;
     }
+    tx.commit().await?;
 
     let end = week_end.format("%Y-%m-%d").to_string();
     let rows = list_timesheets_paginated(
@@ -1134,16 +1815,26 @@ pub async fn submit_timesheets(
     _user_id: i64,
     timesheet_ids: &[i64],
 ) -> Result<i64, AppError> {
+    let policy = load_org_workforce_policy(db, org_id).await?;
+    let snapshot = policy.snapshot_json();
     let mut count = 0;
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "DRAFT" || status == "REJECTED" {
+            let mut meta = parse_meta_object(row.get("meta_json"));
+            meta.entry("policy_snapshot".to_string())
+                .or_insert_with(|| snapshot.clone());
+            let meta_str = Value::Object(meta).to_string();
             uow.add(
                 "UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')), \
-                 rejection_reason = '', updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
-                vec![libsql::Value::Integer(org_id), libsql::Value::Integer(tid)],
+                 rejection_reason = '', meta_json = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+                vec![
+                    libsql::Value::Text(meta_str),
+                    libsql::Value::Integer(org_id),
+                    libsql::Value::Integer(tid),
+                ],
             );
             uow.event("timesheet.submitted", "timesheets", tid, json!({}));
             count += 1;
@@ -1161,17 +1852,24 @@ pub async fn approve_timesheets(
     user_id: i64,
     timesheet_ids: &[i64],
 ) -> Result<i64, AppError> {
+    let policy = load_org_workforce_policy(db, org_id).await?;
+    let snapshot = policy.snapshot_json();
     let mut count = 0;
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "SUBMITTED" {
+            let mut meta = parse_meta_object(row.get("meta_json"));
+            meta.entry("policy_snapshot".to_string())
+                .or_insert_with(|| snapshot.clone());
+            let meta_str = Value::Object(meta).to_string();
             uow.add(
                 "UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')), \
-                 approved_by_user_id = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+                 approved_by_user_id = ?, meta_json = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
                 vec![
                     libsql::Value::Integer(user_id),
+                    libsql::Value::Text(meta_str),
                     libsql::Value::Integer(org_id),
                     libsql::Value::Integer(tid),
                 ],
@@ -1263,9 +1961,21 @@ pub async fn delete_timesheet(
 ) -> Result<(), AppError> {
     let row = crate::db::verify_child(db, org_id, "timesheets", timesheet_id).await?;
     let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if (status == "APPROVED" || status == "LOCKED") && !is_admin {
+    let emp_id = row.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let work_date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
+    if status == "LOCKED" {
+        return Err(AppError::CustomForbidden(
+            "Period locked: locked timesheets cannot be deleted".to_string(),
+        ));
+    }
+    if status == "APPROVED" && !is_admin {
         return Err(AppError::CustomForbidden(
             "Cannot delete approved or locked timesheets".to_string(),
+        ));
+    }
+    if !work_date.is_empty() && is_period_locked_by_payroll(db, org_id, emp_id, work_date).await? {
+        return Err(AppError::CustomForbidden(
+            "Period locked by approved payroll run".to_string(),
         ));
     }
     let mut uow = UnitOfWork::new(db, org_id);
@@ -1364,7 +2074,7 @@ pub async fn get_timesheets_summary(
     }
 
     let mut out = json!({
-        "total_entries": count,
+        "entries_count": count,
         "total_hours": ((tot_hours * 100.0).round()) / 100.0,
         "regular_hours": ((reg_hours * 100.0).round()) / 100.0,
         "overtime_hours": ((ot_hours * 100.0).round()) / 100.0,
@@ -1372,7 +2082,7 @@ pub async fn get_timesheets_summary(
         "non_billable_hours": ((non_billable_hours * 100.0).round()) / 100.0,
         "billable_amount_minor": billable_amt,
         "billable_amount": (billable_amt as f64) / 100.0,
-        "by_status": by_status,
+        "status_breakdown": by_status,
     });
 
     if is_admin {
@@ -1385,4 +2095,59 @@ pub async fn get_timesheets_summary(
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workforce_policy_defaults_and_sun_thu_rest_days() {
+        let uae = json!({ "country": "AE" });
+        let policy = policy_from_meta_json(Some(&uae));
+        assert_eq!(policy.work_week_schedule, "sun_thu");
+        assert_eq!(policy.week_start_day, 6);
+        assert_eq!(policy.work_days_of_week, vec![0, 1, 2, 3, 6]);
+        // 2026-03-06 is Friday, 2026-03-07 is Saturday, 2026-03-08 is Sunday.
+        let fri = NaiveDate::from_ymd_opt(2026, 3, 6).unwrap();
+        let sat = NaiveDate::from_ymd_opt(2026, 3, 7).unwrap();
+        let sun = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+        assert!(policy.is_rest_day(fri));
+        assert!(policy.is_rest_day(sat));
+        assert!(!policy.is_rest_day(sun));
+        assert_eq!(
+            policy.week_window(fri),
+            (
+                NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 3, 7).unwrap(),
+            )
+        );
+    }
+
+    #[test]
+    fn workforce_policy_parses_caps_and_string_multipliers() {
+        let meta = json!({
+            "work_week_schedule": "mon_sat",
+            "standard_hours_per_day": "8",
+            "standard_hours_per_week": 48,
+            "max_hours_per_day": 12,
+            "max_hours_per_week": "60",
+            "max_hours_enforcement": "admin_override",
+            "overtime_multiplier": "1.75",
+            "weekend_overtime_multiplier": "2.0",
+            "allow_rest_day_logging": false,
+            "overtime_calculation_mode": "both"
+        });
+        let policy = policy_from_meta_json(Some(&meta));
+        assert_eq!(policy.week_start_day, 0);
+        assert_eq!(policy.std_daily, 8.0);
+        assert_eq!(policy.std_weekly, 48.0);
+        assert_eq!(policy.max_daily, 12.0);
+        assert_eq!(policy.max_weekly, 60.0);
+        assert_eq!(policy.max_enforcement, "admin_override");
+        assert!(!policy.allow_rest_day_logging);
+        assert_eq!(policy.overtime_mode, "both");
+        assert!((policy.ot_multiplier - 1.75).abs() < 1e-9);
+        assert!((policy.weekend_ot_multiplier - 2.0).abs() < 1e-9);
+    }
 }

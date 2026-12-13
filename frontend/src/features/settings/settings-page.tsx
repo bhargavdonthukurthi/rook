@@ -27,6 +27,7 @@ import { EmailSettingsCard } from "./email-settings-card";
 import { ApiKeysSection } from "./api-keys";
 import { SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
+import { WorkforceSettingsSection } from "./workforce-settings-section";
 import {
   SETTINGS_REGISTRY,
   getSettingsNavigationGroups,
@@ -49,6 +50,10 @@ const sectionAliases: Readonly<Record<string, string>> = {
   sales_outlets: "outlets",
   tally: "accounting",
   daybook: "accounting",
+  workweek: "workforce",
+  payroll_settings: "workforce",
+  timesheet_settings: "workforce",
+  timesheets: "workforce",
 };
 
 /** The section search appears once the nav is long enough to scan. */
@@ -351,6 +356,8 @@ export default function SettingsPage() {
               <BrandingSection />
             ) : section === "taxes" ? (
               <TaxesSection />
+            ) : section === "workforce" ? (
+              <WorkforceSettingsSection />
             ) : section === "modules" ? (
               <ModulesSection />
             ) : section === "accounting" ? (

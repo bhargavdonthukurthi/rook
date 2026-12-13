@@ -854,7 +854,13 @@ pub async fn calculate_payroll_run(
     let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
     let employees = select_eligible_employees(eligible, saved_ids.as_deref())?;
 
-    // Calculate workdays in period
+    let org_policy = crate::db::timesheets::load_org_workforce_policy(db, org_id).await?;
+    let policy_snapshot_str = serde_json::json!({
+        "policy_snapshot": org_policy.snapshot_json(),
+    })
+    .to_string();
+
+    // Calculate workdays in period respecting org workweek schedule
     let period_workdays = if let (Ok(sd), Ok(ed)) = (
         NaiveDate::parse_from_str(period_start, "%Y-%m-%d"),
         NaiveDate::parse_from_str(period_end, "%Y-%m-%d"),
@@ -862,7 +868,7 @@ pub async fn calculate_payroll_run(
         let mut curr = sd;
         let mut count: i64 = 0;
         while curr <= ed {
-            if curr.weekday() != chrono::Weekday::Sat && curr.weekday() != chrono::Weekday::Sun {
+            if !org_policy.is_rest_day(curr) {
                 count += 1;
             }
             curr = curr.succ_opt().unwrap_or(curr);
@@ -1027,7 +1033,7 @@ pub async fn calculate_payroll_run(
         let mut base_rate_minor: i64 =
             ((emp.get("salary").and_then(|v| v.as_f64()).unwrap_or(0.0)) * 100.0).round() as i64;
         let mut overtime_rate_minor: i64 = 0;
-        let mut std_hours_day: f64 = 8.0;
+        let mut std_hours_day: f64 = org_policy.std_daily;
         let mut comp_meta: Value = json!({});
         let mut components: Vec<Value> = Vec::new();
 
@@ -1059,7 +1065,8 @@ pub async fn calculate_payroll_run(
             std_hours_day = c
                 .get("standard_hours_per_day")
                 .and_then(|v| v.as_f64())
-                .unwrap_or(8.0);
+                .filter(|v| *v > 0.0)
+                .unwrap_or(org_policy.std_daily);
             if let Some(Value::String(s)) = c.get("meta_json") {
                 comp_meta = serde_json::from_str(s).unwrap_or(json!({}));
             }
@@ -1138,6 +1145,37 @@ pub async fn calculate_payroll_run(
                     "entry_ids": unapproved_ts.iter().filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
                 }));
             }
+        }
+
+        let overridden_ts: Vec<Value> = payable_ts
+            .iter()
+            .filter(|t| {
+                let meta_has_override = match t.get("meta_json") {
+                    Some(Value::Object(m)) => m.contains_key("cap_override"),
+                    Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                        .ok()
+                        .and_then(|v| v.as_object().map(|m| m.contains_key("cap_override")))
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                meta_has_override
+            })
+            .cloned()
+            .collect();
+
+        if !overridden_ts.is_empty() {
+            let ov_hrs: f64 = overridden_ts
+                .iter()
+                .map(|t| t.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0))
+                .sum();
+            exceptions.push(json!({
+                "type": "CAP_OVERRIDDEN",
+                "employee_id": emp_id,
+                "employee_name": emp_name,
+                "message": format!("{} has {:.1} hours saved with an admin cap override.", emp_name, ov_hrs),
+                "hours": ov_hrs,
+                "entry_ids": overridden_ts.iter().filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
+            }));
         }
 
         let mut line_items: Vec<Value> = Vec::new();
@@ -1224,7 +1262,8 @@ pub async fn calculate_payroll_run(
                 if t_ot > 0.0 {
                     let ot_mult = comp
                         .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
-                        .unwrap_or(1.5);
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(org_policy.ot_multiplier);
                     let resolved_overtime = rate_res
                         .get("overtime_rate_minor")
                         .and_then(|v| v.as_i64())
@@ -1269,10 +1308,15 @@ pub async fn calculate_payroll_run(
                 let date = t.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
                 *hours_by_date.entry(date).or_default() += th;
             }
+            let half_threshold = if comp.is_some() {
+                (std_hours_day / 2.0).max(0.5)
+            } else {
+                org_policy.half_day_threshold
+            };
             for th in hours_by_date.values() {
-                if *th >= 8.0 {
+                if *th >= std_hours_day {
                     days_count += 1.0;
-                } else if *th >= 4.0 {
+                } else if *th >= half_threshold {
                     days_count += 0.5;
                 }
             }
@@ -1336,10 +1380,14 @@ pub async fn calculate_payroll_run(
             if emp_ot_h > 0.0 {
                 let hourly_equiv = (base_rate_minor as f64)
                     / ((period_workdays as f64) * std_hours_day).max(160.0);
+                let ot_mult_cfg = comp
+                    .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(org_policy.ot_multiplier);
                 let (ot_eff_rate, ot_mult) = if overtime_rate_minor > 0 {
                     (overtime_rate_minor, 1.0)
                 } else {
-                    ((hourly_equiv * 1.5).round() as i64, 1.5)
+                    ((hourly_equiv * ot_mult_cfg).round() as i64, ot_mult_cfg)
                 };
                 ot_pay = ((emp_ot_h * (ot_eff_rate as f64)).round()) as i64;
                 line_items.push(json!({
@@ -1352,7 +1400,7 @@ pub async fn calculate_payroll_run(
                     "multiplier": ot_mult,
                     "effective_rate_minor": ot_eff_rate,
                     "rate_source": if overtime_rate_minor > 0 { "AGREEMENT" } else { "DEFAULT_RULE" },
-                    "rule_used": if overtime_rate_minor == 0 { "Overtime 1.5x Multiplier" } else { "Overtime Agreement Rate" },
+                    "rule_used": if overtime_rate_minor == 0 { format!("Overtime {:.2}x Multiplier", ot_mult_cfg) } else { "Overtime Agreement Rate".to_string() },
                     "source_type": "timesheet",
                     "source_ids": payable_ts.iter().filter(|t| t.get("overtime_hours").and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0).filter_map(|t| t.get("id").and_then(|v| v.as_i64())).collect::<Vec<i64>>(),
                     "work_dates": payable_ts.iter().filter(|t| t.get("overtime_hours").and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0).filter_map(|t| t.get("work_date").and_then(|v| v.as_str())).collect::<Vec<&str>>(),
@@ -1714,7 +1762,7 @@ pub async fn calculate_payroll_run(
                 basic_salary_minor, allowances_minor, overtime_pay_minor, gross_pay_minor, statutory_deductions_minor, \
                 advance_deduction_minor, loan_deduction_minor, other_deductions_minor, total_deductions_minor, reimbursements_minor, \
                 net_pay_minor, regular_hours, overtime_hours, status, line_items_json, notes, meta_json \
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, '', '{}')",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, '', ?)",
             vec![
                 libsql::Value::Integer(org_id),
                 libsql::Value::Integer(run_id),
@@ -1738,6 +1786,7 @@ pub async fn calculate_payroll_run(
                 libsql::Value::Real(total_reg_hours),
                 libsql::Value::Real(total_ot_hours),
                 libsql::Value::Text(line_items_str),
+                libsql::Value::Text(policy_snapshot_str.clone()),
             ],
         );
 
@@ -1821,6 +1870,11 @@ pub async fn approve_payroll_run(
     }
 
     let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
+    let period_start = run
+        .get("period_start")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let period_end = run.get("period_end").and_then(|v| v.as_str()).unwrap_or("");
 
     let mut uow = UnitOfWork::new(db, org_id);
     uow.add(
@@ -1836,6 +1890,20 @@ pub async fn approve_payroll_run(
         "UPDATE payslips SET status = 'APPROVED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
         vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
     );
+    if !period_start.is_empty() && !period_end.is_empty() {
+        uow.add(
+            "UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) \
+             WHERE org_id = ? AND status = 'APPROVED' AND work_date >= ? AND work_date <= ? \
+             AND employee_id IN (SELECT employee_id FROM payslips WHERE payroll_run_id = ? AND org_id = ?)",
+            vec![
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(period_start.to_string()),
+                libsql::Value::Text(period_end.to_string()),
+                libsql::Value::Integer(run_id),
+                libsql::Value::Integer(org_id),
+            ],
+        );
+    }
     uow.event(
         "payroll.run_approved",
         "payroll_runs",

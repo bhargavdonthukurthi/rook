@@ -1,6 +1,6 @@
 import type { TimesheetPayload } from "../../api/generated";
 import type { Timesheet, WeekOperation } from "./model";
-import { ApiError, safeMessage } from "../../api/errors";
+import { ApiError, safeMessage, type StructuredPolicyDetail } from "../../api/errors";
 export type WeekReceipt = {
   operation: WeekOperation;
   ok: boolean;
@@ -30,11 +30,15 @@ export async function executeWeek(
 export async function executeWeekAtomic(
   operations: readonly WeekOperation[],
   save: (
-    entries: (TimesheetPayload)[],
+    entries: (TimesheetPayload & { row_index?: number })[],
     deleteIds: number[],
   ) => Promise<{ entries: readonly Pick<Timesheet, "id" | "work_date" | "project_id">[] }>,
-): Promise<{ receipts: WeekReceipt[]; rejected: boolean }> {
-  const entries: (TimesheetPayload)[] = [];
+): Promise<{
+  receipts: WeekReceipt[];
+  rejected: boolean;
+  structuredDetail?: StructuredPolicyDetail;
+}> {
+  const entries: (TimesheetPayload & { row_index?: number })[] = [];
   const deleteIds: number[] = [];
   for (const op of operations) {
     if (op.kind === "delete") deleteIds.push(op.id);
@@ -58,6 +62,7 @@ export async function executeWeekAtomic(
     const error = safeMessage(e);
     return {
       rejected: e instanceof ApiError,
+      structuredDetail: e instanceof ApiError ? e.structuredDetail : undefined,
       receipts: operations.map((operation) => ({ operation, ok: false, error })),
     };
   }

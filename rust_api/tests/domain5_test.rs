@@ -2559,3 +2559,178 @@ async fn reversal_restores_loan_and_reimbursement_atomically() {
     assert_eq!(row.get::<String>(0).unwrap(), "APPROVED");
     assert_eq!(row.get::<Option<String>>(1).unwrap(), None);
 }
+
+#[tokio::test]
+async fn test_timesheets_summary_contract() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Zara").await;
+
+    let (status, _) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets",
+        &owner,
+        Some(json!({
+            "employee_id": emp,
+            "work_date": "2026-04-06",
+            "total_hours": 10.0,
+            "is_billable": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, summary) = ts_call(
+        &app,
+        "GET",
+        "/api/v1/organizations/1/timesheets/summary?start_date=2026-04-01&end_date=2026-04-30",
+        &owner,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["entries_count"], 1);
+    assert_eq!(summary["status_breakdown"]["APPROVED"], 1);
+    assert_eq!(summary["total_hours"], 10.0);
+    assert_eq!(summary["regular_hours"], 8.0);
+    assert_eq!(summary["overtime_hours"], 2.0);
+}
+
+#[tokio::test]
+async fn test_workforce_policy_caps_override_and_period_lock() {
+    let state = setup_domain5_test_db().await;
+    let app = create_router(state.clone());
+    let owner = create_auth_token(1, &state.config.jwt_secret);
+    let member = create_auth_token(3, &state.config.jwt_secret);
+    let emp = ts_employee(&app, &owner, "Nadia").await;
+
+    {
+        let conn = state.conn().unwrap();
+        let meta = json!({
+            "standard_hours_per_day": 8,
+            "standard_hours_per_week": 40,
+            "max_hours_per_day": 12,
+            "max_hours_per_week": 20,
+            "max_hours_enforcement": "admin_override",
+            "overtime_multiplier": "1.5"
+        })
+        .to_string();
+        conn.execute("UPDATE orgs SET meta_json = ? WHERE id = 1", [meta])
+            .await
+            .unwrap();
+    }
+
+    // Member exceeding 12h/day receives 422 CAP_EXCEEDED even across a batch save.
+    let (status, body) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets/week",
+        &member,
+        Some(json!({
+            "employee_id": emp,
+            "week_start": "2026-05-04",
+            "entries": [{ "work_date": "2026-05-04", "total_hours": 13.0, "row_index": 0 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["detail"]["code"], "CAP_EXCEEDED");
+    assert_eq!(body["detail"]["date"], "2026-05-04");
+
+    // Admin exceeding 12h/day without override_reason receives OVERRIDE_REASON_REQUIRED.
+    let (status, body) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets/week",
+        &owner,
+        Some(json!({
+            "employee_id": emp,
+            "week_start": "2026-05-04",
+            "entries": [{ "work_date": "2026-05-04", "total_hours": 14.0, "row_index": 0 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["detail"]["code"], "OVERRIDE_REASON_REQUIRED");
+
+    // Admin saving with override_reason succeeds and persists audit trail + snapshot.
+    let (status, saved) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets/week",
+        &owner,
+        Some(json!({
+            "employee_id": emp,
+            "week_start": "2026-05-04",
+            "override_reason": "Emergency cutoff pour",
+            "entries": [{ "work_date": "2026-05-04", "total_hours": 14.0, "row_index": 0 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["entries"][0]["meta_json"]["cap_override"]["reason"],
+        "Emergency cutoff pour"
+    );
+    assert_eq!(
+        saved["entries"][0]["meta_json"]["policy_snapshot"]["std_daily"],
+        8.0
+    );
+
+    // Create, calculate, and approve payroll covering May 2026 -> locks the timesheet.
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "UPDATE employees SET joining_date = '2026-01-01' WHERE id = ?",
+        [emp],
+    )
+    .await
+    .unwrap();
+    let run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "May 2026",
+            "period_start": "2026-05-01",
+            "period_end": "2026-05-31",
+            "pay_date": "2026-05-31",
+            "currency": "USD",
+            "employee_ids": [emp]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let run_id = run["id"].as_i64().unwrap();
+    let calc = rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    assert!(
+        calc["meta_json"]["exceptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["type"] == "CAP_OVERRIDDEN"),
+        "expected CAP_OVERRIDDEN exception"
+    );
+    rust_api::db::payroll::approve_payroll_run(&conn, 1, run_id, Some(1))
+        .await
+        .unwrap();
+
+    // Locked period rejects new or modified timesheets with 403 Forbidden.
+    let (status, lock_body) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets",
+        &owner,
+        Some(json!({
+            "employee_id": emp,
+            "work_date": "2026-05-05",
+            "total_hours": 8.0
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{lock_body}");
+}

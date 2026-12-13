@@ -49,6 +49,15 @@ export const meSchema = z.object({
   standards: z.object({
     daily: z.number().positive(),
     weekly: z.number().positive(),
+    work_week_schedule: z.string().optional(),
+    week_start_day: z.number().int().min(0).max(6).optional(),
+    work_days: z.array(z.number().int().min(0).max(6)).optional(),
+    max_daily: z.number().positive().optional(),
+    max_weekly: z.number().nonnegative().optional(),
+    max_enforcement: z.string().optional(),
+    allow_rest_day_logging: z.boolean().optional(),
+    overtime_mode: z.string().optional(),
+    overtime_multiplier: z.number().positive().optional(),
   }),
   editable_weeks: z.array(z.string()),
 });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import {
+  Badge,
   Button,
   DataTable,
   StatusBadge,
@@ -11,9 +12,11 @@ import {
   type DataTableState,
 } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
+import { hasCapOverride } from "./model";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 export type MonthlyReviewTableProps = {
   rows: MonthlyEmployeeRow[];
+  expectedHours?: Readonly<Record<number, number>>;
   selectedEmployeeIds: readonly number[];
   onSelectedEmployeeIdsChange: (ids: number[]) => void;
   onReview: (row: MonthlyEmployeeRow) => void;
@@ -26,6 +29,7 @@ export type MonthlyReviewTableProps = {
 /** Recorded hour ledger. Parent owns the period/filter scope and clears selection when it changes. */
 export function MonthlyReviewTable({
   rows,
+  expectedHours,
   selectedEmployeeIds,
   onSelectedEmployeeIdsChange,
   onReview,
@@ -70,19 +74,43 @@ export function MonthlyReviewTable({
         cell: ({ row }) => formatHours(row.original[key]),
       }),
     ),
+    ...(expectedHours
+      ? [
+          tableAmountColumn<MonthlyEmployeeRow>({
+            id: "expected",
+            header: "Expected",
+            accessorFn: (row) => expectedHours[row.employeeId] ?? 0,
+            cell: ({ row }) =>
+              expectedHours[row.original.employeeId] != null
+                ? formatHours(expectedHours[row.original.employeeId]!)
+                : "—",
+          }),
+        ]
+      : []),
     tableTokenColumn({
       id: "states",
       header: "Entry states",
       meta: { mobileLabel: "Status" },
-      cell: ({ row }) =>
-        Object.keys(row.original.statusCounts).length
-          ? Object.entries(row.original.statusCounts).map(([status, count]) => (
+      cell: ({ row }) => {
+        const hasOverride = row.original.entries.some((e) => hasCapOverride(e));
+        return Object.keys(row.original.statusCounts).length ? (
+          <>
+            {Object.entries(row.original.statusCounts).map(([status, count]) => (
               <span key={status} className="timesheets-state">
                 <StatusBadge domain="timesheet" value={status} />{" "}
                 <span className="timesheets-state-count">{count}</span>
               </span>
-            ))
-          : <span className="text-muted">No entries</span>,
+            ))}
+            {hasOverride && (
+              <span className="timesheets-state">
+                <Badge tone="warning">Cap Override</Badge>
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="text-muted">No entries</span>
+        );
+      },
     }),
     tableTokenColumn(
       {

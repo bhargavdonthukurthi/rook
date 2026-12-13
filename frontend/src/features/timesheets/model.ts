@@ -41,19 +41,62 @@ export const timesheetSchema = z.object({
   currency: rowText,
   meta_json: metadataSchema,
 });
-export const timesheetSummarySchema = z.object({
-  entries_count: minor,
-  total_hours: rowNumber,
-  regular_hours: rowNumber,
-  overtime_hours: rowNumber,
-  billable_hours: rowNumber,
-  non_billable_hours: rowNumber,
-  billable_amount_minor: minor,
-  cost_amount_minor: minor.nullish(),
-  status_breakdown: z.record(z.string(), minor),
-});
+export const timesheetSummarySchema = z.preprocess(
+  (raw) => {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const r = raw as Record<string, unknown>;
+      if (!("entries_count" in r) && "total_entries" in r) {
+        return {
+          ...r,
+          entries_count: r.total_entries,
+          status_breakdown: r.status_breakdown ?? r.by_status ?? {},
+        };
+      }
+    }
+    return raw;
+  },
+  z.object({
+    entries_count: minor,
+    total_hours: rowNumber,
+    regular_hours: rowNumber,
+    overtime_hours: rowNumber,
+    billable_hours: rowNumber,
+    non_billable_hours: rowNumber,
+    billable_amount_minor: minor,
+    cost_amount_minor: minor.nullish(),
+    status_breakdown: z.record(z.string(), minor),
+  }),
+);
 export type Timesheet = z.infer<typeof timesheetSchema>;
-export type Standards = { daily: number; weekly: number };
+export type Standards = {
+  daily: number;
+  weekly: number;
+  workWeekSchedule?: "mon_fri" | "sun_thu" | "mon_sat" | "sun_fri" | "custom";
+  weekStartDay?: 0 | 6;
+  workDays?: readonly number[];
+  maxDaily?: number;
+  maxWeekly?: number;
+  maxEnforcement?: "hard_block" | "admin_override";
+  allowRestDayLogging?: boolean;
+  overtimeMode?: "daily" | "weekly" | "both";
+  overtimeMultiplier?: number;
+};
+
+function presetWorkDays(
+  schedule: string,
+): { days: number[]; startDay: 0 | 6 } {
+  switch (schedule) {
+    case "sun_thu":
+      return { days: [0, 1, 2, 3, 6], startDay: 6 };
+    case "sun_fri":
+      return { days: [0, 1, 2, 3, 4, 6], startDay: 6 };
+    case "mon_sat":
+      return { days: [0, 1, 2, 3, 4, 5], startDay: 0 };
+    default:
+      return { days: [0, 1, 2, 3, 4], startDay: 0 };
+  }
+}
+
 export function standards(
   meta: Record<string, unknown>,
   comp?: {
@@ -65,25 +108,160 @@ export function standards(
     typeof meta[key] === "number" && Number.isFinite(meta[key])
       ? (meta[key] as number)
       : fallback;
-  return {
-    daily:
-      (comp?.standard_hours_per_day ?? 0) > 0
-        ? comp!.standard_hours_per_day!
-        : numeric("standard_hours_per_day", 8),
-    weekly:
-      (comp?.standard_hours_per_week ?? 0) > 0
-        ? comp!.standard_hours_per_week!
-        : numeric("standard_hours_per_week", 40),
+  const numericOrString = (key: string, fallback: number) => {
+    const raw = meta[key];
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+    if (typeof raw === "string" && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return fallback;
   };
+  const countryRaw =
+    typeof meta.country === "string" ? meta.country.trim().toUpperCase() : "";
+  const defaultSched =
+    countryRaw === "AE" || countryRaw === "UAE" || countryRaw === "SA"
+      ? "sun_thu"
+      : countryRaw === "IN" || countryRaw === "INDIA"
+        ? "mon_sat"
+        : undefined;
+  const rawSchedule =
+    typeof meta.work_week_schedule === "string" &&
+    ["mon_fri", "sun_thu", "mon_sat", "sun_fri", "custom"].includes(
+      meta.work_week_schedule,
+    )
+      ? (meta.work_week_schedule as Standards["workWeekSchedule"])
+      : defaultSched;
+  const preset = rawSchedule ? presetWorkDays(rawSchedule) : undefined;
+  const rawWorkDays = Array.isArray(meta.work_days_of_week)
+    ? meta.work_days_of_week.filter(
+        (d): d is number => typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 6,
+      )
+    : undefined;
+  const workDays =
+    rawWorkDays && rawWorkDays.length > 0 ? rawWorkDays : preset?.days;
+  const weekStartDay: 0 | 6 | undefined =
+    meta.week_start_day === 6 || meta.week_start_day === "6"
+      ? 6
+      : meta.week_start_day === 0 || meta.week_start_day === "0"
+        ? 0
+        : preset?.startDay;
+
+  const daily =
+    (comp?.standard_hours_per_day ?? 0) > 0
+      ? comp!.standard_hours_per_day!
+      : numeric("standard_hours_per_day", 8);
+  const weekly =
+    (comp?.standard_hours_per_week ?? 0) > 0
+      ? comp!.standard_hours_per_week!
+      : numeric(
+          "standard_hours_per_week",
+          workDays ? workDays.length * daily : 40,
+        );
+
+  const out: Standards = { daily, weekly };
+  if (rawSchedule) out.workWeekSchedule = rawSchedule;
+  if (weekStartDay !== undefined) out.weekStartDay = weekStartDay;
+  if (workDays) out.workDays = workDays;
+  if (meta.max_hours_per_day !== undefined) {
+    out.maxDaily = Math.min(24, Math.max(0.5, numericOrString("max_hours_per_day", 24)));
+  }
+  if (meta.max_hours_per_week !== undefined) {
+    out.maxWeekly = Math.min(168, Math.max(0, numericOrString("max_hours_per_week", 0)));
+  }
+  if (meta.max_hours_enforcement === "admin_override") {
+    out.maxEnforcement = "admin_override";
+  } else if (meta.max_hours_enforcement === "hard_block") {
+    out.maxEnforcement = "hard_block";
+  }
+  if (typeof meta.allow_rest_day_logging === "boolean") {
+    out.allowRestDayLogging = meta.allow_rest_day_logging;
+  }
+  if (
+    meta.overtime_calculation_mode === "weekly" ||
+    meta.overtime_calculation_mode === "both" ||
+    meta.overtime_calculation_mode === "daily"
+  ) {
+    out.overtimeMode = meta.overtime_calculation_mode;
+  }
+  if (meta.overtime_multiplier !== undefined) {
+    out.overtimeMultiplier = Math.min(
+      5,
+      Math.max(1, numericOrString("overtime_multiplier", 1.5)),
+    );
+  }
+  return out;
 }
 export function workingDays(s: Standards) {
+  if (s.workDays && s.workDays.length > 0) return s.workDays.length;
   return s.daily <= 0
     ? 5
     : Math.max(1, Math.min(7, Math.floor(s.weekly / s.daily + 0.5)));
 }
-/** Weekdays are 0-based from Monday. Days at or after the working-day count are the organization's rest days. */
+export function weekStartDayOf(s?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6): 0 | 6 {
+  if (s === 0 || s === 6) return s;
+  if (s?.weekStartDay === 6 || s?.workWeekSchedule === "sun_thu" || s?.workWeekSchedule === "sun_fri")
+    return 6;
+  return 0;
+}
+export function workDaysOf(s: Standards): readonly number[] {
+  if (s.workDays && s.workDays.length > 0) return s.workDays;
+  if (s.workWeekSchedule && s.workWeekSchedule !== "custom")
+    return presetWorkDays(s.workWeekSchedule).days;
+  const count = s.daily <= 0
+    ? 5
+    : Math.max(1, Math.min(7, Math.floor(s.weekly / s.daily + 0.5)));
+  return Array.from({ length: count }, (_, i) => i);
+}
+/** `index` is the 0-based column inside the org's local week (`0` = weekStartDay). */
 export function isRestDay(index: number, s: Standards): boolean {
-  return index >= workingDays(s);
+  const start = weekStartDayOf(s);
+  const isoWeekday = (index + start) % 7;
+  return !workDaysOf(s).includes(isoWeekday);
+}
+/** Checks whether a calendar `YYYY-MM-DD` date falls on an organization rest day. */
+export function isRestDate(date: string, s: Standards): boolean {
+  const isoWeekday = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+  return !workDaysOf(s).includes(isoWeekday);
+}
+export function scheduleSummaryLabel(s: Standards): string {
+  const start = weekStartDayOf(s);
+  const daysCount = workingDays(s);
+  const sched =
+    s.workWeekSchedule === "sun_thu"
+      ? "Sun–Thu (5d)"
+      : s.workWeekSchedule === "mon_sat"
+        ? "Mon–Sat (6d)"
+        : s.workWeekSchedule === "sun_fri"
+          ? "Sun–Fri (6d)"
+          : s.workWeekSchedule === "custom"
+            ? `${daysCount}d/wk (starts ${start === 6 ? "Sun" : "Mon"})`
+            : "Mon–Fri (5d)";
+  const caps = [
+    s.maxDaily && s.maxDaily < 24 ? `Max ${s.maxDaily}h/d` : null,
+    s.maxWeekly && s.maxWeekly > 0 ? `Max ${s.maxWeekly}h/wk` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const ot = s.overtimeMultiplier ? `${s.overtimeMultiplier}x OT` : "1.5x OT";
+  return [sched, `${s.daily}h/d std (${s.weekly}h/wk)`, caps, ot]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function hasCapOverride(
+  entry: Pick<Timesheet, "meta_json">,
+): { reason: string; overridden_at?: string } | null {
+  const meta = entry.meta_json;
+  if (!meta || typeof meta !== "object") return null;
+  const ov = (meta as Record<string, unknown>).cap_override;
+  if (!ov || typeof ov !== "object") return null;
+  const reason = (ov as Record<string, unknown>).reason;
+  if (typeof reason !== "string" || !reason.trim()) return null;
+  const at = (ov as Record<string, unknown>).overridden_at;
+  return {
+    reason: reason.trim(),
+    overridden_at: typeof at === "string" ? at : undefined,
+  };
 }
 export function shiftDate(date: string, days: number): string {
   dateOnlySchema.parse(date);
@@ -91,10 +269,14 @@ export function shiftDate(date: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
-export function weekDates(date: string): string[] {
-  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
-  const monday = shiftDate(date, -((day + 6) % 7));
-  return Array.from({ length: 7 }, (_, i) => shiftDate(monday, i));
+export function weekDates(
+  date: string,
+  sOrStartDay?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6,
+): string[] {
+  const startDay = weekStartDayOf(sOrStartDay);
+  const isoDay = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const start = shiftDate(date, -((isoDay - startDay + 7) % 7));
+  return Array.from({ length: 7 }, (_, i) => shiftDate(start, i));
 }
 export const dayNames = [
   "Mon",
@@ -105,6 +287,13 @@ export const dayNames = [
   "Sat",
   "Sun",
 ] as const;
+export function dayNamesFor(
+  sOrStartDay?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6,
+): readonly string[] {
+  return weekStartDayOf(sOrStartDay) === 6
+    ? (["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const)
+    : dayNames;
+}
 const monthNames = [
   "Jan",
   "Feb",
@@ -125,8 +314,12 @@ export function formatShortDate(date: string): string {
   return `${Number(date.slice(8, 10))} ${monthNames[Number(date.slice(5, 7)) - 1]}`;
 }
 /** Column heading for one weekday of a week, e.g. "Mon 12 Oct". */
-export function formatDayHeading(date: string, index: number): string {
-  return `${dayNames[index]} ${formatShortDate(date)}`;
+export function formatDayHeading(
+  date: string,
+  index: number,
+  sOrStartDay?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6,
+): string {
+  return `${dayNamesFor(sOrStartDay)[index]} ${formatShortDate(date)}`;
 }
 const HOURS_SCALE = 10_000;
 /**
@@ -170,9 +363,10 @@ export function buildRows(
   entries: readonly Timesheet[],
   week: string,
   projectId: number | null = null,
+  s?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6,
 ): WeekRow[] {
   const groups = new Map<number | null, WeekRow>(),
-    dates = weekDates(week);
+    dates = weekDates(week, s);
   for (const e of entries) {
     const p = e.project_id ?? null;
     let row = groups.get(p);
@@ -245,19 +439,29 @@ export function previewWeek(rows: readonly WeekRow[], s: Standards) {
     sumHours(rows.map((r) => hours(r.hours[i]))),
   );
   const total = sumHours(days);
-  const dailyOt = sumHours(
-    days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
-  );
-  const overtime = sumHours([
-    dailyOt,
-    s.weekly > 0 ? Math.max(0, sumHours([total, -dailyOt]) - s.weekly) : 0,
-  ]);
+  const mode = s.overtimeMode ?? "daily";
+  let overtime: number;
+  if (mode === "weekly") {
+    overtime = s.weekly > 0 ? Math.max(0, sumHours([total, -s.weekly])) : 0;
+  } else {
+    const dailyOt = sumHours(
+      days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
+    );
+    const weeklyExtra =
+      s.weekly > 0 ? Math.max(0, sumHours([total, -dailyOt]) - s.weekly) : 0;
+    overtime = sumHours([dailyOt, weeklyExtra]);
+  }
   return { days, total, overtime, regular: sumHours([total, -overtime]) };
 }
 export type WeekOperation =
   | { kind: "delete"; id: number; label: string }
-  | { kind: "save"; id?: number; label: string; body: TimesheetPayload };
-/** Explicit zero split is intentional: Flutter toJson omits zeros, but backend only honors BOTH fields. */
+  | {
+      kind: "save";
+      id?: number;
+      label: string;
+      body: TimesheetPayload & { row_index?: number };
+    };
+/** Explicit zero split is intentional: backend only honors BOTH regular_hours and overtime_hours. */
 export function weekOperations(
   employeeId: number,
   week: string,
@@ -273,14 +477,17 @@ export function weekOperations(
     !Number.isFinite(s.weekly)
   )
     throw Error("Workweek settings must be finite and nonnegative.");
+  const maxDaily = Math.min(24, s.maxDaily ?? 24);
   const ops: WeekOperation[] = removed.map((id) => ({
     kind: "delete",
     id,
     label: `Removed entry #${id}`,
   }));
+  const mode = s.overtimeMode ?? "daily";
   let remainingWeekly = s.weekly;
-  for (const [i, date] of weekDates(week).entries()) {
-    let remainingDaily = isRestDay(i, s) ? 0 : s.daily;
+  for (const [i, date] of weekDates(week, s).entries()) {
+    let remainingDaily =
+      mode === "weekly" ? maxDaily : isRestDay(i, s) ? 0 : s.daily;
     for (const [r, row] of rows.entries()) {
       const h = hours(row.hours[i]),
         existing = row.existing[i],
@@ -288,10 +495,10 @@ export function weekOperations(
       if (h > 0) {
         if (!Number.isFinite(h) || h > 24)
           throw Error(`${label}: Hours must be between 0 and 24.`);
-        const dailyReg = Math.min(h, remainingDaily);
-        remainingDaily = Math.max(0, remainingDaily - dailyReg);
-        const reg = Math.min(dailyReg, remainingWeekly);
-        remainingWeekly = Math.max(0, remainingWeekly - reg);
+        const regCandidate =
+          mode === "weekly" ? Math.min(h, remainingWeekly) : Math.min(h, remainingDaily, remainingWeekly);
+        if (mode !== "weekly") remainingDaily = Math.max(0, remainingDaily - regCandidate);
+        remainingWeekly = Math.max(0, remainingWeekly - regCandidate);
         ops.push({
           kind: "save",
           id: existing?.id,
@@ -301,13 +508,14 @@ export function weekOperations(
             project_id: row.projectId,
             work_date: date,
             total_hours: h,
-            regular_hours: reg,
-            overtime_hours: h - reg,
+            regular_hours: regCandidate,
+            overtime_hours: h - regCandidate,
             is_billable: row.projectId !== null,
             billing_category: "standard",
             notes: notes.trim(),
             status: existing?.status ?? "DRAFT",
             meta_json: existing?.meta_json ?? {},
+            row_index: r,
           },
         });
       } else if (existing) ops.push({ kind: "delete", id: existing.id, label });
@@ -323,33 +531,38 @@ export function weeklyStatus(entries: readonly { status: string }[]): string {
     if (entries.every((e) => e.status === st)) return st;
   return entries[0]!.status;
 }
-export const weekFormSchema = z.object({
-  notes: z.string(),
-  rows: z
-    .array(
-      z.object({
-        key: z.string(),
-        projectId: z.number().nullable(),
-        hours: z
-          .array(
-            z
-              .string()
-              .refine((v) => {
-                const parsed = parseHours(v);
-                return parsed !== null && parsed >= 0 && parsed <= 24;
-              }, "Use hours from 0 to 24."),
-          )
-          .length(7),
-      }),
-    )
-    .min(1),
-});
+export function buildWeekFormSchema(maxPerDay = 24) {
+  return z.object({
+    notes: z.string(),
+    overrideReason: z.string().optional(),
+    rows: z
+      .array(
+        z.object({
+          key: z.string(),
+          projectId: z.number().nullable(),
+          hours: z
+            .array(
+              z
+                .string()
+                .refine((v) => {
+                  const parsed = parseHours(v);
+                  return parsed !== null && parsed >= 0 && parsed <= maxPerDay;
+                }, `Use hours from 0 to ${maxPerDay}.`),
+            )
+            .length(7),
+        }),
+      )
+      .min(1),
+  });
+}
+export const weekFormSchema = buildWeekFormSchema(24);
 /** One worker's whole week, saved together: either every change lands or none does. */
 export type TimesheetWeekPayload = {
   employee_id: number;
   week_start: string;
-  entries: (TimesheetPayload)[];
+  entries: (TimesheetPayload & { row_index?: number })[];
   delete_ids: number[];
+  override_reason?: string;
 };
 export const timesheetWeekResultSchema = z.object({
   entries: z.array(timesheetSchema),

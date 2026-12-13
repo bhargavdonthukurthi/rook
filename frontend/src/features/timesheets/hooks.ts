@@ -9,13 +9,14 @@ import {
 } from "../../api/timesheets";
 import { leavesApi } from "../../api/leaves";
 import { findWriteRecovery } from "../../api/write-recovery";
-import { weekDates } from "./model";
+import { standards, weekDates } from "./model";
 
 export const weekRecoveryKey = (employeeId: number, week: string) =>
   `week:${employeeId}:${week}`;
 export function useTimesheets(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, organization, role } = useWorkspace();
+  const policy = standards(organization.meta_json ?? {});
   return useQuery({
     queryKey: queryKey(context, "timesheets", "list", JSON.stringify(filters)),
     queryFn: async ({ signal }) => {
@@ -24,7 +25,7 @@ export function useTimesheets(filters: TimesheetFilters, enabled = true) {
         filters.start_date &&
         !filters.project_id &&
         !filters.status &&
-        filters.end_date === weekDates(filters.start_date)[6]
+        filters.end_date === weekDates(filters.start_date, policy)[6]
           ? findWriteRecovery(
               store,
               context,

@@ -38,8 +38,9 @@ const SELF_SERVICE_ROLES: [&str; 4] = ["owner", "admin", "member", "employee"];
 /// A worker can open the current and the previous week only.
 const MAX_RANGE_DAYS: i64 = 42;
 /// Fields a worker may set on their own entry. Rates, contract links and metadata stay with managers.
-const ENTRY_FIELDS: [&str; 9] = [
+const ENTRY_FIELDS: [&str; 10] = [
     "id",
+    "row_index",
     "notes",
     "work_date",
     "project_id",
@@ -169,16 +170,19 @@ fn parse_date(value: &str, what: &str) -> Result<NaiveDate, AppError> {
         .map_err(|_| AppError::BadRequest(format!("{what} must be a valid date (YYYY-MM-DD)")))
 }
 
-fn monday_of(date: NaiveDate) -> NaiveDate {
-    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
+fn week_start_of(date: NaiveDate, week_start_day: u32) -> NaiveDate {
+    let wd = i64::from(date.weekday().num_days_from_monday());
+    let start_wd = i64::from(week_start_day % 7);
+    let offset = (wd - start_wd).rem_euclid(7);
+    date - Duration::days(offset)
 }
 
-/// Mondays a worker may edit: this week and last. Dates one day either side of UTC today are tried, so a
+/// Week starts a worker may edit: this week and last. Dates one day either side of UTC today are tried, so a
 /// worker near midnight in another timezone is not locked out.
-fn editable_weeks(today: NaiveDate) -> Vec<NaiveDate> {
+fn editable_weeks(today: NaiveDate, week_start_day: u32) -> Vec<NaiveDate> {
     let mut weeks = Vec::new();
     for offset in -1..=1 {
-        let current = monday_of(today + Duration::days(offset));
+        let current = week_start_of(today + Duration::days(offset), week_start_day);
         for week in [current, current - Duration::days(7)] {
             if !weeks.contains(&week) {
                 weeks.push(week);
@@ -188,14 +192,19 @@ fn editable_weeks(today: NaiveDate) -> Vec<NaiveDate> {
     weeks
 }
 
-fn check_editable_week(week_start: &str) -> Result<NaiveDate, AppError> {
+fn check_editable_week(week_start: &str, week_start_day: u32) -> Result<NaiveDate, AppError> {
     let start = parse_date(week_start, "week_start")?;
-    if start.weekday().num_days_from_monday() != 0 {
-        return Err(AppError::BadRequest(
-            "week_start must be a Monday".to_string(),
-        ));
+    let expected = week_start_day % 7;
+    if start.weekday().num_days_from_monday() != expected {
+        let day_label = match expected {
+            6 => "Sunday",
+            _ => "Monday",
+        };
+        return Err(AppError::BadRequest(format!(
+            "week_start must be a {day_label}"
+        )));
     }
-    if !editable_weeks(Utc::now().date_naive()).contains(&start) {
+    if !editable_weeks(Utc::now().date_naive(), expected).contains(&start) {
         return Err(AppError::CustomForbidden(
             "You can edit this week and last week only. Ask your manager to change older weeks."
                 .to_string(),
@@ -204,16 +213,19 @@ fn check_editable_week(week_start: &str) -> Result<NaiveDate, AppError> {
     Ok(start)
 }
 
-/// Standard day and week for overtime: the worker's own compensation terms, else the organization's, else 8 / 40.
+/// Standard day, week, and org workforce policy for overtime/caps: the worker's own compensation terms win for std hours, else the organization's policy.
 async fn work_standards(
     conn: &libsql::Connection,
     org_id: i64,
     employee_id: i64,
-) -> Result<(f64, f64), AppError> {
+) -> Result<(f64, f64, crate::db::timesheets::OrgWorkforcePolicy), AppError> {
     let positive = |v: Option<f64>| v.filter(|n| n.is_finite() && *n > 0.0);
     let mut comp = conn
         .query(
-            "SELECT standard_hours_per_day, standard_hours_per_week FROM employee_compensation              WHERE org_id = ? AND employee_id = ? AND effective_from <= date('now')                AND (effective_to IS NULL OR effective_to >= date('now'))              ORDER BY effective_from DESC, id DESC LIMIT 1",
+            "SELECT standard_hours_per_day, standard_hours_per_week FROM employee_compensation \
+             WHERE org_id = ? AND employee_id = ? AND effective_from <= date('now') \
+               AND (effective_to IS NULL OR effective_to >= date('now')) \
+             ORDER BY effective_from DESC, id DESC LIMIT 1",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(employee_id)],
         )
         .await?;
@@ -224,28 +236,12 @@ async fn work_standards(
         ),
         None => (None, None),
     };
-    let mut org = conn
-        .query(
-            "SELECT meta_json FROM orgs WHERE id = ?",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await?;
-    let meta: Value = match org.next().await? {
-        Some(row) => row
-            .get::<String>(0)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(Value::Null),
-        None => Value::Null,
-    };
-    let from_org = |key: &str| positive(meta.get(key).and_then(|v| v.as_f64()));
+    while comp.next().await?.is_some() {}
+    let policy = crate::db::timesheets::load_org_workforce_policy(conn, org_id).await?;
     Ok((
-        own_day
-            .or(from_org("standard_hours_per_day"))
-            .unwrap_or(8.0),
-        own_week
-            .or(from_org("standard_hours_per_week"))
-            .unwrap_or(40.0),
+        own_day.unwrap_or(policy.std_daily),
+        own_week.unwrap_or(policy.std_weekly),
+        policy,
     ))
 }
 
@@ -254,7 +250,8 @@ pub async fn my_profile_handler(
     ctx: OrgContext,
 ) -> Result<Json<Value>, AppError> {
     let (conn, employee) = my_employee(&state, &ctx).await?;
-    let (daily, weekly) = work_standards(&conn, ctx.org_id, employee_id_of(&employee)).await?;
+    let (daily, weekly, policy) =
+        work_standards(&conn, ctx.org_id, employee_id_of(&employee)).await?;
     let mut org = conn
         .query(
             "SELECT name FROM orgs WHERE id = ?",
@@ -265,7 +262,7 @@ pub async fn my_profile_handler(
         Some(row) => row.get(0)?,
         None => String::new(),
     };
-    let weeks: Vec<String> = editable_weeks(Utc::now().date_naive())
+    let weeks: Vec<String> = editable_weeks(Utc::now().date_naive(), policy.week_start_day)
         .into_iter()
         .map(|d| d.format("%Y-%m-%d").to_string())
         .collect();
@@ -280,7 +277,19 @@ pub async fn my_profile_handler(
         "employee": employee,
         "team": { "enabled": reports > 0, "reports": reports },
         "organization": { "id": ctx.org_id, "name": org_name },
-        "standards": { "daily": daily, "weekly": weekly },
+        "standards": {
+            "daily": daily,
+            "weekly": weekly,
+            "work_week_schedule": policy.work_week_schedule,
+            "week_start_day": policy.week_start_day,
+            "work_days": policy.work_days_of_week,
+            "max_daily": policy.max_daily,
+            "max_weekly": policy.max_weekly,
+            "max_enforcement": policy.max_enforcement,
+            "allow_rest_day_logging": policy.allow_rest_day_logging,
+            "overtime_mode": policy.overtime_mode,
+            "overtime_multiplier": policy.ot_multiplier,
+        },
         "editable_weeks": weeks,
     })))
 }
@@ -342,11 +351,12 @@ pub async fn my_save_week_handler(
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let (conn, employee) = my_employee(&state, &ctx).await?;
+    let policy = crate::db::timesheets::load_org_workforce_policy(&conn, ctx.org_id).await?;
     let week_start = payload
         .get("week_start")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    check_editable_week(week_start)?;
+    check_editable_week(week_start, policy.week_start_day)?;
     // Rebuild the payload from the allowed fields only: the worker id is ours, and rates, contract links
     // and metadata cannot be supplied.
     let mut entries: Vec<Value> = Vec::new();
@@ -406,7 +416,8 @@ pub async fn my_submit_week_handler(
     Json(payload): Json<MySubmitPayload>,
 ) -> Result<Json<Value>, AppError> {
     let (conn, employee) = my_employee(&state, &ctx).await?;
-    let start = check_editable_week(&payload.week_start)?;
+    let policy = crate::db::timesheets::load_org_workforce_policy(&conn, ctx.org_id).await?;
+    let start = check_editable_week(&payload.week_start, policy.week_start_day)?;
     let end = (start + Duration::days(6)).format("%Y-%m-%d").to_string();
     let rows = list_timesheets_paginated(
         &conn,

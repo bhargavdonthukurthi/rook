@@ -185,13 +185,13 @@ test("saved empty currency opens editable preferences with only source currency 
     "₹",
   );
   expect(screen.getByLabelText("Next quote number")).toHaveValue("18");
-  expect(screen.getByLabelText("Standard hours per day")).toHaveValue("7");
+  expect(screen.queryByLabelText("Standard hours per day")).toBeNull();
 });
-test("malformed persisted hours remain editable and validate inline before saving repairs without losing metadata", async () => {
+test("malformed persisted hours remain editable in Timesheets & Payroll and validate inline before saving repairs without losing metadata", async () => {
   const { user } = await coreSetup(
-    "/org/21/settings/general",
+    "/org/21/settings/workforce",
     "owner",
-    ["clients", "projects", "invoices", "quotes", "employees"],
+    ["clients", "projects", "invoices", "quotes", "employees", "timesheets"],
     {
       ...coreOrg,
       meta_json: { ...coreOrg.meta_json, standard_hours_per_day: "broken" },
@@ -211,6 +211,9 @@ test("malformed persisted hours remain editable and validate inline before savin
   expect(saved).toBeUndefined();
   await user.clear(hours);
   await user.type(hours, "8");
+  const maxDay = screen.getByLabelText("Maximum hours per day");
+  await user.clear(maxDay);
+  await user.type(maxDay, "12");
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(saved).toMatchObject({
@@ -221,6 +224,7 @@ test("malformed persisted hours remain editable and validate inline before savin
         unknown: { keep: 1 },
         standard_hours_per_day: 8,
         standard_hours_per_week: 40,
+        max_hours_per_day: 12,
       },
     }),
   );

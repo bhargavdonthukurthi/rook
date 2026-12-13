@@ -55,6 +55,7 @@ import { TIMESHEET_STATUSES, updatedNotice, entriesText } from "./labels";
 import {
   monthRange,
   buildMonthlyRoster,
+  expectedHoursForWorker,
   submittedEntryIds,
   type MonthlyEmployeeRow,
 } from "./monthly-model";
@@ -149,6 +150,7 @@ export function MonthlyTimesheets({
     !roster.isFetching &&
     (!modules.includes("projects") ||
       (!projects.isPending && !projects.isError));
+  const orgStandards = standards(organization.meta_json);
   const rows = buildMonthlyRoster(roster.data ?? [], query.data ?? []);
   const submittedIds = submittedEntryIds(rows, selectedIds);
   const submitted = new Set(submittedIds);
@@ -157,6 +159,17 @@ export function MonthlyTimesheets({
     .flatMap((row) => row.entries.filter((entry) => submitted.has(entry.id)));
   const employeeMap = new Map(
     (roster.data ?? []).map((employee) => [employee.id, employee]),
+  );
+  const expectedHours = Object.fromEntries(
+    rows.map((row) => [
+      row.employeeId,
+      expectedHoursForWorker(
+        employeeMap.get(row.employeeId),
+        range.start,
+        range.end,
+        orgStandards,
+      ),
+    ]),
   );
   const eligible = selectedIds.filter((id) => {
     const employee = employeeMap.get(id);
@@ -240,7 +253,10 @@ export function MonthlyTimesheets({
                 <Button
                   onClick={() =>
                     onEditWeek({
-                      week: weekDates(localCalendarDate(new Date()))[0]!,
+                      week: weekDates(
+                        localCalendarDate(new Date()),
+                        orgStandards,
+                      )[0]!,
                     })
                   }
                 >
@@ -416,7 +432,7 @@ export function MonthlyTimesheets({
             month={month}
             monthEnd={range.end}
             today={today}
-            standards={standards(organization.meta_json)}
+            standards={orgStandards}
             rows={rows}
             leaves={leaves.data ?? []}
             loading={query.isPending || (rosterEnabled && roster.isPending)}
@@ -426,10 +442,17 @@ export function MonthlyTimesheets({
               void roster.refetch();
             }}
             onOpen={setDetail}
+            onOpenDate={(row, date) =>
+              onEditWeek({
+                week: weekDates(date, orgStandards)[0]!,
+                employee: row.employeeId,
+              })
+            }
           />
         ) : (
         <MonthlyReviewTable
           rows={rows}
+          expectedHours={expectedHours}
           selectedEmployeeIds={selectedIds}
           onSelectedEmployeeIdsChange={setSelectedIds}
           onReview={setDetail}
@@ -556,11 +579,12 @@ export function MonthlyTimesheets({
         {detail && (
           <MonthlyDetail
             row={detail}
+            expectedHours={expectedHours[detail.employeeId]}
             close={() => setDetail(undefined)}
             onEditWeek={(entry) => {
               setDetail(undefined);
               onEditWeek({
-                week: weekDates(entry.work_date)[0]!,
+                week: weekDates(entry.work_date, orgStandards)[0]!,
                 employee: entry.employee_id,
                 project: entry.project_id ?? undefined,
               });

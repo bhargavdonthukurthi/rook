@@ -38,10 +38,37 @@ export function EmployeeWorkspace({ context }: { context: RequestContext }) {
       currency: "USD",
       business_type: "custom",
       plan_id: "starter",
-      // The week editor reads the standard day and week from here.
+      // The week editor reads the standard day, week, schedule and caps from here.
       meta_json: {
         standard_hours_per_day: me.data.standards.daily,
         standard_hours_per_week: me.data.standards.weekly,
+        ...(me.data.standards.work_week_schedule
+          ? { work_week_schedule: me.data.standards.work_week_schedule }
+          : {}),
+        ...(me.data.standards.week_start_day !== undefined
+          ? { week_start_day: me.data.standards.week_start_day }
+          : {}),
+        ...(me.data.standards.work_days
+          ? { work_days_of_week: me.data.standards.work_days }
+          : {}),
+        ...(me.data.standards.max_daily !== undefined
+          ? { max_hours_per_day: me.data.standards.max_daily }
+          : {}),
+        ...(me.data.standards.max_weekly !== undefined
+          ? { max_hours_per_week: me.data.standards.max_weekly }
+          : {}),
+        ...(me.data.standards.max_enforcement
+          ? { max_hours_enforcement: me.data.standards.max_enforcement }
+          : {}),
+        ...(me.data.standards.allow_rest_day_logging !== undefined
+          ? { allow_rest_day_logging: me.data.standards.allow_rest_day_logging }
+          : {}),
+        ...(me.data.standards.overtime_mode
+          ? { overtime_calculation_mode: me.data.standards.overtime_mode }
+          : {}),
+        ...(me.data.standards.overtime_multiplier !== undefined
+          ? { overtime_multiplier: me.data.standards.overtime_multiplier }
+          : {}),
       },
     };
     return {

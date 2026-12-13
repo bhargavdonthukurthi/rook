@@ -1,6 +1,6 @@
 import { ErrorState, LoadingState, statusLabel } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
-import { isRestDay, sumHours, type Standards, type Timesheet } from "./model";
+import { isRestDate, sumHours, type Standards, type Timesheet } from "./model";
 import { leaveLabel, leaveOn, type Leave } from "./leave-model";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 
@@ -20,7 +20,7 @@ function monthDays(month: string, end: string, s: Standards): Day[] {
       date,
       day: i + 1,
       weekday: ["M", "T", "W", "T", "F", "S", "S"][index]!,
-      rest: isRestDay(index, s),
+      rest: isRestDate(date, s),
     };
   });
 }
@@ -41,6 +41,7 @@ export function MonthlyCalendar({
   error,
   onRetry,
   onOpen,
+  onOpenDate,
 }: {
   month: string;
   monthEnd: string;
@@ -52,6 +53,7 @@ export function MonthlyCalendar({
   error?: string;
   onRetry?: () => void;
   onOpen: (row: MonthlyEmployeeRow) => void;
+  onOpenDate?: (row: MonthlyEmployeeRow, date: string) => void;
 }) {
   if (loading) return <LoadingState label="Loading month" rows={5} />;
   if (error) return <ErrorState title="Month could not load" description={error} onRetry={onRetry} />;
@@ -122,6 +124,7 @@ export function MonthlyCalendar({
                     : ot > 0 ? "is-overtime"
                     : hours >= standards.daily ? "is-full"
                     : "is-part";
+                  const clickable = hours > 0 || (missing && !!onOpenDate);
                   return (
                     <td
                       key={d.date}
@@ -129,9 +132,18 @@ export function MonthlyCalendar({
                       title={
                         hours > 0
                           ? `${row.name}, ${d.date}: ${formatHours(hours)}${ot > 0 ? ` (${formatHours(ot)} overtime)` : ""}, ${statusLabel("timesheet", status)}`
+                          : missing
+                            ? `${row.name}, ${d.date}: No hours logged (click to log week)`
+                            : undefined
+                      }
+                      onClick={
+                        clickable
+                          ? () =>
+                              onOpenDate && hours <= 0
+                                ? onOpenDate(row, d.date)
+                                : onOpen(row)
                           : undefined
                       }
-                      onClick={hours > 0 ? () => onOpen(row) : undefined}
                     >
                       {hours > 0 ? (
                         <>

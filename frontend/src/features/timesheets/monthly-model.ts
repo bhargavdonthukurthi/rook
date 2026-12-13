@@ -1,5 +1,6 @@
 import type { Employee } from "../employees/public";
-import { sumHours, type Timesheet } from "./model";
+import { countWorkdays } from "./leave-model";
+import { sumHours, type Standards, type Timesheet } from "./model";
 export type MonthlyEmployeeRow = {
   employeeId: number;
   name: string;
@@ -9,6 +10,24 @@ export type MonthlyEmployeeRow = {
   total: number;
   statusCounts: Record<string, number>;
 };
+/**
+ * Prorated expected working hours for a worker in a month: bounds workdays to
+ * `[max(monthStart, joining_date), min(monthEnd, leaving_date)]`.
+ */
+export function expectedHoursForWorker(
+  employee: Pick<Employee, "joining_date" | "leaving_date"> | undefined,
+  monthStart: string,
+  monthEnd: string,
+  s: Standards,
+): number {
+  const joined = employee?.joining_date?.slice(0, 10) ?? "";
+  const left = employee?.leaving_date?.slice(0, 10) ?? "";
+  const effectiveStart =
+    joined && joined > monthStart ? joined : monthStart;
+  const effectiveEnd = left && left < monthEnd ? left : monthEnd;
+  if (effectiveStart > effectiveEnd) return 0;
+  return sumHours([countWorkdays(effectiveStart, effectiveEnd, s) * s.daily]);
+}
 export function monthRange(month: string): { start: string; end: string } {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
     throw new Error("Use a valid month (YYYY-MM).");

@@ -108,10 +108,6 @@ const preferencesFieldLabels: Record<string, string> = {
   default_payment_terms: "Default payment terms",
   default_due_days: "Default due days",
   fiscal_year_start_month: "Fiscal year start",
-  standard_hours_per_day: "Standard hours per day",
-  standard_hours_per_week: "Standard hours per week",
-  work_week_schedule: "Work week calendar",
-  overtime_multiplier: "Overtime multiplier",
   terms_conditions: "Standard terms & conditions",
   bank_details: "Settlement account",
 };
@@ -810,34 +806,30 @@ export function PreferencesSection() {
           </div>
         </SettingsCard>
 
-        {(billingOrSalesEnabled || capabilities.canManageWorkforce) && (
+        {billingOrSalesEnabled && (
           <SettingsCard
             settingId="general-operations"
             title="Operational & Payment Defaults"
-            description="Standard payment terms, due days, and weekly working hours."
+            description="Standard payment terms, invoice due days, and fiscal year defaults."
           >
             <div className="space-y-4">
-              {billingOrSalesEnabled && (
-                <RHFTextarea
-                  control={form.control}
-                  name="default_payment_terms"
-                  label="Default payment terms"
-                  inputProps={{
-                    placeholder: "Payment is due within 15 days of invoice date.",
-                    rows: 2,
-                  }}
-                />
-              )}
+              <RHFTextarea
+                control={form.control}
+                name="default_payment_terms"
+                label="Default payment terms"
+                inputProps={{
+                  placeholder: "Payment is due within 15 days of invoice date.",
+                  rows: 2,
+                }}
+              />
               <div className="settings-field-grid">
-                {billingOrSalesEnabled && (
-                  <RHFField
-                    control={form.control}
-                    name="default_due_days"
-                    label="Default due days"
-                    hint="Days from issue to due date."
-                    inputProps={{ placeholder: "15" }}
-                  />
-                )}
+                <RHFField
+                  control={form.control}
+                  name="default_due_days"
+                  label="Default due days"
+                  hint="Days from issue to due date."
+                  inputProps={{ placeholder: "15" }}
+                />
                 <RHFSelect
                   control={form.control}
                   name="fiscal_year_start_month"
@@ -848,55 +840,6 @@ export function PreferencesSection() {
                   }))}
                 />
               </div>
-              {capabilities.canManageWorkforce && (
-                <>
-                  <div className="settings-field-grid">
-                    <RHFField
-                      control={form.control}
-                      name="standard_hours_per_day"
-                      label="Standard hours per day"
-                      inputProps={{ placeholder: "8" }}
-                    />
-                    <RHFField
-                      control={form.control}
-                      name="standard_hours_per_week"
-                      label="Standard hours per week"
-                      inputProps={{ placeholder: "40" }}
-                    />
-                  </div>
-                  <div className="settings-field-grid">
-                    <RHFSelect
-                      control={form.control}
-                      name="work_week_schedule"
-                      label="Work week calendar"
-                      options={[
-                        { value: "mon_fri", label: "Monday – Friday (5 Days)" },
-                        {
-                          value: "sun_thu",
-                          label: "Sunday – Thursday (Gulf 5 Days)",
-                        },
-                        { value: "mon_sat", label: "Monday – Saturday (6 Days)" },
-                      ]}
-                    />
-                    <RHFSelect
-                      control={form.control}
-                      name="overtime_multiplier"
-                      label="Overtime multiplier"
-                      options={[
-                        { value: "1.25", label: "1.25x Base Pay" },
-                        { value: "1.5", label: "1.50x Standard Overtime" },
-                        { value: "2.0", label: "2.00x Double Time / Holiday" },
-                      ]}
-                    />
-                  </div>
-                  <RHFCheckbox
-                    control={form.control}
-                    name="team_lead_approval"
-                    label="Let team leads approve their team's timesheets"
-                    hint="A worker who has people reporting to them can approve or reject those people's submitted hours from My timesheet."
-                  />
-                </>
-              )}
               {contractOrQuoteEnabled && (
                 <RHFTextarea
                   control={form.control}

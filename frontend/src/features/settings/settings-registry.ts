@@ -9,6 +9,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Building2,
+  Clock,
   CreditCard,
   Database,
   FileSpreadsheet,
@@ -133,13 +134,13 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
   {
     id: "general",
     label: "General Preferences",
-    subtitle: "Document numbering, work week & settlement bank details",
+    subtitle: "Currency, document numbering & settlement bank details",
     icon: SlidersHorizontal,
     scope: "common",
     group: "business",
     groupTitle: "Business",
     keywords:
-      "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift email smtp",
+      "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift payment terms due days",
   },
   {
     id: "email",
@@ -195,6 +196,21 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     },
     keywords:
       "taxes vat tax rates rules gst exemptions fta zatca 5% 15% 18% calculation taxable",
+  },
+  {
+    id: "workforce",
+    label: "Timesheets & Payroll",
+    subtitle: "Workweek calendar, daily/weekly hour caps, overtime & approvals",
+    icon: Clock,
+    scope: "module",
+    group: "operations",
+    groupTitle: "Operations",
+    requiredModules: ["timesheets", "payroll", "employees"],
+    requiredCapabilities: {
+      anyOf: ["timesheets", "payroll", "employees"],
+    },
+    keywords:
+      "timesheets payroll workweek working days sun thu mon fri mon sat week start standard hours max hours daily cap weekly limit overtime multiplier rest day override approval",
   },
 
   // Group: Workspace

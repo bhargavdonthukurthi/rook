@@ -104,6 +104,12 @@ const publicDetails = new Set([
   "Another template just became the default for this kind; reload and try again",
   "This template is for the other document type",
   TEMPLATE_CATEGORY_DETAIL,
+  // Workforce timesheet & payroll period locks / schedule rules.
+  "Period locked by approved payroll run",
+  "Period locked: locked timesheets cannot be modified",
+  "Period locked: locked timesheets cannot be deleted",
+  "week_start must be a Monday",
+  "week_start must be a Sunday",
 ]);
 // A stale template (409) is worded for people instead of repeating the server's "reload it and try again".
 const rewrittenDetails = new Map<string, string>([
@@ -167,9 +173,82 @@ function templateProblems(detail: unknown): string | undefined {
     return undefined;
   return `This template has problems: ${(detail as string[]).join("; ")}.`;
 }
+export type StructuredPolicyDetail = {
+  code:
+    | "CAP_EXCEEDED"
+    | "WEEK_CAP_EXCEEDED"
+    | "OVERRIDE_REASON_REQUIRED"
+    | "REST_DAY_RESTRICTED";
+  date?: string;
+  row_index?: number | null;
+  field?: string;
+  attempted_total?: number;
+  max_allowed?: number;
+  message: string;
+};
+
+function parseStructuredPolicyDetail(
+  detail: unknown,
+): StructuredPolicyDetail | undefined {
+  if (!detail || typeof detail !== "object" || Array.isArray(detail))
+    return undefined;
+  const obj = detail as Record<string, unknown>;
+  const code = obj.code;
+  if (
+    code !== "CAP_EXCEEDED" &&
+    code !== "WEEK_CAP_EXCEEDED" &&
+    code !== "OVERRIDE_REASON_REQUIRED" &&
+    code !== "REST_DAY_RESTRICTED"
+  )
+    return undefined;
+  const date =
+    typeof obj.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(obj.date)
+      ? obj.date
+      : undefined;
+  const row_index =
+    typeof obj.row_index === "number" &&
+    Number.isInteger(obj.row_index) &&
+    obj.row_index >= 0
+      ? obj.row_index
+      : null;
+  const attempted_total =
+    typeof obj.attempted_total === "number" &&
+    Number.isFinite(obj.attempted_total)
+      ? obj.attempted_total
+      : undefined;
+  const max_allowed =
+    typeof obj.max_allowed === "number" && Number.isFinite(obj.max_allowed)
+      ? obj.max_allowed
+      : undefined;
+  const field =
+    typeof obj.field === "string" &&
+    /^[a-zA-Z0-9_.[\]]{1,64}$/.test(obj.field)
+      ? obj.field
+      : undefined;
+  const at = date ? ` on ${date}` : "";
+  const message =
+    code === "REST_DAY_RESTRICTED"
+      ? `Rest-day logging is turned off by workspace policy${at}.`
+      : code === "OVERRIDE_REASON_REQUIRED"
+        ? `Exceeds configured limit${max_allowed != null ? ` (${max_allowed}h)` : ""}${at}. Provide an override reason to save.`
+        : code === "WEEK_CAP_EXCEEDED"
+          ? `Weekly total${attempted_total != null ? ` of ${attempted_total}h` : ""} exceeds maximum allowed limit${max_allowed != null ? ` of ${max_allowed}h` : ""}.`
+          : `Daily total${attempted_total != null ? ` of ${attempted_total}h` : ""}${at} exceeds maximum allowed limit${max_allowed != null ? ` of ${max_allowed}h` : ""}.`;
+  return {
+    code,
+    date,
+    row_index,
+    field,
+    attempted_total,
+    max_allowed,
+    message,
+  };
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly structuredDetail?: StructuredPolicyDetail;
   readonly requestId?: string;
   constructor(
     status: number,
@@ -177,6 +256,7 @@ export class ApiError extends Error {
     fields: Record<string, string> = {},
     options?: ErrorOptions,
     requestId?: string,
+    structuredDetail?: StructuredPolicyDetail,
   ) {
     super(
       message ?? messages[status] ?? "The request failed. Please try again.",
@@ -185,6 +265,7 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = Object.freeze(fields);
+    this.structuredDetail = structuredDetail;
     this.requestId = requestId;
   }
   static from(status: number, data: unknown, requestId?: string): ApiError {
@@ -193,6 +274,19 @@ export class ApiError extends Error {
         ? data.detail
         : undefined;
     const fields: Record<string, string> = {};
+    if (status === 422) {
+      const policyDetail = parseStructuredPolicyDetail(detail);
+      if (policyDetail) {
+        return new ApiError(
+          status,
+          policyDetail.message,
+          fields,
+          undefined,
+          requestId,
+          policyDetail,
+        );
+      }
+    }
     if (status === 422 && Array.isArray(detail))
       for (const entry of detail) {
         if (!entry || !Array.isArray(entry.loc) || entry.loc[0] !== "body")

@@ -1,5 +1,5 @@
 import { dateOnlySchema } from "../../domain/dates";
-import { weekDates } from "./model";
+import { weekDates, type Standards } from "./model";
 
 /** Query parameter names shared by both timesheet views. */
 export const VIEW_PARAM = "view";
@@ -8,10 +8,14 @@ export const MONTH_PARAM = "month";
 /** `?layout=calendar` shows the monthly review as a day-by-day grid instead of the list. */
 export const LAYOUT_PARAM = "layout";
 
-/** `?week=YYYY-MM-DD` resolves to that week's Monday; anything invalid falls back to the current week. */
-export function parseWeekParam(raw: string | null, today: string): string {
+/** `?week=YYYY-MM-DD` resolves to that week's start day; anything invalid falls back to the current week. */
+export function parseWeekParam(
+  raw: string | null,
+  today: string,
+  s?: Pick<Standards, "weekStartDay" | "workWeekSchedule"> | 0 | 6,
+): string {
   const parsed = raw ? dateOnlySchema.safeParse(raw) : undefined;
-  return weekDates(parsed?.success ? parsed.data : today)[0]!;
+  return weekDates(parsed?.success ? parsed.data : today, s)[0]!;
 }
 
 /** `?month=YYYY-MM` is kept only when it is a real calendar month; otherwise the current month is used. */

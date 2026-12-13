@@ -12,10 +12,13 @@ import {
   parseHours,
   sumHours,
   isRestDay,
+  isRestDate,
+  timesheetSummarySchema,
   weekFormSchema,
   formatDayHeading,
   formatShortDate,
 } from "./model";
+import { sanitizePastedCell, parseClipboardBlock } from "./week-grid";
 const row = (hours: string[], projectId: number | null = 5) => ({
   key: String(projectId),
   projectId,
@@ -255,4 +258,49 @@ describe("planCopyWeek", () => {
   it("ignores previous rows with no hours", () => {
     expect(planCopyWeek([row(5, week())], [row(5, week("0", ""))], none).copied).toBe(0);
   });
+});
+
+test("Sun–Thu Gulf schedule starts weeks on Sunday and marks Fri/Sat as rest days", () => {
+  const s = standards({ country: "AE", work_week_schedule: "sun_thu" });
+  expect(s.weekStartDay).toBe(6);
+  // 2026-03-04 is Wednesday -> week runs 2026-03-01 (Sun) .. 2026-03-07 (Sat)
+  expect(weekDates("2026-03-04", s)).toEqual([
+    "2026-03-01",
+    "2026-03-02",
+    "2026-03-03",
+    "2026-03-04",
+    "2026-03-05",
+    "2026-03-06",
+    "2026-03-07",
+  ]);
+  expect(isRestDay(0, s)).toBe(false); // Sun
+  expect(isRestDay(4, s)).toBe(false); // Thu
+  expect(isRestDay(5, s)).toBe(true); // Fri
+  expect(isRestDay(6, s)).toBe(true); // Sat
+  expect(isRestDate("2026-03-06", s)).toBe(true); // Fri
+  expect(isRestDate("2026-03-08", s)).toBe(false); // Sun
+});
+
+test("timesheetSummarySchema parses canonical keys and normalizes legacy summary keys", () => {
+  const parsed = timesheetSummarySchema.parse({
+    total_entries: 3,
+    total_hours: 24,
+    regular_hours: 24,
+    overtime_hours: 0,
+    billable_hours: 24,
+    non_billable_hours: 0,
+    billable_amount_minor: 0,
+    by_status: { APPROVED: 3 },
+  });
+  expect(parsed.entries_count).toBe(3);
+  expect(parsed.status_breakdown).toEqual({ APPROVED: 3 });
+});
+
+test("clipboard sanitization strips units and whitespace", () => {
+  expect(sanitizePastedCell(" 8.5 hrs ")).toBe("8.5");
+  expect(sanitizePastedCell("$7:30")).toBe("7:30");
+  expect(parseClipboardBlock(" 8h \t 7.5 hrs \n 6 \t 4h ")).toEqual([
+    ["8", "7.5"],
+    ["6", "4"],
+  ]);
 });

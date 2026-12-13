@@ -599,3 +599,68 @@ async fn terminated_worker_cannot_access_portal() {
         .await;
     assert_ne!(response.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn uae_sun_thu_org_accepts_sunday_week_start_and_enforces_caps() {
+    let h = Harness::new().await;
+    let worker = onboard(&h, "gulf.worker@example.com").await;
+    exec(
+        &h,
+        "UPDATE orgs SET meta_json = '{\"country\":\"AE\",\"work_week_schedule\":\"sun_thu\",\"max_hours_per_day\":10,\"max_hours_enforcement\":\"hard_block\"}' WHERE id = 1",
+    )
+    .await;
+
+    let me = json_of(&h.call("GET", &format!("{ORG}/me"), Some(worker), None).await.text);
+    assert_eq!(me["standards"]["work_week_schedule"], "sun_thu");
+    assert_eq!(me["standards"]["week_start_day"], 6);
+    assert_eq!(me["standards"]["max_daily"], 10.0);
+    let sun_week = me["editable_weeks"][0].as_str().unwrap().to_string();
+    let sun_date = chrono::NaiveDate::parse_from_str(&sun_week, "%Y-%m-%d").unwrap();
+    assert_eq!(sun_date.weekday(), chrono::Weekday::Sun);
+
+    // Over-cap 11h returns 422 CAP_EXCEEDED cleanly.
+    let over = h
+        .call(
+            "POST",
+            &format!("{ORG}/me/timesheets/week"),
+            Some(worker),
+            Some(
+                &json!({
+                    "week_start": sun_week,
+                    "entries": [{ "work_date": sun_week, "total_hours": 11.0, "row_index": 0 }],
+                    "delete_ids": []
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(over.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", over.text);
+    assert_eq!(json_of(&over.text)["detail"]["code"], "CAP_EXCEEDED");
+
+    // Within-cap 8h on Sunday saves and submits.
+    let ok = h
+        .call(
+            "POST",
+            &format!("{ORG}/me/timesheets/week"),
+            Some(worker),
+            Some(
+                &json!({
+                    "week_start": sun_week,
+                    "entries": [{ "work_date": sun_week, "total_hours": 8.0, "row_index": 0 }],
+                    "delete_ids": []
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.text);
+    let submit = h
+        .call(
+            "POST",
+            &format!("{ORG}/me/timesheets/submit"),
+            Some(worker),
+            Some(&json!({ "week_start": sun_week }).to_string()),
+        )
+        .await;
+    assert_eq!(submit.status, StatusCode::OK, "{}", submit.text);
+}

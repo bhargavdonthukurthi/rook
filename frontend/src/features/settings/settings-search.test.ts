@@ -147,4 +147,24 @@ describe("searchSettings internal index", () => {
       }),
     ).toEqual([]);
   });
+
+  test("indexes Timesheets & Payroll workweek and max-hours settings when workforce modules are enabled", () => {
+    const maxCap = searchSettings("max hours", {
+      orgId: 21,
+      modules: [...presets.subcontractor.modules, "employees", "timesheets"],
+      organization: uaeSubcontractorOrg,
+      role: "owner",
+    });
+    expect(maxCap.some((r) => r.sectionId === "workforce")).toBe(true);
+    expect(maxCap[0]?.href).toContain("/org/21/settings/workforce?focus=workforce-hours-caps");
+
+    expect(
+      searchSettings("max hours", {
+        orgId: 21,
+        modules: ["invoices", "clients"],
+        organization: uaeSubcontractorOrg,
+        role: "owner",
+      }),
+    ).toEqual([]);
+  });
 });
