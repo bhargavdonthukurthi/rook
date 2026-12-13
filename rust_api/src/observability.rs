@@ -275,7 +275,8 @@ async fn forward_to_axiom(mut receiver: mpsc::Receiver<Value>, config: AxiomConf
             .post(&config.endpoint)
             .bearer_auth(&config.token)
             .header("X-Axiom-Dataset", &config.dataset)
-            .json(&payload)
+            .header("Content-Type", "application/json")
+            .body(payload.to_string())
             .send()
             .await;
         let failed = match result {
