@@ -21,11 +21,16 @@ test("Payment modes section renders channels, toggles methods, and saves to orga
     }),
   );
 
-  const { user } = await coreSetup("/org/21/settings/payments", "owner", [
-    "clients",
-    "customer_accounts",
-    "sales",
-  ]);
+  const { user } = await coreSetup(
+    "/org/21/settings/payments",
+    "owner",
+    ["clients", "customer_accounts", "sales"],
+    {
+      ...coreOrg,
+      currency: "INR",
+      meta_json: { country: "IN" },
+    },
+  );
   expect(
     await screen.findByRole("heading", {
       level: 2,
@@ -57,7 +62,16 @@ test("Payment modes section renders channels, toggles methods, and saves to orga
 });
 
 test("Accounting section renders Tally XML and Daybook download cards", async () => {
-  await coreSetup("/org/21/settings/accounting", "owner");
+  await coreSetup(
+    "/org/21/settings/accounting",
+    "owner",
+    ["clients", "invoices", "sales", "customer_accounts", "payments", "suppliers"],
+    {
+      ...coreOrg,
+      currency: "INR",
+      meta_json: { country: "IN" },
+    },
+  );
   expect(
     await screen.findByRole("heading", {
       name: "Accounting & Tally Prime integration",
@@ -107,11 +121,16 @@ test("UAE organization hides Indian UPI/Khata/Tally/GST labels across Payment mo
     /\b(GST|CGST|SGST|IGST|GSTIN|GSTR-1|PhonePe|Paytm|BHIM|Khata)\b/i,
   );
 
-  await coreSetup("/org/21/settings/accounting", "owner", undefined, {
-    ...coreOrg,
-    currency: "AED",
-    meta_json: { country: "AE" },
-  });
+  await coreSetup(
+    "/org/21/settings/accounting",
+    "owner",
+    ["clients", "invoices", "sales", "customer_accounts", "payments", "suppliers"],
+    {
+      ...coreOrg,
+      currency: "AED",
+      meta_json: { country: "AE" },
+    },
+  );
   expect(
     await screen.findByRole("heading", {
       name: "Accounting & UAE VAT exports",

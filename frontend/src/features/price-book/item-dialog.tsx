@@ -37,6 +37,7 @@ import { useWriteKey } from "../../api/idempotency";
 import { useAuth } from "../../auth/provider";
 import { canSeeCost } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   itemFieldLabels,
   itemFormDefaults,
@@ -49,6 +50,7 @@ import {
   categoryOptions,
   gstBreakdownText,
   normalizeUnit,
+  uaeVatBreakdownText,
   unitOptions,
 } from "./item-options";
 import { ItemPricesByList } from "./item-price-lists";
@@ -86,6 +88,9 @@ export function ItemDialog({
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
   const currency = organization.currency;
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const isIndia = jurisdiction === "india" || (!isUae && currency === "INR");
   const showCost = canSeeCost(role);
   const categories = useItemCategories();
   const form = useForm<ItemForm>({
@@ -424,36 +429,57 @@ export function ItemDialog({
           <RHFField
             control={form.control}
             name="tax_rate"
-            label={itemFieldLabels.tax_rate}
+            label={isUae ? "VAT rate (%)" : itemFieldLabels.tax_rate}
             hint={
-              gstBreakdownText(taxRate) ??
-              "Tax % or GST slab (e.g. 0, 5, 12, 18, 28)."
+              isUae
+                ? (uaeVatBreakdownText(taxRate) ??
+                  "UAE VAT rate (e.g. 5 for standard, 0 for zero-rated/exempt).")
+                : isIndia
+                  ? (gstBreakdownText(taxRate) ??
+                    "Tax % or GST slab (e.g. 0, 5, 12, 18, 28).")
+                  : "Tax percentage applied when billing this item."
             }
             inputProps={{
               inputMode: "decimal",
-              placeholder: "e.g. 18",
-              list: "gst-slabs-list",
+              placeholder: isUae ? "e.g. 5" : isIndia ? "e.g. 18" : "e.g. 10",
+              ...(isUae
+                ? { list: "uae-vat-slabs-list" }
+                : isIndia
+                  ? { list: "gst-slabs-list" }
+                  : {}),
             }}
           />
-          <datalist id="gst-slabs-list">
-            <option value="0">0% GST (Exempt)</option>
-            <option value="5">5% GST (2.5% CGST + 2.5% SGST)</option>
-            <option value="12">12% GST (6% CGST + 6% SGST)</option>
-            <option value="18">18% GST (9% CGST + 9% SGST)</option>
-            <option value="28">28% GST (14% CGST + 14% SGST)</option>
-          </datalist>
+          {isUae && (
+            <datalist id="uae-vat-slabs-list">
+              <option value="5">5% Standard UAE VAT</option>
+              <option value="0">0% Zero-rated / Exempt</option>
+            </datalist>
+          )}
+          {isIndia && (
+            <datalist id="gst-slabs-list">
+              <option value="0">0% GST (Exempt)</option>
+              <option value="5">5% GST (2.5% CGST + 2.5% SGST)</option>
+              <option value="12">12% GST (6% CGST + 6% SGST)</option>
+              <option value="18">18% GST (9% CGST + 9% SGST)</option>
+              <option value="28">28% GST (14% CGST + 14% SGST)</option>
+            </datalist>
+          )}
         </div>
-        <RHFField
-          control={form.control}
-          name="hsn_code"
-          label={isService ? "SAC Code" : itemFieldLabels.hsn_code}
-          hint={
-            isService
-              ? "Service Accounting Code for GST invoice lines (e.g. 9983)."
-              : "HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
-          }
-          inputProps={{ placeholder: isService ? "e.g. 9983" : "e.g. 8471" }}
-        />
+        {(!isUae || Boolean(form.getValues("hsn_code"))) && (
+          <RHFField
+            control={form.control}
+            name="hsn_code"
+            label={isService ? "SAC Code" : itemFieldLabels.hsn_code}
+            hint={
+              isIndia
+                ? isService
+                  ? "Service Accounting Code for GST invoice lines (e.g. 9983)."
+                  : "HSN or SAC code for GST invoice lines (e.g. 8471, 9983)."
+                : "Optional commodity / customs tariff code."
+            }
+            inputProps={{ placeholder: isService ? "e.g. 9983" : "e.g. 8471" }}
+          />
+        )}
         {!isService && (
           <div className="sm:col-span-2">
             <RHFCheckbox

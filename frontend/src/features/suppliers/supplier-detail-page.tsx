@@ -55,6 +55,7 @@ import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
+import { orgTaxJurisdiction, shortTaxIdLabel } from "../../domain/sales-tax";
 import { parseBankDetails } from "../../domain/bank-details";
 import { maskSecret } from "../employees/public";
 import { safeMessage } from "../../api/errors";
@@ -366,6 +367,7 @@ export default function SupplierDetailPage() {
     },
   ];
 
+  const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const hasSensitiveTax = Boolean(supplier.tax_id.trim());
   const profileItems: DetailGridItem[] = [
     { label: "Supplier name", value: supplier.name },
@@ -379,14 +381,14 @@ export default function SupplierDetailPage() {
     { label: "Payment terms", value: `${supplier.payment_terms_days} days` },
     hasSensitiveTax
       ? {
-          label: "Tax / GST ID",
+          label: taxLabel,
           kind: "masked",
           mask: maskSecret(supplier.tax_id),
           revealedValue: taxRevealed ? (
             <span className="detail-field-mono">{supplier.tax_id}</span>
           ) : undefined,
         }
-      : { label: "Tax / GST ID", empty: true },
+      : { label: taxLabel, empty: true },
     {
       label: "Address",
       value: supplier.address ? (

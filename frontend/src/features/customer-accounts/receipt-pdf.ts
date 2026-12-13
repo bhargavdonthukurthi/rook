@@ -875,18 +875,21 @@ export function deliveryChallanPdfSpec(
     sale.vehicle?.trim() ||
     extractNoteTag(sale.note, "Vehicle") ||
     "Customer Transport / Local Delivery";
+  const isUae = orgTaxJurisdiction(org) === "uae";
   const challanNo = sale.reference_no
     ? `DC-${sale.reference_no}`
     : `DC-${sale.id}`;
 
-  const registration = taxRegistrationLine(org.tax);
+  const registration = taxRegistrationLine(effectivePdfTax(org));
   const spec: Omit<PdfDocumentSpec, "blocks" | "page"> = {
     orgId: org.id,
-    title: "DELIVERY CHALLAN / PACKING SLIP",
+    title: isUae ? "DELIVERY NOTE / PACKING SLIP" : "DELIVERY CHALLAN / PACKING SLIP",
     reference: challanNo,
     branding: {
       orgId: org.id,
-      name: org.name.toUpperCase() || "DELIVERY CHALLAN",
+      name:
+        org.name.toUpperCase() ||
+        (isUae ? "DELIVERY NOTE" : "DELIVERY CHALLAN"),
       details: [
         ...[org.email, org.phone].filter(
           (v): v is string => typeof v === "string" && !!v,
@@ -897,14 +900,18 @@ export function deliveryChallanPdfSpec(
   };
 
   const blocks: PdfBlock[] = [
+    ...(!isUae
+      ? [
+          {
+            type: "text" as const,
+            text: "Issued under Rule 55 of CGST Rules, 2017 (Delivery Challan for transportation of goods without invoice)",
+            size: 8,
+          },
+        ]
+      : []),
     {
       type: "text",
-      text: "Issued under Rule 55 of CGST Rules, 2017 (Delivery Challan for transportation of goods without invoice)",
-      size: 8,
-    },
-    {
-      type: "text",
-      text: `Challan No: ${challanNo}  -  Date: ${sale.entry_date}`,
+      text: `${isUae ? "Delivery Note" : "Challan"} No: ${challanNo}  -  Date: ${sale.entry_date}`,
       bold: true,
     },
     ...(sale.reference_no && sale.reference_no !== challanNo
@@ -940,17 +947,27 @@ export function deliveryChallanPdfSpec(
       ? [{ type: "text" as const, text: `Phone: ${customer.phone}`, size: 9 }]
       : []),
     ...(buyerGstin
-      ? [{ type: "text" as const, text: `Buyer GSTIN: ${buyerGstin}`, size: 9 }]
+      ? [
+          {
+            type: "text" as const,
+            text: `${isUae ? "Buyer TRN" : "Buyer GSTIN"}: ${buyerGstin}`,
+            size: 9,
+          },
+        ]
       : []),
   ];
 
   if (sale.lines.length > 0) {
+    const isThermal = size === "thermal_80mm" || size === "thermal_58mm";
     blocks.push({
       type: "table",
       currency,
       table: customTable({
-        headers:
-          size === "thermal_80mm" || size === "thermal_58mm"
+        headers: isUae
+          ? isThermal
+            ? ["#", "ITEM", "QTY"]
+            : ["#", "ITEM / DESCRIPTION", "QUANTITY", "UNIT PRICE", "TOTAL AMOUNT"]
+          : isThermal
             ? ["#", "ITEM", "HSN", "QTY"]
             : [
                 "#",
@@ -960,8 +977,13 @@ export function deliveryChallanPdfSpec(
                 "UNIT PRICE",
                 "TOTAL AMOUNT",
               ],
-        columnWidths:
-          size === "thermal_80mm"
+        columnWidths: isUae
+          ? size === "thermal_80mm"
+            ? [20, 130, 55]
+            : size === "thermal_58mm"
+              ? [16, 90, 42]
+              : undefined
+          : size === "thermal_80mm"
             ? [20, 100, 45, 40]
             : size === "thermal_58mm"
               ? [16, 68, 32, 32]
@@ -983,7 +1005,18 @@ export function deliveryChallanPdfSpec(
           const qtyText = unit
             ? `${quantityLabel(line.quantity)} ${unit}`
             : quantityLabel(line.quantity);
-          return size === "thermal_80mm" || size === "thermal_58mm"
+          if (isUae) {
+            return isThermal
+              ? [String(idx + 1), line.description, qtyText]
+              : [
+                  String(idx + 1),
+                  line.description,
+                  qtyText,
+                  pdfAmount(line.unit_price_minor, currency),
+                  pdfAmount(line.amount_minor, currency),
+                ];
+          }
+          return isThermal
             ? [String(idx + 1), line.description, hsn, qtyText]
             : [
                 String(idx + 1),
@@ -1025,7 +1058,9 @@ export function deliveryChallanPdfSpec(
 
   blocks.push({
     type: "text",
-    text: "Declaration: Certified that the particulars given above are true and correct and the goods dispatched are as per specifications. This challan is valid for transit of goods without tax invoice as per GST rules.",
+    text: isUae
+      ? "Declaration: Certified that the particulars given above are true and correct and the goods dispatched are as per specifications."
+      : "Declaration: Certified that the particulars given above are true and correct and the goods dispatched are as per specifications. This challan is valid for transit of goods without tax invoice as per GST rules.",
     size: 7.5,
   });
 

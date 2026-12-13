@@ -10,6 +10,10 @@ import {
   isSettingAvailable,
   localizeSettingsSection,
 } from "../features/settings/settings-registry";
+import {
+  SETTINGS_SEARCH_ITEMS,
+  isInternalSettingAvailable,
+} from "../features/settings/settings-search";
 import { canEditNonRetail, canEditRecords, canUseCounter } from "../auth/permissions";
 
 /**
@@ -184,7 +188,12 @@ export function collectStaticSearchEntries(
   orgId: number | null,
   modules: readonly string[],
   role?: Role,
-  organization?: Pick<Organization, "meta_json"> | null,
+  organization?:
+    | (Pick<Organization, "meta_json"> & {
+        currency?: string;
+        business_type?: string;
+      })
+    | null,
 ): SearchEntry[] {
   if (orgId === null) return [];
   const base = `/org/${orgId}`;
@@ -193,9 +202,11 @@ export function collectStaticSearchEntries(
 
   // Settings sections driven directly from SETTINGS_REGISTRY so search never drifts from Settings nav
   if (settingsAllowedFor(role)) {
+    const sectionTitles = new Map<string, string>();
     for (const rawItem of SETTINGS_REGISTRY) {
       if (!isSettingAvailable(rawItem, modules, organization, role)) continue;
       const item = localizeSettingsSection(rawItem, organization);
+      sectionTitles.set(item.id, item.label);
       entries.push({
         id: `settings:${item.id}`,
         group: "Settings",
@@ -203,6 +214,19 @@ export function collectStaticSearchEntries(
         detail: item.subtitle,
         href: `${base}/settings/${item.id}`,
         keywords: item.keywords,
+      });
+    }
+    for (const internalItem of SETTINGS_SEARCH_ITEMS) {
+      if (!isInternalSettingAvailable(internalItem, modules, organization, role)) {
+        continue;
+      }
+      entries.push({
+        id: `setting:${internalItem.id}`,
+        group: "Setting",
+        label: internalItem.title,
+        detail: `${sectionTitles.get(internalItem.sectionId) ?? internalItem.sectionId} — ${internalItem.description}`,
+        href: `${base}/settings/${internalItem.sectionId}?focus=${encodeURIComponent(internalItem.anchorId)}`,
+        keywords: internalItem.synonyms.join(" "),
       });
     }
   }

@@ -15,6 +15,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import type { Client } from "../../api/resource-schemas";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   clientDefaults,
   clientDialogFormSchema,
@@ -180,8 +181,20 @@ export function ClientDialog({
         <RHFField
           control={form.control}
           name="tax_id"
-          label={fieldLabels.tax_id}
-          hint="GST, VAT or TRN number. Printed on this client's invoices and quotes."
+          label={
+            orgTaxJurisdiction(organization) === "uae"
+              ? "TRN"
+              : orgTaxJurisdiction(organization) === "india"
+                ? "GSTIN"
+                : fieldLabels.tax_id
+          }
+          hint={
+            orgTaxJurisdiction(organization) === "uae"
+              ? "15-digit UAE TRN printed on invoices and quotes."
+              : orgTaxJurisdiction(organization) === "india"
+                ? "15-character GSTIN printed on tax invoices and quotes."
+                : "Tax registration number printed on this client's invoices and quotes."
+          }
           inputProps={{ maxLength: 50 }}
         />
         <div className="sm:col-span-2">

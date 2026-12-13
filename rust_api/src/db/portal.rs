@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
+
 use base64::{Engine as _, engine::general_purpose};
 use libsql::{Connection, Value as LibsqlValue};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rand::RngCore;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -14,6 +17,7 @@ use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
 use crate::db::row::row_to_json;
 use crate::error::AppError;
+use crate::storage::{ObjectStorage, detect_raster_image_mime};
 
 #[derive(Debug, Deserialize)]
 pub struct CreateShareLinkPayload {
@@ -221,6 +225,7 @@ struct ShareTarget {
     entity_type: String,
     entity_id: i64,
     allow_payment: bool,
+    expires_at: Option<String>,
 }
 
 async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<ShareTarget, AppError> {
@@ -270,19 +275,164 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
             .unwrap_or_default(),
         entity_id: r.get_value(3)?.as_integer().copied().unwrap_or(0),
         allow_payment: r.get_value(4)?.as_integer().copied().unwrap_or(0) != 0,
+        expires_at: r
+            .get_value(5)?
+            .as_text()
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty()),
     })
 }
 
-async fn public_org_profile(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
+async fn public_org_profile(
+    conn: &Connection,
+    org_id: i64,
+    raw_token: &str,
+) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
-            "SELECT name, name_arabic, logo_url, brand_color, tax_id, address, phone, email, bank_details, currency \
+            "SELECT name, name_arabic, logo_url, brand_color, tax_id, registration_number, address, phone, email, website, bank_details, currency \
              FROM orgs WHERE id = ?",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
     let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    row_to_json(&r)
+    let mut obj = match row_to_json(&r)? {
+        JsonValue::Object(map) => map,
+        other => return Ok(other),
+    };
+    let has_logo = obj
+        .remove("logo_url")
+        .and_then(|v| v.as_str().map(|s| !s.trim().is_empty()))
+        .unwrap_or(false);
+    obj.insert("has_logo".to_string(), JsonValue::Bool(has_logo));
+    let portal_logo_path = if has_logo {
+        let encoded_token = utf8_percent_encode(raw_token.trim(), NON_ALPHANUMERIC).to_string();
+        JsonValue::String(format!("/api/v1/public/portal/{}/logo", encoded_token))
+    } else {
+        JsonValue::Null
+    };
+    obj.insert("portal_logo_path".to_string(), portal_logo_path);
+    Ok(JsonValue::Object(obj))
+}
+
+#[derive(Default)]
+struct CurrencyBucket {
+    invoiced_minor: i64,
+    credited_minor: i64,
+    paid_minor: i64,
+    retention_held_minor: i64,
+    balance_due_minor: i64,
+    open_count: i64,
+    overdue_count: i64,
+}
+
+fn compute_statement_currency_totals(
+    documents: &[JsonValue],
+    default_currency: &str,
+    today: &str,
+) -> Vec<JsonValue> {
+    let mut buckets: BTreeMap<String, CurrencyBucket> = BTreeMap::new();
+    for doc in documents {
+        let kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let currency = doc
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_currency)
+            .to_string();
+        let entry = buckets.entry(currency).or_default();
+        let total_minor = doc.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+        if kind == "credit_note" {
+            entry.credited_minor += total_minor;
+            continue;
+        }
+        if kind != "invoice" {
+            continue;
+        }
+        let paid_minor = doc.get("paid_minor").and_then(|v| v.as_i64()).unwrap_or(0);
+        let balance_due_minor = doc
+            .get("balance_due_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let retention_amount_minor = doc
+            .get("retention_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let retention_status = doc
+            .get("retention_status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("held");
+        let status = doc.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let due_date = doc.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
+
+        entry.invoiced_minor += total_minor;
+        entry.paid_minor += paid_minor;
+        entry.balance_due_minor += balance_due_minor;
+        if retention_amount_minor > 0 && retention_status != "released" {
+            entry.retention_held_minor += retention_amount_minor;
+        }
+        if balance_due_minor > 0 {
+            entry.open_count += 1;
+            if status == "overdue" || (!due_date.is_empty() && due_date < today) {
+                entry.overdue_count += 1;
+            }
+        }
+    }
+
+    buckets
+        .into_iter()
+        .map(|(currency, b)| {
+            json!({
+                "currency": currency,
+                "invoiced_minor": b.invoiced_minor,
+                "credited_minor": b.credited_minor,
+                "paid_minor": b.paid_minor,
+                "retention_held_minor": b.retention_held_minor,
+                "balance_due_minor": b.balance_due_minor,
+                "open_count": b.open_count,
+                "overdue_count": b.overdue_count,
+            })
+        })
+        .collect()
+}
+
+pub async fn get_public_portal_logo(
+    conn: &Connection,
+    storage: &ObjectStorage,
+    raw_token: &str,
+) -> Result<(Vec<u8>, &'static str), AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    let mut rows = conn
+        .query(
+            "SELECT logo_url FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(target.org_id)],
+        )
+        .await?;
+    let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let logo_val = r.get_value(0)?;
+    let raw_logo = logo_val
+        .as_text()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if raw_logo.is_empty() {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let key = storage
+        .key_from_url(&raw_logo)
+        .or_else(|| {
+            if !raw_logo.contains("://") && !raw_logo.starts_with('/') {
+                Some(raw_logo.clone())
+            } else {
+                None
+            }
+        })
+        .ok_or(AppError::ResourceNotFound)?;
+
+    let (bytes, _) = storage.download(&key).await?;
+    let (mime, _) = detect_raster_image_mime(&bytes).ok_or(AppError::ResourceNotFound)?;
+    Ok((bytes, mime))
 }
 
 pub async fn get_public_portal(
@@ -298,14 +448,21 @@ pub async fn get_public_portal(
         )
         .await;
 
-    let organization = public_org_profile(conn, target.org_id).await?;
+    let organization = public_org_profile(conn, target.org_id, raw_token).await?;
+    let org_currency = organization
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("INR")
+        .to_string();
     let stripe_enabled = config.stripe_secret_key().is_some();
 
     if target.entity_type == "document" {
         let mut doc_rows = conn
             .query(
-                "SELECT id, kind, credited_document_id, reference, recipient, client_email, client_address, status, \
-                 issue_date, due_date, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
+                "SELECT id, client_id, kind, credited_document_id, reference, recipient, client_email, client_address, status, \
+                 issue_date, due_date, project, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
                  retention_amount_minor, retention_status, payment_terms, bank_details, meta_json \
@@ -315,6 +472,49 @@ pub async fn get_public_portal(
             .await?;
         let row = doc_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
         let doc = row_to_json(&row)?;
+        let doc_kind = doc
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let client_id = doc.get("client_id").and_then(|v| v.as_i64());
+
+        let mut client_tax_id = JsonValue::Null;
+        if let Some(cid) = client_id {
+            let mut tax_rows = conn
+                .query(
+                    "SELECT tax_id FROM clients WHERE org_id = ? AND id = ? LIMIT 1",
+                    [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(cid)],
+                )
+                .await?;
+            if let Some(tr) = tax_rows.next().await? {
+                let tax_val = tr.get_value(0)?;
+                client_tax_id = tax_val
+                    .as_text()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| JsonValue::String(s.to_string()))
+                    .unwrap_or(JsonValue::Null);
+            }
+        }
+
+        let mut payments = Vec::new();
+        let mut paid_minor = 0_i64;
+        let mut credited_minor = 0_i64;
+        if doc_kind == "invoice" {
+            paid_minor = get_paid_minor(conn, target.org_id, target.entity_id).await?;
+            credited_minor = get_credited_minor(conn, target.org_id, target.entity_id).await;
+            let mut pay_rows = conn
+                .query(
+                    "SELECT id, amount_minor, payment_date, method, notes \
+                     FROM invoice_payments WHERE org_id = ? AND invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 50",
+                    [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+                )
+                .await?;
+            while let Some(pr) = pay_rows.next().await? {
+                payments.push(row_to_json(&pr)?);
+            }
+        }
 
         let mut resp_rows = conn
             .query(
@@ -331,9 +531,14 @@ pub async fn get_public_portal(
         return Ok(json!({
             "entity_type": "document",
             "allow_payment": target.allow_payment,
+            "expires_at": target.expires_at,
             "stripe_enabled": stripe_enabled,
             "organization": organization,
             "document": doc,
+            "client_tax_id": client_tax_id,
+            "paid_minor": paid_minor,
+            "credited_minor": credited_minor,
+            "payments": payments,
             "quote_responses": responses
         }));
     }
@@ -350,9 +555,11 @@ pub async fn get_public_portal(
 
     let mut inv_rows = conn
         .query(
-            "SELECT id, kind, reference, status, issue_date, due_date, currency, total_minor, balance_due_minor, retention_amount_minor, retention_status \
-             FROM documents WHERE org_id = ? AND client_id = ? AND kind IN ('invoice', 'credit_note') AND status NOT IN ('draft', 'void') \
-             ORDER BY issue_date DESC, id DESC LIMIT 200",
+            "SELECT d.id, d.kind, d.reference, d.status, d.issue_date, d.due_date, d.project, d.currency, \
+             d.total_minor, d.balance_due_minor, d.retention_amount_minor, d.retention_status, \
+             COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) AS paid_minor \
+             FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND d.kind IN ('invoice', 'credit_note') AND d.status NOT IN ('draft', 'void') \
+             ORDER BY d.issue_date DESC, d.id DESC LIMIT 200",
             [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
         )
         .await?;
@@ -361,13 +568,39 @@ pub async fn get_public_portal(
         documents.push(row_to_json(&ir)?);
     }
 
+    let mut stmt_pay_rows = conn
+        .query(
+            "SELECT ip.id, ip.invoice_id, d.reference AS invoice_reference, ip.amount_minor, \
+             ip.payment_date, ip.method, ip.notes, COALESCE(NULLIF(d.currency, ''), ?) AS currency \
+             FROM invoice_payments ip \
+             JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
+             WHERE ip.org_id = ? AND d.client_id = ? AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') \
+             ORDER BY ip.payment_date DESC, ip.id DESC LIMIT 100",
+            [
+                LibsqlValue::Text(org_currency.clone()),
+                LibsqlValue::Integer(target.org_id),
+                LibsqlValue::Integer(target.entity_id),
+            ],
+        )
+        .await?;
+    let mut statement_payments = Vec::new();
+    while let Some(pr) = stmt_pay_rows.next().await? {
+        statement_payments.push(row_to_json(&pr)?);
+    }
+
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let currency_totals = compute_statement_currency_totals(&documents, &org_currency, &today);
+
     Ok(json!({
         "entity_type": "statement",
         "allow_payment": target.allow_payment,
+        "expires_at": target.expires_at,
         "stripe_enabled": stripe_enabled,
         "organization": organization,
         "client": client,
-        "documents": documents
+        "documents": documents,
+        "payments": statement_payments,
+        "currency_totals": currency_totals
     }))
 }
 

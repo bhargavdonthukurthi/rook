@@ -10,6 +10,7 @@ import {
 import {
   indianStateCodeForName,
   normalizeCountryCode,
+  regionFieldLabel,
   taxJurisdictionForCountry,
 } from "../domain/sales-tax";
 
@@ -61,6 +62,7 @@ export function RHFAddressFields<TFieldValues extends FieldValues>({
   const jurisdiction = taxJurisdictionForCountry(countryValue);
   const isUae = jurisdiction === "uae";
   const isIndia = jurisdiction === "india";
+  const stateLabel = regionFieldLabel(jurisdiction);
 
   const countryOptions = COUNTRY_OPTIONS.some(
     (option) => option.value === countryValue,
@@ -134,7 +136,7 @@ export function RHFAddressFields<TFieldValues extends FieldValues>({
           <RHFSelect
             control={control}
             name={stateFieldName}
-            label="Emirate / State"
+            label={stateLabel}
             disabled={disabled}
             options={[
               { value: "", label: "Select emirate" },
@@ -150,7 +152,7 @@ export function RHFAddressFields<TFieldValues extends FieldValues>({
           <RHFSelect
             control={control}
             name={stateFieldName}
-            label="Emirate / State"
+            label={stateLabel}
             disabled={disabled}
             onValueChange={(stateName) => {
               const code = indianStateCodeForName(stateName);
@@ -178,7 +180,7 @@ export function RHFAddressFields<TFieldValues extends FieldValues>({
           <RHFField
             control={control}
             name={stateFieldName}
-            label="Emirate / State"
+            label={stateLabel}
             inputProps={{
               autoComplete: "address-level1",
               placeholder: "State or region",

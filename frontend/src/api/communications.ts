@@ -94,14 +94,45 @@ export const createdShareLinkSchema = z.object({
 });
 export type CreatedShareLink = z.infer<typeof createdShareLinkSchema>;
 
+export const portalPaymentSchema = z.object({
+  id: z.number().int().optional(),
+  invoice_id: z.number().int().optional(),
+  invoice_reference: z.string().nullish(),
+  amount_minor: z.number().int().default(0),
+  payment_date: z.string().default(""),
+  method: z.string().default(""),
+  notes: z.string().default(""),
+  currency: z.string().optional(),
+});
+export type PortalPaymentRow = z.infer<typeof portalPaymentSchema>;
+
+export const portalCurrencyTotalSchema = z.object({
+  currency: z.string(),
+  invoiced_minor: z.number().int().default(0),
+  credited_minor: z.number().int().default(0),
+  paid_minor: z.number().int().default(0),
+  retention_held_minor: z.number().int().default(0),
+  balance_due_minor: z.number().int().default(0),
+  open_count: z.number().int().default(0),
+  overdue_count: z.number().int().default(0),
+});
+export type PortalCurrencyTotal = z.infer<typeof portalCurrencyTotalSchema>;
+
 export const publicPortalSchema = z.object({
   entity_type: z.string(),
   allow_payment: z.boolean().default(false),
+  expires_at: z.string().nullish(),
   stripe_enabled: z.boolean().default(false),
   organization: z.record(z.string(), z.unknown()),
   document: z.record(z.string(), z.unknown()).optional(),
+  client_tax_id: z.string().nullish(),
+  paid_minor: z.number().int().optional(),
+  credited_minor: z.number().int().optional(),
+  payments: z.array(portalPaymentSchema).optional(),
   quote_responses: z.array(quoteResponseSchema).optional(),
   client: z.record(z.string(), z.unknown()).optional(),
+  documents: z.array(z.record(z.string(), z.unknown())).optional(),
+  currency_totals: z.array(portalCurrencyTotalSchema).optional(),
   entries: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 export type PublicPortalData = z.infer<typeof publicPortalSchema>;
@@ -240,6 +271,21 @@ export const communicationsApi = {
       refresh: false,
       schema: publicPortalSchema,
     }),
+
+  publicLogoUrl: (
+    api: ApiClient,
+    portalLogoPath: string | null | undefined,
+    token: string,
+  ): string | null => {
+    if (!portalLogoPath) return null;
+    if (portalLogoPath.startsWith("/api/v1/")) {
+      return `${api.baseUrl}${portalLogoPath.slice("/api/v1".length)}`;
+    }
+    if (portalLogoPath.startsWith("/")) {
+      return `${api.baseUrl}/public/portal/${encodeURIComponent(token)}/logo`;
+    }
+    return null;
+  },
 
   respondPublicQuote: (
     api: ApiClient,

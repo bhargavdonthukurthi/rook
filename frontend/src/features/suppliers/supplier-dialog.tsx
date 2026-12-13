@@ -24,6 +24,7 @@ import {
 import { useResourceAction } from "../../api/resource-hooks";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgTaxJurisdiction, shortTaxIdLabel } from "../../domain/sales-tax";
 
 const supplierFormSchema = z
   .object({
@@ -105,6 +106,9 @@ export function SupplierDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const toast = useOptionalToast();
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const taxLabel = shortTaxIdLabel(jurisdiction);
+  const isUae = jurisdiction === "uae";
   const orgCountry =
     typeof organization.meta_json?.country === "string"
       ? organization.meta_json.country
@@ -192,13 +196,27 @@ export function SupplierDialog({
           name="name"
           label="Supplier name"
           required
-          inputProps={{ placeholder: "e.g. Bharat Electricals" }}
+          inputProps={{
+            placeholder: isUae
+              ? "e.g. Al Futtaim Trading LLC"
+              : jurisdiction === "india"
+                ? "e.g. Bharat Electricals"
+                : "Supplier name",
+          }}
         />
         <RHFField
           control={form.control}
           name="phone"
           label="Phone"
-          inputProps={{ type: "tel", inputMode: "tel", placeholder: "+91 98..." }}
+          inputProps={{
+            type: "tel",
+            inputMode: "tel",
+            placeholder: isUae
+              ? "+971 50..."
+              : jurisdiction === "india"
+                ? "+91 98..."
+                : "+...",
+          }}
         />
         <RHFField
           control={form.control}
@@ -209,8 +227,14 @@ export function SupplierDialog({
         <RHFField
           control={form.control}
           name="tax_id"
-          label="Tax / GST ID"
-          inputProps={{ placeholder: "GSTIN / TRN" }}
+          label={taxLabel}
+          inputProps={{
+            placeholder: isUae
+              ? "15-digit UAE TRN"
+              : jurisdiction === "india"
+                ? "15-character GSTIN"
+                : "Tax registration ID",
+          }}
         />
         <RHFField
           control={form.control}

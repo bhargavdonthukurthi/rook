@@ -84,3 +84,65 @@ test("retail organization has Outlets & Staff in navigation and customer account
   // Outlets & Staff is available in the sidebar
   expect(screen.getByRole("link", { name: /Outlets & Staff/i })).toBeInTheDocument();
 });
+
+test("UAE Subcontractor hides Retail POS in Apps & Features unless opted in, shows Arabic branding, and hides POS exports", async () => {
+  const uaeSub = {
+    ...subcontractorOrg,
+    currency: "AED",
+    meta_json: { country: "AE" },
+  };
+  const { user } = await coreSetup(
+    "/org/21/settings/modules",
+    "owner",
+    [...presets.subcontractor.modules],
+    uaeSub,
+  );
+  expect(
+    await screen.findByText(/Subcontracting & Construction · United Arab Emirates \(VAT\)/i),
+  ).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Invoicing & Quotes" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Projects & Progress Billing" })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Retail POS & Inventory" })).toBeNull();
+
+  await user.click(screen.getByText(/Advanced: Industry presets/i));
+  await user.click(screen.getByRole("button", { name: "Show all business modules" }));
+  expect(screen.getByRole("switch", { name: "Retail POS & Inventory" })).toBeVisible();
+
+  await coreSetup("/org/21/settings/branding", "owner", [...presets.subcontractor.modules], uaeSub);
+  expect(await screen.findByLabelText("Company name (Arabic)")).toBeVisible();
+
+  await coreSetup("/org/21/settings/accounting", "owner", [...presets.subcontractor.modules], uaeSub);
+  expect(await screen.findByRole("heading", { name: "Accounting & UAE VAT exports" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Download Voucher XML" })).toBeNull();
+  expect(screen.getByText("Xero Invoices CSV")).toBeVisible();
+});
+
+test("India Retail hides Projects/Retention in Apps & Features, hides Arabic branding, and shows India GST/ITC exports", async () => {
+  const indiaRetail = {
+    ...retailOrg,
+    currency: "INR",
+    fiscal_year_start_month: undefined,
+    meta_json: { country: "IN" },
+  };
+  await coreSetup(
+    "/org/21/settings/modules",
+    "owner",
+    [...presets.retail.modules],
+    indiaRetail,
+  );
+  expect(await screen.findByText(/Direct Sales & Retail POS · India \(GST\)/i)).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Retail POS & Inventory" })).toBeVisible();
+  expect(screen.queryByRole("switch", { name: "Projects & Progress Billing" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Retention & Progress Billing" })).toBeNull();
+
+  await coreSetup("/org/21/settings/branding", "owner", [...presets.retail.modules], indiaRetail);
+  expect(await screen.findByText("Brand Appearance")).toBeVisible();
+  expect(screen.queryByLabelText("Company name (Arabic)")).toBeNull();
+
+  await coreSetup("/org/21/settings/accounting", "owner", [...presets.retail.modules], indiaRetail);
+  expect(
+    await screen.findByRole("heading", { name: "Accounting & Tally Prime integration" }),
+  ).toBeVisible();
+  expect(screen.getByText(/GST Input Tax Credit \(ITC\)/i)).toBeVisible();
+  expect(document.body.textContent ?? "").not.toMatch(/\b(VAT 201|UAE VAT)\b/i);
+});

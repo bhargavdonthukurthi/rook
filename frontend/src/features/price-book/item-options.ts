@@ -70,3 +70,13 @@ export function gstBreakdownText(rateValue: string | number | null | undefined):
   const half = (num / 2).toString().replace(/\.0$/, "");
   return `Local sale: ${half}% CGST + ${half}% SGST · Inter-state: ${num}% IGST`;
 }
+
+/** Formats a UAE VAT rate hint for retail/B2B items. */
+export function uaeVatBreakdownText(rateValue: string | number | null | undefined): string | null {
+  if (rateValue === "" || rateValue === null || rateValue === undefined) return null;
+  const num = typeof rateValue === "number" ? rateValue : parseFloat(String(rateValue).trim());
+  if (isNaN(num) || num < 0) return null;
+  if (num === 0) return "Zero-rated or exempt supply under UAE FTA VAT (0%).";
+  if (num === 5) return "Standard UAE VAT rate (5%).";
+  return `Custom UAE VAT rate (${num}%).`;
+}

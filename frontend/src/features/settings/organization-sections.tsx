@@ -311,6 +311,7 @@ export function ProfileSection() {
         className="settings-section-stack"
       >
         <SettingsCard
+          settingId="profile-identity"
           title="Legal & Tax Registration"
           description="Use the registered business identity printed on invoices and quotes."
           badge={<Badge tone="neutral">Official Identity</Badge>}
@@ -488,6 +489,7 @@ export function ProfileSection() {
           </div>
         </SettingsCard>
         <SettingsCard
+          settingId="profile-address"
           title="Registered Address"
           description="Structured details form the printable address. Existing addresses stay intact until you enter structured details."
         >
@@ -666,11 +668,12 @@ export function PreferencesSection() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
-  const billingOrSalesEnabled =
+  const contractOrQuoteEnabled =
     capabilities.quotes ||
     capabilities.invoices ||
-    capabilities.paymentApplications ||
-    capabilities.counterOrAccounts;
+    capabilities.paymentApplications;
+  const billingOrSalesEnabled =
+    contractOrQuoteEnabled || capabilities.counterOrAccounts;
   const jurisdiction = orgTaxJurisdiction(organization);
   const isUae = jurisdiction === "uae";
   const isIndia = jurisdiction === "india";
@@ -730,6 +733,7 @@ export function PreferencesSection() {
         disabled={!canManage(role) || action.pending}
       >
         <SettingsCard
+          settingId="general-sequences"
           title="Document Sequences & Currency"
           description="System numbering series and primary transaction currency."
         >
@@ -808,6 +812,7 @@ export function PreferencesSection() {
 
         {(billingOrSalesEnabled || capabilities.canManageWorkforce) && (
           <SettingsCard
+            settingId="general-operations"
             title="Operational & Payment Defaults"
             description="Standard payment terms, due days, and weekly working hours."
           >
@@ -892,7 +897,7 @@ export function PreferencesSection() {
                   />
                 </>
               )}
-              {billingOrSalesEnabled && (
+              {contractOrQuoteEnabled && (
                 <RHFTextarea
                   control={form.control}
                   name="terms_conditions"
@@ -911,6 +916,7 @@ export function PreferencesSection() {
 
         {billingOrSalesEnabled && (
           <SettingsCard
+            settingId="general-bank"
             title="Settlement account"
             description={
               isUae
@@ -920,7 +926,11 @@ export function PreferencesSection() {
                   : "Settlement bank accounts printed on payment slips and invoice footers."
             }
           >
-            <RHFBankDetails control={form.control} name="bank_details" />
+            <RHFBankDetails
+              control={form.control}
+              name="bank_details"
+              jurisdiction={jurisdiction}
+            />
           </SettingsCard>
         )}
       </fieldset>
@@ -1094,18 +1104,22 @@ export function BrandingSection() {
         disabled={!canManage(role) || action.pending}
       >
         <SettingsCard
+          settingId="branding-appearance"
           title="Brand Appearance"
           description="Color accents and presentation styling for PDF documents."
         >
           <div className="settings-section-stack">
             <div className="settings-field-grid">
-              <RHFField
-                control={form.control}
-                name="name_arabic"
-                label="Company name (Arabic)"
-                hint="Printed alongside English title in bilingual document templates."
-                inputProps={{ placeholder: "e.g. شركة أوج الهندسية للمقاولات" }}
-              />
+              {(orgTaxJurisdiction(organization) === "uae" ||
+                Boolean(defaults.name_arabic.trim())) && (
+                <RHFField
+                  control={form.control}
+                  name="name_arabic"
+                  label="Company name (Arabic)"
+                  hint="Printed alongside English title in bilingual document templates."
+                  inputProps={{ placeholder: "e.g. شركة أوج الهندسية للمقاولات" }}
+                />
+              )}
 
               <RHFSelect
                 control={form.control}
@@ -1182,6 +1196,7 @@ export function BrandingSection() {
         )}
 
         <SettingsCard
+          settingId="branding-assets"
           title="Official Document Assets"
           description="Vector logos, stamp seals, and signatures stamped on documents."
         >

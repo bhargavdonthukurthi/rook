@@ -279,6 +279,12 @@ export function localizeSettingsSection(
           keywords:
             "legal company name registration trn vat uae emirate headquarters address country timezone identity structure cr licence commercial register",
         };
+      case "general":
+        return {
+          ...item,
+          keywords:
+            "general preferences currency timezone date format numbering series prefix symbol round off bank settlement iban swift due days payment terms gulf sun thu email smtp",
+        };
       case "payments":
         return {
           ...item,
@@ -312,18 +318,42 @@ export function localizeSettingsSection(
         return {
           ...item,
           subtitle: "Legal identity, GSTIN, state & registered address",
+          keywords:
+            "legal company name registration gstin gst india state headquarters address country timezone identity structure organization",
+        };
+      case "branding":
+        return {
+          ...item,
+          keywords:
+            "branding logo stamp seal signature theme color brand assets pdf document template accent letterhead preview styling",
+        };
+      case "general":
+        return {
+          ...item,
+          keywords:
+            "general preferences currency timezone date format numbering series prefix symbol round off bank settlement ifsc account due days fiscal year email smtp",
+        };
+      case "payments":
+        return {
+          ...item,
+          keywords:
+            "payment modes bank accounts upi qr vpa phonepe paytm bhIM cash card methods transfer settlement channels",
         };
       case "taxes":
         return {
           ...item,
           label: "Taxes & GST",
           subtitle: "Indian GST slabs (0–28%), GSTIN & CGST/SGST/IGST rules",
+          keywords:
+            "taxes gst tax slabs rules gstin cgst sgst igst 0% 5% 12% 18% 28% calculation taxable",
         };
       case "accounting":
         return {
           ...item,
           label: "Accounting & Tally",
           subtitle: "Tally Prime XML & GSTR-1 / Daybook GST Excel export for CA audit",
+          keywords:
+            "accounting tally prime gstr-1 xml export ledger mapping sync daybook ca audit gst",
         };
       default:
         return item;

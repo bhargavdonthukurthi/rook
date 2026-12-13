@@ -316,3 +316,24 @@ test("audit and API key timestamps render through DateText", async () => {
   expect(time.tagName).toBe("TIME");
   expect(time).toHaveAttribute("datetime", "2026-10-10T12:00:00Z");
 });
+
+test("unified internal settings search finds sub-card fields and jumps directly to the section anchor", async () => {
+  const { user } = await coreSetup("/org/21/settings/profile", "owner");
+  const internalSearch = await screen.findByRole("searchbox", {
+    name: "Find any setting",
+  });
+  await user.type(internalSearch, "bank details");
+
+  const matchLink = await screen.findByRole("link", {
+    name: /Settlement bank account/i,
+  });
+  expect(matchLink).toHaveAttribute(
+    "href",
+    "/org/21/settings/general?focus=general-bank",
+  );
+
+  await user.click(matchLink);
+  expect(
+    await screen.findByRole("heading", { name: "Settlement account" }),
+  ).toBeVisible();
+});

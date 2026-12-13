@@ -1,9 +1,10 @@
 import "../../design-system/settings.css";
-import { Link, useParams, useNavigate } from "react-router-dom";
-import { useId, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useEffect, useId, useMemo, useState } from "react";
+import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { SettingsLayout } from "../../layouts";
 import {
+  Badge,
   EmptyState,
   InlineAlert,
   SearchBar,
@@ -11,6 +12,7 @@ import {
   buttonVariants,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
+import { searchSettings } from "./settings-search";
 import {
   ProfileSection,
   PreferencesSection,
@@ -63,11 +65,31 @@ const isSectionAvailable = (
 
 export default function SettingsPage() {
   const { section: raw = "profile" } = useParams();
+  const [searchParams] = useSearchParams();
+  const focusAnchor = searchParams.get("focus") ?? "";
   const section = sectionAliases[raw] ?? raw;
   const { context, organization, role, modules = [] } = useWorkspace();
   const navigate = useNavigate();
   const selectorId = useId();
   const [query, setQuery] = useState("");
+  const [internalQuery, setInternalQuery] = useState("");
+
+  useEffect(() => {
+    if (!focusAnchor) return;
+    const match = Array.from(document.querySelectorAll("[data-setting-id]")).find(
+      (node) => node.getAttribute("data-setting-id") === focusAnchor,
+    );
+    if (!match) return;
+    match.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    match.setAttribute("data-setting-highlighted", "true");
+    const timer = window.setTimeout(() => {
+      match.removeAttribute("data-setting-highlighted");
+    }, 2400);
+    return () => {
+      window.clearTimeout(timer);
+      match.removeAttribute("data-setting-highlighted");
+    };
+  }, [focusAnchor, section]);
 
   // Sections the role cannot use or whose required modules are disabled are hidden from navigation.
   const visibleGroups = getSettingsNavigationGroups(modules, role, organization);
@@ -77,23 +99,30 @@ export default function SettingsPage() {
   );
   const searchable = visibleCount >= SEARCH_MIN_SECTIONS;
   const needle = searchable ? query.trim().toLowerCase() : "";
-  const filteredGroups = needle
+  const navTokens = needle ? needle.split(/\s+/).filter(Boolean) : [];
+  const filteredGroups = navTokens.length
     ? visibleGroups
         .map((group) => ({
           ...group,
           items: group.items.filter((item) => {
-            const label = item.label.toLowerCase();
-            const groupTitle = group.title.toLowerCase();
-            const keywords = (item.keywords ?? "").toLowerCase().split(/\s+/);
-            return (
-              label.includes(needle) ||
-              groupTitle.includes(needle) ||
-              keywords.includes(needle)
-            );
+            const haystack = `${item.label} ${group.title} ${item.keywords ?? ""}`.toLowerCase();
+            return navTokens.every((token) => haystack.includes(token));
           }),
         }))
         .filter((group) => group.items.length > 0)
     : visibleGroups;
+
+  const trimmedInternalQuery = internalQuery.trim();
+  const internalResults = useMemo(
+    () =>
+      searchSettings(trimmedInternalQuery, {
+        orgId: context.orgId,
+        modules,
+        organization,
+        role,
+      }),
+    [trimmedInternalQuery, context.orgId, modules, organization, role],
+  );
 
   const rawCurrentItem = allNavItems.find((item) => item.id === section);
   const currentItem = rawCurrentItem
@@ -216,6 +245,52 @@ export default function SettingsPage() {
             className="settings-content flex-1 min-w-0 w-full settings-section-stack"
             aria-label={currentItem?.label ?? "Settings section"}
           >
+            <div className="settings-internal-search">
+              <SearchBar
+                label="Find any setting"
+                value={internalQuery}
+                onValueChange={setInternalQuery}
+              />
+              {trimmedInternalQuery && (
+                <div
+                  className="settings-search-results"
+                  role="region"
+                  aria-label="Matching internal settings"
+                >
+                  {internalResults.length === 0 ? (
+                    <p className="p-3 text-xs text-muted-foreground" role="status">
+                      No settings match &ldquo;{trimmedInternalQuery}&rdquo; for this
+                      workspace setup.
+                    </p>
+                  ) : (
+                    internalResults.map((result) => (
+                      <Link
+                        key={result.id}
+                        to={result.href}
+                        className="settings-search-result-row"
+                        onClick={() => setInternalQuery("")}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-foreground">
+                              {result.title}
+                            </span>
+                            <Badge tone="neutral">{result.sectionLabel}</Badge>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            {result.description}
+                          </p>
+                        </div>
+                        <ArrowUpRight
+                          className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
             <header className="settings-content-header pb-3 mb-5 border-b border-border">
               <div className="settings-content-heading min-w-0">
                 <h1 className="settings-content-title text-lg sm:text-xl font-semibold tracking-tight text-foreground">

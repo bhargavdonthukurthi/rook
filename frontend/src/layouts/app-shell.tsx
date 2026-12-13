@@ -121,6 +121,7 @@ export type AppHeaderProps = {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   settingsMode?: boolean;
+  settingsTitle?: string;
   returnToHref?: string;
   /** Record source for the global search palette; navigation entries are always searchable. */
   search?: WorkspaceSearch;
@@ -151,6 +152,7 @@ export function AppHeader({
   collapsed = false,
   onToggleCollapse,
   settingsMode = false,
+  settingsTitle,
   search,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
@@ -160,10 +162,12 @@ export function AppHeader({
     ? location.pathname.match(/\/settings(?:\/([a-z0-9-]+))?/i)
     : null;
   const sectionKey = settingsMatch?.[1];
-  const sectionLabel = sectionKey
-    ? SETTINGS_SECTION_NAMES[sectionKey] ??
-      sectionKey.charAt(0).toUpperCase() + sectionKey.slice(1)
-    : undefined;
+  const sectionLabel =
+    settingsTitle ||
+    (sectionKey
+      ? SETTINGS_SECTION_NAMES[sectionKey] ??
+        sectionKey.charAt(0).toUpperCase() + sectionKey.slice(1)
+      : undefined);
   const firstNavigationLink = useRef<HTMLAnchorElement | null>(null);
   const disabledHint = useId();
   const current = navigation.find((item) => item.current);
@@ -372,6 +376,7 @@ export type AppShellProps = {
   compactSidebar?: boolean;
   /** Dedicated settings workspace: operational nav is hidden for a focused configuration experience. */
   settingsMode?: boolean;
+  settingsTitle?: string;
   returnToHref?: string;
 } & Pick<
   AppHeaderProps,
@@ -390,6 +395,7 @@ export function AppShell({
   sidebarFooter,
   compactSidebar = false,
   settingsMode = false,
+  settingsTitle,
   returnToHref,
   account,
   settingsHref,
@@ -474,6 +480,7 @@ export function AppShell({
             collapsed={collapsed}
             onToggleCollapse={toggleCollapse}
             settingsMode={settingsMode}
+            settingsTitle={settingsTitle}
             returnToHref={returnToHref}
             search={search}
           />

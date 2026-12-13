@@ -257,9 +257,19 @@ test("branding upload retains unsaved template/name while save preserves newly r
     }).formData()
   ).constructor;
   vi.stubGlobal("FormData", nativeForm);
-  let org = { ...coreOrg, logo_url: "", signature_url: "" };
+  let org = {
+    ...coreOrg,
+    logo_url: "",
+    signature_url: "",
+    meta_json: { ...coreOrg.meta_json, country: "AE" },
+  };
   let saved: Record<string, unknown> | undefined;
-  const { user, queryClient } = await coreSetup("/org/21/settings/branding");
+  const { user, queryClient } = await coreSetup(
+    "/org/21/settings/branding",
+    "owner",
+    undefined,
+    org,
+  );
   server.use(
     http.get(`${base}/organizations/21`, () => HttpResponse.json(org)),
     http.post(`${base}/organizations/21/branding/logo`, async ({ request }) => {
@@ -307,7 +317,7 @@ test("branding upload retains unsaved template/name while save preserves newly r
     logo_url: "https://storage.test/new.png",
     default_pdf_template: "modern",
     name_arabic: "Name",
-    meta_json: { unknown: { keep: 1 } },
+    meta_json: { unknown: { keep: 1 }, country: "AE" },
   });
 });
 test("security uses event/date range query and actor filter; viewer/admin export restrictions make no requests", async () => {

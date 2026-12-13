@@ -51,6 +51,10 @@ import { matchesCapability, type CapabilitySpec } from "./capabilities";
 import { QuickCreateMenu } from "./quick-create-menu";
 import { useWorkspaceSearch } from "./workspace-search";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
+import {
+  localizeSettingsSection,
+  SETTINGS_REGISTRY,
+} from "../features/settings/settings-registry";
 import { DocumentImportWatcherProvider } from "../features/documents/import-job-watcher";
 import { EmployeeWorkspace } from "../features/my-timesheet/employee-workspace";
 const noModules: readonly string[] = [];
@@ -188,6 +192,20 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     (location.pathname === `/org/${context.orgId}/settings` ||
       location.pathname.startsWith(`/org/${context.orgId}/settings/`)) &&
     settingsAllowedFor(role);
+  const settingsSectionMatch = isSettings
+    ? location.pathname.match(/\/settings\/([a-z0-9-]+)/i)
+    : null;
+  const activeSettingsSectionKey = settingsSectionMatch?.[1] ?? "profile";
+  const rawSettingsSection = SETTINGS_REGISTRY.find(
+    (item) => item.id === activeSettingsSectionKey,
+  );
+  const settingsTitle = isSettings
+    ? activeSettingsSectionKey === "templates"
+      ? "PDF Templates"
+      : rawSettingsSection
+        ? localizeSettingsSection(rawSettingsSection, profile.data).label
+        : undefined
+    : undefined;
   const queryClient = useQueryClient();
   const cachedPendingNotifications = queryClient.getQueryData<unknown[]>(
     queryKey(context, "notifications", "pending"),
@@ -209,6 +227,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
       <AppShell
         compactSidebar={isPos}
         settingsMode={isSettings}
+        settingsTitle={settingsTitle}
         returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
         search={search}

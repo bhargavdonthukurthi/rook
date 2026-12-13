@@ -65,7 +65,7 @@ import {
 } from "./schemas";
 import { moduleLabels, presets } from "../organizations/public";
 import { moduleDescription } from "../organizations/public";
-import { groupModules } from "./module-groups";
+import { businessProfileConfig, groupModules } from "./module-groups";
 import {
   autoEnabledNotice,
   blockedOffNotice,
@@ -391,6 +391,7 @@ export function TaxesSection() {
   );
 
   async function populateRegionalRates() {
+    if (!isUae && !showIndianGst) return;
     const existing = query.data ?? [];
     const slabs = isUae
       ? [
@@ -420,6 +421,7 @@ export function TaxesSection() {
   return (
     <div className="settings-section-stack">
       <SettingsSection
+        settingId="taxes-rates"
         title="Taxes & VAT rates"
         description={
           isUae
@@ -699,10 +701,36 @@ export function ModulesSection() {
   });
   const [change, setChange] = useState<ModuleChange | null>(null);
   const [optimisticModules, setOptimisticModules] = useState<string[] | null>(null);
+  const [showOtherBusinessModules, setShowOtherBusinessModules] = useState(false);
   const activeModules = optimisticModules ?? modules;
   const manage = canManage(role);
   const isOn = (id: string) =>
     activeModules.includes(id) || CORE_MODULES.includes(id);
+  const profileConfig = businessProfileConfig(organization.business_type);
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const countryBadge =
+    jurisdiction === "uae"
+      ? "United Arab Emirates (VAT)"
+      : jurisdiction === "india"
+        ? "India (GST)"
+        : "Standard / International";
+  const visibleSolutions = SOLUTION_BUNDLES.filter(
+    (solution) =>
+      showOtherBusinessModules ||
+      profileConfig.primarySolutions.includes(solution.id) ||
+      solution.modules
+        .filter((m) => m !== "clients")
+        .some((m) => activeModules.includes(m)),
+  );
+  const visibleFeatures = FEATURE_FLAGS.filter(
+    (feature) =>
+      showOtherBusinessModules ||
+      profileConfig.primaryFeatures.includes(feature.key) ||
+      orgHasFeature(organization, feature.key),
+  );
+  const hasHiddenCrossIndustry =
+    visibleSolutions.length < SOLUTION_BUNDLES.length ||
+    visibleFeatures.length < FEATURE_FLAGS.length;
 
   async function save(enabled_modules: string[], rowId?: string) {
     saving.current = rowId;
@@ -949,12 +977,27 @@ export function ModulesSection() {
         </InlineAlert>
       )}
 
+      <div className="settings-card flex flex-wrap items-center justify-between gap-2 p-4">
+        <div className="space-y-0.5">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Active Workspace Profile
+          </p>
+          <p className="text-sm font-medium text-foreground">
+            {profileConfig.label} · {countryBadge}
+          </p>
+        </div>
+        {hasHiddenCrossIndustry && (
+          <Badge tone="neutral">Tailored to your setup</Badge>
+        )}
+      </div>
+
       <SettingsSection
+        settingId="modules-solutions"
         title="Solutions & Capabilities"
         description="Enable the business workflows your team uses. Disabling an app hides its navigation while preserving every saved record."
       >
         <div className="settings-preset-grid">
-          {SOLUTION_BUNDLES.map((solution) => {
+          {visibleSolutions.map((solution) => {
             const Icon = solution.icon;
             const activeCount = solution.modules.filter((m) => isOn(m)).length;
             const allEnabled = activeCount === solution.modules.length;
@@ -1004,62 +1047,79 @@ export function ModulesSection() {
         </div>
       </SettingsSection>
 
-      <SettingsSection
-        title="Document & Billing Features"
-        description="Optional capabilities that adapt forms, document studios, and tables without changing your enabled apps."
-      >
-        <div className="settings-module-list">
-          {FEATURE_FLAGS.map((feature) => {
-            const Icon = feature.icon;
-            const enabledFlag = orgHasFeature(organization, feature.key);
-            const descId = `settings-feature-${feature.key}-desc`;
-            return (
-              <div key={feature.key} className="settings-module-item">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  role="switch"
-                  aria-checked={enabledFlag}
-                  aria-label={feature.label}
-                  aria-describedby={descId}
-                  disabled={!manage || action.pending}
-                  onClick={() => void toggleFeatureFlag(feature.key, !enabledFlag)}
-                  className={cn(
-                    "settings-module-row",
-                    enabledFlag && "is-enabled",
-                  )}
-                >
-                  <span className="settings-module-main">
-                    <span className="settings-module-icon">
-                      <Icon aria-hidden="true" />
-                    </span>
-                    <span className="settings-module-text">
-                      <span className="settings-module-name">
-                        {feature.label}
+      {visibleFeatures.length > 0 && (
+        <SettingsSection
+          settingId="modules-features"
+          title="Document & Billing Features"
+          description="Optional capabilities that adapt forms, document studios, and tables without changing your enabled apps."
+        >
+          <div className="settings-module-list">
+            {visibleFeatures.map((feature) => {
+              const Icon = feature.icon;
+              const enabledFlag = orgHasFeature(organization, feature.key);
+              const descId = `settings-feature-${feature.key}-desc`;
+              return (
+                <div key={feature.key} className="settings-module-item">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    role="switch"
+                    aria-checked={enabledFlag}
+                    aria-label={feature.label}
+                    aria-describedby={descId}
+                    disabled={!manage || action.pending}
+                    onClick={() => void toggleFeatureFlag(feature.key, !enabledFlag)}
+                    className={cn(
+                      "settings-module-row",
+                      enabledFlag && "is-enabled",
+                    )}
+                  >
+                    <span className="settings-module-main">
+                      <span className="settings-module-icon">
+                        <Icon aria-hidden="true" />
                       </span>
-                      <span id={descId} className="settings-module-description">
-                        {feature.description}
+                      <span className="settings-module-text">
+                        <span className="settings-module-name">
+                          {feature.label}
+                        </span>
+                        <span id={descId} className="settings-module-description">
+                          {feature.description}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                  <span className="settings-module-state">
-                    <span aria-hidden="true" className="settings-switch">
-                      <span className="settings-switch-thumb" />
+                    <span className="settings-module-state">
+                      <span aria-hidden="true" className="settings-switch">
+                        <span className="settings-switch-thumb" />
+                      </span>
                     </span>
-                  </span>
-                </Button>
-              </div>
-            );
-          })}
-        </div>
-      </SettingsSection>
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        </SettingsSection>
+      )}
 
       <details className="settings-card settings-advanced-drawer">
         <summary>Advanced: Industry presets &amp; individual modules</summary>
         <div className="settings-advanced-body">
-          <p className="settings-muted">
-            Core platform services (Dashboard, Team &amp; Accounts) remain always on.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <p className="settings-muted">
+              Core platform services (Dashboard, Team &amp; Accounts) remain always on.
+            </p>
+            {(hasHiddenCrossIndustry || showOtherBusinessModules) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setShowOtherBusinessModules((v) => !v)}
+              >
+                {showOtherBusinessModules
+                  ? "Show only setup modules"
+                  : "Show all business modules"}
+              </Button>
+            )}
+          </div>
 
           {manage && (
             <SettingsSection

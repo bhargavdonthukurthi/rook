@@ -23,6 +23,7 @@ import { queryKey } from "../../auth/session";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgTaxJurisdiction, shortTaxIdLabel } from "../../domain/sales-tax";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { safeMessage } from "../../api/errors";
 import {
@@ -46,6 +47,7 @@ export default function SuppliersPage() {
   const canCreate = canManage(role) || role === "member";
   const canDelete = canManage(role);
   const currency = organization.currency;
+  const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const [removing, setRemoving] = useState<Supplier | null>(null);
 
   const rows = query.data?.data ?? [];
@@ -74,7 +76,7 @@ export default function SuppliersPage() {
       }),
       tableTokenColumn({
         id: "tax_id",
-        header: "Tax / GST ID",
+        header: taxLabel,
         accessorKey: "tax_id",
         cell: ({ row }) => row.original.tax_id || "—",
       }),
@@ -138,7 +140,7 @@ export default function SuppliersPage() {
           ]
         : []),
     ],
-    [canCreate, canDelete, context.orgId, currency],
+    [canCreate, canDelete, context.orgId, currency, taxLabel],
   );
 
   return (

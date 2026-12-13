@@ -106,6 +106,10 @@ pub fn create_router(state: AppState) -> Router {
             get(portal::get_public_portal_view),
         )
         .route(
+            "/api/v1/public/portal/{token}/logo",
+            get(portal::get_public_portal_logo_handler),
+        )
+        .route(
             "/api/v1/public/portal/{token}/respond",
             post(portal::respond_public_quote),
         )

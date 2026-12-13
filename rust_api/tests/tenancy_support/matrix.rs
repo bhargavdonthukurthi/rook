@@ -479,6 +479,12 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
         "public share-link token access validated via SHA-256 token_hash",
     ),
     (
+        "GET",
+        "/api/v1/public/portal/{token}/logo",
+        Auth::Public,
+        "public share-link logo proxy validated via SHA-256 token_hash",
+    ),
+    (
         "POST",
         "/api/v1/public/portal/{token}/respond",
         Auth::Public,

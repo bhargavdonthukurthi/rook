@@ -96,6 +96,7 @@ export function CustomerCreditSection() {
     >
       <UnsavedChangesGuard unsaved={dirty} />
       <SettingsSection
+        settingId="general-customer-credit"
         title="Customer credit"
         description="Set a credit limit on a customer from their statement (Edit credit terms). This decides what a limit does when a sale would go over it."
       >
@@ -183,6 +184,7 @@ export function BillNumbersSection() {
     >
       <UnsavedChangesGuard unsaved={dirty} />
       <SettingsSection
+        settingId="general-bill-numbers"
         title="Bill numbers"
         description="The text in front of each number: sales bills, payment receipts and returns are numbered separately. Numbers have six digits."
       >

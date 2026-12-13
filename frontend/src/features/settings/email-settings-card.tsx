@@ -49,6 +49,7 @@ export function EmailSettingsCard({
   if (!expanded) {
     return (
       <SettingsCard
+        settingId="email-settings"
         title="Outbound Email & Custom SMTP"
         description="Configure sender identity and optional organization SMTP relay for quotes, invoices, and statements."
       >
@@ -143,6 +144,7 @@ function EmailSettingsForm({
 
   return (
     <SettingsCard
+      settingId="email-settings"
       title="Outbound Email & Custom SMTP"
       description="Configure sender identity and optional organization SMTP relay for quotes, invoices, and statements."
     >

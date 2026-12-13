@@ -457,6 +457,96 @@ async fn test_public_portal_quote_accept_and_stripe_webhook_settlement() {
     let (_, inv_after) = read_json(app.clone().oneshot(req).await.unwrap()).await;
     assert_eq!(inv_after["status"], "paid");
     assert_eq!(inv_after["balance_due_minor"], 0);
+
+    // 3. Invoice share link exposes payment history & redacts raw logo_url; Statement share link returns documents & currency_totals
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/share-links")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "entity_type": "document", "entity_id": inv_id, "allow_payment": true })
+                .to_string(),
+        ))
+        .unwrap();
+    let (st, inv_link) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let inv_token = inv_link["portal_path"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let (st, inv_portal) = read_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(format!("/api/v1/public/portal/{}", inv_token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(inv_portal["organization"].get("logo_url").is_none());
+    assert_eq!(inv_portal["paid_minor"], total_minor);
+
+    // Logo endpoint returns 404 cleanly when org has no logo configured
+    let logo_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/public/portal/{}/logo", inv_token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logo_resp.status(), StatusCode::NOT_FOUND);
+
+    // Statement link returns both documents and per-currency totals
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/share-links")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "entity_type": "statement", "entity_id": 1, "allow_payment": false })
+                .to_string(),
+        ))
+        .unwrap();
+    let (st, stmt_link) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let stmt_token = stmt_link["portal_path"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let (st, stmt_portal) = read_json(
+        app.oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/api/v1/public/portal/{}", stmt_token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(stmt_portal["entity_type"], "statement");
+    assert!(stmt_portal["documents"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(
+        stmt_portal["currency_totals"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
 }
 
 #[tokio::test]

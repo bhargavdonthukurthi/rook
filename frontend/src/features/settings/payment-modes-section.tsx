@@ -26,7 +26,9 @@ export function PaymentModesSection() {
   const { context, organization, role } = useWorkspace();
   const action = useResourceAction();
   const manage = canManage(role);
-  const isUae = orgTaxJurisdiction(organization) === "uae";
+  const jurisdiction = orgTaxJurisdiction(organization);
+  const isUae = jurisdiction === "uae";
+  const isIndia = jurisdiction === "india";
 
   const initial = parsePaymentConfig(organization.meta_json);
   const [config, setConfig] = useState<PaymentModeConfig>(initial);
@@ -63,6 +65,7 @@ export function PaymentModesSection() {
   return (
     <form noValidate aria-label="Counter Payment Modes" onSubmit={handleSave}>
       <SettingsSection
+        settingId="payment-modes"
         title="Counter Payment Modes"
         description="Configure which payment channels your billing counters and salespersons can accept, and customize default behavior."
       >
@@ -111,7 +114,10 @@ export function PaymentModesSection() {
                 </span>
               </Button>
 
-              {!isUae && (
+              {(isIndia ||
+                (!isUae &&
+                  (organization.currency === "INR" ||
+                    organization.currency === "₹"))) && (
                 <>
                   <Button
                     type="button"

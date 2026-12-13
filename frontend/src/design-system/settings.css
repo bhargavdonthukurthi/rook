@@ -1168,3 +1168,45 @@ label.button:has(> input[type="file"]) {
     justify-content: space-between;
   }
 }
+
+/* Unified Internal Settings Search & Focus Anchor Highlighting */
+.settings-internal-search {
+  position: relative;
+  margin-bottom: var(--space-16);
+}
+.settings-search-results {
+  margin-top: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  overflow: hidden;
+}
+.settings-search-result-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-12);
+  width: 100%;
+  text-align: left;
+  padding: var(--space-10) var(--space-14);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: background-color var(--motion-fast);
+}
+.settings-search-result-row:last-child {
+  border-bottom: 0;
+}
+.settings-search-result-row:hover,
+.settings-search-result-row:focus-visible {
+  background: var(--surface-subtle);
+  outline: none;
+}
+[data-setting-id] {
+  scroll-margin-top: var(--space-24);
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+[data-setting-highlighted="true"] {
+  border-color: var(--brand, var(--focus-ring)) !important;
+  outline: 2px solid color-mix(in srgb, var(--brand, var(--focus-ring)) 25%, transparent);
+}

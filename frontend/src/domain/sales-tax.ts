@@ -238,6 +238,50 @@ export function orgTaxJurisdiction(
   return taxJurisdictionForCountry(typeof raw === "string" ? raw : "");
 }
 
+export function shortTaxIdLabel(jurisdiction: TaxJurisdiction): string {
+  if (jurisdiction === "uae") return "TRN";
+  if (jurisdiction === "india") return "GSTIN";
+  return "Tax ID";
+}
+
+export function taxIdLabel(jurisdiction: TaxJurisdiction): string {
+  if (jurisdiction === "uae") return "TRN (Tax Registration Number)";
+  if (jurisdiction === "india") return "GSTIN";
+  return "Tax ID / VAT / GST number";
+}
+
+export function regionFieldLabel(jurisdiction: TaxJurisdiction): string {
+  if (jurisdiction === "uae") return "Emirate";
+  if (jurisdiction === "india") return "State / UT";
+  return "State / Region";
+}
+
+export function countryPresetDefaults(country: string): {
+  currency: string;
+  timezone: string;
+  workWeekSchedule: "sun_thu" | "mon_sat" | "mon_fri";
+  fiscalYearStartMonth: number;
+} | null {
+  const j = taxJurisdictionForCountry(country);
+  if (j === "uae") {
+    return {
+      currency: "AED",
+      timezone: "Asia/Dubai",
+      workWeekSchedule: "sun_thu",
+      fiscalYearStartMonth: 1,
+    };
+  }
+  if (j === "india") {
+    return {
+      currency: "INR",
+      timezone: "Asia/Kolkata",
+      workWeekSchedule: "mon_sat",
+      fiscalYearStartMonth: 4,
+    };
+  }
+  return null;
+}
+
 export function salesTaxSettings(org: SalesTaxOrganization): SalesTaxSettings {
   const rate = (value: unknown) =>
     typeof value === "number" && Number.isFinite(value) ? value : null;

@@ -8,9 +8,9 @@ import {
 import { Button, IconButton, Input } from "./controls";
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 
-type BankRow = { label: string; value: string };
+export type BankDetailRow = { label: string; value: string };
 
-function parse(raw: string): BankRow[] {
+export function parseBankDetails(raw: string): BankDetailRow[] {
   const rows = raw
     .split("\n")
     .filter((s) => s.trim())
@@ -20,22 +20,43 @@ function parse(raw: string): BankRow[] {
         ? { label: "", value: line.trim() }
         : { label: line.slice(0, i).trim(), value: line.slice(i + 1).trim() };
     });
+  return rows.length ? rows : [];
+}
+
+function parse(raw: string): BankDetailRow[] {
+  const rows = parseBankDetails(raw);
   return rows.length ? rows : [{ label: "", value: "" }];
+}
+
+function bankPlaceholders(jurisdiction?: "uae" | "india" | "other"): {
+  label: string;
+  value: string;
+} {
+  if (jurisdiction === "uae") {
+    return { label: "e.g. IBAN / SWIFT", value: "e.g. AE07... or EBILAEAD" };
+  }
+  if (jurisdiction === "india") {
+    return { label: "e.g. IFSC / Account No.", value: "e.g. HDFC0001234 or A/C No." };
+  }
+  return { label: "e.g. Account Name", value: "e.g. IBAN or Account Number" };
 }
 
 export function BankDetails({
   value,
   onChange,
   disabled = false,
+  jurisdiction,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  jurisdiction?: "uae" | "india" | "other";
 }) {
   const [rows, setRows] = useState(() => parse(value));
   const [revealed, setRevealed] = useState(false);
+  const placeholders = bankPlaceholders(jurisdiction);
 
-  function update(next: BankRow[]) {
+  function update(next: BankDetailRow[]) {
     setRows(next);
     onChange(
       next
@@ -82,7 +103,7 @@ export function BankDetails({
             <div className="w-2/5">
               <Input
                 disabled={disabled}
-                placeholder="e.g. Account Name"
+                placeholder={placeholders.label}
                 aria-label={`Bank field ${i + 1} name`}
                 value={row.label}
                 onChange={(e) =>
@@ -97,7 +118,7 @@ export function BankDetails({
             <div className="flex-1">
               <Input
                 disabled={disabled}
-                placeholder="e.g. IBAN or Number"
+                placeholder={placeholders.value}
                 type={revealed ? "text" : "password"}
                 autoComplete="off"
                 aria-label={`Bank value ${i + 1}`}
@@ -146,11 +167,13 @@ export function RHFBankDetails<T extends FieldValues>({
   control,
   name,
   disabled = false,
+  jurisdiction,
 }: {
   control: Control<T>;
   name: FieldPath<T>;
   label?: string;
   disabled?: boolean;
+  jurisdiction?: "uae" | "india" | "other";
 }) {
   return (
     <Controller
@@ -162,6 +185,7 @@ export function RHFBankDetails<T extends FieldValues>({
             value={field.value ?? ""}
             onChange={field.onChange}
             disabled={disabled}
+            jurisdiction={jurisdiction}
           />
           {fieldState.error && (
             <p role="alert" className="field-error">

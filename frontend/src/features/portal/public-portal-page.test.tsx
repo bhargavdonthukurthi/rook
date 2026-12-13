@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -92,8 +92,8 @@ test("public portal renders UAE quote details and submits accept response", asyn
   const user = userEvent.setup();
   renderPortal("valid-token-1234567890");
 
-  expect(await screen.findByText("Acme UAE LLC")).toBeVisible();
-  expect(screen.getByText("QUO-0012")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Acme UAE LLC" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "QUO-0012" })).toBeVisible();
 
   await user.type(screen.getByPlaceholderText("Full name"), "Tariq");
   await user.click(screen.getByRole("button", { name: "Accept quote" }));
@@ -200,4 +200,167 @@ test("renders charges, round off, retention and respects hidden_columns in custo
   expect(screen.getByText("Round off")).toBeVisible();
   expect(screen.getByText(/Retention withheld/i)).toBeVisible();
   expect(screen.getAllByText("Balance due").length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByRole("columnheader", { name: "Unit Rate" })).toBeVisible();
+});
+
+test("renders custom BOQ tables, payment history, Paid in full banner, logo, and copyable bank card", async () => {
+  server.use(
+    http.get(`${base}/public/portal/paid-boq-token-12345678`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: true,
+        stripe_enabled: true,
+        organization: {
+          name: "Gulf Fitout LLC",
+          tax_id: "100999888700003",
+          registration_number: "CN-441122",
+          portal_logo_path: "/api/v1/public/portal/paid-boq-token-12345678/logo",
+          brand_color: ["#", "0f766e"].join(""),
+          currency: "AED",
+          bank_details: "Bank Name: Emirates NBD\nIBAN: AE070331234567890123456",
+        },
+        document: {
+          id: 77,
+          kind: "invoice",
+          reference: "INV-0077",
+          recipient: "Marina Tower LLC",
+          project: "Marina Podium MEP",
+          status: "paid",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 200_000,
+          tax_percent: 5,
+          tax_amount_minor: 10_000,
+          total_minor: 210_000,
+          balance_due_minor: 0,
+          items_json: JSON.stringify({
+            isCustomTable: true,
+            headers: ["Item", "Scope", "Amount"],
+            rows: [["1", "Chiller piping", "AED 2,000.00"]],
+            additionalTables: [
+              {
+                label: "Variation Schedule",
+                headers: ["Ref", "Details"],
+                rows: [["VO-1", "Valve relocation"]],
+              },
+            ],
+          }),
+        },
+        paid_minor: 210_000,
+        payments: [
+          {
+            id: 5,
+            amount_minor: 210_000,
+            payment_date: "2026-12-05",
+            method: "Bank Transfer",
+            notes: "WT-8821",
+          },
+        ],
+      }),
+    ),
+  );
+
+  renderPortal("paid-boq-token-12345678");
+
+  expect(await screen.findByText("INV-0077")).toBeVisible();
+  expect(screen.getByAltText("Gulf Fitout LLC logo")).toBeVisible();
+  expect(screen.getByText("Reg No: CN-441122")).toBeVisible();
+  expect(screen.getByText("Marina Podium MEP")).toBeVisible();
+  expect(screen.getByText("Chiller piping")).toBeVisible();
+  expect(screen.getAllByText("Variation Schedule")[0]).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Payments recorded" })).toBeVisible();
+  expect(screen.getByText("WT-8821")).toBeVisible();
+  expect(screen.getByText("This invoice has been settled in full.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy IBAN" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Print / Save PDF" })).toBeVisible();
+});
+
+test("renders Statement portal from backend documents + currency_totals with filters", async () => {
+  server.use(
+    http.get(`${base}/public/portal/statement-token-12345678`, () =>
+      HttpResponse.json({
+        entity_type: "statement",
+        allow_payment: false,
+        stripe_enabled: false,
+        organization: {
+          name: "Gulf Fitout LLC",
+          currency: "AED",
+          bank_details: "IBAN: AE070331234567890123456",
+        },
+        client: {
+          id: 9,
+          name: "Marina Tower LLC",
+          tax_id: "100111222300003",
+          email: "ap@marinatower.ae",
+        },
+        documents: [
+          {
+            id: 1,
+            kind: "invoice",
+            reference: "INV-1001",
+            project: "Phase 1",
+            status: "overdue",
+            issue_date: "2026-10-01",
+            due_date: "2026-10-31",
+            currency: "AED",
+            total_minor: 50_000,
+            paid_minor: 0,
+            balance_due_minor: 50_000,
+            retention_amount_minor: 0,
+          },
+          {
+            id: 2,
+            kind: "invoice",
+            reference: "INV-1002",
+            project: "Phase 2",
+            status: "paid",
+            issue_date: "2026-11-01",
+            due_date: "2026-11-30",
+            currency: "AED",
+            total_minor: 80_000,
+            paid_minor: 80_000,
+            balance_due_minor: 0,
+            retention_amount_minor: 0,
+          },
+        ],
+        payments: [
+          {
+            id: 11,
+            invoice_id: 2,
+            invoice_reference: "INV-1002",
+            amount_minor: 80_000,
+            payment_date: "2026-11-15",
+            method: "Bank Transfer",
+          },
+        ],
+        currency_totals: [
+          {
+            currency: "AED",
+            invoiced_minor: 130_000,
+            credited_minor: 0,
+            paid_minor: 80_000,
+            retention_held_minor: 0,
+            balance_due_minor: 50_000,
+            open_count: 1,
+            overdue_count: 1,
+          },
+        ],
+      }),
+    ),
+  );
+
+  const user = userEvent.setup();
+  renderPortal("statement-token-12345678");
+
+  expect(await screen.findByRole("heading", { name: "Marina Tower LLC" })).toBeVisible();
+  expect(screen.getAllByText("INV-1001")[0]).toBeVisible();
+  expect(screen.getAllByText("INV-1002")[0]).toBeVisible();
+  expect(screen.getByText("Total Billed (AED)")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Recent payments received" })).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: /Open & Overdue/i }));
+  const ledger = screen.getByRole("table", { name: "Account statement ledger" });
+  expect(within(ledger).getByText("INV-1001")).toBeVisible();
+  expect(within(ledger).queryByText("INV-1002")).toBeNull();
 });

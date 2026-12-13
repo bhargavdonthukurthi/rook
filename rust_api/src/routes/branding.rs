@@ -10,25 +10,19 @@ use crate::{
     db::{organizations::find_by_id, uow::UnitOfWork},
     error::AppError,
     state::AppState,
-    storage::{delete_replaced_object, object_key},
+    storage::{delete_replaced_object, detect_raster_image_mime, object_key},
 };
 
 const MAX_BRANDING_BYTES: usize = 5 * 1024 * 1024;
 
 fn detect_branding_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpg"))
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(("image/webp", "webp"))
-    } else if bytes.starts_with(b"%PDF-") {
-        Some(("application/pdf", "pdf"))
-    } else {
-        None
-    }
+    detect_raster_image_mime(bytes).or_else(|| {
+        if bytes.starts_with(b"%PDF-") {
+            Some(("application/pdf", "pdf"))
+        } else {
+            None
+        }
+    })
 }
 
 pub async fn upload_branding_asset(

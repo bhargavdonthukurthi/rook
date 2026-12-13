@@ -271,7 +271,7 @@ pub fn resolve_preset(
             30,
             "Net 30 Days. 5% Retention withheld until practical completion.",
             5.0,
-            vec![("milestone_billing", true)],
+            vec![("milestone_billing", true), ("seal_stamping", true)],
         ),
         "agency" => (
             15,
@@ -1345,4 +1345,17 @@ pub async fn update_organization(
     let result = find_by_id(db, org_id).await?.ok_or(AppError::NotFound)?;
     tx.commit().await?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subcontractor_preset_enables_milestone_billing_and_seal_stamping() {
+        let resolved = resolve_preset("subcontractor", "free", None, None, None, None).unwrap();
+        let meta: JsonValue = serde_json::from_str(&resolved.meta_json_str).unwrap();
+        assert_eq!(meta["features"]["milestone_billing"], json!(true));
+        assert_eq!(meta["features"]["seal_stamping"], json!(true));
+    }
 }

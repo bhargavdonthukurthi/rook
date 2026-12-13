@@ -17,6 +17,12 @@ import { useAuth } from "../../auth/provider";
 import { mapFormError } from "../../auth/form-errors";
 import { isAbort, safeMessage } from "../../api/errors";
 import { organizationsApi } from "../../api/organizations";
+import { COUNTRY_OPTIONS } from "../../domain/countries";
+import {
+  countryPresetDefaults,
+  taxIdLabel,
+  taxJurisdictionForCountry,
+} from "../../domain/sales-tax";
 import { browserTimeZone, timeZoneOptions } from "../../domain/timezones";
 import {
   currencyCodes,
@@ -47,6 +53,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
 const fieldLabels: Record<string, string> = {
   name: "Company name",
+  country: "Country / Region",
   business_type: "Business type",
   tagline: "Tagline",
   industry: "Industry",
@@ -77,11 +84,20 @@ const businessTypeOptions = Object.entries(presets).map(([id, preset]) => ({
   label: preset.label,
 }));
 
+function defaultCountryFromTimeZone(tz: string): string {
+  if (tz === "Asia/Dubai" || tz === "Asia/Muscat") return "AE";
+  if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
+  return "";
+}
+
 export default function CreateOrganization() {
   const { store } = useAuth();
   const context = store.capture();
   const navigate = useNavigate();
   const [error, setError] = useState("");
+  const initialTz = browserTimeZone();
+  const initialCountry = defaultCountryFromTimeZone(initialTz);
+  const initialCountryDefaults = countryPresetDefaults(initialCountry);
   // The business type whose module defaults the checkboxes were last set from; the checkboxes count as "chosen by
   // hand" when they differ from those defaults.
   const appliedType = useRef<OrgForm["business_type"]>("subcontractor");
@@ -92,6 +108,7 @@ export default function CreateOrganization() {
     resolver: zodResolver(orgFormSchema),
     defaultValues: {
       name: "",
+      country: initialCountry,
       business_type: "subcontractor",
       modules: moduleSelection(presets.subcontractor.modules),
       tagline: "",
@@ -99,10 +116,13 @@ export default function CreateOrganization() {
       phone: "",
       email: "",
       tax_id: "",
-      currency: presets.subcontractor.currency,
-      timezone: browserTimeZone(),
+      currency:
+        initialCountryDefaults?.currency ?? presets.subcontractor.currency,
+      timezone: initialCountryDefaults?.timezone ?? initialTz,
     },
   });
+  const selectedCountry = form.watch("country");
+  const jurisdiction = taxJurisdictionForCountry(selectedCountry);
   const timezoneOptions = useMemo(
     () => timeZoneOptions(form.getValues("timezone")),
     [form],
@@ -112,10 +132,25 @@ export default function CreateOrganization() {
   const selectedIds = Object.keys(moduleLabels).filter(
     (id) => selection[id] || lockedModules.includes(id),
   );
+  function changeCountry(nextCountry: string) {
+    const regional = countryPresetDefaults(nextCountry);
+    if (!regional) return;
+    if (!form.getFieldState("currency").isDirty) {
+      form.setValue("currency", regional.currency, { shouldDirty: false });
+    }
+    if (!form.getFieldState("timezone").isDirty) {
+      form.setValue("timezone", regional.timezone, { shouldDirty: false });
+    }
+  }
   /** Switch the business type: currency follows at once; modules follow unless the person has chosen their own. */
   function changeBusinessType(value: OrgForm["business_type"]) {
     const preset = presets[value];
-    form.setValue("currency", preset.currency, { shouldDirty: true });
+    const regional = countryPresetDefaults(form.getValues("country"));
+    if (!regional || !form.getFieldState("country").isDirty) {
+      form.setValue("currency", regional?.currency ?? preset.currency, {
+        shouldDirty: true,
+      });
+    }
     const chosen = enabledModules(form.getValues("modules"));
     const current = enabledModules(
       moduleSelection(presets[appliedType.current].modules),
@@ -143,13 +178,32 @@ export default function CreateOrganization() {
     setError("");
     try {
       const preset = presets[values.business_type];
-      const { modules, ...details } = values;
+      const { modules, country, ...details } = values;
+      const regional = countryPresetDefaults(country);
+      const featureFlags: Record<string, boolean> =
+        values.business_type === "subcontractor"
+          ? { milestone_billing: true, seal_stamping: true }
+          : values.business_type === "professional"
+            ? { seal_stamping: true }
+            : {};
       const result = await organizationsApi.create(store.api, context, {
         ...details,
         enabled_modules: enabledModules(modules),
         default_due_days: preset.dueDays,
         default_payment_terms: preset.terms,
-        meta_json: { default_retention_percent: preset.retention },
+        meta_json: {
+          default_retention_percent: preset.retention,
+          ...(country ? { country } : {}),
+          ...(regional
+            ? {
+                work_week_schedule: regional.workWeekSchedule,
+                fiscal_year_start_month: regional.fiscalYearStartMonth,
+              }
+            : {}),
+          ...(Object.keys(featureFlags).length > 0
+            ? { features: featureFlags }
+            : {}),
+        },
       });
       await store.refreshOrgs(result.id);
       form.reset(values);
@@ -204,17 +258,30 @@ export default function CreateOrganization() {
           disabled={form.formState.isSubmitting}
           className="field-stack"
         >
-          <FormSection title="Business type">
-            <RHFSelect
-              control={form.control}
-              name="business_type"
-              label="Business type"
-              hint="The preset picks the default modules, payment terms and currency. You can change modules and currency below."
-              options={businessTypeOptions}
-              onValueChange={(value) =>
-                changeBusinessType(value as OrgForm["business_type"])
-              }
-            />
+          <FormSection title="Country & business type">
+            <div className="field-stack">
+              <RHFSelect
+                control={form.control}
+                name="country"
+                label="Country / Region"
+                hint="Tailors tax labels (UAE VAT / TRN vs India GST / GSTIN), payment modes, work week and compliance templates."
+                options={[
+                  { value: "", label: "Select country (optional)" },
+                  ...COUNTRY_OPTIONS,
+                ]}
+                onValueChange={changeCountry}
+              />
+              <RHFSelect
+                control={form.control}
+                name="business_type"
+                label="Business type"
+                hint="The preset picks the default modules, payment terms and currency. You can change modules and currency below."
+                options={businessTypeOptions}
+                onValueChange={(value) =>
+                  changeBusinessType(value as OrgForm["business_type"])
+                }
+              />
+            </div>
           </FormSection>
           <FormSection
             title="Modules"
@@ -283,7 +350,7 @@ export default function CreateOrganization() {
               <RHFField
                 control={form.control}
                 name="tax_id"
-                label="Tax ID / GST / VAT number"
+                label={taxIdLabel(jurisdiction)}
               />
               <RHFField
                 control={form.control}

@@ -109,6 +109,7 @@ export const lockedModules: readonly string[] = ["dashboard", "team"];
 export const currencyCodes = Object.keys(currencyExponents);
 export const orgFormSchema = z.object({
   name: z.string().trim().min(1, "Enter your company name.").max(255),
+  country: z.string().trim(),
   business_type: z.enum([
     "subcontractor",
     "agency",

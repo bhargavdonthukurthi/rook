@@ -2,7 +2,7 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
 };
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
@@ -13,8 +13,8 @@ use crate::{
     db::documents::find_by_id,
     db::portal::{
         CreateShareLinkPayload, QuoteRespondPayload, create_share_link,
-        create_stripe_checkout_session, get_public_portal, handle_stripe_webhook, list_share_links,
-        respond_to_public_quote, revoke_share_link,
+        create_stripe_checkout_session, get_public_portal, get_public_portal_logo,
+        handle_stripe_webhook, list_share_links, respond_to_public_quote, revoke_share_link,
     },
     error::AppError,
     routes::documents::document_module,
@@ -103,6 +103,25 @@ pub async fn get_public_portal_view(
     let conn = state.conn()?;
     let data = get_public_portal(&conn, &state.config, &token).await?;
     Ok(Json(data))
+}
+
+pub async fn get_public_portal_logo_handler(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse;
+    let conn = state.conn()?;
+    let (bytes, mime) = get_public_portal_logo(&conn, &state.storage, &token).await?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 pub async fn respond_public_quote(

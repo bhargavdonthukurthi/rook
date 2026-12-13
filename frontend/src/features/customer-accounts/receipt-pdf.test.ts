@@ -480,4 +480,41 @@ describe("receipt-pdf", () => {
     expect(serialized).toContain("Buyer TRN: 100998877665544");
     expect(serialized).not.toMatch(/\b(GST|CGST|SGST|IGST|GSTIN)\b/i);
   });
+
+  test("UAE Delivery Note omits Rule 55 CGST, HSN column, and uses Buyer TRN", () => {
+    const uaeOrg: PdfOrg = {
+      id: 99,
+      name: "Emirates Mart LLC",
+      currency: "AED",
+      meta_json: { country: "AE" },
+      tax: { label: "GST", registrationNumber: "100123456789012" },
+    };
+    const uaeSale: AccountEntry = {
+      ...baseSale,
+      lines: [
+        {
+          description: "HVAC Duct",
+          quantity: 2,
+          unit_price_minor: 5000,
+          amount_minor: 10000,
+          item_id: null,
+          hsn_code: "7308",
+          covered_minor: 10000,
+          coverage: "covered",
+        },
+      ],
+    };
+    const spec = deliveryChallanPdfSpec(
+      uaeOrg,
+      { name: "Marina Contracting", tax_id: "100555666777888" },
+      uaeSale,
+      "AED",
+      { vehicle: "DXB-A-4411" },
+      "a4",
+    );
+    const serialized = JSON.stringify(spec);
+    expect(spec.title).toBe("DELIVERY NOTE / PACKING SLIP");
+    expect(serialized).toContain("Buyer TRN: 100555666777888");
+    expect(serialized).not.toMatch(/\b(Rule 55|CGST|GSTIN|HSN|GST rules)\b/i);
+  });
 });

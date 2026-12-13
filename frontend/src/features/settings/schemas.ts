@@ -452,6 +452,24 @@ export function profilePatch(
 }
 export function preferencesDefaults(org: Organization): PreferencesForm {
   const body = organizationPayload(org);
+  const jurisdiction = orgTaxJurisdiction(org);
+  const rawMeta = org.meta_json ?? {};
+  const defaultWorkWeek =
+    jurisdiction === "uae"
+      ? "sun_thu"
+      : jurisdiction === "india"
+        ? "mon_sat"
+        : "mon_fri";
+  const workWeek =
+    typeof rawMeta.work_week_schedule === "string" && rawMeta.work_week_schedule
+      ? rawMeta.work_week_schedule
+      : defaultWorkWeek;
+  const fiscalMonth =
+    typeof org.fiscal_year_start_month === "number" && org.fiscal_year_start_month > 0
+      ? org.fiscal_year_start_month
+      : jurisdiction === "india"
+        ? 4
+        : 1;
   // Persisted values are editable inputs. RHF/Zod validates submission, never render initialization.
   return {
     currency: body.currency || "₹",
@@ -462,22 +480,20 @@ export function preferencesDefaults(org: Organization): PreferencesForm {
     next_quote_number: String(body.next_quote_number),
     next_invoice_number: String(body.next_invoice_number),
     default_due_days: String(body.default_due_days),
-    fiscal_year_start_month: String(body.fiscal_year_start_month),
-    standard_hours_per_day: String(org.meta_json.standard_hours_per_day ?? 8),
-    standard_hours_per_week: String(
-      org.meta_json.standard_hours_per_week ?? 40,
-    ),
-    work_week_schedule: String(org.meta_json?.work_week_schedule ?? "mon_fri"),
-    overtime_multiplier: String(org.meta_json?.overtime_multiplier ?? "1.5"),
-    auto_reminders: Boolean(org.meta_json?.auto_reminders ?? true),
-    team_lead_approval: Boolean(org.meta_json?.team_lead_approval ?? false),
-    terms_conditions: String(org.meta_json?.terms_conditions ?? ""),
-    invoice_notes_template: String(org.meta_json?.invoice_notes_template ?? ""),
-    round_off_policy: String(org.meta_json?.round_off_policy ?? "exact"),
+    fiscal_year_start_month: String(fiscalMonth),
+    standard_hours_per_day: String(rawMeta.standard_hours_per_day ?? 8),
+    standard_hours_per_week: String(rawMeta.standard_hours_per_week ?? 40),
+    work_week_schedule: workWeek,
+    overtime_multiplier: String(rawMeta.overtime_multiplier ?? "1.5"),
+    auto_reminders: Boolean(rawMeta.auto_reminders ?? true),
+    team_lead_approval: Boolean(rawMeta.team_lead_approval ?? false),
+    terms_conditions: String(rawMeta.terms_conditions ?? ""),
+    invoice_notes_template: String(rawMeta.invoice_notes_template ?? ""),
+    round_off_policy: String(rawMeta.round_off_policy ?? "exact"),
     default_receipt_size: (["thermal_80mm", "thermal_58mm", "a5", "a4"].includes(
-      String(org.meta_json?.default_receipt_size ?? ""),
+      String(rawMeta.default_receipt_size ?? ""),
     )
-      ? String(org.meta_json?.default_receipt_size)
+      ? String(rawMeta.default_receipt_size)
       : "a4") as PreferencesForm["default_receipt_size"],
   };
 }

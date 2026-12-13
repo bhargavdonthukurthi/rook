@@ -2,12 +2,14 @@ import { useId, type ReactNode } from "react";
 import { cn } from "../design-system/utils";
 
 export function SettingsSection({
+  settingId,
   title,
   description,
   actions,
   className,
   children,
 }: {
+  settingId?: string;
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
@@ -17,6 +19,7 @@ export function SettingsSection({
   const headingId = useId();
   return (
     <section
+      data-setting-id={settingId}
       className={cn("settings-section", className)}
       aria-labelledby={headingId}
     >
@@ -65,6 +68,7 @@ export function SettingsFormActions({
 
 export interface SettingsCardProps {
   id?: string;
+  settingId?: string;
   title: string;
   description?: ReactNode;
   badge?: ReactNode;
@@ -76,6 +80,7 @@ export interface SettingsCardProps {
 
 export function SettingsCard({
   id,
+  settingId,
   title,
   description,
   badge,
@@ -89,6 +94,7 @@ export function SettingsCard({
 
   return (
     <section
+      data-setting-id={settingId}
       className={cn(
         "settings-card w-full bg-card text-card-foreground",
         className,
