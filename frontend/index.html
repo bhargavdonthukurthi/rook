@@ -1,1 +1,66 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><title>SoloHQ</title><script src="/theme-init.js"></script><script src="/asset-recovery.js"></script></head><body><div id="root"></div><script type="module" src="/src/app/main.tsx"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SoloHQ</title>
+    <script src="/theme-init.js"></script>
+    <!-- Critical first-paint styles: available even while the main stylesheet is loading. -->
+    <style>
+      body { margin: 0; }
+      :where(.session-loading) .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      .session-loading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 100dvh;
+        background: var(--background, #f3f4f6);
+      }
+      [data-theme="dark"] .session-loading { background: var(--background, #111827); }
+      :where(.session-loading) .sidebar { display: none; }
+      :where(.session-loading) .app-header {
+        min-height: var(--header-height, 4rem);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 var(--gutter, 1rem);
+        background: var(--surface, #fff);
+      }
+      [data-theme="dark"] :where(.session-loading) .app-header { background: var(--surface, #1f2937); }
+      :where(.session-loading) .skeleton-block {
+        display: block;
+        background: var(--surface-subtle, #e5e7eb);
+        border-radius: var(--radius-control, .5rem);
+      }
+      [data-theme="dark"] :where(.session-loading) .skeleton-block { background: var(--surface-subtle, #374151); }
+      :where(.session-loading) .session-loading-header-item { width: 10rem; max-width: 55%; height: 2rem; }
+      :where(.session-loading) .session-loading-avatar { width: 2rem; height: 2rem; border-radius: 50%; }
+      :where(.session-loading) .session-loading-page { padding: var(--gutter, 1rem); display: grid; gap: .75rem; }
+      :where(.session-loading) .session-loading-title { width: 14rem; max-width: 65%; height: 2.75rem; }
+      :where(.session-loading) .session-loading-subtitle { width: 20rem; max-width: 80%; height: 1rem; }
+      :where(.session-loading) .session-loading-content { display: grid; gap: .75rem; margin-top: 1.5rem; }
+      :where(.session-loading) .session-loading-row { width: 100%; height: 2.75rem; }
+      @media (min-width: 840px) {
+        .session-loading { grid-template-columns: var(--sidebar-width, 15rem) minmax(0, 1fr); }
+        :where(.session-loading) .sidebar { display: flex; flex-direction: column; gap: .75rem; padding: .75rem; background: var(--surface, #fff); }
+        [data-theme="dark"] :where(.session-loading) .sidebar { background: var(--surface, #1f2937); }
+        :where(.session-loading) .session-loading-brand { width: 55%; height: 2.75rem; margin-bottom: 1.5rem; }
+        :where(.session-loading) .session-loading-nav { width: 85%; height: 2.75rem; }
+      }
+    </style>
+    <script src="/asset-recovery.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/app/main.tsx"></script>
+  </body>
+</html>
