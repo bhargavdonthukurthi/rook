@@ -2107,7 +2107,7 @@ mod tests {
         let policy = policy_from_meta_json(Some(&uae));
         assert_eq!(policy.work_week_schedule, "sun_thu");
         assert_eq!(policy.week_start_day, 6);
-        assert_eq!(policy.work_days_of_week, vec![0, 1, 2, 3, 6]);
+        assert_eq!(policy.work_days_of_week, vec![6, 0, 1, 2, 3]);
         // 2026-03-06 is Friday, 2026-03-07 is Saturday, 2026-03-08 is Sunday.
         let fri = NaiveDate::from_ymd_opt(2026, 3, 6).unwrap();
         let sat = NaiveDate::from_ymd_opt(2026, 3, 7).unwrap();
