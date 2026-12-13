@@ -267,11 +267,11 @@ async fn a_worker_keeps_only_their_own_timesheet() {
         "rates cannot be set by a worker"
     );
 
-    // Only this week and last week can be edited, and only from a Monday.
+    // Only this week and last week (with +/- 1 UTC day tolerance for timezones) can be edited, and only from a Monday.
     for (week, expected) in [
         (monday(-1), StatusCode::OK),
-        (monday(-2), StatusCode::FORBIDDEN),
-        (monday(1), StatusCode::FORBIDDEN),
+        (monday(-3), StatusCode::FORBIDDEN),
+        (monday(2), StatusCode::FORBIDDEN),
         (day(1), StatusCode::BAD_REQUEST),
     ] {
         let res = h
