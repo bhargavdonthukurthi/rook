@@ -30,6 +30,7 @@ import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
+import { reportFrontendException } from "../observability/telemetry";
 import type { Organization } from "../api/contracts";
 import type { RequestContext } from "../api/client";
 import {
@@ -450,6 +451,7 @@ export function WorkspaceRouteError() {
 
   useEffect(() => {
     console.error("[route-error]", error);
+    reportFrontendException(error, { source: "workspace-route" });
     tryRecoverChunkError(error);
   }, [error]);
 

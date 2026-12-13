@@ -21,7 +21,7 @@ mod state;
 mod storage;
 mod worker;
 
-use axum::extract::{ConnectInfo, MatchedPath};
+use axum::extract::MatchedPath;
 use axum::http::{
     HeaderName, HeaderValue, Method, Request, header, request::Parts as RequestParts,
 };
@@ -36,7 +36,6 @@ use tower_http::{
     trace::TraceLayer,
 };
 use tracing::{Level, info};
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
     "https://nikithtechservice.com",
@@ -160,13 +159,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
 
     // 2. Init structured JSON logging
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.rust_log));
-
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(tracing_subscriber::fmt::layer().json())
-        .init();
+    rust_api::observability::init_logging(&config.rust_log, "rook-api");
 
     if !config.is_dev_or_test_env() {
         auth::enable_org_context_cache();
@@ -209,22 +202,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|request: &Request<_>| {
-                    let peer = request
-                        .extensions()
-                        .get::<ConnectInfo<SocketAddr>>()
-                        .map(|info| info.0);
-                    let resolved_ip = client_ip::extract_client_ip(request.headers(), peer)
-                        .map(|ip| ip.to_string());
                     let path = request
                         .extensions()
                         .get::<MatchedPath>()
                         .map(|m| Cow::Borrowed(m.as_str()))
                         .unwrap_or_else(|| sanitize_trace_path(request.uri().path()));
+                    let request_id = request
+                        .headers()
+                        .get("x-request-id")
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                        .map(|value| value.to_string())
+                        .unwrap_or_else(|| "-".to_string());
                     tracing::info_span!(
                         "http_request",
                         method = %request.method(),
                         path = %path,
-                        client_ip = resolved_ip.as_deref().unwrap_or("-"),
+                        request_id = %request_id,
                     )
                 })
                 .on_response(tower_http::trace::DefaultOnResponse::new().level(Level::INFO)),

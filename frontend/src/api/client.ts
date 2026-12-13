@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError, isAbort, staleRequest } from "./errors";
+import { reportApiFailure } from "../observability/telemetry";
 export type RequestContext = Readonly<{
   sessionKey: string;
   generation: number;
@@ -51,6 +52,12 @@ function parseSseBlock(block: string): SseFrame | null {
   }
   if (dataLines.length === 0) return null;
   return { event, data: dataLines.join("\n") };
+}
+function responseRequestId(response: Response): string | undefined {
+  const value = response.headers.get("x-request-id")?.trim();
+  return value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    ? value
+    : undefined;
 }
 export function apiBase(base: string): string {
   const parsed = new URL(base);
@@ -173,6 +180,7 @@ export class ApiClient {
         assertActive,
       );
       if (!response.ok) {
+        const requestId = responseRequestId(response);
         let payload: unknown;
         try {
           payload = await response.json();
@@ -180,7 +188,7 @@ export class ApiClient {
           payload = undefined;
         }
         assertActive();
-        throw ApiError.from(response.status, payload);
+        throw ApiError.from(response.status, payload, requestId);
       }
       if (!response.body) throw new ApiError(502);
       const reader = response.body.getReader();
@@ -215,10 +223,15 @@ export class ApiClient {
         reader.releaseLock();
       }
     } catch (error) {
-      if (error instanceof ApiError) throw error;
+      if (error instanceof ApiError) {
+        reportApiFailure(error);
+        throw error;
+      }
       if (!active() || controller.signal.aborted || isAbort(error))
         throw staleRequest();
-      throw new ApiError(0, undefined, {}, { cause: error });
+      const apiError = new ApiError(0, undefined, {}, { cause: error });
+      reportApiFailure(apiError);
+      throw apiError;
     } finally {
       this.controllers.delete(controller);
       options.signal?.removeEventListener("abort", abort);
@@ -293,6 +306,7 @@ export class ApiClient {
         assertActive,
       );
       if (!response.ok) {
+        const requestId = responseRequestId(response);
         let payload: unknown;
         try {
           payload = await response.json();
@@ -300,7 +314,7 @@ export class ApiClient {
           payload = undefined;
         }
         assertActive();
-        throw ApiError.from(response.status, payload);
+        throw ApiError.from(response.status, payload, requestId);
       }
       if (options.response === "void" || response.status === 204)
         return undefined;
@@ -311,19 +325,26 @@ export class ApiClient {
           data = await response.json();
         } catch (error) {
           assertActive();
-          if (error instanceof SyntaxError) throw new ApiError(502);
+          if (error instanceof SyntaxError)
+            throw new ApiError(502, undefined, {}, undefined, responseRequestId(response));
           throw error;
         }
       assertActive();
       if (!options.schema) return data;
       const parsed = options.schema.safeParse(data);
-      if (!parsed.success) throw new ApiError(502);
+      if (!parsed.success)
+        throw new ApiError(502, undefined, {}, undefined, responseRequestId(response));
       return parsed.data;
     } catch (error) {
-      if (error instanceof ApiError) throw error;
+      if (error instanceof ApiError) {
+        reportApiFailure(error);
+        throw error;
+      }
       if (!active() || controller.signal.aborted || isAbort(error))
         throw staleRequest();
-      throw new ApiError(0, undefined, {}, { cause: error });
+      const apiError = new ApiError(0, undefined, {}, { cause: error });
+      reportApiFailure(apiError);
+      throw apiError;
     } finally {
       this.controllers.delete(controller);
       options.signal?.removeEventListener("abort", abort);

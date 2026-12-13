@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use tokio::sync::watch;
 use tracing::{error, info};
-use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 use rust_api::config::Config;
 use rust_api::db;
@@ -28,13 +27,7 @@ async fn enable_local_backup_wal(
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env();
 
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.rust_log));
-
-    tracing_subscriber::registry()
-        .with(env_filter)
-        .with(tracing_subscriber::fmt::layer().json())
-        .init();
+    rust_api::observability::init_logging(&config.rust_log, "rook-worker");
 
     info!("Starting Rook automation worker daemon...");
 

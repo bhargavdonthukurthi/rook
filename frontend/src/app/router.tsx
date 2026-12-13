@@ -17,6 +17,7 @@ import { useAuth } from "../auth/provider";
 import { moduleVisible } from "./module-registry";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 import { useWorkspace } from "./workspace-context";
+import { reportFrontendException } from "../observability/telemetry";
 import {
   BackOfficeBoundary,
   CapabilityBoundary,
@@ -104,6 +105,7 @@ function RouteError() {
 
   useEffect(() => {
     console.error("[route-error]", error);
+    reportFrontendException(error, { source: "route" });
     tryRecoverChunkError(error);
   }, [error]);
 

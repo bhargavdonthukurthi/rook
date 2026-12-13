@@ -170,11 +170,13 @@ function templateProblems(detail: unknown): string | undefined {
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  readonly requestId?: string;
   constructor(
     status: number,
     message?: string,
     fields: Record<string, string> = {},
     options?: ErrorOptions,
+    requestId?: string,
   ) {
     super(
       message ?? messages[status] ?? "The request failed. Please try again.",
@@ -183,8 +185,9 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = Object.freeze(fields);
+    this.requestId = requestId;
   }
-  static from(status: number, data: unknown): ApiError {
+  static from(status: number, data: unknown, requestId?: string): ApiError {
     const detail =
       data && typeof data === "object" && "detail" in data
         ? data.detail
@@ -218,7 +221,8 @@ export class ApiError extends Error {
                 : "Check this value.";
       }
     const problems = status === 422 ? templateProblems(detail) : undefined;
-    if (problems !== undefined) return new ApiError(status, problems, fields);
+    if (problems !== undefined)
+      return new ApiError(status, problems, fields, undefined, requestId);
     const text = typeof detail === "string" ? detail : listedMessage(detail);
     return new ApiError(
       status,
@@ -228,6 +232,8 @@ export class ApiError extends Error {
         ? (rewrittenDetails.get(text) ?? text.replace(/^Value error, /, ""))
         : undefined,
       fields,
+      undefined,
+      requestId,
     );
   }
 }

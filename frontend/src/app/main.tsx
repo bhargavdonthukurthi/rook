@@ -14,7 +14,10 @@ import { SessionStore } from "../auth/session";
 import { apiBase } from "../api/client";
 import { createAppRoutes } from "./router";
 import { tryRecoverChunkError } from "./route-error";
+import { initializeFrontendTelemetry } from "../observability/telemetry";
 import "../design-system/tokens.css";
+
+initializeFrontendTelemetry();
 
 window.addEventListener("vite:preloadError", (event) => {
   const preloadEvent = event as Event & { payload?: unknown };

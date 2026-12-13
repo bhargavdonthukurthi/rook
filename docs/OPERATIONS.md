@@ -91,7 +91,13 @@ If a record cannot be decrypted (wrong key) the API returns it with `pii_unavail
 
 ## 7. Observability and alerts
 
-The API ships structured logs to Axiom (`AXIOM_TOKEN`, `AXIOM_DATASET`). Create monitors in Axiom for: (a) the share of 5xx responses over 5 minutes above 2%; (b) any `auth.firebase_exchange_failed` stage log; (c) p95 latency above 500 ms; (d) the worker going silent (no `worker pass` log for 15 minutes); (e) any `backup.failed` event. These are configured in Axiom, not in the repository.
+The Rust API and worker write structured JSON logs to stdout. When both `AXIOM_TOKEN` and `AXIOM_DATASET` are set, they also batch operational log records to Axiom's documented OTLP/HTTP logs endpoint (`/v1/logs`). `AXIOM_EDGE_URL` defaults to `https://api.axiom.co` and can point at an approved Axiom edge origin. Export is best-effort: a bounded in-memory queue prevents backpressure on requests; records may be dropped if the queue fills or Axiom is unavailable, while stdout logging continues. The exporter omits message/error text, client IP, request/response bodies, authorization values, tenant/user IDs and fields with common PII/secret names. It includes timestamp, service, environment, release, level, target, request ID and other allow-listed structured fields such as method, route, status and latency.
+
+The API generates and returns `X-Request-ID`; the ID is included in the HTTP request span only when it is a valid UUID. Client IP is deliberately not included in that span. `APP_VERSION` is set to the deployment commit SHA by CI and labels backend records.
+
+The browser reporter is opt-in through `VITE_SENTRY_DSN` (production secret `SENTRY_DSN`; staging `STAGING_SENTRY_DSN`, falling back to production). It reports route crashes and network/5xx API failures, tags server request IDs when present, disables tracing/session replay, and strips user data, request headers/body, URL query strings, and breadcrumbs' data before sending. `VITE_APP_ENV` distinguishes production and staging; `VITE_APP_RELEASE` is the deployment commit SHA. Without a DSN, reporting is disabled. Browser source maps are not uploaded by these workflows, so production stack traces may remain minified.
+
+Create and verify Axiom monitors for: (a) 5xx response share above 2% over 5 minutes; (b) Firebase exchange failures; (c) p95 latency above 500 ms; (d) worker silence for 15 minutes; and (e) failed backups. These monitors are configured in Axiom, not in the repository. Validate ingestion and alert queries in staging before relying on them in production.
 
 ## 8. Turning on server-side module checks
 

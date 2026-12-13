@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { z } from "zod";
 import { base, server } from "../test/identity-fixtures";
 import { ApiClient } from "./client";
+import { ApiError } from "./errors";
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -70,4 +71,32 @@ test("invalid successful JSON is a sanitized response error rather than a connec
   await expect(
     api.request("/broken-json", { schema: z.object({ value: z.string() }) }),
   ).rejects.toMatchObject({ status: 502 });
+});
+
+test("server request IDs accompany sanitized errors only when they are UUIDs", async () => {
+  const api = new ApiClient("http://api.test");
+  const requestId = "a80e57f2-d2f7-4eaf-8913-24ae0179f67b";
+  server.use(
+    http.get(`${base}/failure`, () =>
+      HttpResponse.json(
+        { detail: "sensitive server detail" },
+        { status: 500, headers: { "x-request-id": requestId } },
+      ),
+    ),
+    http.get(`${base}/invalid-id`, () =>
+      HttpResponse.json(
+        { detail: "sensitive server detail" },
+        { status: 500, headers: { "x-request-id": "bad\\r\nid" } },
+      ),
+    ),
+  );
+
+  const failure = await api.request("/failure").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ApiError);
+  expect(failure).toMatchObject({ status: 500, requestId });
+  expect((failure as Error).message).not.toContain("sensitive server detail");
+
+  const invalid = await api.request("/invalid-id").catch((error: unknown) => error);
+  expect(invalid).toBeInstanceOf(ApiError);
+  expect(invalid).toMatchObject({ status: 500, requestId: undefined });
 });
