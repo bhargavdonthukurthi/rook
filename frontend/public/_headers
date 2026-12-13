@@ -10,6 +10,26 @@
 /index.html
   Cache-Control: no-cache, no-store, must-revalidate
 
+# SPA navigations serve the same HTML as /index.html. Revalidate them too, so
+# an old document does not keep referring to assets from a previous deployment.
+/
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/org/*
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/organizations
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/login
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/invite/*
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/portal/*
+  Cache-Control: no-cache, no-store, must-revalidate
+
 # Cache hashed Vite assets immutably
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
