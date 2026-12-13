@@ -1,0 +1,46 @@
+/* Match the workspace shell while identity and permissions are being verified. */
+.session-loading-sidebar {
+  gap: var(--space-12);
+}
+.session-loading-brand {
+  width: 55%;
+  height: var(--control-lg);
+  margin-bottom: var(--space-24);
+}
+.session-loading-nav {
+  width: 85%;
+  height: var(--control-lg);
+}
+.session-loading-header-item {
+  width: 10rem;
+  max-width: 55%;
+  height: var(--control-md);
+}
+.session-loading-avatar {
+  width: var(--control-md);
+  height: var(--control-md);
+}
+.session-loading-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+.session-loading-title {
+  width: 14rem;
+  max-width: 65%;
+  height: var(--control-lg);
+}
+.session-loading-subtitle {
+  width: 20rem;
+  max-width: 80%;
+  height: var(--space-16);
+}
+.session-loading-content {
+  display: grid;
+  gap: var(--space-12);
+  margin-top: var(--space-24);
+}
+.session-loading-row {
+  width: 100%;
+  height: var(--control-lg);
+}

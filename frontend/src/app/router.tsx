@@ -10,6 +10,8 @@ import {
   Button,
   ErrorState,
   LoadingState,
+  Skeleton,
+  ThemeProvider,
   useOptionalToast,
 } from "../design-system";
 import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
@@ -18,6 +20,7 @@ import { moduleVisible } from "./module-registry";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 import { useWorkspace } from "./workspace-context";
 import { reportFrontendException } from "../observability/telemetry";
+import "./session-loading.css";
 import {
   BackOfficeBoundary,
   CapabilityBoundary,
@@ -42,16 +45,38 @@ export function ToastTenantGuard() {
   }, [toast, session.status, session.sessionKey, session.orgId]);
   return null;
 }
+/** Keep the workspace layout steady while the server verifies the saved session.
+ * These placeholders intentionally contain no cached account or organization data. */
+function SessionLoading() {
+  return (
+    <ThemeProvider>
+      <div className="app-shell session-loading" role="status" aria-busy="true">
+        <span className="sr-only">Loading workspace</span>
+        <div className="sidebar session-loading-sidebar" aria-hidden="true">
+          <Skeleton className="session-loading-brand" />
+          {Array.from({ length: 6 }, (_, index) => <Skeleton className="session-loading-nav" key={index} />)}
+        </div>
+        <div className="shell-main">
+          <div className="app-header session-loading-header" aria-hidden="true">
+            <Skeleton className="session-loading-header-item" />
+            <Skeleton className="session-loading-avatar" circle />
+          </div>
+          <main id="main-content" className="page session-loading-page">
+            <Skeleton className="session-loading-title" />
+            <Skeleton className="session-loading-subtitle" />
+            <div className="session-loading-content" aria-hidden="true">
+              {Array.from({ length: 4 }, (_, index) => <Skeleton className="session-loading-row" key={index} />)}
+            </div>
+          </main>
+        </div>
+      </div>
+    </ThemeProvider>
+  );
+}
 function SessionBoundary() {
   const { session, store } = useAuth();
   if (session.status === "bootstrapping")
-    return (
-      <main id="main-content">
-        <DashboardPage title="Restoring session">
-          <LoadingState label="Restoring your session" />
-        </DashboardPage>
-      </main>
-    );
+    return <SessionLoading />;
   if (session.status === "error")
     return (
       <main id="main-content">
@@ -156,7 +181,7 @@ export function createAppRoutes(): RouteObject[] {
   return [
     {
       element: <SessionBoundary />,
-      hydrateFallbackElement: <LoadingState label="Opening page" />,
+      hydrateFallbackElement: <SessionLoading />,
       errorElement: <RouteError />,
       children: [
         {
