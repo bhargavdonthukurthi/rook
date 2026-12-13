@@ -90,10 +90,10 @@ test("an empty payments list points to invoices when that module is enabled", as
   expect(cta).toHaveAttribute("href", "/org/21/invoices");
 });
 
-test("removing a payment goes through the kebab and shows the server message when it fails", async () => {
+test("archiving a payment confirms and shows the server message when it fails", async () => {
   listPayments([payment]);
   server.use(
-    http.delete(`${base}/organizations/21/payments/1`, () =>
+    http.post(`${base}/organizations/21/payments/1/archive`, () =>
       HttpResponse.json({ detail: "boom" }, { status: 503 }),
     ),
   );
@@ -101,10 +101,10 @@ test("removing a payment goes through the kebab and shows the server message whe
   await user.click(
     await screen.findByRole("button", { name: /^Actions for INV-6 payment/ }),
   );
-  await user.click(screen.getByRole("menuitem", { name: "Remove payment" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive payment" }));
   await user.click(
     within(screen.getByRole("alertdialog")).getByRole("button", {
-      name: "Confirm removal",
+      name: "Confirm archive",
     }),
   );
   // Scoped to the dialog: the shell may also announce the failure elsewhere.

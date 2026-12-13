@@ -202,7 +202,7 @@ export function PaymentsTable({
                     subject={`${row.original.invoice_ref || `Invoice ${row.original.invoice_id}`} payment dated ${row.original.payment_date}`}
                     items={[
                       {
-                        label: "Remove payment",
+                        label: "Archive payment",
                         icon: <Trash2 />,
                         destructive: true,
                         onSelect: () => setRemoval(row.original),
@@ -274,9 +274,9 @@ export function PaymentsTable({
       {removal && (
         <ConfirmDialog
           open
-          title="Remove payment"
-          description="This removes the payment log and recalculates the invoice balance and status on the server."
-          confirmLabel="Confirm removal"
+          title="Archive payment"
+          description="Archive this payment? It will be hidden from the payment list but will continue to count toward the invoice balance. You can restore or reverse it in Cleanup."
+          confirmLabel="Confirm archive"
           onOpenChange={(v) => {
             if (!v) setRemoval(null);
           }}
@@ -284,17 +284,17 @@ export function PaymentsTable({
             failure.current = null;
             const ok = await action.run(
               async () => {
-                await paymentsApi.remove(store.api, context, removal.id);
+                await paymentsApi.archive(store.api, context, removal.id);
                 await invalidate(context);
               },
               [],
-              "Payment removed.",
+              "Payment archived.",
             );
             if (!ok)
               throw new Error(
                 failure.current
                   ? safeMessage(failure.current)
-                  : "Removal failed",
+                  : "Archive failed",
               );
           }}
         />

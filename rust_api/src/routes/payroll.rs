@@ -165,6 +165,33 @@ pub async fn pay_payroll_run_handler(
     Ok(Json(run))
 }
 
+pub async fn archive_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_payroll(&conn).await?;
+    Ok(Json(
+        crate::db::payroll::set_payroll_run_archived(&conn, ctx.org_id, run_id, ctx.user_id, true)
+            .await?,
+    ))
+}
+pub async fn restore_payroll_run_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_payroll(&conn).await?;
+    Ok(Json(
+        crate::db::payroll::set_payroll_run_archived(&conn, ctx.org_id, run_id, ctx.user_id, false)
+            .await?,
+    ))
+}
+
 pub async fn cancel_payroll_run_handler(
     State(state): State<AppState>,
     ctx: OrgContext,

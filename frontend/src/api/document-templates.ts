@@ -127,6 +127,9 @@ export type TemplateVersionDetail = z.infer<typeof versionDetailSchema>;
 const root = (context: RequestContext) => `${orgPath(context)}/document-templates`;
 
 export const documentTemplatesApi = {
+  archived: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/document-template-archives`, { context, schema: z.array(z.object({ id: z.string(), name: z.string(), kind: z.string(), can_delete: z.boolean() })) }),
+  restoreArchived: (api: ApiClient, context: RequestContext, id: string) => api.request(`${root(context)}/${encodeURIComponent(id)}/restore`, { context, method: "POST", response: "void" }),
+  deleteArchived: (api: ApiClient, context: RequestContext, id: string) => api.request(`${root(context)}/${encodeURIComponent(id)}`, { context, method: "DELETE", response: "void" }),
   list: async (
     api: ApiClient,
     context: RequestContext,
@@ -184,9 +187,9 @@ export const documentTemplatesApi = {
     id: string,
     version?: number,
   ) =>
-    api.request(`${root(context)}/${encodeURIComponent(id)}`, {
+    api.request(`${root(context)}/${encodeURIComponent(id)}/archive`, {
       context,
-      method: "DELETE",
+      method: "POST",
       response: "void",
       query: version === undefined ? undefined : { version },
     }),
@@ -664,7 +667,7 @@ export function useDeleteStoredTemplate(onError?: (error: unknown) => void) {
   const action = useResourceAction(onError);
   const { run } = action;
   const remove = useCallback(
-    (id: string, version: number, message = "Template deleted.") =>
+    (id: string, version: number, message = "Template archived.") =>
       canEdit
         ? run(
             () => documentTemplatesApi.remove(store.api, context, id, version),

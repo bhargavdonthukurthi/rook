@@ -541,7 +541,11 @@ async fn test_public_portal_quote_accept_and_stripe_webhook_settlement() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(stmt_portal["entity_type"], "statement");
-    assert!(stmt_portal["documents"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(
+        stmt_portal["documents"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
     assert!(
         stmt_portal["currency_totals"]
             .as_array()

@@ -49,6 +49,7 @@ export const documentRowSchema = z.object({
   client_email: rowText,
   client_address: rowText,
   status: z.string(),
+  archived_at: z.string().nullish(),
   issue_date: z.string(),
   due_date: z.string().nullish(),
   notes: rowText,

@@ -112,7 +112,7 @@ pub async fn create_recurring(
         ));
     }
     let chk = db
-        .prepare("SELECT id FROM clients WHERE org_id = ? AND id = ?")
+        .prepare("SELECT id FROM clients WHERE org_id = ? AND id = ? AND archived_at IS NULL")
         .await?;
     let mut rows = chk
         .query([
@@ -128,7 +128,13 @@ pub async fn create_recurring(
         ));
     }
     if let Some(project_id) = payload.project_id {
-        crate::db::verify_child(db, org_id, "projects", project_id).await?;
+        let project = crate::db::verify_child(db, org_id, "projects", project_id).await?;
+        if project
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::UnprocessableEntity("Project is archived".into()));
+        }
     }
 
     let lines_json: Vec<Value> = payload
@@ -178,7 +184,7 @@ pub async fn toggle_recurring(
 ) -> Result<Value, AppError> {
     let res = db
         .execute(
-            "UPDATE recurring_schedules SET active = ? WHERE org_id = ? AND id = ?",
+            "UPDATE recurring_schedules SET active = ? WHERE org_id = ? AND id = ? AND archived_at IS NULL",
             [
                 LibsqlValue::Integer(if active { 1 } else { 0 }),
                 LibsqlValue::Integer(org_id),
@@ -192,16 +198,71 @@ pub async fn toggle_recurring(
     list_recurring(db, org_id).await
 }
 
-pub async fn delete_recurring(db: &Connection, org_id: i64, id: i64) -> Result<(), AppError> {
-    let res = db
-        .execute(
-            "DELETE FROM recurring_schedules WHERE org_id = ? AND id = ?",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
-        )
+pub async fn set_recurring_archived(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    id: i64,
+    archived: bool,
+) -> Result<(), AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    if res == 0 {
+    let changed = tx.execute(
+        "UPDATE recurring_schedules SET archived_at = CASE WHEN ? THEN datetime('now') ELSE NULL END WHERE org_id = ? AND id = ? AND (archived_at IS NOT NULL) != ?",
+        [LibsqlValue::Integer(archived as i64), LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Integer(archived as i64)],
+    ).await?;
+    if changed == 0 {
         return Err(AppError::NotFound);
     }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "recurring.archived"
+        } else {
+            "recurring.restored"
+        },
+        "recurring_schedules",
+        id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn delete_recurring(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    id: i64,
+) -> Result<(), AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(
+        "DELETE FROM recurring_schedules WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL AND last_run_at IS NULL",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
+    ).await?;
+    if changed == 0 {
+        return Err(AppError::Conflict(
+            "Archive the schedule first; schedules with generated invoices must be retained."
+                .into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        "recurring.deleted",
+        "recurring_schedules",
+        id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -224,6 +285,11 @@ pub async fn generate_invoice_now(
     let sched = row_to_json(&row)?;
     while rows.next().await?.is_some() {}
 
+    if !sched["archived_at"].is_null() {
+        return Err(AppError::Conflict(
+            "Restore this schedule before generating an invoice.".into(),
+        ));
+    }
     let client_id = sched["client_id"].as_i64().unwrap_or(0);
     let project_id = sched["project_id"].as_i64();
     if let Some(project_id) = project_id {

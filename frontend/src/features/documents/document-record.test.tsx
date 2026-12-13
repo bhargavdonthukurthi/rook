@@ -134,7 +134,7 @@ test("header offers the server's next move as primary, the rest in the overflow 
   await user.click(screen.getByRole("button", { name: "Actions for DOC-8" }));
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual(["Duplicate as draft", "Mark open", "Issue invoice"]);
+  ).toEqual(["Archive", "Duplicate as draft", "Mark open", "Issue invoice"]);
   await user.keyboard("{Escape}");
   await user.click(primary);
   const dialog = await screen.findByRole("alertdialog");
@@ -155,7 +155,7 @@ test("void is the last, destructive overflow item and asks for explicit confirma
   await user.click(screen.getByRole("button", { name: "Actions for DOC-8" }));
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual(["Duplicate as draft", "Mark overdue", "Void invoice"]);
+  ).toEqual(["Archive", "Duplicate as draft", "Mark overdue", "Void invoice"]);
   await user.click(screen.getByRole("menuitem", { name: "Void invoice" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(within(dialog).getByText("Void invoice")).toBeVisible();

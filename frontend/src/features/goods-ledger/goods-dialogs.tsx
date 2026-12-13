@@ -36,7 +36,6 @@ import { normalizeUnit, unitOptions } from "../../domain/units";
 import { clientDisplayName } from "../clients/public";
 import { RHFQuantityField } from "./quantity-field";
 import {
-  DELETE_HAS_RELEASES_MESSAGE,
   OVER_RELEASE_MESSAGE,
   isConflict,
   overReleaseMessageFor,
@@ -478,34 +477,31 @@ export function GoodsDeleteDialog({
   const { context } = useWorkspace();
   const failure = useRef("");
   const action = useResourceAction((e) => {
-    failure.current =
-      isConflict(e) && target.kind === "holding"
-        ? DELETE_HAS_RELEASES_MESSAGE
-        : safeMessage(e);
+    failure.current = safeMessage(e);
   });
   const { holding } = target;
   const release = target.kind === "release" ? target.release : undefined;
   return (
     <ConfirmDialog
       open
-      title={release ? "Delete release" : "Delete holding"}
+      title={release ? "Archive release" : "Archive holding"}
       description={
         release
-          ? `Delete the release of ${quantityWithUnit(release.quantity_milli, holding.unit)} from “${holding.description}”? It will count as still held again.`
-          : `Delete the holding “${holding.description}” for ${holding.client_name}? This cannot be undone.`
+          ? `Archive the release of ${quantityWithUnit(release.quantity_milli, holding.unit)} from “${holding.description}”? It remains included in the held balance.`
+          : `Archive the holding “${holding.description}” for ${holding.client_name}? Its quantities remain in reports.`
       }
-      confirmLabel={release ? "Delete release" : "Delete holding"}
+      confirmLabel={release ? "Archive release" : "Archive holding"}
       onConfirm={async () => {
         failure.current = "";
         const deleted = await action.run(
-          () => goodsApi.remove(store.api, context, release?.id ?? holding.id),
+          () => goodsApi.archive(store.api, context, release?.id ?? holding.id),
           [GOODS_RESOURCE],
-          release ? "Release deleted." : "Holding deleted.",
+          release ? "Release archived." : "Holding archived.",
         );
         // ConfirmDialog keeps itself open and shows this message.
         if (!deleted)
           throw new Error(
-            failure.current || "This entry could not be deleted.",
+            failure.current || "This entry could not be archived.",
           );
       }}
       onOpenChange={(open) => {
@@ -558,7 +554,7 @@ export function ReleasesDialog({
       meta: { align: "right" },
       cell: ({ row }) => (
         <IconButton
-          label={`Delete release of ${quantityWithUnit(row.original.quantity_milli, holding.unit)} on ${row.original.entry_date}`}
+          label={`Archive release of ${quantityWithUnit(row.original.quantity_milli, holding.unit)} on ${row.original.entry_date}`}
           variant="ghost"
           onClick={() => onDelete(row.original)}
         >
@@ -566,7 +562,7 @@ export function ReleasesDialog({
         </IconButton>
       ),
     });
-  const rows = [...holding.releases].sort((a, b) =>
+  const rows = holding.releases.filter((release) => !release.archived_at).sort((a, b) =>
     a.entry_date === b.entry_date
       ? b.id - a.id
       : b.entry_date.localeCompare(a.entry_date),

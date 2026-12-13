@@ -47,7 +47,7 @@ function Unset() {
 export default function ClientsPage() {
   const { store } = useAuth();
   const { context, role, modules } = useWorkspace();
-  const query = useClients();
+  const query = useClients(true, true);
   const failure = useRef("");
   const action = useResourceAction((error) => {
     failure.current = safeMessage(error);
@@ -55,13 +55,15 @@ export default function ClientsPage() {
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
+  const [lifecycle, setLifecycle] = useState<{client: Client; kind: "archive" | "restore"} | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
   const clients = useMemo(() => query.data ?? [], [query.data]);
   const rows = useMemo(
-    () => (status ? clients.filter((c) => c.status === status) : clients),
-    [clients, status],
+    () => clients.filter((c) => Boolean(c.archived_at) === showArchived && (!status || c.status === status)),
+    [clients, status, showArchived],
   );
   const statusOptions = useMemo(() => {
     const values: string[] = [...clientStatuses];
@@ -145,15 +147,16 @@ export default function ClientsPage() {
           cell: ({ row }) => {
             const client = row.original;
             const items: RowActionItem[] = [];
-            if (canEdit && modules.includes("invoices"))
+            if (canEdit && !client.archived_at && modules.includes("invoices"))
               items.push({
                 label: "New invoice",
                 icon: <FilePlus />,
                 href: `${base}/invoices/new?clientId=${client.id}`,
               });
             // The walk-in customer is a system customer the server never deletes (409), so it gets no Delete action.
-            if (canManage(role) && client.meta_json.walk_in !== true)
-              items.push({
+            if (canManage(role) && client.meta_json.walk_in !== true) {
+              items.push({ label: client.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle({ client, kind: client.archived_at ? "restore" : "archive" }) });
+              if (client.archived_at) items.push({
                 label: "Delete",
                 icon: <Trash2 />,
                 destructive: true,
@@ -161,12 +164,13 @@ export default function ClientsPage() {
                 // dialog in the same tick leaves `pointer-events: none` on the body (Radix).
                 onSelect: () => window.setTimeout(() => setDeleting(client), 0),
               });
+            }
             if (!canEdit && items.length === 0) return null;
             return (
               <RowActions
                 subject={clientDisplayName(client)}
                 primary={
-                  canEdit
+                  canEdit && !client.archived_at
                     ? {
                         label: "Edit",
                         icon: <Pencil />,
@@ -220,6 +224,8 @@ export default function ClientsPage() {
           )
         }
         filters={
+          <>
+          <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active clients</option><option value="archived">Archived clients</option></Select></FilterField>
           <FilterField label="Status">
             <Select
               value={status}
@@ -233,6 +239,7 @@ export default function ClientsPage() {
               ))}
             </Select>
           </FilterField>
+          </>
         }
         isFiltered={status !== ""}
         onResetFilters={() => changeStatus("")}
@@ -254,6 +261,7 @@ export default function ClientsPage() {
           close={() => setEditing(null)}
         />
       )}
+      {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} client`} description={lifecycle.kind === "archive" ? `Archive ${clientDisplayName(lifecycle.client)}? Existing records remain available.` : `Restore ${clientDisplayName(lifecycle.client)}?`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { const ok = await action.run(() => clientsApi[lifecycle.kind](store.api, context, lifecycle.client.id), ["clients"], "Client updated."); if (!ok) throw new Error(failure.current || "Client could not be updated."); setLifecycle(null); }} />}
       {deleting && (
         <ConfirmDialog
           open

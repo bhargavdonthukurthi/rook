@@ -18,6 +18,9 @@ import {
   paymentRowSchema,
 } from "../features/documents/model";
 export const documentsApi = {
+  archive: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/documents/${id}/archive`, { context, method: "POST", schema: z.object({ id: z.number().int() }), refresh: false }),
+  restore: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/documents/${id}/restore`, { context, method: "POST", schema: z.object({ id: z.number().int() }), refresh: false }),
+  remove: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/documents/${id}`, { context, method: "DELETE", response: "void", refresh: false }),
   list: (
     api: ApiClient,
     context: RequestContext,
@@ -173,6 +176,11 @@ export const documentsApi = {
     }),
 };
 export const paymentsApi = {
+  archived: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-archives`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), payment_date: z.string(), amount_minor: z.number().int().safe(), currency: z.string(), can_reverse: z.boolean(), reverse_reason: z.string().nullish() })) }),
+  reversals: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-reversals`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), reversed_at: z.string(), amount_minor: z.number().int().safe().nullish(), currency: z.string() })) }),
+  archive: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/archive`, { context, method: "POST", response: "void" }),
+  restore: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/restore`, { context, method: "POST", response: "void" }),
+  reverse: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/reverse`, { context, method: "POST", response: "void" }),
   list: (
     api: ApiClient,
     context: RequestContext,

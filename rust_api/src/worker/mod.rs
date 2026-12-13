@@ -32,6 +32,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "projects",
     "documents",
     "invoice_payments",
+    "payment_reversals",
     "letters",
     "tax_rates",
     "items",

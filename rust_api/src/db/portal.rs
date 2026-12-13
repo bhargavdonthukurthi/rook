@@ -484,7 +484,10 @@ pub async fn get_public_portal(
             let mut tax_rows = conn
                 .query(
                     "SELECT tax_id FROM clients WHERE org_id = ? AND id = ? LIMIT 1",
-                    [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(cid)],
+                    [
+                        LibsqlValue::Integer(target.org_id),
+                        LibsqlValue::Integer(cid),
+                    ],
                 )
                 .await?;
             if let Some(tr) = tax_rows.next().await? {

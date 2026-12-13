@@ -49,7 +49,11 @@ pub async fn create_contract(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let contract = db_save_contract(&conn, ctx.org_id, ctx.user_id, payload, None).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let contract = db_save_contract(&tx, ctx.org_id, ctx.user_id, payload, None).await?;
+    tx.commit().await?;
     Ok(Json(contract))
 }
 
@@ -77,8 +81,12 @@ pub async fn update_contract(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let contract =
-        db_save_contract(&conn, ctx.org_id, ctx.user_id, payload, Some(contract_id)).await?;
+        db_save_contract(&tx, ctx.org_id, ctx.user_id, payload, Some(contract_id)).await?;
+    tx.commit().await?;
     Ok(Json(contract))
 }
 
@@ -115,8 +123,12 @@ pub async fn create_contract_item(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let item =
-        db_save_contract_item(&conn, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+        db_save_contract_item(&tx, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+    tx.commit().await?;
     Ok(Json(item))
 }
 
@@ -129,8 +141,11 @@ pub async fn update_contract_item(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let item = db_save_contract_item(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -138,6 +153,7 @@ pub async fn update_contract_item(
         Some(item_id),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(item))
 }
 
@@ -174,8 +190,12 @@ pub async fn create_change_order(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let order =
-        db_save_change_order(&conn, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+        db_save_change_order(&tx, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+    tx.commit().await?;
     Ok(Json(order))
 }
 
@@ -188,8 +208,11 @@ pub async fn update_change_order(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let order = db_save_change_order(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         contract_id,
@@ -197,6 +220,7 @@ pub async fn update_change_order(
         Some(change_order_id),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(order))
 }
 
@@ -209,14 +233,18 @@ pub async fn update_change_order_status(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_manage()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let order = db_update_change_order_status(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         change_order_id,
         &payload.status,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(order))
 }
 

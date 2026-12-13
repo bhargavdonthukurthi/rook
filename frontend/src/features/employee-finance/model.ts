@@ -402,14 +402,14 @@ export function financeActions(
       balance > 0 &&
       manage
     )
-      return ["repay"];
-    return [];
+      return ["repay", "delete"];
+    return manage ? ["delete"] : [];
   }
   if (status === "DRAFT")
     return ["edit", ...(manage ? ["delete" as const] : []), "submit"];
-  if (status === "SUBMITTED" && manage) return ["approve", "reject"];
-  if (status === "APPROVED" && manage) return ["pay"];
-  return [];
+  if (status === "SUBMITTED" && manage) return ["approve", "reject", "delete"];
+  if (status === "APPROVED" && manage) return ["pay", "delete"];
+  return manage ? ["delete"] : [];
 }
 export function repaymentAmount(
   kind: "advances" | "loans",

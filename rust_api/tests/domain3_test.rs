@@ -217,6 +217,27 @@ async fn setup_domain3_test_db() -> AppState {
     .await
     .unwrap();
 
+    // Mirror archive columns from migration 72 in this minimal schema.
+    for table in [
+        "contracts",
+        "contract_items",
+        "contract_change_orders",
+        "projects",
+        "clients",
+        "project_milestones",
+        "invoice_payments",
+        "documents",
+    ] {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN archived_at TEXT"),
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    conn.execute("CREATE TABLE invoice_line_sources (org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, line_index INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0)", ()).await.unwrap();
+    conn.execute("CREATE TABLE payment_allocations (id INTEGER PRIMARY KEY, org_id INTEGER, payment_id INTEGER, invoice_id INTEGER, amount_minor INTEGER)", ()).await.unwrap();
+    conn.execute("CREATE TABLE payment_reversals (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, payment_json TEXT NOT NULL, allocations_json TEXT NOT NULL, reversed_by_user_id INTEGER, reversed_at TEXT DEFAULT (datetime('now')), UNIQUE(org_id, payment_id))", ()).await.unwrap();
     // Seed User
     conn.execute(
         "INSERT INTO users (id, username, email, is_super_admin, status) VALUES (1, 'owner_u', 'owner@example.com', 0, 'active')",
@@ -455,7 +476,20 @@ async fn test_contract_items_lifecycle() {
         serde_json::from_slice(&list_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(list_body.len(), 1);
 
-    // 3. Delete unbilled contract item
+    // 3. Archive before deleting the unbilled contract item.
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/contract-record-archives/items/{}/archive",
+            item_id
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let del_req = Request::builder()
         .uri(format!(
             "/api/v1/organizations/1/contracts/{}/items/{}",
@@ -895,13 +929,87 @@ async fn test_invoice_payments_state_transitions_and_retention_release() {
         .unwrap();
     assert_eq!(p_over_res.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 5. Delete payment restoring balance
+    // 5. Direct deletion is blocked; archiving does not change the invoice balance.
+    let direct = Request::builder()
+        .method("DELETE")
+        .uri(format!("/api/v1/organizations/1/payments/{}", payment_id_2))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(direct).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let archive = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payments/{}/archive",
+            payment_id_2
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let archived_invoice = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/documents/{}", invoice_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let before_response = app.clone().oneshot(archived_invoice).await.unwrap();
+    assert_eq!(before_response.status(), StatusCode::OK);
+    let before_reverse: Value = serde_json::from_slice(
+        &before_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(before_reverse["balance_due_minor"], 0);
+    let conn = state.conn().unwrap();
+    conn.execute("CREATE TRIGGER fail_payment_reversal BEFORE INSERT ON events WHEN NEW.event_type = 'payment.reversed' BEGIN SELECT RAISE(ABORT, 'audit failure'); END", ()).await.unwrap();
+    let failed_reverse = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payments/{}/reverse",
+            payment_id_2
+        ))
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(failed_reverse).await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM invoice_payments WHERE org_id = 1 AND id = ?",
+            [payment_id_2],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    drop(rows);
+    conn.execute("DROP TRIGGER fail_payment_reversal", ())
+        .await
+        .unwrap();
     let del_p_res = app
         .clone()
         .oneshot(
             Request::builder()
-                .uri(format!("/api/v1/organizations/1/payments/{}", payment_id_2))
-                .method("DELETE")
+                .uri(format!(
+                    "/api/v1/organizations/1/payments/{}/reverse",
+                    payment_id_2
+                ))
+                .method("POST")
                 .header("Authorization", format!("Bearer {}", token))
                 .body(Body::empty())
                 .unwrap(),
@@ -909,6 +1017,24 @@ async fn test_invoice_payments_state_transitions_and_retention_release() {
         .await
         .unwrap();
     assert_eq!(del_p_res.status(), StatusCode::NO_CONTENT);
+    let reversal_list = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/payment-reversals")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let reverse_response = app.clone().oneshot(reversal_list).await.unwrap();
+    assert_eq!(reverse_response.status(), StatusCode::OK);
+    let reversed: Value = serde_json::from_slice(
+        &reverse_response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(reversed[0]["payment_id"], payment_id_2);
 
     let doc_check3 = app
         .clone()

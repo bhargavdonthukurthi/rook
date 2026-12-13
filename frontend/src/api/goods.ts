@@ -26,6 +26,7 @@ export const goodsReleaseSchema = z.object({
   entry_date: z.string(),
   note: text,
   created_at: z.string().nullish(),
+  archived_at: z.string().nullish(),
 });
 
 /** The status stays a plain string: the shared registry shows an "Unknown (...)" badge for a new server value. */
@@ -113,6 +114,9 @@ export type UpdateGoodsBody = {
 };
 
 export const goodsApi = {
+  archived: (api: ApiClient, context: RequestContext, signal?: AbortSignal) => api.request(`${orgPath(context)}/goods-ledger/archived`, { context, signal, schema: z.array(z.object({ id, direction: z.string(), description: z.string(), entry_date: z.string() })) }),
+  archive: (api: ApiClient, context: RequestContext, entryId: number) => api.request(`${orgPath(context)}/goods-ledger/${entryId}/archive`, { context, method: "POST", schema: z.object({ id, archived: z.boolean() }) }),
+  restore: (api: ApiClient, context: RequestContext, entryId: number) => api.request(`${orgPath(context)}/goods-ledger/${entryId}/restore`, { context, method: "POST", schema: z.object({ id, archived: z.boolean() }) }),
   list: (
     api: ApiClient,
     context: RequestContext,

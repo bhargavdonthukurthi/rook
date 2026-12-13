@@ -44,7 +44,11 @@ pub async fn create_expense(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let expense = save_expense(&conn, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let expense = save_expense(&tx, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
+    tx.commit().await?;
     Ok(Json(expense))
 }
 
@@ -57,8 +61,11 @@ pub async fn update_expense(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let expense = save_expense(
-        &conn,
+        &tx,
         ctx.org_id,
         project_id,
         payload,
@@ -66,6 +73,7 @@ pub async fn update_expense(
         ctx.user_id,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(expense))
 }
 

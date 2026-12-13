@@ -21,7 +21,7 @@ pub struct MilestonePayload {
 
 pub async fn list_by_project(db: &Connection, project_id: i64) -> Result<Vec<Value>, AppError> {
     let stmt = db
-        .prepare("SELECT * FROM project_milestones WHERE project_id = ? ORDER BY id")
+        .prepare("SELECT * FROM project_milestones WHERE project_id = ? AND archived_at IS NULL ORDER BY id")
         .await?;
     let mut rows = stmt.query([LibsqlValue::Integer(project_id)]).await?;
     let mut milestones = Vec::new();
@@ -70,11 +70,16 @@ pub async fn save_milestone(
     user_id: i64,
 ) -> Result<Value, AppError> {
     // Verify project belongs to org_id
-    if crate::db::projects::find_by_id(db, org_id, project_id)
+    let project = crate::db::projects::find_by_id(db, org_id, project_id)
         .await?
-        .is_none()
+        .ok_or(AppError::ResourceNotFound)?;
+    if project
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
     {
-        return Err(AppError::ResourceNotFound);
+        return Err(AppError::Conflict(
+            "Restore the project before changing its records.".into(),
+        ));
     }
 
     let meta_json_str =
@@ -89,8 +94,16 @@ pub async fn save_milestone(
     let final_id;
 
     if let Some(id) = milestone_id {
-        if find_by_id(db, org_id, id).await?.is_none() {
-            return Err(AppError::ResourceNotFound);
+        let existing = find_by_id(db, org_id, id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if existing
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this milestone before editing it.".into(),
+            ));
         }
 
         db.execute(
@@ -167,32 +180,5 @@ pub async fn delete_milestone(
     milestone_id: i64,
     user_id: i64,
 ) -> Result<(), AppError> {
-    if find_by_id(db, org_id, milestone_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
-    }
-
-    let stmt = db
-        .prepare(
-            "DELETE FROM project_milestones WHERE id = ? \
-             AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
-        )
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(milestone_id),
-        LibsqlValue::Integer(org_id),
-    ])
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "milestone.deleted",
-        "project_milestones",
-        milestone_id,
-        None,
-        Some(user_id),
-    )
-    .await?;
-
-    Ok(())
+    crate::db::project_archives::delete(db, org_id, user_id, "milestones", milestone_id).await
 }

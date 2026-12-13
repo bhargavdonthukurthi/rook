@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
 import { communicationsApi } from "../../api/communications";
@@ -9,6 +9,7 @@ import {
   Badge,
   Breadcrumbs,
   Button,
+  ConfirmDialog,
   buttonVariants,
   DetailGrid,
   DetailPanel,
@@ -43,7 +44,7 @@ import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { useDocumentStyle } from "../documents/public";
-import { canEditRecords } from "../../auth/permissions";
+import { canEditRecords, canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { formatMoney } from "../../domain/money";
 import { clientDisplayName, websiteHref } from "./schemas";
@@ -83,11 +84,13 @@ export default function ClientPage() {
 function ClientDetail({ id }: { id: number }) {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
-  const clients = useClients();
+  const clients = useClients(true, true);
   const action = useResourceAction();
+  const navigate = useNavigate();
   const documentStyle = useDocumentStyle();
   const [tab, setTab] = useTabParam(CLIENT_TABS, "details");
   const [edit, setEdit] = useState(false);
+  const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
   const [followUpOpen, setFollowUpOpen] = useState(false);
   const [statementEmailOpen, setStatementEmailOpen] = useState(false);
   const [statementPortalOpen, setStatementPortalOpen] = useState(false);
@@ -110,7 +113,7 @@ function ClientDetail({ id }: { id: number }) {
       urlRef.current = null;
     };
   }, []);
-  const projects = useProjects(modules.includes("projects"), id);
+  const projects = useProjects(modules.includes("projects"), id, true);
   const invoices = useQuery({
     queryKey: queryKey(context, "client-invoices", id),
     queryFn: ({ signal }) =>
@@ -127,7 +130,7 @@ function ClientDetail({ id }: { id: number }) {
   });
   const client = clients.data?.find((c) => c.id === id);
   const base = `/org/${context.orgId}`;
-  const canEdit = canEditRecords(role);
+  const canEdit = canEditRecords(role) && !client?.archived_at;
   const ready =
     modules.includes("projects") &&
     projects.isSuccess &&
@@ -321,6 +324,10 @@ function ClientDetail({ id }: { id: number }) {
                     Edit client
                   </Button>
                 )}
+                {canManage(role) && client.meta_json.walk_in !== true && <>
+                  <Button variant="secondary" onClick={() => setLifecycle(client.archived_at ? "restore" : "archive")}>{client.archived_at ? "Restore client" : "Archive client"}</Button>
+                  {client.archived_at && <Button variant="destructive" onClick={() => setLifecycle("delete")}>Delete client</Button>}
+                </>}
                 {showInvoiceStatement && (
                   <>
                     <Button
@@ -496,6 +503,7 @@ function ClientDetail({ id }: { id: number }) {
           )}
         </TabsContent>
       </RecordPage>
+      {lifecycle && <ConfirmDialog open title={`${lifecycle === "archive" ? "Archive" : lifecycle === "restore" ? "Restore" : "Delete"} client`} description={lifecycle === "delete" ? `Permanently delete ${name}? Clients with linked records cannot be deleted.` : `${lifecycle === "archive" ? "Archive" : "Restore"} ${name}? Existing records remain available.`} confirmLabel={lifecycle === "delete" ? "Confirm deletion" : lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { const ok = await action.run(() => lifecycle === "delete" ? clientsApi.remove(store.api, context, id) : clientsApi[lifecycle](store.api, context, id), ["clients"], "Client updated."); if (!ok) throw new Error("Client could not be updated."); if (lifecycle === "delete") navigate(`${base}/clients`); setLifecycle(null); }} />}
       {edit && <ClientDialog current={client} close={() => setEdit(false)} />}
       {followUpOpen && (
         <ClientCollectionFollowUpDialog

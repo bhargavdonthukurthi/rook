@@ -17,7 +17,7 @@ pub struct ExpensePayload {
 
 pub async fn list_by_project(db: &Connection, project_id: i64) -> Result<Vec<Value>, AppError> {
     let stmt = db
-        .prepare("SELECT * FROM project_expenses WHERE project_id = ? ORDER BY date_logged DESC, id DESC")
+        .prepare("SELECT * FROM project_expenses WHERE project_id = ? AND archived_at IS NULL ORDER BY date_logged DESC, id DESC")
         .await?;
     let mut rows = stmt.query([LibsqlValue::Integer(project_id)]).await?;
     let mut expenses = Vec::new();
@@ -66,11 +66,16 @@ pub async fn save_expense(
     user_id: i64,
 ) -> Result<Value, AppError> {
     // Verify project belongs to org_id
-    if crate::db::projects::find_by_id(db, org_id, project_id)
+    let project = crate::db::projects::find_by_id(db, org_id, project_id)
         .await?
-        .is_none()
+        .ok_or(AppError::ResourceNotFound)?;
+    if project
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
     {
-        return Err(AppError::ResourceNotFound);
+        return Err(AppError::Conflict(
+            "Restore the project before changing its records.".into(),
+        ));
     }
 
     let meta_json_str =
@@ -83,8 +88,16 @@ pub async fn save_expense(
     let final_id;
 
     if let Some(id) = expense_id {
-        if find_by_id(db, org_id, id).await?.is_none() {
-            return Err(AppError::ResourceNotFound);
+        let existing = find_by_id(db, org_id, id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if existing
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this expense before editing it.".into(),
+            ));
         }
 
         db.execute(
@@ -158,32 +171,5 @@ pub async fn delete_expense(
     expense_id: i64,
     user_id: i64,
 ) -> Result<(), AppError> {
-    if find_by_id(db, org_id, expense_id).await?.is_none() {
-        return Err(AppError::ResourceNotFound);
-    }
-
-    let stmt = db
-        .prepare(
-            "DELETE FROM project_expenses WHERE id = ? \
-             AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
-        )
-        .await?;
-    stmt.query([
-        LibsqlValue::Integer(expense_id),
-        LibsqlValue::Integer(org_id),
-    ])
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "expense.deleted",
-        "project_expenses",
-        expense_id,
-        None,
-        Some(user_id),
-    )
-    .await?;
-
-    Ok(())
+    crate::db::project_archives::delete(db, org_id, user_id, "expenses", expense_id).await
 }

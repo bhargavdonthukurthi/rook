@@ -28,6 +28,7 @@ import { ApiKeysSection } from "./api-keys";
 import { SecuritySection } from "./activity-sections";
 import { DataSection } from "./data-section";
 import { WorkforceSettingsSection } from "./workforce-settings-section";
+import { CleanupSection } from "./cleanup-section";
 import {
   SETTINGS_REGISTRY,
   getSettingsNavigationGroups,
@@ -366,6 +367,8 @@ export default function SettingsPage() {
               <ApiKeysSection />
             ) : section === "security" ? (
               <SecuritySection />
+            ) : section === "cleanup" ? (
+              <CleanupSection />
             ) : section === "data" ? (
               <DataSection />
             ) : (

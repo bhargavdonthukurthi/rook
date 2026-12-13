@@ -201,9 +201,10 @@ export function lifecycleActions(role: Role, status: string) {
   return [
     ...(!["Terminated", "Archived"].includes(status) ? ["terminate"] : []),
     ...(status !== "Archived" ? ["archive"] : []),
-    ...(["Terminated", "Archived"].includes(status) ? ["restore"] : []),
-    "delete",
-  ] as ("terminate" | "archive" | "restore" | "delete")[];
+    ...(status === "Archived" ? ["restore"] : []),
+    ...(status === "Terminated" ? ["reactivate"] : []),
+    ...(status === "Archived" ? ["delete"] : []),
+  ] as ("terminate" | "archive" | "restore" | "reactivate" | "delete")[];
 }
 export type EmployeeForm = Record<
   | (typeof employeeTextFields)[number]

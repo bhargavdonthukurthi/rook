@@ -44,8 +44,11 @@ pub async fn create_milestone(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let milestone =
-        save_milestone(&conn, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let milestone = save_milestone(&tx, ctx.org_id, project_id, payload, None, ctx.user_id).await?;
+    tx.commit().await?;
     Ok(Json(milestone))
 }
 
@@ -58,8 +61,11 @@ pub async fn update_milestone(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
     let milestone = save_milestone(
-        &conn,
+        &tx,
         ctx.org_id,
         project_id,
         payload,
@@ -67,6 +73,7 @@ pub async fn update_milestone(
         ctx.user_id,
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(milestone))
 }
 

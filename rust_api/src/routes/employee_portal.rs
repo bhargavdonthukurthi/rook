@@ -226,7 +226,10 @@ async fn work_standards(
              WHERE org_id = ? AND employee_id = ? AND effective_from <= date('now') \
                AND (effective_to IS NULL OR effective_to >= date('now')) \
              ORDER BY effective_from DESC, id DESC LIMIT 1",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(employee_id)],
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ],
         )
         .await?;
     let (own_day, own_week) = match comp.next().await? {

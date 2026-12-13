@@ -94,6 +94,33 @@ pub async fn delete_client(
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
+pub async fn archive_client(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, client_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
+    ctx.require_manage()?;
+    Ok(Json(
+        crate::db::clients::set_client_archived(&conn, ctx.org_id, client_id, ctx.user_id, true)
+            .await?,
+    ))
+}
+pub async fn restore_client(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, client_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
+    ctx.require_manage()?;
+    Ok(Json(
+        crate::db::clients::set_client_archived(&conn, ctx.org_id, client_id, ctx.user_id, false)
+            .await?,
+    ))
+}
+
 pub async fn get_client_overview(
     State(state): State<AppState>,
     ctx: OrgContext,

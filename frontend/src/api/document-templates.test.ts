@@ -229,7 +229,7 @@ test("a delete in a plan carries the version that was loaded", async () => {
   expect(ops).toEqual([{ type: "delete", id: "t2", version: 6 }]);
   const urls: string[] = [];
   server.use(
-    http.delete(`${base}/organizations/21/document-templates/t2`, ({ request }) => {
+    http.post(`${base}/organizations/21/document-templates/t2/archive`, ({ request }) => {
       urls.push(request.url);
       return new HttpResponse(null, { status: 204 });
     }),

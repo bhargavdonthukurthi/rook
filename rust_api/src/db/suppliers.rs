@@ -391,6 +391,14 @@ pub async fn update_supplier(
     payload: SupplierUpdatePayload,
 ) -> Result<Value, AppError> {
     let existing = get_supplier_row(db, org_id, supplier_id).await?;
+    if existing
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this supplier before editing it.".into(),
+        ));
+    }
     let name = payload
         .name
         .as_deref()
@@ -470,8 +478,16 @@ pub async fn delete_supplier(
     org_id: i64,
     supplier_id: i64,
 ) -> Result<(), AppError> {
-    let _ = get_supplier_row(db, org_id, supplier_id).await?;
-    let stmt = db
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let supplier = get_supplier_row(&tx, org_id, supplier_id).await?;
+    if supplier.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this supplier before deleting it.".into(),
+        ));
+    }
+    let stmt = tx
         .prepare("SELECT COUNT(*) FROM purchase_entries WHERE org_id = ? AND supplier_id = ?")
         .await?;
     let mut rows = stmt
@@ -481,7 +497,7 @@ pub async fn delete_supplier(
         ])
         .await?;
     let count = if let Some(row) = rows.next().await? {
-        row.get::<i64>(0).unwrap_or(0)
+        row.get::<i64>(0)?
     } else {
         0
     };
@@ -491,7 +507,16 @@ pub async fn delete_supplier(
             "Cannot delete supplier with existing purchase bills or payments".to_string(),
         ));
     }
-    db.execute(
+    drop(rows);
+    drop(stmt);
+    if crate::db::references::has_references(&tx, org_id, supplier_id, &["supplier_id"], &[])
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This supplier has linked records and must be retained.".into(),
+        ));
+    }
+    tx.execute(
         "DELETE FROM suppliers WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
@@ -499,7 +524,42 @@ pub async fn delete_supplier(
         ],
     )
     .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+pub async fn set_supplier_archived(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+    user_id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let changed = tx.execute(if archived { "UPDATE suppliers SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL" } else { "UPDATE suppliers SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL" }, [org_id, supplier_id]).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict(
+            "Supplier not found or already in the requested state.".into(),
+        ));
+    }
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "supplier.archived"
+        } else {
+            "supplier.restored"
+        },
+        "suppliers",
+        supplier_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    get_supplier_row(db, org_id, supplier_id).await
 }
 
 pub async fn record_purchase_bill(
@@ -509,10 +569,18 @@ pub async fn record_purchase_bill(
     payload: PurchaseBillPayload,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
-    let _ = get_supplier_row(db, org_id, supplier_id).await?;
+    let supplier = get_supplier_row(db, org_id, supplier_id).await?;
+    if supplier
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this supplier before recording a new bill.".into(),
+        ));
+    }
     if let Some(pid) = payload.project_id {
         let p_stmt = db
-            .prepare("SELECT id FROM projects WHERE org_id = ? AND id = ?")
+            .prepare("SELECT id FROM projects WHERE org_id = ? AND id = ? AND archived_at IS NULL")
             .await?;
         let mut p_rows = p_stmt
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(pid)])

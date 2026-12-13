@@ -172,7 +172,7 @@ function RunOwner({ id }: { id: number }) {
       </RunStateShell>
     );
 
-  const actions = payrollActions(run.status, role),
+  const actions = run.archived_at ? [] : payrollActions(run.status, role).filter((action) => action !== "delete"),
     blocked = cmd.state.required,
     isCancelled = run.status === "CANCELLED" || run.status === "REVERSED",
     canApprove = actions.includes("approve");
@@ -247,14 +247,18 @@ function RunOwner({ id }: { id: number }) {
   // Cancel and delete are destructive: they live in the overflow menu, like every other record page.
   const destructiveItems = blocked
     ? []
-    : (["cancel", "delete"] as const)
+    : (["cancel"] as const)
         .filter((a) => actions.includes(a))
         .map((kind) => ({
           label: kind === "cancel" ? "Cancel payroll" : "Delete payroll",
           destructive: true,
           disabled: cmd.pending,
           onSelect: () => setDialog(kind),
-        })).concat(role === "owner" && run.status === "PAID" ? [{
+        })).concat(canManage(role) && run.archived_at && ["DRAFT", "CALCULATED", "CANCELLED"].includes(run.status) ? [{
+          label: "Delete payroll", destructive: true, disabled: cmd.pending, onSelect: () => setDialog("delete"),
+        }] : []).concat(canManage(role) && (run.archived_at || run.status !== "APPROVED") ? [{
+          label: run.archived_at ? "Restore payroll" : "Archive payroll", destructive: false, disabled: cmd.pending, onSelect: () => setDialog(run.archived_at ? "restore" : "archive"),
+        }] : []).concat(role === "owner" && run.status === "PAID" && !run.archived_at ? [{
           label: "Reverse payment record",
           destructive: true,
           disabled: cmd.pending,
@@ -385,6 +389,7 @@ function RunOwner({ id }: { id: number }) {
         )
       }
     >
+      {run.archived_at && <InlineAlert tone="warning">This pay run is archived. Its history remains available.</InlineAlert>}
       {isCancelled && (
         <InlineAlert tone="warning">
           {run.status === "REVERSED"
@@ -705,6 +710,17 @@ function RunOwner({ id }: { id: number }) {
         />
       </DetailPanel>
 
+      {(dialog === "archive" || dialog === "restore") && !blocked && (
+        <ConfirmDialog open title={`${dialog === "archive" ? "Archive" : "Restore"} payroll?`}
+          description={dialog === "archive" ? "This pay run moves to archived records. Its history and reports remain available." : "This pay run returns to the active list."}
+          confirmLabel={dialog === "archive" ? "Confirm archive" : "Confirm restore"}
+          onOpenChange={(open) => { if (!open) setDialog(""); }}
+          onConfirm={async () => {
+            const ok = await cmd.execute(dialog, () => payrollApi[dialog](store.api, context, id));
+            if (!ok) throw new Error("The pay run could not be updated.");
+            setDialog("");
+          }} />
+      )}
       {(dialog === "cancel" || dialog === "delete") && !blocked && (
         <ConfirmDialog
           open

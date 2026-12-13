@@ -16,6 +16,14 @@ pub async fn create_project_from_quote(
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
+    if quote
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this quote before creating a project.".into(),
+        ));
+    }
 
     let kind = quote.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     if kind != "quote" {
@@ -153,7 +161,7 @@ pub async fn create_milestone_invoice(
             r#"
             SELECT m.* FROM project_milestones m
             JOIN projects p ON p.id = m.project_id
-            WHERE p.org_id = ? AND m.id = ?
+            WHERE p.org_id = ? AND m.id = ? AND m.archived_at IS NULL
         "#,
         )
         .await?;
@@ -205,7 +213,7 @@ pub async fn create_milestone_invoice(
 
     let affected = db
         .execute(
-            "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ? AND invoice_id IS NULL",
+            "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ? AND invoice_id IS NULL AND archived_at IS NULL",
             [
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Integer(milestone_id),
@@ -213,15 +221,6 @@ pub async fn create_milestone_invoice(
         )
         .await?;
     if affected == 0 {
-        let _ = db
-            .execute(
-                "DELETE FROM documents WHERE id = ? AND org_id = ?",
-                [
-                    LibsqlValue::Integer(invoice_id),
-                    LibsqlValue::Integer(org_id),
-                ],
-            )
-            .await;
         return Err(AppError::Conflict(
             "Milestone has already been invoiced".to_string(),
         ));

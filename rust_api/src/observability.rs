@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
-    env,
-    fmt,
+    env, fmt,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -91,7 +90,10 @@ where
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        if !matches!(*event.metadata().level(), Level::ERROR | Level::WARN | Level::INFO) {
+        if !matches!(
+            *event.metadata().level(),
+            Level::ERROR | Level::WARN | Level::INFO
+        ) {
             return;
         }
 
@@ -145,9 +147,11 @@ fn is_exportable_field(name: &str) -> bool {
     ) {
         return false;
     }
-    if ["password", "secret", "email", "phone", "address", "salary", "passport"]
-        .iter()
-        .any(|part| name.contains(part))
+    if [
+        "password", "secret", "email", "phone", "address", "salary", "passport",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
     {
         return false;
     }
@@ -209,8 +213,8 @@ impl AxiomConfig {
 }
 
 pub fn init_logging(default_filter: &str, service: &'static str) {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(default_filter));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     let environment = env::var("ENVIRONMENT").unwrap_or_else(|_| "production".to_string());
     let release = env::var("APP_VERSION").unwrap_or_else(|_| "unknown".to_string());
 
@@ -283,9 +287,7 @@ async fn forward_to_axiom(mut receiver: mpsc::Receiver<Value>, config: AxiomConf
             Ok(response) => !response.status().is_success(),
             Err(_) => true,
         };
-        if failed
-            && last_warning.is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
-        {
+        if failed && last_warning.is_none_or(|last| last.elapsed() >= Duration::from_secs(60)) {
             eprintln!("Axiom log export failed; local JSON stdout logging remains active");
             last_warning = Some(Instant::now());
         }
@@ -420,9 +422,19 @@ mod tests {
             "fields": { "request_id": "a80e57f2-d2f7-4eaf-8913-24ae0179f67b", "status": 500 }
         })]);
 
-        expect_value(&payload["resourceLogs"][0]["resource"]["attributes"][0]["value"]["stringValue"], "rook-api");
-        expect_value(&payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["severityNumber"], 17);
-        expect_value(&payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["attributes"][0]["value"]["stringValue"], "a80e57f2-d2f7-4eaf-8913-24ae0179f67b");
+        expect_value(
+            &payload["resourceLogs"][0]["resource"]["attributes"][0]["value"]["stringValue"],
+            "rook-api",
+        );
+        expect_value(
+            &payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["severityNumber"],
+            17,
+        );
+        expect_value(
+            &payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["attributes"][0]["value"]
+                ["stringValue"],
+            "a80e57f2-d2f7-4eaf-8913-24ae0179f67b",
+        );
     }
 
     fn expect_value(actual: &serde_json::Value, expected: impl serde::Serialize) {

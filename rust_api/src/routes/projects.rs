@@ -108,6 +108,40 @@ pub async fn delete_project(
     Ok(Json(serde_json::json!({ "status": "deleted" })))
 }
 
+pub async fn archive_project(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_manage()?;
+    Ok(Json(
+        crate::db::projects::set_project_archived(&conn, ctx.org_id, project_id, ctx.user_id, true)
+            .await?,
+    ))
+}
+
+pub async fn restore_project(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_manage()?;
+    Ok(Json(
+        crate::db::projects::set_project_archived(
+            &conn,
+            ctx.org_id,
+            project_id,
+            ctx.user_id,
+            false,
+        )
+        .await?,
+    ))
+}
+
 pub async fn get_portfolio_profitability_summary(
     State(state): State<AppState>,
     ctx: OrgContext,

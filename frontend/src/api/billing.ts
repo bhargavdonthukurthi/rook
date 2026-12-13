@@ -79,6 +79,10 @@ export const portfolioSchema = z.object({
 const contractPath = (c: RequestContext, id: number) =>
   `${orgPath(c)}/contracts/${id}`;
 export const billingApi = {
+  archivedRecords: (api: ApiClient, context: RequestContext, kind: "contracts" | "items" | "changes") => api.request(`${orgPath(context)}/contract-record-archives/${kind}`, { context, schema: z.array(z.object({ id: z.number().int(), name: z.string(), can_delete: z.boolean() })) }),
+  archiveRecord: (api: ApiClient, context: RequestContext, kind: "contracts" | "items" | "changes", id: number) => api.request(`${orgPath(context)}/contract-record-archives/${kind}/${id}/archive`, { context, method: "POST", response: "void" }),
+  restoreRecord: (api: ApiClient, context: RequestContext, kind: "contracts" | "items" | "changes", id: number) => api.request(`${orgPath(context)}/contract-record-archives/${kind}/${id}/restore`, { context, method: "POST", response: "void" }),
+  removeArchivedRecord: (api: ApiClient, context: RequestContext, kind: "contracts" | "items" | "changes", id: number) => api.request(`${orgPath(context)}/contract-record-archives/${kind}/${id}`, { context, method: "DELETE", response: "void" }),
   contracts: (
     api: ApiClient,
     context: RequestContext,

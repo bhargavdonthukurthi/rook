@@ -671,7 +671,7 @@ export default function TemplateGalleryPage() {
                                 ]
                               : []),
                             {
-                              label: "Delete",
+                              label: "Archive",
                               icon: <Trash2 />,
                               destructive: true,
                               onSelect: () =>
@@ -698,7 +698,7 @@ export default function TemplateGalleryPage() {
               <TemplateCard
                 key={row.id}
                 name={row.name || "Untitled template"}
-                description="This template can't be opened. You can delete it."
+                description="This template can't be opened. You can archive it."
                 traits={[]}
                 accent=""
                 needsRepair
@@ -707,12 +707,12 @@ export default function TemplateGalleryPage() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      aria-label={`Delete ${row.name || "Untitled template"}`}
+                      aria-label={`Archive ${row.name || "Untitled template"}`}
                       disabled={busy}
                       onClick={() => setDeletingBroken(row)}
                     >
                       <Trash2 aria-hidden="true" />
-                      Delete
+                      Archive
                     </Button>
                   ) : undefined
                 }
@@ -803,13 +803,13 @@ export default function TemplateGalleryPage() {
       {deletingBroken && (
         <ConfirmDialog
           open
-          title="Delete template"
-          description={`Delete ${deletingBroken.name || "this template"}? It can't be opened, so there is nothing to recover from it. Documents already made from it keep their design.`}
-          confirmLabel="Delete template"
+          title="Archive template"
+          description={`Archive ${deletingBroken.name || "this template"}? You can restore it in Cleanup. Documents already made from it keep their design.`}
+          confirmLabel="Confirm archive"
           onConfirm={async () => {
             failure.current = "";
             const ok = await remover.remove(deletingBroken.id, deletingBroken.version);
-            if (!ok) throw new Error(failure.current || "The template could not be deleted. Try again.");
+            if (!ok) throw new Error(failure.current || "The template could not be archived. Try again.");
           }}
           onOpenChange={(open) => {
             if (!open) setDeletingBroken(null);
@@ -819,19 +819,19 @@ export default function TemplateGalleryPage() {
       {deleting && (
         <ConfirmDialog
           open
-          title="Delete template"
-          description={`Delete ${deleting.name}? ${deletedDocuments(usage?.get(deleting.id))}${
+          title="Archive template"
+          description={`Archive ${deleting.name}? ${deletedDocuments(usage?.get(deleting.id))} You can restore it in Cleanup. Client defaults must be changed before archiving.${
             isDefaultTemplate(library, deleting)
               ? categoryOf(deleting)
                 ? ` It is the default for ${letterTypeLabel(categoryOf(deleting)!)}, so that letter type will start from the built-in starter again.`
                 : ` It is the default for new ${KIND_LABEL[deleting.kind].many}, so they will start from the built-in starter again.`
               : ""
           }`}
-          confirmLabel="Delete template"
+          confirmLabel="Confirm archive"
           onConfirm={async () => {
             const error = await commit(
               { ok: true, library: deleteTemplate(library, deleting.id) },
-              "Template deleted.",
+              "Template archived.",
             );
             if (error) throw new Error(error);
           }}

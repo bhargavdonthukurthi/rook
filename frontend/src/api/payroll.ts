@@ -89,6 +89,10 @@ export const payrollApi = {
       schema: payrollRunSchema,
       refresh: false,
     }),
+  archive: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${path(c, id)}/archive`, { context: c, method: "POST", schema: payrollRunSchema, refresh: false }),
+  restore: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${path(c, id)}/restore`, { context: c, method: "POST", schema: payrollRunSchema, refresh: false }),
   cancel: (a: ApiClient, c: RequestContext, id: number) =>
     a.request(`${path(c, id)}/cancel`, {
       context: c,

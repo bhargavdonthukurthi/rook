@@ -22,10 +22,13 @@ test.each([
 ])("a refused delete shows the server's reason: %s", async (detail) => {
   const { user } = await coreSetup("/org/21/clients");
   server.use(
+    http.get(`${base}/organizations/:id/clients`, () => HttpResponse.json([{ ...coreClient, archived_at: "2026-10-02" }])),
     http.delete(`${base}/organizations/21/clients/4`, () =>
       HttpResponse.json({ detail }, { status: 409 }),
     ),
   );
+  await user.click(await screen.findByLabelText("View"));
+  await user.click(await screen.findByRole("option", { name: "Archived clients" }));
   await user.click(
     await screen.findByRole("button", { name: "Actions for Short Client" }),
   );
@@ -45,7 +48,8 @@ test("the walk-in customer has no Delete action, other customers keep it", async
   await user.click(
     await screen.findByRole("button", { name: "Actions for Short Client" }),
   );
-  expect(screen.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Archive" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(
     await screen.findByRole("button", { name: "Actions for Walk-in customer" }),

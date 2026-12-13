@@ -148,7 +148,7 @@ export function goodsColumns({
             });
           if (canManage)
             items.push({
-              label: "Delete",
+              label: "Archive",
               icon: <Trash2 />,
               destructive: true,
               onSelect: () => actions.remove(holding),

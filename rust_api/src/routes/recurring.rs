@@ -1,7 +1,7 @@
 use crate::auth::OrgContext;
 use crate::db::recurring::{
     CreateRecurringPayload, create_recurring, delete_recurring, generate_invoice_now,
-    list_recurring, toggle_recurring,
+    list_recurring, set_recurring_archived, toggle_recurring,
 };
 use crate::error::AppError;
 use crate::state::AppState;
@@ -62,7 +62,7 @@ pub async fn remove(
     org_ctx.require_role(&["owner", "admin"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "invoices").await?;
-    delete_recurring(&conn, org_ctx.org_id, id).await?;
+    delete_recurring(&conn, org_ctx.org_id, org_ctx.user_id, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -76,4 +76,31 @@ pub async fn generate(
     org_ctx.require_module(&conn, "invoices").await?;
     let data = generate_invoice_now(&conn, org_ctx.org_id, org_ctx.user_id, id).await?;
     Ok((StatusCode::CREATED, Json(data)))
+}
+
+async fn set_archive(
+    state: AppState,
+    org_ctx: OrgContext,
+    id: i64,
+    archived: bool,
+) -> Result<StatusCode, AppError> {
+    org_ctx.require_role(&["owner", "admin"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "invoices").await?;
+    set_recurring_archived(&conn, org_ctx.org_id, org_ctx.user_id, id, archived).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+pub async fn archive(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    set_archive(state, org_ctx, id, true).await
+}
+pub async fn restore(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    set_archive(state, org_ctx, id, false).await
 }

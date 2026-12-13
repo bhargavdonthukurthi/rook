@@ -152,6 +152,61 @@ pub async fn delete_timesheet_handler(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+pub async fn list_archived_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_role(&["owner"])?;
+    let conn = state.conn()?;
+    ctx.require_timesheets(&conn).await?;
+    Ok(Json(
+        crate::db::timesheets::list_archived_timesheets(&conn, ctx.org_id).await?,
+    ))
+}
+
+pub async fn archive_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, timesheet_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.conn()?;
+    ctx.require_timesheets(&conn).await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    Ok(Json(
+        crate::db::timesheets::set_timesheet_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            timesheet_id,
+            true,
+            is_admin,
+        )
+        .await?,
+    ))
+}
+
+pub async fn restore_timesheet_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, timesheet_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_role(&["owner", "admin"])?;
+    let conn = state.conn()?;
+    ctx.require_timesheets(&conn).await?;
+    Ok(Json(
+        crate::db::timesheets::set_timesheet_archived(
+            &conn,
+            ctx.org_id,
+            ctx.user_id,
+            timesheet_id,
+            false,
+            true,
+        )
+        .await?,
+    ))
+}
+
 pub async fn update_timesheet_status_handler(
     State(state): State<AppState>,
     ctx: OrgContext,

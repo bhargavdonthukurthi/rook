@@ -102,8 +102,9 @@ export default function ProjectPage() {
   const [expense, setExpense] = useState<Expense | "new" | null>(null);
   const [approving, setApproving] = useState<Milestone | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
+  const [lifecycle, setLifecycle] = useState<"archive" | "restore" | null>(null);
   const currency = normalizeCurrency(organization.currency);
-  const editable = role !== "viewer";
+  const editable = role !== "viewer" && !project.data?.archived_at;
   const invoicesEnabled = modules.includes("invoices");
   const milestoneColumns = useMemo<ColumnDef<Milestone>[]>(
     () => [
@@ -210,7 +211,7 @@ export default function ProjectPage() {
                   ...(canManage(role)
                     ? [
                         {
-                          label: "Delete",
+                          label: "Archive",
                           icon: <Trash2 />,
                           destructive: true,
                           onSelect: () =>
@@ -272,7 +273,7 @@ export default function ProjectPage() {
                 canManage(role)
                   ? [
                       {
-                        label: "Delete",
+                        label: "Archive",
                         icon: <Trash2 />,
                         destructive: true,
                         onSelect: () =>
@@ -396,7 +397,7 @@ export default function ProjectPage() {
             icon={<FolderKanban />}
             objectLabel="Project"
             title={p.name}
-            status={<StatusBadge domain="project" value={p.status} />}
+            status={p.archived_at ? <Badge>Archived</Badge> : <StatusBadge domain="project" value={p.status} />}
             actions={
               editable ? (
                 <Button onClick={() => setEdit(true)}>Edit project</Button>
@@ -406,7 +407,8 @@ export default function ProjectPage() {
               canManage(role) ? (
                 <RowActions
                   subject={p.name}
-                  items={[
+                  items={p.archived_at ? [
+                    { label: "Restore project", onSelect: () => setLifecycle("restore") },
                     {
                       label: "Delete project",
                       icon: <Trash2 />,
@@ -414,7 +416,7 @@ export default function ProjectPage() {
                       onSelect: () =>
                         setRemoval({ kind: "project", id, name: p.name }),
                     },
-                  ]}
+                  ] : [{ label: "Archive project", onSelect: () => setLifecycle("archive") }]}
                 />
               ) : undefined
             }
@@ -683,12 +685,24 @@ export default function ProjectPage() {
           }}
         />
       )}
+      {lifecycle && (
+        <ConfirmDialog open title={`${lifecycle === "archive" ? "Archive" : "Restore"} project`}
+          description={lifecycle === "archive" ? `Archive ${p.name}? Its history remains available.` : `Restore ${p.name}?`}
+          confirmLabel={lifecycle === "archive" ? "Confirm archive" : "Confirm restore"}
+          onOpenChange={(open) => { if (!open) setLifecycle(null); }}
+          onConfirm={async () => {
+            const ok = await action.run(() => projectsApi[lifecycle](store.api, context, id), ["projects", "project"], "Project updated.");
+            if (!ok) throw new Error("The project could not be updated.");
+            await project.refetch();
+            setLifecycle(null);
+          }} />
+      )}
       {removal && (
         <ConfirmDialog
           open
-          title={`Delete ${removal.kind}`}
-          description={`Delete ${removal.name}?`}
-          confirmLabel="Confirm deletion"
+          title={`${removal.kind === "project" ? "Delete" : "Archive"} ${removal.kind}`}
+          description={removal.kind === "project" ? `Permanently delete ${removal.name}?` : `Archive ${removal.name}? Its history remains available.`}
+          confirmLabel={removal.kind === "project" ? "Confirm deletion" : "Confirm archive"}
           onOpenChange={(open) => {
             if (!open) setRemoval(null);
           }}
@@ -700,19 +714,9 @@ export default function ProjectPage() {
                   if (removal.kind === "project")
                     await projectsApi.remove(store.api, context, id);
                   else if (removal.kind === "milestone")
-                    await projectsApi.removeMilestone(
-                      store.api,
-                      context,
-                      id,
-                      removal.id,
-                    );
+                    await projectsApi.archiveRecord(store.api, context, "milestones", removal.id);
                   else
-                    await projectsApi.removeExpense(
-                      store.api,
-                      context,
-                      id,
-                      removal.id,
-                    );
+                    await projectsApi.archiveRecord(store.api, context, "expenses", removal.id);
                 } catch (error) {
                   failure = safeMessage(error);
                   throw error;
@@ -725,9 +729,9 @@ export default function ProjectPage() {
                     ? "milestones"
                     : "expenses",
               ],
-              "Deleted.",
+              removal.kind === "project" ? "Deleted." : "Archived.",
             );
-            if (!ok) throw new Error(failure || "Delete failed");
+            if (!ok) throw new Error(failure || "Action failed");
             if (removal.kind === "project") void navigate(projectsPath);
             setRemoval(null);
           }}

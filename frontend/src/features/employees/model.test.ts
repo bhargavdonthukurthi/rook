@@ -107,13 +107,11 @@ test("lifecycle controls preserve manage permission and archived/terminated rest
   expect(lifecycleActions("admin", "Active")).toEqual([
     "terminate",
     "archive",
-    "delete",
   ]);
   expect(lifecycleActions("owner", "Archived")).toEqual(["restore", "delete"]);
   expect(lifecycleActions("owner", "Terminated")).toEqual([
     "archive",
-    "restore",
-    "delete",
+    "reactivate",
   ]);
 });
 const comp = (id: number, from: string, to: string | null) =>

@@ -12,6 +12,8 @@ import {
   ListHeader,
   MoneyText,
   RowActions,
+  FilterField,
+  Select,
   SummaryStrip,
   SummaryTile,
   tableAmountColumn,
@@ -49,8 +51,10 @@ export default function SuppliersPage() {
   const currency = organization.currency;
   const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const [removing, setRemoving] = useState<Supplier | null>(null);
+  const [lifecycle, setLifecycle] = useState<{supplier: Supplier; kind: "archive" | "restore"} | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
-  const rows = query.data?.data ?? [];
+  const rows = (query.data?.data ?? []).filter((supplier) => Boolean(supplier.archived_at) === showArchived);
   const totalPayable = query.data?.total_payable_minor ?? 0;
 
   const columns = useMemo<ColumnDef<Supplier>[]>(
@@ -107,7 +111,7 @@ export default function SuppliersPage() {
                   <RowActions
                     subject={row.original.name}
                     primary={
-                      canCreate
+                      canCreate && !row.original.archived_at
                         ? {
                             label: "Edit",
                             icon: <Pencil />,
@@ -118,6 +122,8 @@ export default function SuppliersPage() {
                     items={
                       canDelete
                         ? [
+                            { label: row.original.archived_at ? "Restore supplier" : "Archive supplier", onSelect: () => setLifecycle({ supplier: row.original, kind: row.original.archived_at ? "restore" : "archive" }) },
+                            ...(row.original.archived_at ? [
                             {
                               label: "Delete supplier",
                               icon: <Trash2 />,
@@ -128,7 +134,7 @@ export default function SuppliersPage() {
                                   ? "Suppliers with recorded bills cannot be deleted."
                                   : undefined,
                               onSelect: () => setRemoving(row.original),
-                            },
+                            }] : []),
                           ]
                         : []
                     }
@@ -171,7 +177,7 @@ export default function SuppliersPage() {
           objectLabel="Suppliers"
           title="Vendors"
           primaryAction={
-            canCreate ? (
+            canCreate && !showArchived ? (
               <Button
                 type="button"
                 variant="primary"
@@ -197,6 +203,7 @@ export default function SuppliersPage() {
           itemLabel={["supplier", "suppliers"]}
           columns={columns}
           data={rows}
+          filters={<FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active suppliers</option><option value="archived">Archived suppliers</option></Select></FilterField>}
           loading={query.isLoading}
           getRowId={(r) => String(r.id)}
           emptyAction={
@@ -220,6 +227,7 @@ export default function SuppliersPage() {
         />
       )}
 
+      {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} supplier`} description={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.supplier.name}? Existing records remain available.`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { try { await suppliersApi[lifecycle.kind](store.api, context, lifecycle.supplier.id); await Promise.all(supplierResources.map((resource) => queryClient.invalidateQueries({ queryKey: queryKey(context, resource) }))); setLifecycle(null); } catch (err) { throw new Error(safeMessage(err), { cause: err }); } }} />}
       {removing && (
         <ConfirmDialog
           open

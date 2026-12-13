@@ -2,6 +2,7 @@ use chrono::Utc;
 use libsql::Connection;
 use serde_json::{Value, json};
 
+use crate::db::emit_event;
 use crate::db::row::{row_to_json, row_to_json_map};
 use crate::db::uow::UnitOfWork;
 use crate::error::AppError;
@@ -159,7 +160,7 @@ pub async fn list_advances(
         "SELECT a.*, e.name AS employee_name, e.employee_code \
          FROM employee_advances a \
          JOIN employees e ON e.id = a.employee_id \
-         WHERE a.org_id = ?",
+         WHERE a.org_id = ? AND a.archived_at IS NULL",
     );
     let mut params = vec![libsql::Value::Integer(org_id)];
 
@@ -285,6 +286,7 @@ async fn save_advance_in_transaction(
 
     if let Some(aid) = advance_id {
         let existing = get_advance(db, org_id, aid).await?;
+        require_active_financial_record(&existing)?;
         let ex_status = existing
             .get("status")
             .and_then(|v| v.as_str())
@@ -454,6 +456,7 @@ pub async fn disburse_advance(
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_advance(db, org_id, advance_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -553,6 +556,7 @@ pub async fn repay_advance(
     _user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_advance(db, org_id, advance_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -678,12 +682,20 @@ pub async fn repay_advance(
 }
 
 pub async fn delete_advance(db: &Connection, org_id: i64, advance_id: i64) -> Result<(), AppError> {
-    let existing = get_advance(db, org_id, advance_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let existing = get_advance(&tx, org_id, advance_id).await?;
+    if existing.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this request before deleting it.".into(),
+        ));
+    }
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if status == "DISBURSED" || status == "REPAID" {
+    if status != "REQUESTED" {
         return Err(AppError::BadRequest(
             "Disbursed or repaid advances cannot be deleted to preserve financial audit trail"
                 .to_string(),
@@ -699,24 +711,28 @@ pub async fn delete_advance(db: &Connection, org_id: i64, advance_id: i64) -> Re
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    tx.execute(
         "DELETE FROM employee_advances WHERE org_id = ? AND id = ?",
         vec![
             libsql::Value::Integer(org_id),
             libsql::Value::Integer(advance_id),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    emit_event(
+        &tx,
+        org_id,
         "advance.deleted",
         "employee_advances",
         advance_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "advance_number": adv_num
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -734,7 +750,7 @@ pub async fn list_loans(
         "SELECT l.*, e.name AS employee_name, e.employee_code \
          FROM employee_loans l \
          JOIN employees e ON e.id = l.employee_id \
-         WHERE l.org_id = ?",
+         WHERE l.org_id = ? AND l.archived_at IS NULL",
     );
     let mut params = vec![libsql::Value::Integer(org_id)];
 
@@ -870,6 +886,7 @@ async fn save_loan_in_transaction(
 
     if let Some(lid) = loan_id {
         let existing = get_loan(db, org_id, lid).await?;
+        require_active_financial_record(&existing)?;
         let ex_status = existing
             .get("status")
             .and_then(|v| v.as_str())
@@ -1039,6 +1056,7 @@ pub async fn disburse_loan(
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_loan(db, org_id, loan_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1133,6 +1151,7 @@ pub async fn repay_loan(
     _user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_loan(db, org_id, loan_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1260,12 +1279,20 @@ pub async fn repay_loan(
 }
 
 pub async fn delete_loan(db: &Connection, org_id: i64, loan_id: i64) -> Result<(), AppError> {
-    let existing = get_loan(db, org_id, loan_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let existing = get_loan(&tx, org_id, loan_id).await?;
+    if existing.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this request before deleting it.".into(),
+        ));
+    }
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if status == "ACTIVE" || status == "PAID_OFF" {
+    if status != "REQUESTED" {
         return Err(AppError::BadRequest(
             "Active or paid-off loans cannot be deleted to preserve financial audit trail"
                 .to_string(),
@@ -1281,24 +1308,28 @@ pub async fn delete_loan(db: &Connection, org_id: i64, loan_id: i64) -> Result<(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    tx.execute(
         "DELETE FROM employee_loans WHERE org_id = ? AND id = ?",
         vec![
             libsql::Value::Integer(org_id),
             libsql::Value::Integer(loan_id),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    emit_event(
+        &tx,
+        org_id,
         "loan.deleted",
         "employee_loans",
         loan_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "loan_number": ln_num
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1318,7 +1349,7 @@ pub async fn list_reimbursements(
          FROM employee_reimbursements r \
          JOIN employees e ON e.id = r.employee_id \
          LEFT JOIN projects p ON p.id = r.project_id \
-         WHERE r.org_id = ?",
+         WHERE r.org_id = ? AND r.archived_at IS NULL",
     );
     let mut params = vec![libsql::Value::Integer(org_id)];
 
@@ -1451,6 +1482,7 @@ async fn save_reimbursement_in_transaction(
 
     if let Some(cid) = claim_id {
         let existing = get_reimbursement(db, org_id, cid).await?;
+        require_active_financial_record(&existing)?;
         let status = existing
             .get("status")
             .and_then(|v| v.as_str())
@@ -1568,6 +1600,7 @@ pub async fn submit_reimbursement(
     claim_id: i64,
 ) -> Result<Value, AppError> {
     let existing = get_reimbursement(db, org_id, claim_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1615,6 +1648,7 @@ pub async fn approve_reimbursement(
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_reimbursement(db, org_id, claim_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1699,6 +1733,7 @@ pub async fn reject_reimbursement(
     reason: Option<&str>,
 ) -> Result<Value, AppError> {
     let existing = get_reimbursement(db, org_id, claim_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1755,6 +1790,7 @@ pub async fn pay_reimbursement(
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
     let existing = get_reimbursement(&tx, org_id, claim_id).await?;
+    require_active_financial_record(&existing)?;
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
@@ -1854,12 +1890,20 @@ pub async fn delete_reimbursement(
     org_id: i64,
     claim_id: i64,
 ) -> Result<(), AppError> {
-    let existing = get_reimbursement(db, org_id, claim_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let existing = get_reimbursement(&tx, org_id, claim_id).await?;
+    if existing.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this request before deleting it.".into(),
+        ));
+    }
     let status = existing
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if status == "PAID" {
+    if status != "DRAFT" {
         return Err(AppError::BadRequest(
             "Paid reimbursements cannot be deleted to preserve financial audit trail".to_string(),
         ));
@@ -1874,24 +1918,28 @@ pub async fn delete_reimbursement(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    tx.execute(
         "DELETE FROM employee_reimbursements WHERE org_id = ? AND id = ?",
         vec![
             libsql::Value::Integer(org_id),
             libsql::Value::Integer(claim_id),
         ],
-    );
-    uow.event(
+    )
+    .await?;
+    emit_event(
+        &tx,
+        org_id,
         "reimbursement.deleted",
         "employee_reimbursements",
         claim_id,
-        json!({
+        Some(&json!({
             "employee_id": emp_id,
             "claim_number": c_num
-        }),
-    );
-    uow.commit().await?;
+        })),
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -2025,4 +2073,112 @@ pub async fn get_employee_financial_summary(
         "net_receivable_minor": net_receivable,
         "pending_requests_count": pending_requests,
     }))
+}
+
+fn finance_archive_table(
+    kind: &str,
+) -> Result<(&'static str, &'static str, &'static str), AppError> {
+    match kind {
+        "advances" => Ok(("employee_advances", "advance_number", "REQUESTED")),
+        "loans" => Ok(("employee_loans", "loan_number", "REQUESTED")),
+        "reimbursements" => Ok(("employee_reimbursements", "claim_number", "DRAFT")),
+        _ => Err(AppError::NotFound),
+    }
+}
+
+fn require_active_financial_record(record: &Value) -> Result<(), AppError> {
+    if record
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this record before changing it.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn set_financial_record_archived(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    kind: &str,
+    id: i64,
+    archived: bool,
+) -> Result<Value, AppError> {
+    let (table, _, _) = finance_archive_table(kind)?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
+        .query(
+            &format!("SELECT * FROM {table} WHERE org_id = ? AND id = ?"),
+            [org_id, id],
+        )
+        .await?;
+    let record = match rows.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => return Err(AppError::ResourceNotFound),
+    };
+    drop(rows);
+    let already_archived = record
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null());
+    if already_archived == archived {
+        return Err(AppError::Conflict(
+            "Record is already in the requested state.".into(),
+        ));
+    }
+    let statement = if archived {
+        format!(
+            "UPDATE {table} SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?"
+        )
+    } else {
+        format!(
+            "UPDATE {table} SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ?"
+        )
+    };
+    tx.execute(&statement, [org_id, id]).await?;
+    emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "employee_finance.archived"
+        } else {
+            "employee_finance.restored"
+        },
+        table,
+        id,
+        Some(&json!({"kind": kind})),
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    let mut rows = db
+        .query(
+            &format!("SELECT * FROM {table} WHERE org_id = ? AND id = ?"),
+            [org_id, id],
+        )
+        .await?;
+    match rows.next().await? {
+        Some(row) => row_to_json(&row),
+        None => Err(AppError::ResourceNotFound),
+    }
+}
+
+pub async fn list_archived_financial_records(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+) -> Result<Vec<Value>, AppError> {
+    let (table, number, _) = finance_archive_table(kind)?;
+    let sql = format!(
+        "SELECT f.id, f.{number} AS reference, f.status, e.name AS employee_name FROM {table} f JOIN employees e ON e.id = f.employee_id AND e.org_id = f.org_id WHERE f.org_id = ? AND f.archived_at IS NOT NULL ORDER BY f.archived_at DESC, f.id DESC"
+    );
+    let mut rows = db.query(&sql, [org_id]).await?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().await? {
+        records.push(row_to_json(&row)?);
+    }
+    Ok(records)
 }

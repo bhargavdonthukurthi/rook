@@ -381,6 +381,41 @@ pub async fn can_hard_delete_employee(
     let mut reasons = Vec::new();
     let checks = [
         (
+            "employee_leaves",
+            "SELECT COUNT(*) as c FROM employee_leaves WHERE org_id = ? AND employee_id = ?",
+            "leave record",
+        ),
+        (
+            "employee_invites",
+            "SELECT COUNT(*) as c FROM employee_invites WHERE org_id = ? AND employee_id = ?",
+            "employee invitation",
+        ),
+        (
+            "pay_rate_rules",
+            "SELECT COUNT(*) as c FROM pay_rate_rules WHERE org_id = ? AND employee_id = ?",
+            "pay rate rule",
+        ),
+        (
+            "employee_documents",
+            "SELECT COUNT(*) as c FROM employee_documents WHERE org_id = ? AND employee_id = ?",
+            "employee document",
+        ),
+        (
+            "attachments",
+            "SELECT COUNT(*) as c FROM attachments WHERE org_id = ? AND owner_type = 'employee' AND owner_id = ?",
+            "employee attachment",
+        ),
+        (
+            "employee_assignments",
+            "SELECT COUNT(*) as c FROM employee_assignments WHERE org_id = ? AND employee_id = ?",
+            "assignment",
+        ),
+        (
+            "employee_compensation",
+            "SELECT COUNT(*) as c FROM employee_compensation WHERE org_id = ? AND employee_id = ?",
+            "compensation record",
+        ),
+        (
             "timesheets",
             "SELECT COUNT(*) as c FROM timesheets WHERE org_id = ? AND employee_id = ?",
             "timesheet entry",
@@ -423,23 +458,12 @@ pub async fn can_hard_delete_employee(
     ];
 
     for (_, sql, label) in checks {
-        if let Ok(stmt) = db.prepare(sql).await {
-            if let Ok(mut rows) = stmt
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(employee_id),
-                ])
-                .await
-            {
-                if let Ok(Some(r)) = rows.next().await {
-                    if let Ok(json) = row_to_json(&r) {
-                        let cnt = json.get("c").and_then(|v| v.as_i64()).unwrap_or(0);
-                        if cnt > 0 {
-                            let plural = if cnt > 1 { "s" } else { "" };
-                            reasons.push(format!("{} {}{}", cnt, label, plural));
-                        }
-                    }
-                }
+        let mut rows = db.query(sql, [org_id, employee_id]).await?;
+        if let Some(row) = rows.next().await? {
+            let count: i64 = row.get(0)?;
+            if count > 0 {
+                let plural = if count > 1 { "s" } else { "" };
+                reasons.push(format!("{} {}{}", count, label, plural));
             }
         }
     }
@@ -497,8 +521,8 @@ pub async fn list_employees(
         SELECT e.*,
                mgr.name AS manager_name,
                mgr.role AS manager_role,
-               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
-               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.archived_at IS NULL) AS documents_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.archived_at IS NULL AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
                (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
         FROM employees e
         LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
@@ -610,8 +634,8 @@ pub async fn get_employee(
         SELECT e.*,
                mgr.name AS manager_name,
                mgr.role AS manager_role,
-               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id) AS documents_count,
-               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.archived_at IS NULL) AS documents_count,
+               (SELECT COUNT(*) FROM employee_documents ed WHERE ed.org_id = e.org_id AND ed.employee_id = e.id AND ed.archived_at IS NULL AND ed.expiry_date IS NOT NULL AND ed.expiry_date <= date('now', '+30 day')) AS expiring_docs_count,
                (SELECT COUNT(*) FROM employees r WHERE r.org_id = e.org_id AND r.manager_id = e.id) AS direct_reports_count
         FROM employees e
         LEFT JOIN employees mgr ON mgr.id = e.manager_id AND mgr.org_id = e.org_id
@@ -1212,9 +1236,12 @@ pub async fn archive_employee(
     user_id: Option<i64>,
     employee_id: i64,
 ) -> Result<Value, AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
-    db.execute(
-        "UPDATE employees SET status = 'Archived', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let _ = get_employee(&tx, org_id, employee_id, false, false).await?;
+    tx.execute(
+        "UPDATE employees SET archived_previous_status = CASE WHEN status = 'Archived' THEN archived_previous_status ELSE status END, status = 'Archived', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(employee_id),
@@ -1223,7 +1250,7 @@ pub async fn archive_employee(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "employee.archived",
         "employees",
@@ -1232,6 +1259,7 @@ pub async fn archive_employee(
         user_id,
     )
     .await?;
+    tx.commit().await?;
     get_employee(db, org_id, employee_id, false, true).await
 }
 
@@ -1241,19 +1269,41 @@ pub async fn restore_employee(
     user_id: Option<i64>,
     employee_id: i64,
 ) -> Result<Value, AppError> {
-    let employee = get_employee(db, org_id, employee_id, false, false).await?;
-    if employee
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let employee = get_employee(&tx, org_id, employee_id, false, false).await?;
+    let was_archived = employee.get("status").and_then(Value::as_str) == Some("Archived");
+    let previous_status = employee
+        .get("archived_previous_status")
+        .and_then(Value::as_str);
+    let leaving_date = employee
         .get("leaving_date")
-        .and_then(|value| value.as_str())
-        .is_some_and(|date| !date.is_empty())
+        .and_then(Value::as_str)
+        .filter(|date| !date.is_empty());
+    let restore_status = if was_archived {
+        previous_status.unwrap_or(if leaving_date.is_some() {
+            "Terminated"
+        } else {
+            "Active"
+        })
+    } else {
+        "Active"
+    };
+    if restore_status == "Active"
+        && employee
+            .get("leaving_date")
+            .and_then(|value| value.as_str())
+            .is_some_and(|date| !date.is_empty())
     {
         return Err(AppError::BadRequest(
             "Update the leaving date before restoring this employee to active status.".to_string(),
         ));
     }
-    db.execute(
-        "UPDATE employees SET status = 'Active', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+    tx.execute(
+        "UPDATE employees SET status = ?, archived_previous_status = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
+            LibsqlValue::Text(restore_status.to_string()),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(employee_id),
         ],
@@ -1261,7 +1311,7 @@ pub async fn restore_employee(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "employee.restored",
         "employees",
@@ -1270,6 +1320,7 @@ pub async fn restore_employee(
         user_id,
     )
     .await?;
+    tx.commit().await?;
     get_employee(db, org_id, employee_id, false, true).await
 }
 
@@ -1279,9 +1330,17 @@ pub async fn delete_employee(
     user_id: Option<i64>,
     employee_id: i64,
 ) -> Result<(), AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let employee = get_employee(&tx, org_id, employee_id, false, false).await?;
+    if employee.get("status").and_then(Value::as_str) != Some("Archived") {
+        return Err(AppError::BadRequest(
+            "Archive this employee before deleting them.".to_string(),
+        ));
+    }
 
-    let (can_del, reasons) = can_hard_delete_employee(db, org_id, employee_id).await?;
+    let (can_del, reasons) = can_hard_delete_employee(&tx, org_id, employee_id).await?;
     if !can_del {
         return Err(AppError::BadRequest(format!(
             "Cannot delete employee with operational or financial history ({}). Use Terminate or Archive instead.",
@@ -1299,19 +1358,18 @@ pub async fn delete_employee(
     ];
 
     for sql in del_sqls {
-        let _ = db
-            .execute(
-                sql,
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(employee_id),
-                ],
-            )
-            .await;
+        tx.execute(
+            sql,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(employee_id),
+            ],
+        )
+        .await?;
     }
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "employee.deleted",
         "employees",
@@ -1320,6 +1378,7 @@ pub async fn delete_employee(
         user_id,
     )
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1378,7 +1437,7 @@ pub async fn list_employee_documents(
     let sync_sql = r#"
         SELECT a.* FROM attachments a
         LEFT JOIN employee_documents ed ON ed.org_id = a.org_id AND ed.attachment_id = a.id
-        WHERE a.org_id = ? AND a.owner_type = 'employee' AND a.owner_id = ? AND ed.id IS NULL
+        WHERE a.org_id = ? AND a.owner_type = 'employee' AND a.owner_id = ? AND a.archived_at IS NULL AND ed.id IS NULL
     "#;
     if let Ok(sync_stmt) = db.prepare(sync_sql).await {
         if let Ok(mut arows) = sync_stmt
@@ -1413,7 +1472,8 @@ pub async fn list_employee_documents(
                         INSERT INTO employee_documents (
                             org_id, employee_id, document_type, title, document_number_masked,
                             status, file_url, attachment_id, notes, meta_json, created_at, updated_at
-                        ) VALUES (?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now'))
+                        ) SELECT ?, ?, 'ATTACHMENT', ?, '', 'VERIFIED', ?, ?, ?, ?, datetime('now'), datetime('now')
+                        WHERE EXISTS (SELECT 1 FROM attachments WHERE org_id = ? AND id = ? AND archived_at IS NULL AND deletion_started_at IS NULL)
                     "#;
                     if let Ok(istmt) = db.prepare(ins).await {
                         let _ = istmt
@@ -1425,6 +1485,8 @@ pub async fn list_employee_documents(
                                 LibsqlValue::Integer(aid),
                                 LibsqlValue::Text(notes),
                                 LibsqlValue::Text(meta),
+                                LibsqlValue::Integer(org_id),
+                                LibsqlValue::Integer(aid),
                             ])
                             .await;
                     }
@@ -1433,8 +1495,7 @@ pub async fn list_employee_documents(
         }
     }
 
-    let sql =
-        "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? ORDER BY id DESC";
+    let sql = "SELECT * FROM employee_documents WHERE org_id = ? AND employee_id = ? AND archived_at IS NULL ORDER BY id DESC";
     let stmt = db.prepare(sql).await?;
     let mut rows = stmt
         .query([
@@ -1479,6 +1540,26 @@ pub async fn save_employee_document(
     payload: EmployeeDocumentPayload,
 ) -> Result<Value, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    if let Some(attachment_id) = payload.attachment_id {
+        let attachment = crate::db::verify_child(db, org_id, "attachments", attachment_id).await?;
+        if attachment.get("owner_type").and_then(Value::as_str) != Some("employee")
+            || attachment.get("owner_id").and_then(Value::as_i64) != Some(employee_id)
+        {
+            return Err(AppError::ResourceNotFound);
+        }
+        if attachment
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+            || attachment
+                .get("deletion_started_at")
+                .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore the file before linking it to a document.".into(),
+            ));
+        }
+    }
 
     let doc_num = payload.document_number.trim();
     let masked = if !doc_num.is_empty() && !doc_num.contains('•') {
@@ -1579,65 +1660,16 @@ pub async fn delete_employee_document(
     employee_id: i64,
     doc_id: i64,
 ) -> Result<Option<String>, AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
-
-    let doc_check = db
-        .prepare(
-            "SELECT ed.attachment_id, a.storage_key \
-             FROM employee_documents ed \
-             LEFT JOIN attachments a ON a.id = ed.attachment_id AND a.org_id = ed.org_id \
-             WHERE ed.org_id = ? AND ed.employee_id = ? AND ed.id = ?",
-        )
-        .await?;
-    let mut d_rows = doc_check
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Integer(doc_id),
-        ])
-        .await?;
-    let (att_id, storage_key) = match d_rows.next().await? {
-        Some(r) => (
-            r.get::<Option<i64>>(0).ok().flatten(),
-            r.get::<Option<String>>(1).ok().flatten(),
-        ),
-        None => return Err(AppError::NotFound),
-    };
-
-    db.execute(
-        "DELETE FROM employee_documents WHERE org_id = ? AND employee_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Integer(doc_id),
-        ],
-    )
-    .await?;
-
-    if let Some(aid) = att_id {
-        let _ = db
-            .execute(
-                "DELETE FROM attachments WHERE org_id = ? AND id = ?",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(aid)],
-            )
-            .await;
-    }
-
-    emit_event(
+    crate::db::employee_file_archives::delete(
         db,
         org_id,
-        "employee.document_deleted",
-        "employees",
-        employee_id,
-        Some(&json!({
-            "document_id": doc_id,
-            "attachment_id": att_id,
-        })),
         user_id,
+        "documents",
+        doc_id,
+        Some(employee_id),
     )
     .await?;
-
-    Ok(storage_key)
+    Ok(None)
 }
 
 // ----------------------------------------------------------------------------
@@ -1728,7 +1760,7 @@ pub async fn list_compensations(
     employee_id: i64,
 ) -> Result<Vec<Value>, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
-    let sql = "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? ORDER BY effective_from DESC, id DESC";
+    let sql = "SELECT * FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND archived_at IS NULL ORDER BY effective_from DESC, id DESC";
     let stmt = db.prepare(sql).await?;
     let mut rows = stmt
         .query([
@@ -1787,6 +1819,36 @@ pub async fn save_compensation(
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
+
+    if let Some(id) = comp_id {
+        let comp = crate::db::verify_child(db, org_id, "employee_compensation", id).await?;
+        if comp
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore this compensation revision before editing it.".into(),
+            ));
+        }
+    }
+    if let Some(group_id) = payload.pay_group_id {
+        let group = crate::db::verify_child(db, org_id, "pay_groups", group_id).await?;
+        if group
+            .get("archived_at")
+            .is_some_and(|value| !value.is_null())
+        {
+            let mut unchanged = false;
+            if let Some(id) = comp_id {
+                let mut rows = db.query("SELECT 1 FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id = ? AND pay_group_id = ?", [org_id, employee_id, id, group_id]).await?;
+                unchanged = rows.next().await?.is_some();
+            }
+            if !unchanged {
+                return Err(AppError::Conflict(
+                    "Restore this pay group before assigning it.".into(),
+                ));
+            }
+        }
+    }
 
     let rate_minor = if let Some(m) = payload.rate_minor {
         m
@@ -1969,36 +2031,19 @@ pub async fn delete_compensation(
     employee_id: i64,
     comp_id: i64,
 ) -> Result<(), AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
-
-    db.execute(
-        "DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(comp_id)],
-    )
-    .await?;
-
-    db.execute(
-        "DELETE FROM employee_compensation WHERE org_id = ? AND employee_id = ? AND id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Integer(comp_id),
-        ],
-    )
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "employee.compensation_deleted",
-        "employee_compensation",
-        comp_id,
-        Some(&json!({ "employee_id": employee_id })),
-        user_id,
-    )
-    .await?;
-
-    Ok(())
+    let _ = user_id;
+    let comp = crate::db::verify_child(db, org_id, "employee_compensation", comp_id).await?;
+    if comp.get("employee_id").and_then(Value::as_i64) != Some(employee_id) {
+        return Err(AppError::ResourceNotFound);
+    }
+    if comp.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::Conflict(
+            "Archive this compensation revision first.".into(),
+        ));
+    }
+    Err(AppError::Conflict(
+        "Compensation revisions are retained to preserve payroll history.".into(),
+    ))
 }
 
 // ----------------------------------------------------------------------------

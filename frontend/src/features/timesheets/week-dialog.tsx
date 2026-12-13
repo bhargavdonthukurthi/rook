@@ -75,7 +75,7 @@ export function Receipts({
           <li key={i}>
             {r.operation.label}:{" "}
             {r.ok
-              ? `${r.operation.kind === "delete" ? "Deleted" : "Saved"}${r.id ? ` #${r.id}` : ""}`
+              ? `${r.operation.kind === "delete" ? "Archived" : "Saved"}${r.id ? ` #${r.id}` : ""}`
               : `Failed — ${r.error}`}
           </li>
         ))}

@@ -148,6 +148,12 @@ async fn setup_doc_test_db() -> AppState {
     .await
     .unwrap();
 
+    conn.execute(
+        "ALTER TABLE invoice_payments ADD COLUMN archived_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
     // Seed users
     // User 1: Owner of Org 1
     conn.execute(

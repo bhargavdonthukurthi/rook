@@ -104,7 +104,7 @@ test("including archived lists asks the server for them", async () => {
   const world = setupLists([wholesale, oldList]);
   const { user } = await coreSetup(LISTS, "owner", modules);
   await screen.findByText("Wholesale");
-  await user.click(screen.getByLabelText("Show"));
+  await user.click(await screen.findByLabelText("Show"));
   await user.click(await screen.findByRole("option", { name: /Active and archived/ }));
   const archivedRow = (await screen.findByText("Old prices")).closest("tr")!;
   expect(archivedRow).toHaveTextContent("Archived");
@@ -167,10 +167,12 @@ test("a list can be renamed, archived and restored from its row", async () => {
 
 test("deleting a list that customers use shows the server's reason and keeps the list", async () => {
   setupLists(
-    [wholesale],
+    [{ ...wholesale, archived_at: "2026-10-02" }],
     [{ client_id: 4, client_name: "Legal Client", price_list_id: 7 }],
   );
   const { user } = await coreSetup(LISTS, "owner", withCustomers);
+  await user.click(await screen.findByLabelText("Show"));
+  await user.click(await screen.findByRole("option", { name: /Active and archived/ }));
   await screen.findByText("Wholesale");
   await user.click(screen.getByRole("button", { name: "Actions for Wholesale" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -185,8 +187,10 @@ test("deleting a list that customers use shows the server's reason and keeps the
 });
 
 test("deleting an unused list removes it", async () => {
-  const world = setupLists([wholesale, staff]);
+  const world = setupLists([wholesale, { ...staff, archived_at: "2026-10-02" }]);
   const { user } = await coreSetup(LISTS, "owner", modules);
+  await user.click(await screen.findByLabelText("Show"));
+  await user.click(await screen.findByRole("option", { name: /Active and archived/ }));
   await screen.findByText("Staff");
   await user.click(screen.getByRole("button", { name: "Actions for Staff" }));
   await user.click(await screen.findByRole("menuitem", { name: "Delete" }));

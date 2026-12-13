@@ -360,10 +360,10 @@ export function TaxesSection() {
             const items: RowActionItem[] = canManage(role)
               ? [
                   {
-                    label: "Delete tax rate",
+                    label: "Archive tax rate",
                     icon: <Trash2 />,
                     destructive: true,
-                    onSelect: () => setRemoval(rate),
+                    onSelect: () => window.setTimeout(() => setRemoval(rate), 0),
                   },
                 ]
               : [];
@@ -476,20 +476,20 @@ export function TaxesSection() {
       {removal && (
         <ConfirmDialog
           open
-          title="Delete tax rate"
-          description={`Permanently delete "${removal.name}" (${formatPercentagePoints(Number(removal.percent))})? Historical documents retain their recorded calculations.`}
-          confirmLabel="Confirm deletion"
+          title="Archive tax rate"
+          description={`Archive "${removal.name}" (${formatPercentagePoints(Number(removal.percent))})? Historical documents retain their calculations. If this is the default, choose another default after archiving.`}
+          confirmLabel="Confirm archive"
           onOpenChange={(open) => {
             if (!open) setRemoval(null);
           }}
           onConfirm={async () => {
             if (
               !(await action.run(
-                () => settingsApi.removeTax(store.api, context, removal.id),
+                () => settingsApi.archiveTax(store.api, context, removal.id),
                 ["taxes"],
               ))
             )
-              throw Error("Delete failed");
+              throw Error("Archive failed");
             setRemoval(null);
           }}
         />

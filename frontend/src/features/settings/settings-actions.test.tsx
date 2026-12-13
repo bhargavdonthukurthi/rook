@@ -30,7 +30,7 @@ test("tax CRUD uses server rows, modules preset applies preset endpoint and refr
       taxes = [...taxes, { ...body, id: 4 }];
       return HttpResponse.json(taxes[1]);
     }),
-    http.delete(`${base}/organizations/21/tax-rates/3`, () => {
+    http.post(`${base}/organizations/21/tax-rates/3/archive`, () => {
       removed = true;
       taxes = taxes.filter((t) => t.id !== 3);
       return new HttpResponse(null, { status: 204 });
@@ -74,8 +74,8 @@ test("tax CRUD uses server rows, modules preset applies preset endpoint and refr
   expect(bodies[0]).toEqual({ name: "GST", percent: 7.5, is_default: true });
   // Row actions moved into the shared RowActions kebab (design standard): Edit inline, Delete in the menu.
   await user.click(screen.getByRole("button", { name: "Actions for VAT" }));
-  await user.click(screen.getByRole("menuitem", { name: "Delete tax rate" }));
-  await user.click(screen.getByRole("button", { name: "Confirm deletion" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive tax rate" }));
+  await user.click(screen.getByRole("button", { name: "Confirm archive" }));
   await waitFor(() => expect(screen.queryByText("VAT")).toBeNull());
   expect(removed).toBe(true);
   await act(() => router.navigate("/org/21/settings/modules"));

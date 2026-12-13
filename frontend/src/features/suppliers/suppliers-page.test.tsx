@@ -78,6 +78,13 @@ async function setup(role: Role = "owner", onDelete?: (id: number) => void) {
         total_payable_minor: visible.reduce((sum, s) => sum + s.payable_minor, 0),
       });
     }),
+    http.post(`${base}/organizations/:id/suppliers/:supplierId/archive`, ({ params }) => {
+      const supplier = baseSuppliers.find((row) => row.id === Number(params.supplierId))!;
+      const id = Number(params.supplierId);
+      deletedIds = [...deletedIds, id];
+      onDelete?.(id);
+      return HttpResponse.json({ ...supplier, archived_at: "2026-10-02" });
+    }),
     http.delete(`${base}/organizations/:id/suppliers/:supplierId`, ({ params }) => {
       const id = Number(params.supplierId);
       deletedIds = [...deletedIds, id];
@@ -124,30 +131,25 @@ async function setup(role: Role = "owner", onDelete?: (id: number) => void) {
 }
 
 describe("SuppliersPage delete parity", () => {
-  test("manager confirms and deletes an unbilled supplier while billed supplier delete is disabled", async () => {
+  test("manager confirms archive and billed suppliers remain protected", async () => {
     const deleted: number[] = [];
     const { user } = await setup("owner", (id) => deleted.push(id));
 
     expect(await screen.findByText("Unbilled Vendor Co")).toBeInTheDocument();
     expect(screen.getByText("Billed Steel LLC")).toBeInTheDocument();
 
-    // Billed supplier has disabled delete action.
+    // Active records offer archive, and retain billed history.
     await user.click(screen.getByRole("button", { name: "Actions for Billed Steel LLC" }));
     const billedMenu = await screen.findByRole("menu");
-    expect(within(billedMenu).getByRole("menuitem", { name: /Delete supplier/i })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    expect(within(billedMenu).getByRole("menuitem", { name: /Archive supplier/i })).toBeVisible();
+    expect(within(billedMenu).queryByRole("menuitem", { name: /Delete supplier/i })).toBeNull();
     await user.keyboard("{Escape}");
 
-    // Unbilled supplier can be deleted after confirmation.
     await user.click(screen.getByRole("button", { name: "Actions for Unbilled Vendor Co" }));
     const unbilledMenu = await screen.findByRole("menu");
-    await user.click(within(unbilledMenu).getByRole("menuitem", { name: /Delete supplier/i }));
-
+    await user.click(within(unbilledMenu).getByRole("menuitem", { name: /Archive supplier/i }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete Unbilled Vendor Co?")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Confirm deletion" }));
+    await user.click(within(dialog).getByRole("button", { name: "Confirm archive" }));
 
     await waitFor(() => expect(deleted).toEqual([10]));
     await waitFor(() =>
@@ -155,7 +157,7 @@ describe("SuppliersPage delete parity", () => {
     );
   });
 
-  test("member cannot access supplier delete row actions", async () => {
+  test("member cannot access supplier archive actions", async () => {
     await setup("member");
     expect(await screen.findByText("Unbilled Vendor Co")).toBeInTheDocument();
     expect(

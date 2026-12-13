@@ -259,7 +259,18 @@ async fn test_milestones_crud_and_lifecycle() {
     assert_eq!(updated["title"], "Phase 1 Foundation Updated");
     assert_eq!(updated["amount_minor"], 600000);
 
-    // 4. Delete milestone via project subresource
+    // 4. Archive before deleting via the project subresource.
+    let archive = Request::post(format!(
+        "/api/v1/organizations/{}/project-record-archives/milestones/{}/archive",
+        org_id, milestone_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/projects/{}/milestones/{}",
         org_id, project_id, milestone_id
@@ -292,6 +303,17 @@ async fn test_milestones_crud_and_lifecycle() {
     let (_, m2_json) = read_json(resp).await;
     let m2_id = m2_json["id"].as_i64().unwrap();
 
+    let archive = Request::post(format!(
+        "/api/v1/organizations/{}/project-record-archives/milestones/{}/archive",
+        org_id, m2_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/milestones/{}",
         org_id, m2_id
@@ -372,7 +394,18 @@ async fn test_expenses_crud_and_lifecycle() {
     assert_eq!(updated["type"], "Equipment");
     assert_eq!(updated["amount_minor"], 200000);
 
-    // 4. Delete expense via project subresource
+    // 4. Archived expenses remain protected financial history.
+    let archive = Request::post(format!(
+        "/api/v1/organizations/{}/project-record-archives/expenses/{}/archive",
+        org_id, exp_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/projects/{}/expenses/{}",
         org_id, project_id, exp_id
@@ -382,7 +415,7 @@ async fn test_expenses_crud_and_lifecycle() {
     .unwrap();
 
     let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
 
     // 5. Create another expense and delete via standalone /expenses/{id}
     let req = Request::post(format!(
@@ -405,6 +438,17 @@ async fn test_expenses_crud_and_lifecycle() {
     let (_, exp2) = read_json(resp).await;
     let exp2_id = exp2["id"].as_i64().unwrap();
 
+    let archive = Request::post(format!(
+        "/api/v1/organizations/{}/project-record-archives/expenses/{}/archive",
+        org_id, exp2_id
+    ))
+    .header("authorization", format!("Bearer {}", token))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let req = Request::delete(format!(
         "/api/v1/organizations/{}/expenses/{}",
         org_id, exp2_id
@@ -414,7 +458,7 @@ async fn test_expenses_crud_and_lifecycle() {
     .unwrap();
 
     let resp = router.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -499,4 +543,77 @@ async fn test_project_and_portfolio_profitability() {
     assert_eq!(summary["portfolio_revenue"], 8000.0);
     assert_eq!(summary["portfolio_cost"], 2400.0);
     assert_eq!(summary["portfolio_profit"], 5600.0);
+}
+
+#[tokio::test]
+async fn archived_milestones_cannot_be_billed_until_restored() {
+    let (state, org_id, client_id, project_id, token) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+    let milestone = rust_api::db::milestones::save_milestone(
+        &conn,
+        org_id,
+        project_id,
+        rust_api::db::milestones::MilestonePayload {
+            title: "Archive billing test".into(),
+            billing_percentage: 10.0,
+            amount: 100.0,
+            status: Some("Approved".into()),
+            invoice_id: None,
+            meta_json: json!({}),
+        },
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let id = milestone["id"].as_i64().unwrap();
+    let router = create_router(state.clone());
+    let archive = Request::post(format!(
+        "/api/v1/organizations/{org_id}/project-record-archives/milestones/{id}/archive"
+    ))
+    .header("authorization", format!("Bearer {token}"))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        rust_api::db::milestones::list_by_project(&conn, project_id)
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| r["id"] != id)
+    );
+    let invoice = rust_api::db::documents::DocumentPayload {
+        kind: "invoice".into(),
+        client_id: Some(client_id),
+        project_id: Some(project_id),
+        ..Default::default()
+    };
+    let result = rust_api::db::workflows::create_milestone_invoice(
+        &conn, org_id, 1, project_id, id, invoice,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(rust_api::error::AppError::ResourceNotFound)
+    ));
+    let restore = Request::post(format!(
+        "/api/v1/organizations/{org_id}/project-record-archives/milestones/{id}/restore"
+    ))
+    .header("authorization", format!("Bearer {token}"))
+    .body(Body::empty())
+    .unwrap();
+    assert_eq!(
+        router.oneshot(restore).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        rust_api::db::milestones::list_by_project(&conn, project_id)
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == id)
+    );
 }

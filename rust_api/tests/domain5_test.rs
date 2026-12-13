@@ -390,6 +390,42 @@ async fn setup_domain5_test_db() -> AppState {
     .await
     .unwrap();
 
+    // Mirror the archive columns installed by migration 72 in this minimal fixture.
+    for table in [
+        "projects",
+        "timesheets",
+        "employee_advances",
+        "employee_loans",
+        "employee_reimbursements",
+        "payroll_runs",
+        "contracts",
+        "pay_groups",
+        "pay_rate_rules",
+        "employee_compensation",
+        "employee_documents",
+        "attachments",
+    ] {
+        conn.execute(
+            &format!("ALTER TABLE {table} ADD COLUMN archived_at TEXT"),
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    conn.execute(
+        "ALTER TABLE employees ADD COLUMN archived_previous_status TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        "ALTER TABLE attachments ADD COLUMN deletion_started_at TEXT",
+        (),
+    )
+    .await
+    .unwrap();
+
     // Seed Orgs & Users
     conn.execute(
         "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'workforce-org', 'Workforce Corp', 'USD')",
@@ -2733,4 +2769,155 @@ async fn test_workforce_policy_caps_override_and_period_lock() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{lock_body}");
+}
+
+#[tokio::test]
+async fn archived_pay_rate_rules_preserve_historical_rates_and_end_future_rates() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name) VALUES (91, 1, 'Rate Worker')",
+        (),
+    )
+    .await
+    .unwrap();
+    let rule = rust_api::db::payroll::save_pay_rate_rule(
+        &conn,
+        1,
+        &json!({
+            "rule_type": "WORKER_PROJECT", "employee_id": 91, "project_id": 92,
+            "rate_minor": 1250, "overtime_rate_minor": 1875,
+            "currency": "USD", "effective_from": "2020-01-01"
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    let id = rule["id"].as_i64().unwrap();
+    let rate = rust_api::db::timesheets::resolve_worker_rate(
+        &conn,
+        1,
+        91,
+        "2026-01-01",
+        Some(92),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rate["rate_minor"], 1250);
+    rust_api::db::payroll_setup_archives::set(&conn, 1, 1, "rules", id, true)
+        .await
+        .unwrap();
+    let rate = rust_api::db::timesheets::resolve_worker_rate(
+        &conn,
+        1,
+        91,
+        "2026-01-01",
+        Some(92),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rate["rate_minor"], 1250);
+    let rate = rust_api::db::timesheets::resolve_worker_rate(
+        &conn,
+        1,
+        91,
+        "2099-01-01",
+        Some(92),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_ne!(rate["rate_minor"], 1250);
+    assert!(
+        rust_api::db::payroll_setup_archives::delete(&conn, 1, "rules", id)
+            .await
+            .is_err()
+    );
+    rust_api::db::payroll_setup_archives::set(&conn, 1, 1, "rules", id, false)
+        .await
+        .unwrap();
+    let rate = rust_api::db::timesheets::resolve_worker_rate(
+        &conn,
+        1,
+        91,
+        "2026-01-01",
+        Some(92),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(rate["rate_minor"], 1250);
+}
+
+#[tokio::test]
+async fn archived_compensation_keeps_historical_pay_and_cannot_be_deleted() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name) VALUES (92, 1, 'History Worker')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("INSERT INTO employee_compensation (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from) VALUES (93, 1, 92, 'hourly', 1500, 'USD', '2020-01-01')", ()).await.unwrap();
+    let token = create_auth_token(1, &state.config.jwt_secret);
+    let app = create_router(state.clone());
+    let archive = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/compensation-archives/93/archive")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(archive).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        rust_api::db::employees::list_compensations(&conn, 1, 92)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let old = rust_api::db::employees::get_active_compensation(&conn, 1, 92, Some("2026-01-01"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(old["rate_minor"], 1500);
+    assert!(
+        rust_api::db::employees::get_active_compensation(&conn, 1, 92, Some("2099-01-01"))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        rust_api::db::employees::delete_compensation(&conn, 1, Some(1), 92, 93)
+            .await
+            .is_err()
+    );
+    let restore = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/compensation-archives/93/restore")
+        .header("Authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(restore).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        rust_api::db::employees::get_active_compensation(&conn, 1, 92, Some("2099-01-01"))
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

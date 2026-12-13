@@ -173,12 +173,12 @@ export default function PriceListsPage() {
           const items: RowActionItem[] = [];
           if (manager)
             items.push(
-              {
+              ...(!list.archived_at ? [{
                 label: "Rename",
                 icon: <Pencil />,
                 // Open after the modal kebab menu has fully closed (Radix leaves pointer-events: none on the body).
                 onSelect: () => window.setTimeout(() => setDialog(list), 0),
-              },
+              } satisfies RowActionItem] : []),
               list.archived_at
                 ? {
                     label: "Restore",
@@ -192,12 +192,12 @@ export default function PriceListsPage() {
                     disabled: rowsBusy,
                     onSelect: () => void archive.run(list.id),
                   },
-              {
+              ...(list.archived_at ? [{
                 label: "Delete",
                 icon: <Trash2 />,
                 destructive: true,
                 onSelect: () => window.setTimeout(() => setDeleting(list), 0),
-              },
+              } satisfies RowActionItem] : []),
             );
           return (
             <RowActions
@@ -316,7 +316,7 @@ export default function PriceListsPage() {
         <ConfirmDialog
           open
           title="Delete price list"
-          description={`Delete ${deleting.name} and all of its prices? Items keep their base price. A list that customers use cannot be deleted; archive it instead.`}
+          description={`Delete ${deleting.name} permanently? Lists with linked prices or customers cannot be deleted.`}
           confirmLabel="Confirm deletion"
           onConfirm={async () => {
             // A 204 resolves to undefined; a failure resolves to null and keeps the server's reason (409: customers use it).

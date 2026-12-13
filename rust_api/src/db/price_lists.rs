@@ -229,7 +229,15 @@ pub async fn update_price_list(
     price_list_id: i64,
     payload: PriceListPayload,
 ) -> Result<Value, AppError> {
-    let _ = get_price_list(db, org_id, price_list_id).await?;
+    let list = get_price_list(db, org_id, price_list_id).await?;
+    if list
+        .get("archived_at")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::Conflict(
+            "Restore this price list before editing it.".into(),
+        ));
+    }
 
     let check = db
         .prepare("SELECT id FROM price_lists WHERE org_id = ? AND name = ? COLLATE NOCASE AND archived_at IS NULL AND id != ?")
@@ -364,27 +372,29 @@ pub async fn delete_price_list(
     user_id: i64,
     price_list_id: i64,
 ) -> Result<(), AppError> {
-    let _ = get_price_list(db, org_id, price_list_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let list = get_price_list(&tx, org_id, price_list_id).await?;
+    if list.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this price list before deleting it.".into(),
+        ));
+    }
 
-    db.execute(
-        "UPDATE clients SET price_list_id = NULL WHERE org_id = ? AND price_list_id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(price_list_id),
-        ],
-    )
-    .await?;
+    for table in ["clients", "price_list_items"] {
+        let mut rows = tx
+            .query(
+                &format!("SELECT 1 FROM {table} WHERE org_id = ? AND price_list_id = ? LIMIT 1"),
+                [org_id, price_list_id],
+            )
+            .await?;
+        if rows.next().await?.is_some() {
+            return Err(AppError::Conflict("This price list has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
+        }
+    }
 
-    db.execute(
-        "DELETE FROM price_list_items WHERE org_id = ? AND price_list_id = ?",
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(price_list_id),
-        ],
-    )
-    .await?;
-
-    db.execute(
+    tx.execute(
         "DELETE FROM price_lists WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Integer(org_id),
@@ -394,7 +404,7 @@ pub async fn delete_price_list(
     .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "price_list.deleted",
         "price_lists",
@@ -403,6 +413,7 @@ pub async fn delete_price_list(
         Some(user_id),
     )
     .await?;
+    tx.commit().await?;
 
     Ok(())
 }

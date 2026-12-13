@@ -674,8 +674,8 @@ pub async fn resolve_timesheet_rates_with_policy(
     };
 
     let bill_rate = billing_rate_minor.unwrap_or(0);
-    let bill_ot_rate =
-        billing_overtime_rate_minor.unwrap_or_else(|| ((bill_rate as f64) * ot_mult).round() as i64);
+    let bill_ot_rate = billing_overtime_rate_minor
+        .unwrap_or_else(|| ((bill_rate as f64) * ot_mult).round() as i64);
 
     let sun_factor = sunday_cost_factor(&rate_res, work_date);
     let rest_factor = if (sun_factor - 1.0).abs() > 0.0001 {
@@ -840,7 +840,7 @@ pub async fn list_timesheets_paginated(
          FROM timesheets t \
          JOIN employees e ON e.id = t.employee_id \
          LEFT JOIN projects p ON p.id = t.project_id \
-         WHERE t.org_id = ?",
+         WHERE t.org_id = ? AND t.archived_at IS NULL",
     );
     let mut params = vec![libsql::Value::Integer(org_id)];
 
@@ -1007,7 +1007,7 @@ async fn logged_hours_excluding(
     let stmt = db
         .prepare(
             "SELECT id, total_hours FROM timesheets \
-             WHERE org_id = ? AND employee_id = ? AND work_date = ?",
+             WHERE org_id = ? AND employee_id = ? AND work_date = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL)",
         )
         .await?;
     let mut rows = stmt
@@ -1114,17 +1114,13 @@ pub async fn prepare_timesheet_save_with_policy(
         .get("employee_id")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    crate::db::verify_child(db, org_id, "employees", employee_id).await?;
-
-    if let Some(pid) = payload.get("project_id").and_then(|v| v.as_i64()) {
-        crate::db::verify_child(db, org_id, "projects", pid).await?;
-    }
-    if let Some(cid) = payload.get("contract_id").and_then(|v| v.as_i64()) {
-        crate::db::verify_child(db, org_id, "contracts", cid).await?;
-    }
-
     let existing = if let Some(tid) = timesheet_id {
         let ex = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+        if ex.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before editing it.".into(),
+            ));
+        }
         let ex_status = ex.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if ex_status == "LOCKED" {
             return Err(AppError::CustomForbidden(
@@ -1140,6 +1136,37 @@ pub async fn prepare_timesheet_save_with_policy(
     } else {
         None
     };
+
+    let employee = crate::db::verify_child(db, org_id, "employees", employee_id).await?;
+    let same_employee = existing
+        .as_ref()
+        .and_then(|row| row.get("employee_id"))
+        .and_then(Value::as_i64)
+        == Some(employee_id);
+    if !same_employee && employee.get("status").and_then(Value::as_str) == Some("Archived") {
+        return Err(AppError::Conflict(
+            "Restore this employee before assigning a timesheet.".into(),
+        ));
+    }
+    for (field, table) in [("project_id", "projects"), ("contract_id", "contracts")] {
+        if let Some(id) = payload.get(field).and_then(Value::as_i64) {
+            let linked = crate::db::verify_child(db, org_id, table, id).await?;
+            let unchanged = existing
+                .as_ref()
+                .and_then(|row| row.get(field))
+                .and_then(Value::as_i64)
+                == Some(id);
+            if !unchanged
+                && linked
+                    .get("archived_at")
+                    .is_some_and(|value| !value.is_null())
+            {
+                return Err(AppError::Conflict(
+                    "Restore the linked record before assigning it to a timesheet.".into(),
+                ));
+            }
+        }
+    }
 
     let mut tot_hours = payload
         .get("total_hours")
@@ -1245,8 +1272,7 @@ pub async fn prepare_timesheet_save_with_policy(
     let week_start_str = week_start_d.format("%Y-%m-%d").to_string();
     let week_end_str = week_end_d.format("%Y-%m-%d").to_string();
     let week_key = (employee_id, week_start_str.clone());
-    let (db_week_tot, db_week_reg) = if policy.max_weekly > 0.0 || policy.overtime_mode != "daily"
-    {
+    let (db_week_tot, db_week_reg) = if policy.max_weekly > 0.0 || policy.overtime_mode != "daily" {
         weekly_totals_excluding(
             db,
             org_id,
@@ -1260,7 +1286,11 @@ pub async fn prepare_timesheet_save_with_policy(
         (0.0, 0.0)
     };
     let week_total = db_week_tot
-        + batch.pending_week_hours.get(&week_key).copied().unwrap_or(0.0)
+        + batch
+            .pending_week_hours
+            .get(&week_key)
+            .copied()
+            .unwrap_or(0.0)
         + tot_hours;
     let prior_week_reg = db_week_reg
         + batch
@@ -1353,7 +1383,10 @@ pub async fn prepare_timesheet_save_with_policy(
 
     *batch.pending_hours.entry(day_key).or_insert(0.0) += tot_hours;
     if policy.max_weekly > 0.0 || policy.overtime_mode != "daily" {
-        *batch.pending_week_hours.entry(week_key.clone()).or_insert(0.0) += tot_hours;
+        *batch
+            .pending_week_hours
+            .entry(week_key.clone())
+            .or_insert(0.0) += tot_hours;
     }
 
     let is_billable = payload
@@ -1696,6 +1729,11 @@ pub async fn save_timesheet_week(
 
     for tid in &delete_ids {
         let row = crate::db::verify_child(&tx, org_id, "timesheets", *tid).await?;
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "This timesheet is already archived.".into(),
+            ));
+        }
         let owner = row.get("employee_id").and_then(|v| v.as_i64());
         let date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
         if owner != Some(employee_id) || !in_week(date) {
@@ -1704,7 +1742,10 @@ pub async fn save_timesheet_week(
             )));
         }
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        if status == "LOCKED" || (status == "APPROVED" && !is_admin) {
+        if status == "LOCKED"
+            || status == "APPROVED"
+            || row.get("invoice_id").is_some_and(|value| !value.is_null())
+        {
             return Err(AppError::CustomForbidden(
                 "Cannot delete approved or locked timesheets".to_string(),
             ));
@@ -1715,10 +1756,10 @@ pub async fn save_timesheet_week(
             ));
         }
         uow.add(
-            "DELETE FROM timesheets WHERE org_id = ? AND id = ?",
+            "UPDATE timesheets SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND archived_at IS NULL",
             vec![libsql::Value::Integer(org_id), libsql::Value::Integer(*tid)],
         );
-        uow.event("timesheet.deleted", "timesheets", *tid, json!({}));
+        uow.event("timesheet.archived", "timesheets", *tid, json!({}));
         deleted += 1;
     }
 
@@ -1784,6 +1825,8 @@ pub async fn save_timesheet_week(
             }),
         );
         uow.commit_in_transaction().await?;
+    } else {
+        drop(uow);
     }
     tx.commit().await?;
 
@@ -1821,6 +1864,11 @@ pub async fn submit_timesheets(
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before changing its status.".into(),
+            ));
+        }
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "DRAFT" || status == "REJECTED" {
             let mut meta = parse_meta_object(row.get("meta_json"));
@@ -1858,6 +1906,11 @@ pub async fn approve_timesheets(
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before changing its status.".into(),
+            ));
+        }
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "SUBMITTED" {
             let mut meta = parse_meta_object(row.get("meta_json"));
@@ -1900,6 +1953,11 @@ pub async fn reject_timesheets(
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before changing its status.".into(),
+            ));
+        }
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "SUBMITTED" {
             uow.add(
@@ -1936,6 +1994,11 @@ pub async fn lock_timesheets(
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
         let row = crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before changing its status.".into(),
+            ));
+        }
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "APPROVED" {
             uow.add(
@@ -1959,36 +2022,122 @@ pub async fn delete_timesheet(
     timesheet_id: i64,
     is_admin: bool,
 ) -> Result<(), AppError> {
-    let row = crate::db::verify_child(db, org_id, "timesheets", timesheet_id).await?;
+    if !is_admin {
+        return Err(AppError::Forbidden);
+    }
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let row = crate::db::verify_child(&tx, org_id, "timesheets", timesheet_id).await?;
+    if row.get("archived_at").is_none_or(Value::is_null) {
+        return Err(AppError::BadRequest(
+            "Archive this timesheet before deleting it.".into(),
+        ));
+    }
     let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
     let emp_id = row.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
     let work_date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "LOCKED" {
+    if status == "APPROVED"
+        || status == "LOCKED"
+        || row.get("invoice_id").is_some_and(|value| !value.is_null())
+    {
         return Err(AppError::CustomForbidden(
-            "Period locked: locked timesheets cannot be deleted".to_string(),
+            "Cannot delete approved, locked, or billed timesheets".into(),
         ));
     }
-    if status == "APPROVED" && !is_admin {
+    if !work_date.is_empty() && is_period_locked_by_payroll(&tx, org_id, emp_id, work_date).await? {
         return Err(AppError::CustomForbidden(
-            "Cannot delete approved or locked timesheets".to_string(),
+            "Period locked by approved payroll run".into(),
         ));
     }
-    if !work_date.is_empty() && is_period_locked_by_payroll(db, org_id, emp_id, work_date).await? {
-        return Err(AppError::CustomForbidden(
-            "Period locked by approved payroll run".to_string(),
-        ));
-    }
-    let mut uow = UnitOfWork::new(db, org_id);
-    uow.add(
+    tx.execute(
         "DELETE FROM timesheets WHERE org_id = ? AND id = ?",
-        vec![
-            libsql::Value::Integer(org_id),
-            libsql::Value::Integer(timesheet_id),
-        ],
-    );
-    uow.event("timesheet.deleted", "timesheets", timesheet_id, json!({}));
-    uow.commit().await?;
+        [org_id, timesheet_id],
+    )
+    .await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
+        "timesheet.deleted",
+        "timesheets",
+        timesheet_id,
+        None,
+        Some(_user_id),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+pub async fn set_timesheet_archived(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    timesheet_id: i64,
+    archived: bool,
+    is_admin: bool,
+) -> Result<Value, AppError> {
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let row = crate::db::verify_child(&tx, org_id, "timesheets", timesheet_id).await?;
+    let is_archived = row.get("archived_at").is_some_and(|value| !value.is_null());
+    if is_archived == archived {
+        return Err(AppError::Conflict(
+            "Timesheet is already in the requested state.".into(),
+        ));
+    }
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    let processed = status == "APPROVED"
+        || status == "LOCKED"
+        || row.get("invoice_id").is_some_and(|value| !value.is_null());
+    if archived && processed && !is_admin {
+        return Err(AppError::Forbidden);
+    }
+    if !archived && !processed {
+        let employee_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+        let date = row.get("work_date").and_then(Value::as_str).unwrap_or("");
+        let hours = row
+            .get("total_hours")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let existing =
+            logged_hours_excluding(&tx, org_id, employee_id, date, &HashSet::new()).await?;
+        if existing + hours > MAX_HOURS_PER_DAY {
+            return Err(AppError::Conflict(
+                "Restoring this timesheet would exceed the daily hours limit.".into(),
+            ));
+        }
+    }
+    tx.execute(if archived { "UPDATE timesheets SET archived_at = datetime('now'), updated_at = datetime('now') WHERE org_id = ? AND id = ?" } else { "UPDATE timesheets SET archived_at = NULL, updated_at = datetime('now') WHERE org_id = ? AND id = ?" }, [org_id, timesheet_id]).await?;
+    crate::db::emit_event(
+        &tx,
+        org_id,
+        if archived {
+            "timesheet.archived"
+        } else {
+            "timesheet.restored"
+        },
+        "timesheets",
+        timesheet_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    get_timesheet(db, org_id, timesheet_id, is_admin).await
+}
+
+pub async fn list_archived_timesheets(
+    db: &Connection,
+    org_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let mut rows = db.query("SELECT t.id, t.work_date, t.total_hours, t.status, t.invoice_id, e.name AS employee_name FROM timesheets t JOIN employees e ON e.id = t.employee_id AND e.org_id = t.org_id WHERE t.org_id = ? AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC, t.id DESC", [org_id]).await?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().await? {
+        records.push(row_to_json(&row)?);
+    }
+    Ok(records)
 }
 
 pub async fn get_timesheets_summary(
@@ -2000,7 +2149,9 @@ pub async fn get_timesheets_summary(
     end_date: Option<&str>,
     is_admin: bool,
 ) -> Result<Value, AppError> {
-    let mut sql = String::from("SELECT * FROM timesheets WHERE org_id = ?");
+    let mut sql = String::from(
+        "SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL)",
+    );
     let mut params = vec![libsql::Value::Integer(org_id)];
 
     if let Some(emp_id) = employee_id {

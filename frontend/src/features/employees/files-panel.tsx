@@ -417,7 +417,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                             manage
                               ? [
                                   {
-                                    label: "Delete",
+                                    label: "Archive",
                                     icon: <Trash2 />,
                                     destructive: true,
                                   disabled: pending || action.pending,
@@ -438,7 +438,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                             subject={doc.title}
                             items={[
                               {
-                                label: "Delete",
+                                label: "Archive",
                                 icon: <Trash2 />,
                                 destructive: true,
                                 disabled: pending || action.pending,
@@ -524,7 +524,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                       manage
                         ? [
                             {
-                              label: "Delete",
+                              label: "Archive",
                               icon: <Trash2 />,
                               destructive: true,
                               disabled: pending || action.pending,
@@ -582,13 +582,13 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
       {removing && (
         <ConfirmDialog
           open
-          title="Delete employee file or document"
+          title="Archive employee file or document"
           description={
             removing.document
-              ? "This permanently removes the compliance document record and any linked file attachment."
-              : "This permanently removes the file attachment and any compliance document linked to it."
+              ? "Archive this compliance document? Its linked file remains available separately and can be archived from the files list."
+              : "Archive this file? Its contents remain available after restoration. Archive any linked document first."
           }
-          confirmLabel="Confirm file deletion"
+          confirmLabel="Confirm archive"
           onOpenChange={(open) => {
             if (!open) setRemoving(undefined);
           }}
@@ -599,19 +599,12 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                 if (removing.document) {
                   if (removing.document.employee_id !== employeeId)
                     throw Error("Document does not belong to this employee.");
-                  await employeesApi.deleteDocument(
-                    store.api,
-                    context,
-                    employeeId,
-                    removing.document.id,
-                  );
+                  await employeesApi.archiveEmployeeFile(store.api, context, "documents", removing.document.id);
                 } else if (removing.attachment)
-                  await employeesApi.deleteAttachment(
-                    store.api,
-                    context,
-                    employeeId,
-                    removing.attachment,
-                  );
+                  {
+                    if (removing.attachment.owner_id !== employeeId || removing.attachment.owner_type !== "employee") throw Error("File does not belong to this employee.");
+                    await employeesApi.archiveEmployeeFile(store.api, context, "attachments", removing.attachment.id);
+                  }
                 if (current()) {
                   if (
                     receipt?.id ===
@@ -624,7 +617,7 @@ export function FilesPanel({ employeeId }: { employeeId: number }) {
                 }
               }, workforceResources))
             )
-              throw Error(failure.current || "Deletion failed.");
+              throw Error(failure.current || "Archive failed.");
           }}
         />
       )}

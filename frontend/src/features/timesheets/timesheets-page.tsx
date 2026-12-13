@@ -1045,12 +1045,10 @@ function Timesheets({
                   });
                 if (
                   role !== "viewer" &&
-                  !locked &&
-                  (canManage(role) ||
-                    !r.entries.some((e) => e.status === "APPROVED"))
+                  (canManage(role) || (!locked && !r.entries.some((e) => e.status === "APPROVED" || !!e.invoice_id)))
                 )
                   items.push({
-                    label: "Delete week",
+                    label: "Archive week",
                     destructive: true,
                     icon: <Trash2 />,
                     onSelect: () =>
@@ -1186,10 +1184,10 @@ function Timesheets({
         )}
 
         {deleteReceipts.length > 0 && (
-          <section aria-label="Weekly deletion receipts" className="timesheets-receipts">
+          <section aria-label="Weekly archive receipts" className="timesheets-receipts">
             <Receipts receipts={deleteReceipts} />
             <p className="field-hint">
-              Confirmed deletions remain visible while this page is open. Reload
+              Confirmed archives remain visible while this page is open. Reload
               persisted rows before reviewing unfinished entries.
             </p>
           </section>
@@ -1232,7 +1230,7 @@ type SelectedWeek = {
 
 const verbOf = (kind: SelectedWeek["kind"]) =>
   kind === "delete"
-    ? "delete"
+    ? "archive"
     : kind === "REJECTED"
       ? "reject"
       : kind === "LOCKED"
@@ -1280,7 +1278,7 @@ function WeekConfirm({
       open
       destructive={false}
       title={`${capitalize(verb)} weekly entries`}
-      description={`${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
+      description={selected.kind === "delete" ? `Archive ${entriesText(selected.entries.length, hours)}? Approved and invoiced entries remain part of payroll and reporting.` : `${capitalize(verb)} ${entriesText(selected.entries.length, hours)}? Locked records and permissions are enforced by the server.`}
       confirmLabel={`Confirm ${verb}`}
       onOpenChange={(open) => {
         if (!open) close();
@@ -1371,7 +1369,7 @@ function WeekFormAction({
                   id: e.id,
                   label: `${e.work_date} / #${e.id}`,
                 })),
-                (op) => timesheetsApi.remove(store.api, context, op.id!),
+                (op) => timesheetsApi.archive(store.api, context, op.id!),
               );
               if (action.current()) {
                 setReceipts(result);
@@ -1383,7 +1381,7 @@ function WeekFormAction({
                 } catch (e) {
                   if (action.current())
                     action.setError(
-                      `Deletion receipts are retained. Persisted rows could not reload: ${safeMessage(e)}`,
+                      `Archive receipts are retained. Persisted rows could not reload: ${safeMessage(e)}`,
                     );
                 }
               }
@@ -1420,8 +1418,8 @@ function WeekFormAction({
       {done && selected.kind === "delete" && (
         <p className="field-hint">
           {refreshed
-            ? "Persisted timesheets have been refreshed. Close and review remaining entries before another delete."
-            : "Review the saved deletion receipts and reload persisted rows before another delete."}
+            ? "Timesheets have been refreshed. Close and review remaining entries before another archive."
+            : "Review the archive receipts and reload persisted rows before another archive."}
         </p>
       )}
     </FormDialog>

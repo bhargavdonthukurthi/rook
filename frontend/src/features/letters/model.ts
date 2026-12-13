@@ -65,6 +65,7 @@ export const letterSchema = z.object({
   signatory_title: rowText,
   details: rowText,
   storage_key: z.string().nullish(),
+  archived_at: z.string().nullish(),
   meta_json: metadataSchema,
   created_at: rowText,
 });
