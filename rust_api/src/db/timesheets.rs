@@ -1842,6 +1842,15 @@ pub async fn import_timesheets(
             _ => true,
         };
 
+        let billing_category = {
+            let bc = get_str(r, "billing_category");
+            if bc.is_empty() {
+                "standard".to_string()
+            } else {
+                bc
+            }
+        };
+
         let ts_payload = json!({
             "employee_id": eid,
             "project_id": project_id,
@@ -1850,10 +1859,7 @@ pub async fn import_timesheets(
             "regular_hours": get_f64(r, "regular_hours"),
             "overtime_hours": get_f64(r, "overtime_hours"),
             "is_billable": is_billable,
-            "billing_category": {
-                let bc = get_str(r, "billing_category");
-                if bc.is_empty() { "standard".to_string() } else { bc }
-            },
+            "billing_category": billing_category,
             "location": get_str(r, "location"),
             "notes": get_str(r, "notes"),
         });
