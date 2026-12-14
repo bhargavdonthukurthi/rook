@@ -1245,8 +1245,10 @@ pub async fn list_by_org_and_kind_paginated(
     offset: Option<i64>,
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
-    list_by_org_and_kind_filtered(db, org_id, kind, client_id, None, None, limit, offset, summary)
-        .await
+    list_by_org_and_kind_filtered(
+        db, org_id, kind, client_id, None, None, limit, offset, summary,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]

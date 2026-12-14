@@ -624,10 +624,7 @@ pub async fn export_timesheets(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_timesheets(&conn).await?;
-    let from = params
-        .date_from
-        .as_deref()
-        .or(params.start_date.as_deref());
+    let from = params.date_from.as_deref().or(params.start_date.as_deref());
     let to = params.date_to.as_deref().or(params.end_date.as_deref());
     let res = exports::export_timesheets(
         &conn,
@@ -663,15 +660,8 @@ pub async fn export_payroll_run(
     ctx.require_payroll(&conn).await?;
     let reveal_bank = matches!(ctx.role.as_str(), "owner" | "admin");
     let pii_vault = crate::db::pii::PiiVault::default();
-    let res = exports::export_payroll_run(
-        &conn,
-        ctx.org_id,
-        run_id,
-        fmt,
-        &pii_vault,
-        reveal_bank,
-    )
-    .await?;
+    let res = exports::export_payroll_run(&conn, ctx.org_id, run_id, fmt, &pii_vault, reveal_bank)
+        .await?;
     deliver_export(&conn, &ctx, res).await
 }
 

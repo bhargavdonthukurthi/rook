@@ -2387,7 +2387,10 @@ pub async fn export_suppliers(
             sanitize_cell(&meta_text(&s_val, "vendor_code"), false),
             sanitize_cell(&meta_text(&s_val, "category"), false),
             sanitize_cell(
-                s_val.get("status").and_then(|v| v.as_str()).unwrap_or("Active"),
+                s_val
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Active"),
                 false,
             ),
             sanitize_cell(&meta_text(&s_val, "primary_contact_name"), false),
@@ -2438,8 +2441,8 @@ pub async fn export_clients(
 ) -> Result<ExportResult, AppError> {
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
-    let list = crate::db::clients::list_by_org_paginated(conn, org_id, q, Some(50000), Some(0))
-        .await?;
+    let list =
+        crate::db::clients::list_by_org_paginated(conn, org_id, q, Some(50000), Some(0)).await?;
 
     let tax_col = if is_uae { "TRN" } else { "Tax ID / GSTIN" };
     let header = [
@@ -2493,7 +2496,10 @@ pub async fn export_clients(
                 false,
             ),
             sanitize_cell(
-                c_val.get("status").and_then(|v| v.as_str()).unwrap_or("Active"),
+                c_val
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Active"),
                 false,
             ),
             sanitize_cell(
@@ -2702,9 +2708,7 @@ pub async fn export_projects(conn: &Connection, org_id: i64) -> Result<ExportRes
             sanitize_cell(j.get("name").and_then(|v| v.as_str()).unwrap_or(""), false),
             sanitize_cell(&code, false),
             sanitize_cell(
-                j.get("client_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                j.get("client_name").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(
@@ -2801,7 +2805,10 @@ pub async fn export_timesheets(
     while let Some(r) = q_rows.next().await? {
         let j = crate::db::row::row_to_json(&r)?;
         let total_h = j.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let reg_h = j.get("regular_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let reg_h = j
+            .get("regular_hours")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let ot_h = j
             .get("overtime_hours")
             .and_then(|v| v.as_f64())
@@ -2833,9 +2840,7 @@ pub async fn export_timesheets(
                 false,
             ),
             sanitize_cell(
-                j.get("project_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                j.get("project_name").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(&format!("{:.2}", total_h), true),
@@ -3006,10 +3011,7 @@ pub async fn export_payroll_run(
                 .get("total_deductions_minor")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let net = j
-                .get("net_pay_minor")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+            let net = j.get("net_pay_minor").and_then(|v| v.as_i64()).unwrap_or(0);
             let fixed = (basic + allowances - ded).max(0);
             let variable = ot + reimb;
             total_net_minor += net;
@@ -3105,7 +3107,10 @@ pub async fn export_payroll_run(
             let v = j.get(k).and_then(|val| val.as_i64()).unwrap_or(0);
             sanitize_cell(&minor_to_decimal(v, Some(cur)), true)
         };
-        let reg_h = j.get("regular_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let reg_h = j
+            .get("regular_hours")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let ot_h = j
             .get("overtime_hours")
             .and_then(|v| v.as_f64())
@@ -3134,9 +3139,7 @@ pub async fn export_payroll_run(
                 false,
             ),
             sanitize_cell(
-                j.get("period_start")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                j.get("period_start").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(
@@ -3231,9 +3234,7 @@ pub async fn export_payroll_runs_summary(
             ),
             sanitize_cell(j.get("title").and_then(|v| v.as_str()).unwrap_or(""), false),
             sanitize_cell(
-                j.get("period_start")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                j.get("period_start").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(
@@ -3339,9 +3340,7 @@ pub async fn export_events(
                 false,
             ),
             sanitize_cell(
-                j.get("entity_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
+                j.get("entity_type").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(&eid, !eid.is_empty()),

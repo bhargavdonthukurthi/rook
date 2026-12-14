@@ -335,47 +335,103 @@ pub async fn stream_org_bundle_zip(
 
     if wants("clients") {
         if let Ok(res) = exports::export_clients(&conn, org_id, None).await {
-            write_bundle_csv(&mut zip, "csv/clients.csv", "clients", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/clients.csv",
+                "clients",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("suppliers") {
         if let Ok(res) = exports::export_suppliers(&conn, org_id, None).await {
-            write_bundle_csv(&mut zip, "csv/suppliers.csv", "suppliers", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/suppliers.csv",
+                "suppliers",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("purchases") {
         if let Ok(res) = exports::export_purchases(&conn, org_id, None, df, dt).await {
-            write_bundle_csv(&mut zip, "csv/purchases.csv", "purchases", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/purchases.csv",
+                "purchases",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("items") {
-        if let Ok(res) =
-            exports::export_items(&conn, org_id, true, true, None, None, None, None, false, None, None)
-                .await
+        if let Ok(res) = exports::export_items(
+            &conn, org_id, true, true, None, None, None, None, false, None, None,
+        )
+        .await
         {
-            write_bundle_csv(&mut zip, "csv/items.csv", "items", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/items.csv",
+                "items",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("invoices") {
         if let Ok(res) = exports::export_documents(&conn, org_id, "invoice", None, df, dt).await {
-            write_bundle_csv(&mut zip, "csv/invoices.csv", "invoices", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/invoices.csv",
+                "invoices",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("quotes") {
         if let Ok(res) = exports::export_documents(&conn, org_id, "quote", None, df, dt).await {
-            write_bundle_csv(&mut zip, "csv/quotes.csv", "quotes", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/quotes.csv",
+                "quotes",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("credit_notes") {
-        if let Ok(res) =
-            exports::export_documents(&conn, org_id, "credit_note", None, df, dt).await
+        if let Ok(res) = exports::export_documents(&conn, org_id, "credit_note", None, df, dt).await
         {
-            write_bundle_csv(&mut zip, "csv/credit_notes.csv", "credit_notes", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/credit_notes.csv",
+                "credit_notes",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("payments") {
         if let Ok(res) = exports::export_invoice_payments(&conn, org_id, df, dt).await {
-            write_bundle_csv(&mut zip, "csv/payments.csv", "payments", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/payments.csv",
+                "payments",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("sales") {
@@ -384,29 +440,62 @@ pub async fn stream_org_bundle_zip(
         )
         .await
         {
-            write_bundle_csv(&mut zip, "csv/sales.csv", "sales", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/sales.csv",
+                "sales",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("projects") {
         if let Ok(res) = exports::export_projects(&conn, org_id).await {
-            write_bundle_csv(&mut zip, "csv/projects.csv", "projects", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/projects.csv",
+                "projects",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("employees") {
         if let Ok(res) = exports::export_employees(&conn, org_id, &pii_vault, true).await {
-            write_bundle_csv(&mut zip, "csv/employees.csv", "employees", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/employees.csv",
+                "employees",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("timesheets") {
-        if let Ok(res) =
-            exports::export_timesheets(&conn, org_id, None, None, df, dt, None).await
-        {
-            write_bundle_csv(&mut zip, "csv/timesheets.csv", "timesheets", res, &mut exported_datasets).await?;
+        if let Ok(res) = exports::export_timesheets(&conn, org_id, None, None, df, dt, None).await {
+            write_bundle_csv(
+                &mut zip,
+                "csv/timesheets.csv",
+                "timesheets",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
     if wants("payroll") {
         if let Ok(res) = exports::export_payroll_runs_summary(&conn, org_id).await {
-            write_bundle_csv(&mut zip, "csv/payroll_runs.csv", "payroll_runs", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/payroll_runs.csv",
+                "payroll_runs",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
         if let Ok(mut run_rows) = conn
             .query(
@@ -437,7 +526,14 @@ pub async fn stream_org_bundle_zip(
     }
     if wants("events") {
         if let Ok(res) = exports::export_events(&conn, org_id, None, df, dt).await {
-            write_bundle_csv(&mut zip, "csv/audit_events.csv", "events", res, &mut exported_datasets).await?;
+            write_bundle_csv(
+                &mut zip,
+                "csv/audit_events.csv",
+                "events",
+                res,
+                &mut exported_datasets,
+            )
+            .await?;
         }
     }
 

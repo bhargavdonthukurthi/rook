@@ -1064,13 +1064,13 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     // Admin/owner-only org administration
     ("GET", "/api-keys", None, &["member", "viewer", "cashier"]),
     ("GET", "/events", None, &["member", "viewer", "cashier"]),
-    ("GET", "/events/export", None, &["member", "viewer", "cashier"]),
     (
         "GET",
-        "/export",
+        "/events/export",
         None,
         &["member", "viewer", "cashier"],
     ),
+    ("GET", "/export", None, &["member", "viewer", "cashier"]),
     (
         "GET",
         "/export/bundle",

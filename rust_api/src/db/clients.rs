@@ -96,10 +96,7 @@ pub async fn save_client(
         let row = find_by_id(db, org_id, id)
             .await?
             .ok_or(AppError::ResourceNotFound)?;
-        if row
-            .get("archived_at")
-            .is_some_and(|value| !value.is_null())
-        {
+        if row.get("archived_at").is_some_and(|value| !value.is_null()) {
             return Err(AppError::Conflict(
                 "Restore this client before editing it.".into(),
             ));
@@ -439,7 +436,9 @@ pub async fn import_clients(
             .trim()
             .to_lowercase();
         let meta_val = match j.get("meta_json") {
-            Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+            Some(Value::String(s)) => {
+                serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({}))
+            }
             Some(v) if v.is_object() => v.clone(),
             _ => json!({}),
         };
@@ -484,7 +483,10 @@ pub async fn import_clients(
                 continue;
             }
             if let Some(tx) = tx_opt.as_ref() {
-                let prev = existing_meta.get(&eid).cloned().unwrap_or_else(|| json!({}));
+                let prev = existing_meta
+                    .get(&eid)
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
                 let merged = crate::db::merge_meta_patch(Some(&prev), Some(&patch), &[]);
                 tx.execute(
                     "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, \

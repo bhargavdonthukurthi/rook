@@ -669,7 +669,9 @@ async fn save_payroll_run_in_transaction(
 
     let incoming_meta_val = match payload.get("meta_json") {
         Some(Value::Object(_)) => payload.get("meta_json").cloned(),
-        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().filter(|v| v.is_object()),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+            .ok()
+            .filter(|v| v.is_object()),
         _ => None,
     };
 
@@ -782,9 +784,11 @@ async fn save_payroll_run_in_transaction(
         uow.commit_in_transaction().await?;
         final_id = rid;
     } else {
-        let meta_str = serde_json::to_string(
-            &crate::db::replace_meta_preserving(None, incoming_meta_val.as_ref(), &[]),
-        )
+        let meta_str = serde_json::to_string(&crate::db::replace_meta_preserving(
+            None,
+            incoming_meta_val.as_ref(),
+            &[],
+        ))
         .unwrap_or_else(|_| "{}".to_string());
         let run_number = claim_payroll_run_number(
             db,

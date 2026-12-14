@@ -14,8 +14,8 @@ use crate::{
     db::portal::{
         CreateShareLinkPayload, QuoteRespondPayload, create_share_link,
         create_stripe_checkout_session, get_public_portal, get_public_portal_logo,
-        handle_stripe_webhook, list_all_org_share_links, list_share_links,
-        respond_to_public_quote, revoke_share_link,
+        handle_stripe_webhook, list_all_org_share_links, list_share_links, respond_to_public_quote,
+        revoke_share_link,
     },
     error::AppError,
     routes::documents::document_module,

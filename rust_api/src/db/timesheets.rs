@@ -1921,7 +1921,8 @@ pub async fn import_timesheets(
             if let Some((tid, st)) = existing_map.get(&key).cloned() {
                 if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
                     skipped += 1;
-                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                    results
+                        .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
                     continue;
                 }
                 let prepared = prepare_timesheet_save_with_policy(
@@ -1952,7 +1953,9 @@ pub async fn import_timesheets(
                 .await?;
                 prepared.queue(&mut uow, user_id, true);
                 created += 1;
-                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+                results.push(
+                    json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }),
+                );
             }
         }
 
@@ -1978,14 +1981,19 @@ pub async fn import_timesheets(
             if let Some((tid, st)) = existing_map.get(&key) {
                 if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
                     skipped += 1;
-                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                    results
+                        .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
                 } else {
                     updated += 1;
-                    results.push(json!({ "index": item.idx, "action": "update", "timesheet_id": tid }));
+                    results.push(
+                        json!({ "index": item.idx, "action": "update", "timesheet_id": tid }),
+                    );
                 }
             } else {
                 created += 1;
-                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+                results.push(
+                    json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }),
+                );
             }
         }
     }
