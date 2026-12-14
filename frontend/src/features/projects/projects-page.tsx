@@ -42,6 +42,7 @@ import { normalizeCurrency } from "../../domain/money";
 import { savedMinor } from "../clients/public";
 import { clientDisplayName } from "../clients/public";
 import { ProjectDialog } from "./project-dialog";
+import { ExportButton } from "../exports/public";
 import { formatProjectScope } from "./schemas";
 const STATUS_PARAM = "status";
 export default function ProjectsPage() {
@@ -264,6 +265,11 @@ export default function ProjectsPage() {
           icon={<FolderKanban />}
           objectLabel="Contracts and sites"
           title="All projects"
+          actions={
+            <ExportButton
+              spec={{ route: "projects/export", name: "projects" }}
+            />
+          }
           primaryAction={newProject}
           chips={chips}
           onClearChips={() => writeUrl(tableState, "")}

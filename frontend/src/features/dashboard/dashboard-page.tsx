@@ -29,8 +29,6 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
-  DetailGrid,
-  DetailPanel,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -51,7 +49,6 @@ import {
 import { cn } from "../../design-system/utils";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
 import { safeMessage } from "../../api/errors";
@@ -78,7 +75,6 @@ import RetailDashboard, { RetailSections } from "./retail-dashboard";
 import { dashboardMode } from "./retail-model";
 import { NewModulesNotice } from "./new-modules-notice";
 import {
-  ActiveProjectsSummaryPanel,
   CashCollectionPanel,
   ModuleSetupPrompts,
   NeedsAttentionQueue,
@@ -537,14 +533,6 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
       </>
     ) : undefined;
 
-  const workspaceItems = [
-    ["tagline", "Tagline"],
-    ["industry", "Industry"],
-    ["website", "Website"],
-    ["tax_id", "Tax ID"],
-    ["email", "Signatory"],
-  ] as const;
-
   return (
     <div className="dashboard-view">
       <DashboardPage
@@ -688,11 +676,6 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
                 />
               </RelatedList>
             )}
-            <ActiveProjectsSummaryPanel
-              data={data}
-              modules={modules}
-              base={base}
-            />
 
             {invoicesEnabled && (
               <RelatedList
@@ -755,108 +738,6 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               modules={modules}
               base={base}
             />
-            {invoicesEnabled && (
-              <DetailPanel title="Invoiced this period">
-                {metricError ? (
-                  <InlineAlert tone="error">{metricError}</InlineAlert>
-                ) : (
-                  <div className="dashboard-period-summary">
-                    <p className="dashboard-period-note">
-                      {PERIOD_LABELS[period]}, by invoice issue date. Currencies
-                      are never combined.
-                    </p>
-                    {periodTotals.map((t) => (
-                      <div
-                        key={t.currency}
-                        className="dashboard-period-currency"
-                      >
-                        <h3>{t.currency}</h3>
-                        <p className="dashboard-period-value">
-                          <MoneyText currency={t.currency} minor={t.invoiced} />
-                        </p>
-                        <p className="dashboard-period-note">
-                          {t.count} {t.count === 1 ? "invoice" : "invoices"}{" "}
-                          issued
-                          {t.draftCount > 0 && (
-                            <>
-                              {" · "}Not included: {t.draftCount}{" "}
-                              {t.draftCount === 1 ? "draft" : "drafts"} (
-                              <MoneyText
-                                currency={t.currency}
-                                minor={t.draft}
-                              />
-                              )
-                            </>
-                          )}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </DetailPanel>
-            )}
-
-            <DetailPanel
-              title="Workspace summary"
-              actions={
-                canManage(role) ? (
-                  <Link
-                    className={buttonVariants({
-                      variant: "secondary",
-                      size: "sm",
-                    })}
-                    to={`${base}/settings/profile`}
-                  >
-                    Edit Org Details
-                  </Link>
-                ) : undefined
-              }
-            >
-              <DetailGrid
-                aria-label="Workspace summary"
-                columns={1}
-                items={[
-                  { label: "Organization", value: organization.name },
-                  { label: "Business type", value: organization.business_type },
-                  { label: "Base currency", value: orgCurrency },
-                  ...workspaceItems.flatMap(([key, label]) =>
-                    typeof organization[key] === "string" &&
-                    organization[key].trim()
-                      ? [{ label, value: String(organization[key]) }]
-                      : [],
-                  ),
-                ]}
-              />
-              <div className="dashboard-retention-chips">
-                {(
-                  [
-                    ["employees", "Employees"],
-                    ["quotes", "Quotes"],
-                    ["invoices", "Invoices"],
-                  ] as const
-                ).map(
-                  ([key, label]) =>
-                    modules.includes(key) && (
-                      <Link
-                        className={buttonVariants({
-                          variant: "secondary",
-                          size: "sm",
-                        })}
-                        key={key}
-                        to={`${base}/${key}`}
-                      >
-                        {label}: <strong>{data.stats[key]}</strong>
-                      </Link>
-                    ),
-                )}
-                <Link
-                  className={buttonVariants({ variant: "ghost", size: "sm" })}
-                  to={`${base}/team`}
-                >
-                  Team &amp; Accounts
-                </Link>
-              </div>
-            </DetailPanel>
           </div>
         </div>
       </DashboardPage>

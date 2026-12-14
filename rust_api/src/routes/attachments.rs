@@ -18,17 +18,9 @@ use crate::{
 
 pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024; // 5 MB
 
-pub async fn upload_attachment(
-    State(state): State<AppState>,
-    ctx: OrgContext,
-    Path((_org_id, employee_id)): Path<(i64, i64)>,
+async fn read_upload_multipart(
     mut multipart: Multipart,
-) -> Result<Json<JsonValue>, AppError> {
-    let conn = state.conn()?;
-    ctx.require_module(&conn, "employees").await?;
-    ctx.require_edit()?;
-    verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
-
+) -> Result<(String, String, Vec<u8>), AppError> {
     let mut filename = "attachment".to_string();
     let mut mime_type = "application/octet-stream".to_string();
     let mut file_bytes: Option<Vec<u8>> = None;
@@ -61,14 +53,27 @@ pub async fn upload_attachment(
     }
 
     let content = file_bytes.ok_or_else(|| AppError::BadRequest("No file uploaded".to_string()))?;
+    Ok((filename, mime_type, content))
+}
 
+async fn store_attachment_row(
+    state: &AppState,
+    conn: &libsql::Connection,
+    ctx: &OrgContext,
+    owner_type: &str,
+    owner_id: i64,
+    key_prefix: &str,
+    filename: String,
+    mime_type: String,
+    content: Vec<u8>,
+) -> Result<(i64, i64), AppError> {
     let size_bytes = content.len() as i64;
     let (storage_key, stored_bytes) = if state.storage.configured() {
         let suffix = filename.rsplit('.').next().unwrap_or("bin");
         let key = object_key(
             ctx.org_id,
             "attachments",
-            &format!("emp_{}_{}", employee_id, filename),
+            &format!("{}_{}_{}", key_prefix, owner_id, filename),
             suffix,
         );
         state
@@ -84,14 +89,16 @@ pub async fn upload_attachment(
         INSERT INTO attachments (
             org_id, owner_type, owner_id, entity_type, entity_id,
             filename, mime_type, content_type, size_bytes, bytes, data, storage_key
-        ) VALUES (?, 'employee', ?, 'employee', ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
     conn.execute(
         ins_sql,
         [
             LibsqlValue::Integer(ctx.org_id),
-            LibsqlValue::Integer(employee_id),
-            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(owner_type.to_string()),
+            LibsqlValue::Integer(owner_id),
+            LibsqlValue::Text(owner_type.to_string()),
+            LibsqlValue::Integer(owner_id),
             LibsqlValue::Text(filename.clone()),
             LibsqlValue::Text(mime_type.clone()),
             LibsqlValue::Text(mime_type.clone()),
@@ -119,6 +126,49 @@ pub async fn upload_attachment(
             None => 0,
         }
     };
+
+    emit_event(
+        conn,
+        ctx.org_id,
+        "attachment.created",
+        "attachments",
+        att_id,
+        Some(&json!({
+            "owner_type": owner_type,
+            "owner_id": owner_id,
+            "size_bytes": size_bytes
+        })),
+        Some(ctx.user_id),
+    )
+    .await?;
+
+    Ok((att_id, size_bytes))
+}
+
+pub async fn upload_attachment(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, employee_id)): Path<(i64, i64)>,
+    multipart: Multipart,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    ctx.require_edit()?;
+    verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
+
+    let (filename, mime_type, content) = read_upload_multipart(multipart).await?;
+    let (att_id, size_bytes) = store_attachment_row(
+        &state,
+        &conn,
+        &ctx,
+        "employee",
+        employee_id,
+        "emp",
+        filename.clone(),
+        mime_type.clone(),
+        content,
+    )
+    .await?;
 
     // Also insert into employee_documents
     let doc_meta = json!({
@@ -156,21 +206,6 @@ pub async fn upload_attachment(
         )
         .await;
 
-    emit_event(
-        &conn,
-        ctx.org_id,
-        "attachment.created",
-        "attachments",
-        att_id,
-        Some(&json!({
-            "owner_type": "employee",
-            "owner_id": employee_id,
-            "size_bytes": size_bytes
-        })),
-        Some(ctx.user_id),
-    )
-    .await?;
-
     let result = {
         let mut get_rows = conn
             .query(
@@ -185,6 +220,44 @@ pub async fn upload_attachment(
         row_to_json(&row)?
     };
     Ok(Json(result))
+}
+
+pub async fn upload_supplier_attachment(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+    multipart: Multipart,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "suppliers").await?;
+    ctx.require_edit()?;
+    crate::db::verify_child(&conn, ctx.org_id, "suppliers", supplier_id).await?;
+
+    let (filename, mime_type, content) = read_upload_multipart(multipart).await?;
+    let (att_id, _) = store_attachment_row(
+        &state,
+        &conn,
+        &ctx,
+        "supplier",
+        supplier_id,
+        "sup",
+        filename,
+        mime_type,
+        content,
+    )
+    .await?;
+
+    let mut get_rows = conn
+        .query(
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(att_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+    let row = get_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    Ok(Json(row_to_json(&row)?))
 }
 
 fn sanitize_attachment_filename(raw: &str) -> String {
@@ -208,6 +281,35 @@ fn sanitize_attachment_filename(raw: &str) -> String {
     }
 }
 
+async fn require_attachment_module_any(
+    conn: &libsql::Connection,
+    ctx: &OrgContext,
+) -> Result<(), AppError> {
+    if ctx.has_module(conn, "employees").await || ctx.has_module(conn, "suppliers").await {
+        Ok(())
+    } else {
+        ctx.require_module(conn, "employees").await
+    }
+}
+
+async fn require_attachment_owner_module(
+    conn: &libsql::Connection,
+    ctx: &OrgContext,
+    row: &JsonValue,
+) -> Result<(), AppError> {
+    let owner_type = row
+        .get("owner_type")
+        .or_else(|| row.get("entity_type"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("employee");
+    let module = if owner_type == "supplier" {
+        "suppliers"
+    } else {
+        "employees"
+    };
+    ctx.require_module(conn, module).await
+}
+
 pub async fn get_attachment_content(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -215,8 +317,9 @@ pub async fn get_attachment_content(
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    ctx.require_module(&conn, "employees").await?;
+    require_attachment_module_any(&conn, &ctx).await?;
     let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
+    require_attachment_owner_module(&conn, &ctx, &row).await?;
 
     let filename = sanitize_attachment_filename(
         row.get("filename")
@@ -288,8 +391,38 @@ pub async fn delete_attachment(
     Path((_org_id, attachment_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
     let conn = state.conn()?;
-    ctx.require_module(&conn, "employees").await?;
+    require_attachment_module_any(&conn, &ctx).await?;
     ctx.require_manage()?;
+    let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
+    require_attachment_owner_module(&conn, &ctx, &row).await?;
+    if row.get("owner_type").and_then(|v| v.as_str()) == Some("supplier") {
+        let storage_key = row.get("storage_key").and_then(|v| v.as_str());
+        if let Some(key) = storage_key {
+            if state.storage.configured() {
+                let _ = state.storage.delete(key).await;
+            }
+        }
+        conn.execute(
+            "DELETE FROM attachments WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(attachment_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+        emit_event(
+            &conn,
+            ctx.org_id,
+            "attachment.deleted",
+            "attachments",
+            attachment_id,
+            None,
+            Some(ctx.user_id),
+        )
+        .await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
+
     crate::db::employee_file_archives::delete_attachment(
         &conn,
         &state.storage,

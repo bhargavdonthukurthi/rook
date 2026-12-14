@@ -1,8 +1,9 @@
 use crate::auth::OrgContext;
 use crate::db::suppliers::{
-    PurchaseBillPayload, SupplierPayload, SupplierPaymentPayload, SupplierUpdatePayload,
-    create_supplier, delete_supplier, get_supplier_statement, list_suppliers, record_purchase_bill,
-    record_supplier_payment, update_supplier,
+    PurchaseBillPayload, PurchaseEntryUpdatePayload, SupplierPayload, SupplierPaymentPayload,
+    SupplierUpdatePayload, create_supplier, delete_supplier, get_supplier_statement,
+    import_suppliers, list_supplier_attachments, list_suppliers, record_purchase_bill,
+    record_supplier_payment, update_purchase_entry, update_supplier, void_purchase_entry,
 };
 use crate::error::AppError;
 use crate::state::AppState;
@@ -65,7 +66,14 @@ pub async fn update(
     org_ctx.require_role(&["owner", "admin", "member"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "suppliers").await?;
-    let updated = update_supplier(&conn, org_ctx.org_id, supplier_id, payload).await?;
+    let updated = update_supplier(
+        &conn,
+        org_ctx.org_id,
+        supplier_id,
+        payload,
+        Some(org_ctx.user_id),
+    )
+    .await?;
     Ok(Json(updated))
 }
 
@@ -158,4 +166,68 @@ pub async fn create_payment(
     )
     .await?;
     Ok((StatusCode::CREATED, Json(stmt)))
+}
+
+pub async fn update_entry(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id, entry_id)): Path<(i64, i64, i64)>,
+    Json(payload): Json<PurchaseEntryUpdatePayload>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let stmt = update_purchase_entry(
+        &conn,
+        org_ctx.org_id,
+        supplier_id,
+        entry_id,
+        payload,
+        Some(org_ctx.user_id),
+    )
+    .await?;
+    Ok(Json(stmt))
+}
+
+pub async fn void_entry(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id, entry_id)): Path<(i64, i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let stmt = void_purchase_entry(
+        &conn,
+        org_ctx.org_id,
+        supplier_id,
+        entry_id,
+        Some(org_ctx.user_id),
+    )
+    .await?;
+    Ok(Json(stmt))
+}
+
+pub async fn list_attachments(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, supplier_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let rows = list_supplier_attachments(&conn, org_ctx.org_id, supplier_id).await?;
+    Ok(Json(rows))
+}
+
+pub async fn import_suppliers_handler(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "suppliers").await?;
+    let res = import_suppliers(&conn, org_ctx.org_id, Some(org_ctx.user_id), payload).await?;
+    Ok(Json(res))
 }

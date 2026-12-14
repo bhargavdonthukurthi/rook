@@ -18,6 +18,7 @@ import {
   Phone,
   Calendar,
   Eye,
+  Upload,
 } from "lucide-react";
 import {
   Badge,
@@ -67,6 +68,11 @@ import { useMonthlyTimesheets } from "../timesheets/public";
 import { EmployeeDialog, QuickAddEmployeeDialog } from "./employee-dialog";
 import { useEmployeeActions } from "./employee-actions";
 import { WorkerAvatar } from "./worker-avatar";
+import { ExportButton } from "../exports/public";
+import {
+  EMPLOYEES_IMPORT_CONFIG,
+  SpreadsheetImportDialog,
+} from "../imports/public";
 import "./employees.css";
 
 // Re-exported so existing imports of the avatar from this module keep working.
@@ -154,6 +160,7 @@ export default function EmployeesPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const actions = useEmployeeActions();
 
   // react-router's setSearchParams is not queued like setState; one tick can change several
@@ -509,15 +516,30 @@ export default function EmployeesPage() {
           title="Workforce directory"
           primaryAction={addButton}
           actions={
-            moduleVisible("payroll", modules, role) ? (
-              <Link
-                to={`/org/${context.orgId}/payroll`}
-                className={cn(buttonVariants({ variant: "secondary" }))}
-              >
-                <Banknote aria-hidden="true" />
-                Payroll & Payslips
-              </Link>
-            ) : undefined
+            <>
+              {canEditNonRetail(role) && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Upload aria-hidden="true" />
+                  Import
+                </Button>
+              )}
+              <ExportButton
+                spec={{ route: "employees/export", name: "employees" }}
+              />
+              {moduleVisible("payroll", modules, role) && (
+                <Link
+                  to={`/org/${context.orgId}/payroll`}
+                  className={cn(buttonVariants({ variant: "secondary" }))}
+                >
+                  <Banknote aria-hidden="true" />
+                  Payroll & Payslips
+                </Link>
+              )}
+            </>
           }
         />
       }
@@ -742,6 +764,11 @@ export default function EmployeesPage() {
       {adding === "full" && (
         <EmployeeDialog close={() => setAdding(null)} onSaved={save} />
       )}
+      <SpreadsheetImportDialog
+        config={EMPLOYEES_IMPORT_CONFIG}
+        open={importOpen}
+        onOpenChange={setImportOpen}
+      />
     </ListPage>
   );
 }

@@ -597,14 +597,18 @@ export function createAppRoutes(): RouteObject[] {
                             ).default,
                           }),
                         },
-                        {
-                          path: "recurring",
-                          lazy: async () => ({
-                            Component: (
-                              await import("../features/documents/recurring-page")
-                            ).default,
-                          }),
-                        },
+                        ...(module === "invoices"
+                          ? [
+                              {
+                                path: "recurring",
+                                lazy: async () => ({
+                                  Component: (
+                                    await import("../features/documents/recurring-page")
+                                  ).default,
+                                }),
+                              },
+                            ]
+                          : []),
                         {
                           path: ":documentId",
                           lazy: async () => ({

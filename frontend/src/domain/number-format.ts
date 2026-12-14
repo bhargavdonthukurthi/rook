@@ -13,6 +13,7 @@ export type NumberFormatOptions = {
   locale?: string;
   minimumFractionDigits?: number;
   maximumFractionDigits?: number;
+  useGrouping?: boolean;
 };
 
 function requireFinite(value: number, label: string): void {
@@ -26,6 +27,7 @@ export function formatNumber(
     locale,
     minimumFractionDigits = 0,
     maximumFractionDigits = 2,
+    useGrouping = true,
   }: NumberFormatOptions = {},
 ): string {
   requireFinite(value, "Number");
@@ -35,6 +37,7 @@ export function formatNumber(
       minimumFractionDigits,
       maximumFractionDigits,
     ),
+    useGrouping,
   }).format(value);
   // Intl prints a rounded-away negative as "-0"; show it as plain 0.
   return /^[-−]0(?:[.,]0+)?$/.test(text) ? text.slice(1) : text;

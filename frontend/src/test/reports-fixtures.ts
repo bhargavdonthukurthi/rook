@@ -351,6 +351,33 @@ export function serveReports(
       if (options.failTax) return problem(500, "boom");
       return HttpResponse.json(options.tax ? options.tax(url) : (taxOn as JsonBodyType));
     }),
+    http.get(`${base}/organizations/:id/operating-expenses`, () =>
+      HttpResponse.json([]),
+    ),
+    http.post(`${base}/organizations/:id/operating-expenses`, async ({ request, params }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json(
+        {
+          id: 901,
+          org_id: Number(params.id),
+          source: String(body.source ?? "day_close"),
+          category: String(body.category ?? "other"),
+          amount_minor: Number(body.amount_minor ?? 0),
+          currency: "KWD",
+          expense_date: String(body.expense_date ?? REPORTS_TODAY),
+          payment_method: String(body.payment_method ?? "cash"),
+          vehicle: String(body.vehicle ?? ""),
+          staff: String(body.staff ?? ""),
+          note: String(body.note ?? ""),
+          status: "POSTED",
+          created_at: `${REPORTS_TODAY} 10:00:00`,
+        },
+        { status: 201 },
+      );
+    }),
+    http.delete(`${base}/organizations/:id/operating-expenses/:expId`, () =>
+      new HttpResponse(null, { status: 204 }),
+    ),
     http.get(`${orgs}/daily-close/history`, ({ request }) => {
       const url = new URL(request.url);
       requests.history.push(url);

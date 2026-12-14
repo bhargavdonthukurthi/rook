@@ -24,6 +24,14 @@ export const EXPENSE_CATEGORIES: readonly {
   { value: "other", label: "Other Cash Out" },
 ] as const;
 
+export function normalizeExpenseCategory(value: unknown): ExpenseCategory {
+  if (typeof value === "string") {
+    const match = EXPENSE_CATEGORIES.find((c) => c.value === value);
+    if (match) return match.value;
+  }
+  return "other";
+}
+
 export function expenseCategoryLabel(category: string): string {
   const match = EXPENSE_CATEGORIES.find((c) => c.value === category);
   return match ? match.label : category;
@@ -45,8 +53,6 @@ export function parseDailyExpenses(metaJson: unknown): DailyExpenseEntry[] {
   const raw = (metaJson as Record<string, unknown>).daily_expenses;
   if (!Array.isArray(raw)) return [];
 
-  const validCategories = new Set(EXPENSE_CATEGORIES.map((c) => c.value));
-
   const entries: DailyExpenseEntry[] = [];
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
@@ -55,15 +61,10 @@ export function parseDailyExpenses(metaJson: unknown): DailyExpenseEntry[] {
     if (typeof rec.date !== "string" || !rec.date) continue;
     if (typeof rec.amount_minor !== "number" || rec.amount_minor <= 0) continue;
 
-    const category: ExpenseCategory =
-      typeof rec.category === "string" && validCategories.has(rec.category as ExpenseCategory)
-        ? (rec.category as ExpenseCategory)
-        : "other";
-
     entries.push({
       id: rec.id,
       date: rec.date,
-      category,
+      category: normalizeExpenseCategory(rec.category),
       amount_minor: rec.amount_minor,
       note: typeof rec.note === "string" ? rec.note : "",
       vehicle: typeof rec.vehicle === "string" && rec.vehicle ? rec.vehicle : undefined,

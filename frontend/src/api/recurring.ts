@@ -79,10 +79,44 @@ export const recurringApi = {
     });
   },
   archive(api: ApiClient, context: RequestContext, id: number) {
-    return api.request(`${orgPath(context)}/recurring-invoices/${id}/archive`, { method: "POST", context, response: "void" });
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}/archive`, {
+      method: "POST",
+      context,
+      response: "void",
+    });
   },
   restore(api: ApiClient, context: RequestContext, id: number) {
-    return api.request(`${orgPath(context)}/recurring-invoices/${id}/restore`, { method: "POST", context, response: "void" });
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}/restore`, {
+      method: "POST",
+      context,
+      response: "void",
+    });
+  },
+  update(
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    body: CreateRecurringPayload,
+  ) {
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
+      method: "PUT",
+      body,
+      context,
+      schema: recurringListSchema,
+    });
+  },
+  toggle(
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    active: boolean,
+  ) {
+    return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
+      method: "PATCH",
+      body: { active },
+      context,
+      schema: recurringListSchema,
+    });
   },
   remove(api: ApiClient, context: RequestContext, id: number) {
     return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {

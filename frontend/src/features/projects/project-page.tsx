@@ -448,71 +448,71 @@ export default function ProjectPage() {
         }
       >
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-        <DetailPanel
-          title="Next step & billing path"
-          actions={
-            editable ? (
-              nextMilestone ? (
-                nextMilestone.status === "Approved" && invoicesEnabled ? (
-                  <Link
-                    className={buttonVariants({ variant: "primary", size: "sm" })}
-                    to={`/org/${context.orgId}/invoices/linked/milestone/${nextMilestone.id}?projectId=${id}`}
-                  >
-                    Prepare invoice for milestone
-                  </Link>
+        <TabsContent value="details" className="project-tab-panel">
+          <DetailPanel
+            title="Next step & billing path"
+            actions={
+              editable ? (
+                nextMilestone ? (
+                  nextMilestone.status === "Approved" && invoicesEnabled ? (
+                    <Link
+                      className={buttonVariants({ variant: "primary", size: "sm" })}
+                      to={`/org/${context.orgId}/invoices/linked/milestone/${nextMilestone.id}?projectId=${id}`}
+                    >
+                      Prepare invoice for milestone
+                    </Link>
+                  ) : (
+                    <Button size="sm" onClick={() => setApproving(nextMilestone)}>
+                      Approve next milestone
+                    </Button>
+                  )
                 ) : (
-                  <Button size="sm" onClick={() => setApproving(nextMilestone)}>
-                    Approve next milestone
+                  <Button size="sm" onClick={() => setTab("contracts")}>
+                    Open Contracts &amp; claims
                   </Button>
                 )
-              ) : (
-                <Button size="sm" onClick={() => setTab("contracts")}>
-                  Open Contracts &amp; claims
-                </Button>
-              )
-            ) : undefined
-          }
-        >
-          <div className="grid gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {[
-                "1. Record progress / milestones",
-                "2. Prepare claim or invoice",
-                "3. Track payment",
-                "4. Release retention",
-              ].map((stepLabel, idx) => (
-                <Badge
-                  key={stepLabel}
-                  tone={idx === activeStage ? "info" : idx < activeStage ? "success" : "neutral"}
-                >
-                  {stepLabel}
-                </Badge>
-              ))}
-            </div>
-            {nextMilestone ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div>
-                  <span className="text-muted-foreground">Next milestone: </span>
-                  <strong>{nextMilestone.title}</strong>
-                  {" · "}
-                  <StatusBadge domain="milestone" value={nextMilestone.status} />
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  Owner: <strong className="text-foreground">{nextOwner}</strong>
-                  {" · Due: "}
-                  {nextDue ? <DateText value={nextDue} /> : "Not set"}
-                </div>
+              ) : undefined
+            }
+          >
+            <div className="grid gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {[
+                  "1. Record progress / milestones",
+                  "2. Prepare claim or invoice",
+                  "3. Track payment",
+                  "4. Release retention",
+                ].map((stepLabel, idx) => (
+                  <Badge
+                    key={stepLabel}
+                    tone={idx === activeStage ? "info" : idx < activeStage ? "success" : "neutral"}
+                  >
+                    {stepLabel}
+                  </Badge>
+                ))}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                {allMilestones.length === 0
-                  ? "No milestones added yet — add billing stages or manage SOV progress in Contracts to prepare invoices."
-                  : "All milestones are invoiced — review Invoices & Retention in Financials."}
-              </p>
-            )}
-          </div>
-        </DetailPanel>
-        <TabsContent value="details" className="project-tab-panel">
+              {nextMilestone ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div>
+                    <span className="text-muted-foreground">Next milestone: </span>
+                    <strong>{nextMilestone.title}</strong>
+                    {" · "}
+                    <StatusBadge domain="milestone" value={nextMilestone.status} />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    Owner: <strong className="text-foreground">{nextOwner}</strong>
+                    {" · Due: "}
+                    {nextDue ? <DateText value={nextDue} /> : "Not set"}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {allMilestones.length === 0
+                    ? "No milestones added yet — add billing stages or manage SOV progress in Contracts to prepare invoices."
+                    : "All milestones are invoiced — review Invoices & Retention in Financials."}
+                </p>
+              )}
+            </div>
+          </DetailPanel>
           <DetailPanel title="Project details">
             <DetailGrid
               aria-label="Project details"

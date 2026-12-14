@@ -77,9 +77,15 @@ test("with no method filter the export carries no parameters", async () => {
   expect([...requests[0]!.searchParams.keys()]).toEqual([]);
 });
 
-test("the invoices-only source has no export, and neither has a method only invoices have", async () => {
-  await open("/org/21/payments?source=invoices");
-  expect(screen.queryByRole("button", { name: /^Export/ })).toBeNull();
+test("the invoices-only source exports invoice payments, while merged source omits customer export on invoice-only methods", async () => {
+  const requests: URL[] = [];
+  captureDownloads();
+  const { user } = await open("/org/21/payments?source=invoices");
+  server.use(exportRoute("payments/export", requests));
+  await user.click(await screen.findByRole("button", { name: "Export" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]!.pathname).toBe("/api/v1/organizations/21/payments/export");
+
   await open("/org/21/payments?source=all&method=Check");
   expect(screen.queryByRole("button", { name: /^Export/ })).toBeNull();
 });

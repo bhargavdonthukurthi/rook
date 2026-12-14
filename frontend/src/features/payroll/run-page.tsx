@@ -40,8 +40,10 @@ import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
 import { saveBlob } from "../../api/exports";
 import { ApiError, safeMessage } from "../../api/errors";
-import { formatHours } from "../../domain/number-format";
+import { formatHours, formatNumber } from "../../domain/number-format";
+import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { useMonthlyTimesheets } from "../timesheets/public";
+import { ExportButton } from "../exports/public";
 import { usePayrollRun, usePayslips, usePayrollCommand } from "./hooks";
 import {
   exceptionLabel,
@@ -508,54 +510,79 @@ function RunOwner({ id }: { id: number }) {
         count={slips.data?.length ?? 0}
         actions={
           canManage(role) && slips.data?.length ? (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                const header = [
-                  "Employee",
-                  "Employee code",
-                  "Period start",
-                  "Period end",
-                  "Currency",
-                  "Gross (minor units)",
-                  "Deductions (minor units)",
-                  "Reimbursements (minor units)",
-                  "Net (minor units)",
-                  "Payment reference",
-                ];
-                const rows = slips.data!.map((slip) => [
-                  slip.employee_name,
-                  slip.employee_code,
-                  slip.period_start,
-                  slip.period_end,
-                  slip.currency,
-                  slip.gross_pay_minor,
-                  slip.total_deductions_minor,
-                  slip.reimbursements_minor,
-                  slip.net_pay_minor,
-                  run.payment_reference,
-                ]);
-                const csv = [header, ...rows]
-                  .map((row) =>
-                    row
-                      .map((cell) => {
-                        const value = String(cell ?? "");
-                        const safe = /^[\s]*[-=+@]/.test(value)
-                          ? "'" + value
-                          : value;
-                        return '"' + safe.replaceAll('"', '""') + '"';
-                      })
-                      .join(","),
-                  )
-                  .join("\r\n");
-                saveBlob(
-                  new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-                  `payroll-${run.id}.csv`,
-                );
-              }}
-            >
-              Download payroll CSV
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <ExportButton
+                label="Export UAE WPS"
+                spec={{
+                  route: `payroll-runs/${run.id}/export`,
+                  query: { format: "wps" },
+                  name: `wps-${run.run_number || run.id}`,
+                }}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const header = [
+                    "Employee",
+                    "Employee code",
+                    "Department",
+                    "Period start",
+                    "Period end",
+                    "Currency",
+                    "Basic pay",
+                    "Gross pay",
+                    "Deductions",
+                    "Reimbursements",
+                    "Net pay",
+                    "Status",
+                    "Payment reference",
+                  ];
+                  const fmtMoney = (minor: number, cur: string) => {
+                    const exp = exponentForCurrency(cur);
+                    return formatNumber(fromMinor(minor, exp), {
+                      locale: "en-US",
+                      minimumFractionDigits: exp,
+                      maximumFractionDigits: exp,
+                      useGrouping: false,
+                    });
+                  };
+                  const rows = slips.data!.map((slip) => [
+                    slip.employee_name,
+                    slip.employee_code,
+                    slip.department || "",
+                    slip.period_start,
+                    slip.period_end,
+                    slip.currency,
+                    fmtMoney(slip.basic_salary_minor, slip.currency),
+                    fmtMoney(slip.gross_pay_minor, slip.currency),
+                    fmtMoney(slip.total_deductions_minor, slip.currency),
+                    fmtMoney(slip.reimbursements_minor, slip.currency),
+                    fmtMoney(slip.net_pay_minor, slip.currency),
+                    slip.status,
+                    run.payment_reference,
+                  ]);
+                  const csv = [header, ...rows]
+                    .map((row) =>
+                      row
+                        .map((cell) => {
+                          const value = String(cell ?? "");
+                          const safe = /^[\s]*[-=+@]/.test(value)
+                            ? "'" + value
+                            : value;
+                          return '"' + safe.replaceAll('"', '""') + '"';
+                        })
+                        .join(","),
+                    )
+                    .join("\r\n");
+                  saveBlob(
+                    new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
+                    `payroll-${run.id}.csv`,
+                  );
+                }}
+              >
+                Download payroll CSV
+              </Button>
+            </div>
           ) : undefined
         }
       >

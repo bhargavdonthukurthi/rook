@@ -23,5 +23,6 @@ export const settingsApi={
  decideNotification:(api:ApiClient,context:RequestContext,id:number,decision:'approve'|'dismiss',options?:{send_email?:boolean})=>api.request(`${orgPath(context)}/notification-drafts/${id}/${decision}`,{context,method:'POST',body:options,schema:notificationSchema}),
  events:(api:ApiClient,context:RequestContext,filters:EventFilters,signal?:AbortSignal)=>api.request(`${orgPath(context)}/events`,{context,signal,query:filters,schema:z.array(eventSchema)}),
  export:(api:ApiClient,context:RequestContext,includeFiles:boolean)=>api.request(`${orgPath(context)}/export`,{context,query:{include_files:includeFiles},response:'blob'}),
+ exportBundle:(api:ApiClient,context:RequestContext,options?:{datasets?:string[];dateFrom?:string;dateTo?:string;includeFiles?:boolean})=>api.request(`${orgPath(context)}/export/bundle`,{context,query:{datasets:options?.datasets?.length?options.datasets.join(','):'all',date_from:options?.dateFrom||undefined,date_to:options?.dateTo||undefined,include_files:options?.includeFiles??true},response:'blob'}),
  offboard:(api:ApiClient,context:RequestContext,slug:string)=>api.request(orgPath(context),{context,method:'DELETE',query:{confirm:slug},schema:z.object({status:z.string()}).passthrough()}),
 };

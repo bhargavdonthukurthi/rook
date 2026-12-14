@@ -1303,6 +1303,22 @@ pub async fn list_by_org_and_kind_paginated(
     offset: Option<i64>,
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
+    list_by_org_and_kind_filtered(db, org_id, kind, client_id, None, None, limit, offset, summary)
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_by_org_and_kind_filtered(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    client_id: Option<i64>,
+    q: Option<&str>,
+    po_number: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    summary: bool,
+) -> Result<Vec<Value>, AppError> {
     let cols = if summary {
         DOCUMENT_LIST_SUMMARY_COLUMNS
     } else {
@@ -1323,6 +1339,24 @@ pub async fn list_by_org_and_kind_paginated(
         );
         args.push(LibsqlValue::Integer(cid));
         args.push(LibsqlValue::Integer(cid));
+    }
+
+    if let Some(po) = po_number.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND json_extract(meta_json, '$.po_number') = ?");
+        args.push(LibsqlValue::Text(po.to_string()));
+    }
+
+    if let Some(search) = q.map(str::trim).filter(|s| !s.is_empty()) {
+        let like = format!("%{}%", search.to_lowercase());
+        sql.push_str(
+            " AND (LOWER(COALESCE(reference, '')) LIKE ? \
+             OR LOWER(COALESCE(recipient, '')) LIKE ? \
+             OR LOWER(COALESCE(project, '')) LIKE ? \
+             OR LOWER(COALESCE(json_extract(meta_json, '$.po_number'), '')) LIKE ?)",
+        );
+        for _ in 0..4 {
+            args.push(LibsqlValue::Text(like.clone()));
+        }
     }
 
     sql.push_str(" ORDER BY created_at DESC, id DESC");

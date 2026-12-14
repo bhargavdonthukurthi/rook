@@ -281,11 +281,11 @@ test("Previous balance stays in the menu but is disabled, with the reason, once 
   expect(item).toHaveTextContent("Already recorded for this customer");
 });
 
-test("the Account tab on a client links to the statement when the module is on", async () => {
+test("More actions on a client links to the customer account statement when the module is on", async () => {
   const { user } = await setup("/org/21/clients/4");
-  await user.click(await screen.findByRole("tab", { name: "Account" }));
+  await user.click(await screen.findByRole("button", { name: "More actions" }));
   expect(
-    await screen.findByRole("link", { name: "Open account statement" }),
+    await screen.findByRole("menuitem", { name: "Open account" }),
   ).toHaveAttribute("href", "/org/21/customer_accounts/4");
 });
 

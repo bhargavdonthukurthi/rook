@@ -548,3 +548,153 @@ pub async fn export_accounting_tally_b2b(
     .await?;
     deliver_export(&conn, &ctx, res).await
 }
+
+#[derive(Debug, Deserialize, Default)]
+pub struct SearchExportQuery {
+    pub q: Option<String>,
+    pub search: Option<String>,
+}
+
+pub async fn export_suppliers(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<SearchExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "suppliers").await?;
+    let term = params.search.as_deref().or(params.q.as_deref());
+    let res = exports::export_suppliers(&conn, ctx.org_id, term).await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_clients(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<SearchExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "clients").await?;
+    let term = params.q.as_deref().or(params.search.as_deref());
+    let res = exports::export_clients(&conn, ctx.org_id, term).await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_employees(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "employees").await?;
+    let reveal_sensitive = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res =
+        exports::export_employees(&conn, ctx.org_id, &state.pii_vault, reveal_sensitive).await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+pub async fn export_projects(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "projects").await?;
+    let res = exports::export_projects(&conn, ctx.org_id).await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TimesheetsExportQuery {
+    pub employee_id: Option<i64>,
+    pub project_id: Option<i64>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub start_date: Option<String>,
+    pub end_date: Option<String>,
+    pub status: Option<String>,
+}
+
+pub async fn export_timesheets(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<TimesheetsExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_timesheets(&conn).await?;
+    let from = params
+        .date_from
+        .as_deref()
+        .or(params.start_date.as_deref());
+    let to = params.date_to.as_deref().or(params.end_date.as_deref());
+    let res = exports::export_timesheets(
+        &conn,
+        ctx.org_id,
+        params.employee_id,
+        params.project_id,
+        from,
+        to,
+        params.status.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct PayrollExportQuery {
+    pub format: Option<String>,
+}
+
+pub async fn export_payroll_run(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, run_id)): Path<(i64, i64)>,
+    Query(params): Query<PayrollExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    let fmt = params.format.as_deref().unwrap_or("csv");
+    if fmt.eq_ignore_ascii_case("wps") {
+        ctx.require_role(&["owner", "admin"])?;
+    } else {
+        ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    }
+    ctx.require_payroll(&conn).await?;
+    let reveal_bank = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = exports::export_payroll_run(
+        &conn,
+        ctx.org_id,
+        run_id,
+        fmt,
+        &state.pii_vault,
+        reveal_bank,
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct EventsExportQuery {
+    pub event_type: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+pub async fn export_events(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<EventsExportQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = exports::export_events(
+        &conn,
+        ctx.org_id,
+        params.event_type.as_deref(),
+        params.since.as_deref(),
+        params.until.as_deref(),
+    )
+    .await?;
+    deliver_export(&conn, &ctx, res).await
+}

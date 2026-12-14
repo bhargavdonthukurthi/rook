@@ -11,8 +11,8 @@ use crate::{
     auth::OrgContext,
     db::timesheets::{
         approve_timesheets, delete_timesheet, get_timesheet, get_timesheets_summary,
-        list_timesheets_paginated, lock_timesheets, reject_timesheets, save_timesheet,
-        save_timesheet_week, submit_timesheets,
+        import_timesheets, list_timesheets_paginated, lock_timesheets, reject_timesheets,
+        save_timesheet, save_timesheet_week, submit_timesheets,
     },
     error::AppError,
     state::AppState,
@@ -277,5 +277,18 @@ pub async fn save_timesheet_week_handler(
     ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = save_timesheet_week(&conn, ctx.org_id, ctx.user_id, &payload, is_admin).await?;
+    Ok(Json(res))
+}
+
+pub async fn import_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    ctx.require_timesheets(&conn).await?;
+    let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
+    let res = import_timesheets(&conn, ctx.org_id, ctx.user_id, &payload, is_admin).await?;
     Ok(Json(res))
 }

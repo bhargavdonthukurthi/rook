@@ -73,6 +73,7 @@ export const shareLinkSchema = z.object({
   id: z.number().int(),
   entity_type: z.string(),
   entity_id: z.number().int(),
+  entity_label: z.string().nullish(),
   allow_payment: z
     .union([z.boolean(), z.number()])
     .transform((v) => v === true || v === 1),
@@ -233,6 +234,17 @@ export const communicationsApi = {
     api.request(`${orgPath(context)}/share-links`, {
       context,
       query: { entity_type: entityType, entity_id: entityId },
+      signal,
+      schema: z.array(shareLinkSchema),
+    }),
+
+  listAllShareLinks: (
+    api: ApiClient,
+    context: RequestContext,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/share-links`, {
+      context,
       signal,
       schema: z.array(shareLinkSchema),
     }),

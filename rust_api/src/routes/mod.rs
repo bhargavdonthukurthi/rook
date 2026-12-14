@@ -177,6 +177,10 @@ pub fn create_router(state: AppState) -> Router {
             get(clients::list_clients).post(clients::create_client),
         )
         .route(
+            "/api/v1/organizations/{org_id}/clients/import",
+            post(clients::import_clients_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/clients/{client_id}",
             put(clients::update_client).delete(clients::delete_client),
         )
@@ -222,6 +226,15 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/expenses/{expense_id}",
             delete(expenses::delete_expense_by_id),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/operating-expenses",
+            get(expenses::list_operating_expenses_handler)
+                .post(expenses::create_operating_expense_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/operating-expenses/{expense_id}",
+            delete(expenses::delete_operating_expense_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/milestones",
@@ -407,6 +420,10 @@ pub fn create_router(state: AppState) -> Router {
             get(employees::list_employees).post(employees::create_employee),
         )
         .route(
+            "/api/v1/organizations/{org_id}/employees/import",
+            post(employees::import_employees_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}",
             get(employees::get_employee_handler)
                 .put(employees::update_employee)
@@ -577,6 +594,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/timesheets",
             get(timesheets::list_timesheets_handler).post(timesheets::create_timesheet_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/import",
+            post(timesheets::import_timesheets_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/timesheets/summary",
@@ -979,6 +1000,10 @@ pub fn create_router(state: AppState) -> Router {
             get(suppliers::list).post(suppliers::create),
         )
         .route(
+            "/api/v1/organizations/{org_id}/suppliers/import",
+            post(suppliers::import_suppliers_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}",
             get(suppliers::detail)
                 .patch(suppliers::update)
@@ -993,6 +1018,18 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/payments",
             post(suppliers::create_payment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/entries/{entry_id}",
+            put(suppliers::update_entry),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/entries/{entry_id}/void",
+            post(suppliers::void_entry),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/suppliers/{supplier_id}/attachments",
+            get(suppliers::list_attachments).post(attachments::upload_supplier_attachment),
         )
         // POS Shifts & Cash Drawer Reconciliation
         .route(
@@ -1014,7 +1051,9 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/recurring-invoices/{id}",
-            patch(recurring::toggle).delete(recurring::remove),
+            put(recurring::update)
+                .patch(recurring::toggle)
+                .delete(recurring::remove),
         )
         .route("/api/v1/organizations/{org_id}/recurring-invoices/{id}/archive", post(recurring::archive))
         .route("/api/v1/organizations/{org_id}/recurring-invoices/{id}/restore", post(recurring::restore))
@@ -1084,6 +1123,34 @@ pub fn create_router(state: AppState) -> Router {
             get(exports::export_purchases),
         )
         .route(
+            "/api/v1/organizations/{org_id}/suppliers/export",
+            get(exports::export_suppliers),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/clients/export",
+            get(exports::export_clients),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/export",
+            get(exports::export_employees),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/export",
+            get(exports::export_projects),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/export",
+            get(exports::export_timesheets),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/export",
+            get(exports::export_payroll_run),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/events/export",
+            get(exports::export_events),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/exports/accounting/xero",
             get(exports::export_accounting_xero),
         )
@@ -1108,6 +1175,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/export",
             get(tenant::export_organization),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/export/bundle",
+            get(tenant::export_organization_bundle),
         )
         .route(
             "/api/v1/deleted-organizations",

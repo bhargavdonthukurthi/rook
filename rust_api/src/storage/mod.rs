@@ -156,7 +156,7 @@ impl ObjectStorage {
         Ok(())
     }
 
-    pub async fn download(&self, key: &str) -> Result<(Vec<u8>, String), AppError> {
+    pub async fn download_response(&self, key: &str) -> Result<reqwest::Response, AppError> {
         if !self.configured() {
             return Err(AppError::ServiceUnavailable(
                 "Object storage is not configured".to_string(),
@@ -182,6 +182,12 @@ impl ObjectStorage {
                 resp.status()
             )));
         }
+
+        Ok(resp)
+    }
+
+    pub async fn download(&self, key: &str) -> Result<(Vec<u8>, String), AppError> {
+        let resp = self.download_response(key).await?;
 
         let content_type = resp
             .headers()

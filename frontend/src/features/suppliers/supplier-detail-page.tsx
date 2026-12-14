@@ -4,13 +4,12 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
+  Download,
   FilePlus2,
   Pencil,
   Plus,
-  Receipt,
   Trash2,
   Truck,
-  Wallet,
 } from "lucide-react";
 import {
   Badge,
@@ -24,6 +23,7 @@ import {
   DetailPanel,
   Dialog,
   ErrorState,
+  FileUpload,
   FormField,
   HighlightsPanel,
   InlineAlert,
@@ -34,8 +34,6 @@ import {
   RelatedList,
   Select,
   StatusBadge,
-  SummaryStrip,
-  SummaryTile,
   Tabs,
   TabsContent,
   TabsList,
@@ -55,6 +53,7 @@ import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
+import { formatFileSize, formatNumber } from "../../domain/number-format";
 import { orgTaxJurisdiction, shortTaxIdLabel } from "../../domain/sales-tax";
 import { parseBankDetails } from "../../domain/bank-details";
 import { maskSecret } from "../employees/public";
@@ -64,8 +63,10 @@ import { useProjects, useResourceAction } from "../../api/resource-hooks";
 import {
   supplierResources,
   suppliersApi,
+  useSupplierAttachments,
   useSupplierStatement,
   type PurchaseEntry,
+  type SupplierAttachment,
 } from "../../api/suppliers";
 import { SupplierDialog } from "./supplier-dialog";
 
@@ -75,6 +76,102 @@ type BillLineDraft = {
   quantity: string;
   unit_cost_minor: number | null;
 };
+
+type ParsedBillLine = {
+  id: string;
+  description: string;
+  quantity: number;
+  unit_cost_minor: number;
+};
+
+function addCalendarDays(dateStr: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return dateStr;
+  const utc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const next = new Date(utc + days * 86_400_000);
+  const y = next.getUTCFullYear();
+  const m = String(next.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(next.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function metaString(
+  meta: Record<string, unknown> | undefined,
+  key: string,
+): string {
+  const val = meta?.[key];
+  return typeof val === "string" ? val : "";
+}
+
+function readEntryLines(itemsJson: unknown): ParsedBillLine[] {
+  if (!Array.isArray(itemsJson)) return [];
+  return itemsJson
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object"),
+    )
+    .map((item, idx) => ({
+      id: String(idx),
+      description:
+        typeof item.description === "string" ? item.description : "Line item",
+      quantity:
+        typeof item.quantity === "number" && Number.isFinite(item.quantity)
+          ? item.quantity
+          : 1,
+      unit_cost_minor:
+        typeof item.unit_cost_minor === "number" &&
+        Number.isFinite(item.unit_cost_minor)
+          ? item.unit_cost_minor
+          : 0,
+    }));
+}
+
+function licenseExpiryBadge(
+  expiryDate: string,
+  todayDate: string,
+): { tone: "danger" | "warning" | "neutral"; label: string } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) return null;
+  const expMs = Date.parse(`${expiryDate}T00:00:00Z`);
+  const nowMs = Date.parse(`${todayDate}T00:00:00Z`);
+  if (!Number.isFinite(expMs) || !Number.isFinite(nowMs)) return null;
+  const diffDays = Math.floor((expMs - nowMs) / 86_400_000);
+  if (diffDays < 0) {
+    return { tone: "danger", label: "Expired" };
+  }
+  if (diffDays <= 30) {
+    return { tone: "warning", label: `Expires in ${diffDays}d` };
+  }
+  return null;
+}
+
+const TAX_TREATMENT_LABELS: Record<string, string> = {
+  registered: "Tax Registered (Standard)",
+  unregistered: "Unregistered / Non-taxable",
+  reverse_charge: "Reverse Charge Mechanism (RCM)",
+  exempt: "Zero-Rated / Exempt",
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  bank: "Bank transfer / IBAN",
+  cheque: "Cheque",
+  cash: "Cash",
+  upi: "UPI / Instant Transfer",
+  card: "Corporate Card",
+};
+
+const STRUCTURED_BANK_LABELS: {
+  key: string;
+  label: string;
+  sensitive: boolean;
+  mono: boolean;
+}[] = [
+  { key: "beneficiary_name", label: "Beneficiary name", sensitive: false, mono: false },
+  { key: "bank_name", label: "Bank name", sensitive: false, mono: false },
+  { key: "account_number", label: "Account number", sensitive: true, mono: true },
+  { key: "iban", label: "IBAN", sensitive: true, mono: true },
+  { key: "swift_bic", label: "SWIFT / BIC", sensitive: false, mono: true },
+  { key: "ifsc_code", label: "IFSC / Routing code", sensitive: true, mono: true },
+  { key: "upi_id", label: "UPI ID", sensitive: true, mono: true },
+];
 
 const SUPPLIER_TABS = ["ledger", "details"] as const;
 type SupplierTab = (typeof SUPPLIER_TABS)[number];
@@ -125,21 +222,33 @@ export default function SupplierDetailPage() {
   const [payOpen, setPayOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | null>(null);
+  const [selectedEntry, setSelectedEntry] = useState<PurchaseEntry | null>(null);
+  const [entryEditing, setEntryEditing] = useState(false);
+  const [confirmVoidEntry, setConfirmVoidEntry] = useState<PurchaseEntry | null>(
+    null,
+  );
   const [taxRevealed, setTaxRevealed] = useState(false);
   const [bankRevealed, setBankRevealed] = useState(false);
+  const [attachmentPending, setAttachmentPending] = useState(false);
 
   const query = useSupplierStatement(id);
+  const attachmentsQuery = useSupplierAttachments(id, tab === "details");
   const itemsQuery = useItems({ limit: 200, offset: 0 });
   const lowStockQuery = useItems(
     { stock: "low", limit: 50, offset: 0 },
     billOpen && modules.includes("inventory"),
   );
-  const projectsQuery = useProjects(billOpen && modules.includes("projects"));
+  const projectsQuery = useProjects(
+    (billOpen || entryEditing) && modules.includes("projects"),
+  );
   const action = useResourceAction();
 
   const defaultDate = String(today(organization));
   const [billDate, setBillDate] = useState<string>(defaultDate);
+  const [billDueDate, setBillDueDate] = useState<string>("");
+  const [billDueTouched, setBillDueTouched] = useState(false);
   const [billRef, setBillRef] = useState("");
+  const [billVendorInvoiceNo, setBillVendorInvoiceNo] = useState("");
   const [billProjectId, setBillProjectId] = useState("");
   const [billNote, setBillNote] = useState("");
   const [billPaidNow, setBillPaidNow] = useState<number | null>(null);
@@ -148,6 +257,15 @@ export default function SupplierDetailPage() {
     { item_id: "", description: "", quantity: "1", unit_cost_minor: null },
   ]);
   const [billError, setBillError] = useState<string | null>(null);
+
+  const [editEntryDate, setEditEntryDate] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editReferenceNo, setEditReferenceNo] = useState("");
+  const [editVendorInvoiceNo, setEditVendorInvoiceNo] = useState("");
+  const [editMethod, setEditMethod] = useState("bank");
+  const [editProjectId, setEditProjectId] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [editEntryError, setEditEntryError] = useState<string | null>(null);
 
   const [payDate, setPayDate] = useState<string>(defaultDate);
   const [payAmount, setPayAmount] = useState<number | null>(null);
@@ -158,6 +276,28 @@ export default function SupplierDetailPage() {
 
   const items = itemsQuery.data?.data ?? [];
 
+  function openEntryDetail(entry: PurchaseEntry) {
+    setSelectedEntry(entry);
+    setEntryEditing(false);
+    setEditEntryError(null);
+    setEditEntryDate(entry.entry_date);
+    setEditDueDate(entry.due_date ?? "");
+    setEditReferenceNo(entry.reference_no ?? "");
+    setEditVendorInvoiceNo(metaString(entry.meta_json, "vendor_invoice_no"));
+    setEditMethod(entry.method ?? "bank");
+    setEditProjectId(entry.project_id ? String(entry.project_id) : "");
+    setEditNote(entry.note ?? "");
+  }
+
+  function openBillDialog() {
+    const terms = query.data?.supplier.payment_terms_days ?? 30;
+    const baseDate = billDate || defaultDate;
+    setBillDueDate(addCalendarDays(baseDate, terms));
+    setBillDueTouched(false);
+    setBillError(null);
+    setBillOpen(true);
+  }
+
   const columns = useMemo<ColumnDef<PurchaseEntry>[]>(
     () => [
       tableTokenColumn({
@@ -165,6 +305,17 @@ export default function SupplierDetailPage() {
         header: "Date",
         accessorKey: "entry_date",
         cell: ({ row }) => <DateText value={row.original.entry_date} />,
+      }),
+      tableTokenColumn({
+        id: "due_date",
+        header: "Due date",
+        accessorKey: "due_date",
+        cell: ({ row }) =>
+          row.original.due_date ? (
+            <DateText value={row.original.due_date} />
+          ) : (
+            "—"
+          ),
       }),
       tableTokenColumn(
         {
@@ -186,6 +337,27 @@ export default function SupplierDetailPage() {
           </Badge>
         ),
       }),
+      tableTokenColumn({
+        id: "status",
+        header: "Status",
+        accessorKey: "status",
+        cell: ({ row }) => {
+          const entry = row.original;
+          if (entry.status === "VOID") {
+            return <Badge tone="neutral">Void</Badge>;
+          }
+          if (entry.entry_type === "BILL") {
+            if (entry.overdue) {
+              return <Badge tone="danger">Overdue</Badge>;
+            }
+            if ((entry.unpaid_minor ?? 0) > 0) {
+              return <Badge tone="warning">Unpaid</Badge>;
+            }
+            return <Badge tone="success">Settled</Badge>;
+          }
+          return <Badge tone="success">Posted</Badge>;
+        },
+      }),
       tableTextColumn({
         id: "note",
         header: "Details",
@@ -202,6 +374,20 @@ export default function SupplierDetailPage() {
           <CurrencyAmount minor={row.original.amount_minor} currency={currency} />
         ),
       }),
+      {
+        id: "actions",
+        header: "",
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => openEntryDetail(row.original)}
+          >
+            View
+          </Button>
+        ),
+      },
     ],
     [currency],
   );
@@ -227,16 +413,19 @@ export default function SupplierDetailPage() {
     }
     setBillError(null);
 
+    const vendorInv = billVendorInvoiceNo.trim();
     const ok = await action.run(
       async () => {
         await suppliersApi.recordBill(store.api, context, id, {
           entry_date: billDate,
+          due_date: billDueDate.trim() || undefined,
           reference_no: billRef.trim() || undefined,
           note: billNote.trim(),
           lines: validLines,
           paid_now_minor: billPaidNow ?? 0,
           method: (billPaidNow ?? 0) > 0 ? billMethod : undefined,
           project_id: billProjectId ? Number(billProjectId) : undefined,
+          meta_json: vendorInv ? { vendor_invoice_no: vendorInv } : undefined,
         });
       },
       supplierResources,
@@ -253,9 +442,11 @@ export default function SupplierDetailPage() {
       title: "Purchase bill recorded & stock updated",
     });
     setBillRef("");
+    setBillVendorInvoiceNo("");
     setBillProjectId("");
     setBillNote("");
     setBillPaidNow(null);
+    setBillDueTouched(false);
     setBillLines([
       { item_id: "", description: "", quantity: "1", unit_cost_minor: null },
     ]);
@@ -293,6 +484,97 @@ export default function SupplierDetailPage() {
     setPayRef("");
     setPayNote("");
     setPayOpen(false);
+  }
+
+  async function handleUpdateEntry() {
+    if (!selectedEntry) return;
+    setEditEntryError(null);
+    const vendorInv = editVendorInvoiceNo.trim();
+    const ok = await action.run(
+      async () => {
+        const updated = await suppliersApi.updateEntry(
+          store.api,
+          context,
+          id,
+          selectedEntry.id,
+          {
+            entry_date: editEntryDate || undefined,
+            due_date:
+              selectedEntry.entry_type === "BILL"
+                ? editDueDate || undefined
+                : undefined,
+            reference_no: editReferenceNo.trim() || undefined,
+            method:
+              selectedEntry.entry_type === "PAYMENT" ? editMethod : undefined,
+            project_id: editProjectId ? Number(editProjectId) : undefined,
+            note: editNote.trim(),
+            meta_json: vendorInv
+              ? { vendor_invoice_no: vendorInv }
+              : selectedEntry.meta_json,
+          },
+        );
+        const refreshed = updated.entries.find((e) => e.id === selectedEntry.id);
+        setSelectedEntry(refreshed ?? null);
+      },
+      supplierResources,
+      "",
+    );
+    if (!ok) {
+      setEditEntryError("Failed to update ledger entry.");
+      return;
+    }
+    setEntryEditing(false);
+    toast?.notify({ tone: "success", title: "Ledger entry updated" });
+  }
+
+  async function handleUploadAttachment(file: File) {
+    setAttachmentPending(true);
+    try {
+      await suppliersApi.uploadAttachment(store.api, context, id, file);
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "suppliers", "attachments", id),
+      });
+      toast?.notify({ tone: "success", title: `Uploaded ${file.name}` });
+    } catch (err) {
+      toast?.notify({ tone: "error", title: safeMessage(err) });
+    } finally {
+      setAttachmentPending(false);
+    }
+  }
+
+  async function handleDownloadAttachment(att: SupplierAttachment) {
+    try {
+      const blob = await suppliersApi.downloadAttachment(
+        store.api,
+        context,
+        att.id,
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = att.filename || `attachment-${att.id}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast?.notify({ tone: "error", title: safeMessage(err) });
+    }
+  }
+
+  async function handleDeleteAttachment(att: SupplierAttachment) {
+    setAttachmentPending(true);
+    try {
+      await suppliersApi.deleteAttachment(store.api, context, att.id);
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "suppliers", "attachments", id),
+      });
+      toast?.notify({ tone: "success", title: `Removed ${att.filename}` });
+    } catch (err) {
+      toast?.notify({ tone: "error", title: safeMessage(err) });
+    } finally {
+      setAttachmentPending(false);
+    }
   }
 
   const listPath = `/org/${context.orgId}/suppliers`;
@@ -333,6 +615,9 @@ export default function SupplierDetailPage() {
   const summary = query.data.summary;
   const entries = query.data.entries ?? [];
 
+  const overdueMinor = summary?.overdue_minor ?? 0;
+  const overdueBillCount = summary?.overdue_bill_count ?? 0;
+
   const highlightFields: HighlightField[] = [
     { label: "Phone", value: supplier.phone },
     {
@@ -366,12 +651,52 @@ export default function SupplierDetailPage() {
         <MoneyText minor={summary?.balance_minor ?? 0} currency={currency} />
       ),
     },
+    ...(overdueMinor > 0
+      ? [
+          {
+            label: `Overdue (${overdueBillCount} ${overdueBillCount === 1 ? "bill" : "bills"})`,
+            value: (
+              <span className="text-danger font-medium">
+                <MoneyText minor={overdueMinor} currency={currency} />
+              </span>
+            ),
+          } satisfies HighlightField,
+        ]
+      : []),
   ];
 
+  const meta = supplier.meta_json;
   const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const hasSensitiveTax = Boolean(supplier.tax_id.trim());
+  const vendorCode = metaString(meta, "vendor_code");
+  const category = metaString(meta, "category");
+  const primaryContactName = metaString(meta, "primary_contact_name");
+  const primaryContactRole = metaString(meta, "primary_contact_role");
+  const remittanceEmail = metaString(meta, "remittance_email");
+  const website = metaString(meta, "website");
+  const creditLimitNote = metaString(meta, "credit_limit_note");
+  const taxTreatment = metaString(meta, "tax_treatment");
+  const tradeLicenseNo = metaString(meta, "trade_license_no");
+  const tradeLicenseExpiry = metaString(meta, "trade_license_expiry");
+  const preferredPaymentMethod = metaString(meta, "preferred_payment_method");
+  const licenseBadge = tradeLicenseExpiry
+    ? licenseExpiryBadge(tradeLicenseExpiry, defaultDate)
+    : null;
+
   const profileItems: DetailGridItem[] = [
     { label: "Supplier name", value: supplier.name },
+    ...(vendorCode ? [{ label: "Vendor code", value: vendorCode }] : []),
+    ...(category ? [{ label: "Category", value: category }] : []),
+    ...(primaryContactName
+      ? [
+          {
+            label: "Primary contact",
+            value: primaryContactRole
+              ? `${primaryContactName} (${primaryContactRole})`
+              : primaryContactName,
+          },
+        ]
+      : []),
     { label: "Phone", value: supplier.phone },
     {
       label: "Email",
@@ -379,7 +704,38 @@ export default function SupplierDetailPage() {
         <a href={`mailto:${supplier.email}`}>{supplier.email}</a>
       ) : undefined,
     },
+    ...(remittanceEmail
+      ? [
+          {
+            label: "Remittance email",
+            value: <a href={`mailto:${remittanceEmail}`}>{remittanceEmail}</a>,
+          },
+        ]
+      : []),
+    ...(website ? [{ label: "Website", value: website }] : []),
     { label: "Payment terms", value: `${supplier.payment_terms_days} days` },
+    ...(creditLimitNote
+      ? [{ label: "Credit terms / limit", value: creditLimitNote }]
+      : []),
+    {
+      label: "Address",
+      value: supplier.address ? (
+        <span className="whitespace-pre-line">{supplier.address}</span>
+      ) : undefined,
+    },
+    ...(supplier.notes
+      ? [
+          {
+            label: "Notes",
+            value: (
+              <span className="whitespace-pre-line">{supplier.notes}</span>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  const complianceItems: DetailGridItem[] = [
     hasSensitiveTax
       ? {
           label: taxLabel,
@@ -391,32 +747,76 @@ export default function SupplierDetailPage() {
         }
       : { label: taxLabel, empty: true },
     {
-      label: "Address",
-      value: supplier.address ? (
-        <span className="whitespace-pre-line">{supplier.address}</span>
+      label: "Tax treatment",
+      value: taxTreatment
+        ? TAX_TREATMENT_LABELS[taxTreatment] ?? taxTreatment
+        : "Not specified",
+    },
+    {
+      label: "Trade license / CR #",
+      value: tradeLicenseNo || undefined,
+      empty: !tradeLicenseNo,
+    },
+    {
+      label: "License expiry",
+      value: tradeLicenseExpiry ? (
+        <span className="inline-flex items-center gap-2">
+          <DateText value={tradeLicenseExpiry} />
+          {licenseBadge && (
+            <Badge tone={licenseBadge.tone}>{licenseBadge.label}</Badge>
+          )}
+        </span>
       ) : undefined,
+      empty: !tradeLicenseExpiry,
     },
   ];
 
-  const bankFields = parseBankDetails(supplier.notes ?? "");
+  const structuredBankObj =
+    meta?.bank_details && typeof meta.bank_details === "object"
+      ? (meta.bank_details as Record<string, unknown>)
+      : undefined;
+  const structuredBankFields = STRUCTURED_BANK_LABELS.map((spec) => {
+    const raw = structuredBankObj?.[spec.key];
+    return typeof raw === "string" && raw.trim()
+      ? { ...spec, value: raw.trim() }
+      : null;
+  }).filter((item): item is NonNullable<typeof item> => item !== null);
+
+  const bankFields =
+    structuredBankFields.length > 0
+      ? structuredBankFields
+      : parseBankDetails(supplier.notes ?? "");
   const hasSensitiveBank = bankFields.some((f) => f.sensitive);
-  const bankItems: DetailGridItem[] = bankFields.map((field) => {
-    if (!field.sensitive) {
-      return { label: field.label, value: field.value };
-    }
-    return {
-      label: field.label,
-      kind: "masked",
-      mask: maskSecret(field.value),
-      revealedValue: bankRevealed ? (
-        field.mono ? (
-          <span className="detail-field-mono">{field.value}</span>
-        ) : (
-          field.value
-        )
-      ) : undefined,
-    };
-  });
+  const bankItems: DetailGridItem[] = [
+    ...(preferredPaymentMethod
+      ? [
+          {
+            label: "Preferred payment",
+            value:
+              PAYMENT_METHOD_LABELS[preferredPaymentMethod] ??
+              preferredPaymentMethod,
+          } satisfies DetailGridItem,
+        ]
+      : []),
+    ...bankFields.map((field) => {
+      if (!field.sensitive) {
+        return { label: field.label, value: field.value };
+      }
+      return {
+        label: field.label,
+        kind: "masked" as const,
+        mask: maskSecret(field.value),
+        revealedValue: bankRevealed ? (
+          field.mono ? (
+            <span className="detail-field-mono">{field.value}</span>
+          ) : (
+            field.value
+          )
+        ) : undefined,
+      };
+    }),
+  ];
+  const attachments = attachmentsQuery.data ?? [];
 
   return (
     <Tabs
@@ -469,7 +869,7 @@ export default function SupplierDetailPage() {
                   <Button
                     type="button"
                     variant="primary"
-                    onClick={() => setBillOpen(true)}
+                    onClick={openBillDialog}
                   >
                     <FilePlus2 size={16} aria-hidden="true" />
                     Record purchase bill
@@ -501,52 +901,13 @@ export default function SupplierDetailPage() {
         }
       >
         <TabsContent value="ledger" className="page-content">
-          <SummaryStrip label="Supplier ledger summary">
-            <SummaryTile
-              scope="supplier-detail"
-              label="Total billed"
-              icon={Receipt}
-              pending={query.isLoading}
-              value={
-                <MoneyText
-                  minor={summary?.total_billed_minor ?? 0}
-                  currency={currency}
-                />
-              }
-            />
-            <SummaryTile
-              scope="supplier-detail"
-              label="Total paid"
-              icon={Banknote}
-              pending={query.isLoading}
-              value={
-                <MoneyText
-                  minor={summary?.total_paid_minor ?? 0}
-                  currency={currency}
-                />
-              }
-            />
-            <SummaryTile
-              scope="supplier-detail"
-              label="Balance payable"
-              icon={Wallet}
-              pending={query.isLoading}
-              value={
-                <MoneyText
-                  minor={summary?.balance_minor ?? 0}
-                  currency={currency}
-                />
-              }
-            />
-          </SummaryStrip>
-
           <RelatedList
             title="Supplier ledger"
             count={entries.length}
             state={entries.length === 0 ? "empty" : "ready"}
             emptyText="No bills or payments recorded for this supplier yet."
             flush
-            onNew={canEdit && !supplier.archived_at ? () => setBillOpen(true) : undefined}
+            onNew={canEdit && !supplier.archived_at ? openBillDialog : undefined}
             newLabel="Record purchase bill"
           >
             <DataTable<PurchaseEntry>
@@ -563,7 +924,25 @@ export default function SupplierDetailPage() {
 
         <TabsContent value="details" className="page-content">
           <DetailPanel
-            title="Supplier profile"
+            title="Supplier profile & contacts"
+            actions={
+              canEdit ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEditOpen(true)}
+                >
+                  Edit
+                </Button>
+              ) : undefined
+            }
+          >
+            <DetailGrid aria-label="Supplier profile" items={profileItems} />
+          </DetailPanel>
+
+          <DetailPanel
+            title="Tax & compliance"
             actions={
               hasSensitiveTax && mayRevealSensitive ? (
                 <Button
@@ -578,7 +957,7 @@ export default function SupplierDetailPage() {
               ) : undefined
             }
           >
-            <DetailGrid aria-label="Supplier profile" items={profileItems} />
+            <DetailGrid aria-label="Tax and compliance" items={complianceItems} />
             {hasSensitiveTax && !mayRevealSensitive && (
               <p className="text-secondary">
                 Tax ID details are masked. Only owners and admins can reveal them.
@@ -611,6 +990,96 @@ export default function SupplierDetailPage() {
               )}
             </DetailPanel>
           )}
+
+          <DetailPanel title="Compliance documents">
+            <div className="space-y-4">
+              <p className="text-secondary">
+                Trade licenses, VAT certificates, signed vendor agreements, and supplier rate cards.
+              </p>
+              {canEdit && (
+                <FileUpload
+                  label="Upload compliance document"
+                  value={[]}
+                  disabled={attachmentPending}
+                  onChange={(files) => {
+                    const first = files[0];
+                    if (first) void handleUploadAttachment(first);
+                  }}
+                />
+              )}
+              <DataTable<SupplierAttachment>
+                mode="client"
+                variant="embedded"
+                label="Compliance documents"
+                itemLabel={["document", "documents"]}
+                data={attachments}
+                loading={attachmentsQuery.isPending}
+                error={
+                  attachmentsQuery.isError
+                    ? safeMessage(attachmentsQuery.error)
+                    : undefined
+                }
+                onRetry={() => void attachmentsQuery.refetch()}
+                emptyTitle="No compliance documents"
+                emptyDescription="Upload trade licenses, VAT certificates, or agreements for this supplier."
+                getRowId={(r) => String(r.id)}
+                columns={[
+                  tableTextColumn({
+                    id: "filename",
+                    header: "File",
+                    accessorKey: "filename",
+                  }),
+                  tableTokenColumn({
+                    id: "size_bytes",
+                    header: "Size",
+                    accessorKey: "size_bytes",
+                    cell: ({ row }) => formatFileSize(row.original.size_bytes),
+                  }),
+                  tableTokenColumn({
+                    id: "created_at",
+                    header: "Uploaded",
+                    accessorKey: "created_at",
+                    cell: ({ row }) => (
+                      <DateText value={row.original.created_at.slice(0, 10)} />
+                    ),
+                  }),
+                  {
+                    id: "actions",
+                    header: "",
+                    cell: ({ row }) => (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() =>
+                            void handleDownloadAttachment(row.original)
+                          }
+                        >
+                          <Download size={14} aria-hidden="true" />
+                          Download
+                        </Button>
+                        {canEdit && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            disabled={attachmentPending}
+                            aria-label={`Delete ${row.original.filename}`}
+                            onClick={() =>
+                              void handleDeleteAttachment(row.original)
+                            }
+                          >
+                            <Trash2 size={14} aria-hidden="true" />
+                          </Button>
+                        )}
+                      </div>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          </DetailPanel>
         </TabsContent>
       </RecordPage>
 
@@ -648,15 +1117,42 @@ export default function SupplierDetailPage() {
                 id="bill-date"
                 type="date"
                 value={billDate}
-                onChange={(e) => setBillDate(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setBillDate(next);
+                  if (!billDueTouched) {
+                    setBillDueDate(
+                      addCalendarDays(next, supplier.payment_terms_days ?? 30),
+                    );
+                  }
+                }}
               />
             </FormField>
-            <FormField label="Supplier bill #">
+            <FormField label="Due date">
+              <Input
+                id="bill-due-date"
+                type="date"
+                value={billDueDate}
+                onChange={(e) => {
+                  setBillDueTouched(true);
+                  setBillDueDate(e.target.value);
+                }}
+              />
+            </FormField>
+            <FormField label="Internal reference #">
               <Input
                 id="bill-ref"
                 value={billRef}
                 onChange={(e) => setBillRef(e.target.value)}
                 placeholder="Auto if empty"
+              />
+            </FormField>
+            <FormField label="Vendor invoice #">
+              <Input
+                id="bill-vendor-invoice-no"
+                value={billVendorInvoiceNo}
+                onChange={(e) => setBillVendorInvoiceNo(e.target.value)}
+                placeholder="Supplier's invoice number"
               />
             </FormField>
           </div>
@@ -951,6 +1447,349 @@ export default function SupplierDetailPage() {
           </FormField>
         </div>
       </Dialog>
+
+      {selectedEntry && (
+        <Dialog
+          open
+          size="lg"
+          onOpenChange={(open) => {
+            if (!open) {
+              setSelectedEntry(null);
+              setEntryEditing(false);
+            }
+          }}
+          title={
+            selectedEntry.entry_type === "BILL"
+              ? `Purchase bill ${selectedEntry.reference_no}`
+              : `Supplier payment ${selectedEntry.reference_no}`
+          }
+          description={
+            selectedEntry.status === "VOID"
+              ? "This ledger entry has been voided and is excluded from totals."
+              : "Inspect itemized bill lines, edit dates/references, or void this entry."
+          }
+          footer={
+            entryEditing ? (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setEntryEditing(false)}
+                >
+                  Cancel edit
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  pending={action.pending}
+                  onClick={() => void handleUpdateEntry()}
+                >
+                  Save changes
+                </Button>
+              </>
+            ) : (
+              <>
+                {canEdit && selectedEntry.status !== "VOID" && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setConfirmVoidEntry(selectedEntry)}
+                    >
+                      Void entry
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setEntryEditing(true)}
+                    >
+                      <Pencil size={15} aria-hidden="true" />
+                      Edit details
+                    </Button>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => setSelectedEntry(null)}
+                >
+                  Close
+                </Button>
+              </>
+            )
+          }
+        >
+          <div className="space-y-4">
+            {editEntryError && (
+              <InlineAlert tone="error">{editEntryError}</InlineAlert>
+            )}
+            {entryEditing ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField label="Entry date" required>
+                    <Input
+                      id="edit-entry-date"
+                      type="date"
+                      value={editEntryDate}
+                      onChange={(e) => setEditEntryDate(e.target.value)}
+                    />
+                  </FormField>
+                  {selectedEntry.entry_type === "BILL" && (
+                    <FormField label="Due date">
+                      <Input
+                        id="edit-entry-due-date"
+                        type="date"
+                        value={editDueDate}
+                        onChange={(e) => setEditDueDate(e.target.value)}
+                      />
+                    </FormField>
+                  )}
+                  <FormField label="Reference #">
+                    <Input
+                      id="edit-entry-ref"
+                      value={editReferenceNo}
+                      onChange={(e) => setEditReferenceNo(e.target.value)}
+                    />
+                  </FormField>
+                  {selectedEntry.entry_type === "BILL" ? (
+                    <FormField label="Vendor invoice #">
+                      <Input
+                        id="edit-entry-vendor-inv"
+                        value={editVendorInvoiceNo}
+                        onChange={(e) =>
+                          setEditVendorInvoiceNo(e.target.value)
+                        }
+                      />
+                    </FormField>
+                  ) : (
+                    <FormField label="Payment method">
+                      <Select
+                        id="edit-entry-method"
+                        value={editMethod}
+                        onChange={(e) => setEditMethod(e.target.value)}
+                      >
+                        <option value="bank">Bank transfer</option>
+                        <option value="cash">Cash</option>
+                        <option value="upi">UPI</option>
+                        <option value="card">Card</option>
+                      </Select>
+                    </FormField>
+                  )}
+                </div>
+                {selectedEntry.entry_type === "BILL" &&
+                  modules.includes("projects") && (
+                    <FormField label="Project">
+                      <Select
+                        id="edit-entry-project"
+                        value={editProjectId}
+                        onChange={(e) => setEditProjectId(e.target.value)}
+                      >
+                        <option value="">No project</option>
+                        {(projectsQuery.data ?? []).map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </FormField>
+                  )}
+                <FormField label="Note">
+                  <Input
+                    id="edit-entry-note"
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                  />
+                </FormField>
+              </div>
+            ) : (
+              <>
+                <DetailGrid
+                  aria-label="Ledger entry details"
+                  items={[
+                    {
+                      label: "Entry date",
+                      value: <DateText value={selectedEntry.entry_date} />,
+                    },
+                    ...(selectedEntry.entry_type === "BILL"
+                      ? [
+                          {
+                            label: "Due date",
+                            value: selectedEntry.due_date ? (
+                              <DateText value={selectedEntry.due_date} />
+                            ) : (
+                              "—"
+                            ),
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                    { label: "Reference #", value: selectedEntry.reference_no },
+                    ...(metaString(selectedEntry.meta_json, "vendor_invoice_no")
+                      ? [
+                          {
+                            label: "Vendor invoice #",
+                            value: metaString(
+                              selectedEntry.meta_json,
+                              "vendor_invoice_no",
+                            ),
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                    {
+                      label: "Total amount",
+                      value: (
+                        <MoneyText
+                          minor={selectedEntry.amount_minor}
+                          currency={currency}
+                        />
+                      ),
+                    },
+                    ...(selectedEntry.tax_minor
+                      ? [
+                          {
+                            label: `Tax (${selectedEntry.tax_rate ?? 0}%)`,
+                            value: (
+                              <MoneyText
+                                minor={selectedEntry.tax_minor}
+                                currency={currency}
+                              />
+                            ),
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                    ...(selectedEntry.entry_type === "BILL" &&
+                    selectedEntry.status !== "VOID"
+                      ? [
+                          {
+                            label: "Remaining unpaid",
+                            value: (
+                              <MoneyText
+                                minor={selectedEntry.unpaid_minor ?? 0}
+                                currency={currency}
+                              />
+                            ),
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                    ...(selectedEntry.method
+                      ? [
+                          {
+                            label: "Payment method",
+                            value:
+                              PAYMENT_METHOD_LABELS[selectedEntry.method] ??
+                              selectedEntry.method,
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                    ...(selectedEntry.note
+                      ? [
+                          {
+                            label: "Note",
+                            value: selectedEntry.note,
+                          } satisfies DetailGridItem,
+                        ]
+                      : []),
+                  ]}
+                />
+                {readEntryLines(selectedEntry.items_json).length > 0 && (
+                  <div className="space-y-2">
+                    <DataTable<ParsedBillLine>
+                      mode="client"
+                      variant="embedded"
+                      label="Bill items"
+                      itemLabel={["item", "items"]}
+                      data={readEntryLines(selectedEntry.items_json)}
+                      getRowId={(row) => row.id}
+                      columns={[
+                        tableTextColumn({
+                          id: "description",
+                          header: "Description",
+                          accessorKey: "description",
+                        }),
+                        tableTokenColumn({
+                          id: "quantity",
+                          header: "Qty",
+                          accessorKey: "quantity",
+                          cell: ({ row }) =>
+                            formatNumber(row.original.quantity, {
+                              maximumFractionDigits: 3,
+                            }),
+                        }),
+                        tableAmountColumn({
+                          id: "unit_cost_minor",
+                          header: "Unit cost",
+                          accessorKey: "unit_cost_minor",
+                          cell: ({ row }) => (
+                            <CurrencyAmount
+                              minor={row.original.unit_cost_minor}
+                              currency={currency}
+                            />
+                          ),
+                        }),
+                        tableAmountColumn({
+                          id: "line_total_minor",
+                          header: "Line total",
+                          accessorFn: (row) =>
+                            Math.round(row.quantity * row.unit_cost_minor),
+                          cell: ({ row }) => (
+                            <CurrencyAmount
+                              minor={Math.round(
+                                row.original.quantity *
+                                  row.original.unit_cost_minor,
+                              )}
+                              currency={currency}
+                            />
+                          ),
+                        }),
+                      ]}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </Dialog>
+      )}
+
+      {confirmVoidEntry && (
+        <ConfirmDialog
+          open
+          title={`Void ${confirmVoidEntry.reference_no}?`}
+          description={
+            confirmVoidEntry.entry_type === "BILL"
+              ? "Voiding this purchase bill reverses any linked inventory stock receipts and excludes the bill from payable balances."
+              : "Voiding this payment restores the supplier's open payable balance."
+          }
+          confirmLabel="Void entry"
+          onOpenChange={(open) => {
+            if (!open) setConfirmVoidEntry(null);
+          }}
+          onConfirm={async () => {
+            try {
+              const updated = await suppliersApi.voidEntry(
+                store.api,
+                context,
+                id,
+                confirmVoidEntry.id,
+              );
+              await Promise.all(
+                supplierResources.map((r) =>
+                  queryClient.invalidateQueries({
+                    queryKey: queryKey(context, r),
+                  }),
+                ),
+              );
+              const refreshed = updated.entries.find(
+                (e) => e.id === confirmVoidEntry.id,
+              );
+              setSelectedEntry(refreshed ?? null);
+              setConfirmVoidEntry(null);
+              toast?.notify({ tone: "success", title: "Entry voided" });
+            } catch (err) {
+              throw new Error(safeMessage(err), { cause: err });
+            }
+          }}
+        />
+      )}
 
       {editOpen && (
         <SupplierDialog

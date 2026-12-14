@@ -1,221 +1,39 @@
 import { SettingsSection } from "../../layouts";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RefreshCw, Mail, Copy, Check, X } from "lucide-react";
+import { Link2, RefreshCw } from "lucide-react";
 import { localCalendarDate } from "../../domain/dates";
 import {
   Badge,
   Button,
   DataTable,
   DateText,
+  Dialog,
   EmptyState,
-  FilterField,
-  InlineAlert,
   FormField,
+  InlineAlert,
   Input,
-  RowActions,
   Select,
-  StatusBadge,
   tableTextColumn,
   tableTokenColumn,
-  type RowActionItem,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
-import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
+import { communicationsApi, type ShareLinkRow } from "../../api/communications";
 import { safeMessage } from "../../api/errors";
-import type { NotificationDraft } from "../../api/resource-schemas";
-
-export function NotificationsSection() {
-  const { store } = useAuth();
-  const { context, role } = useWorkspace();
-  const action = useResourceAction();
-  const [status, setStatus] = useState("pending");
-
-  const query = useQuery({
-    queryKey: queryKey(context, "notifications", status),
-    queryFn: ({ signal }) =>
-      settingsApi.notifications(store.api, context, status, signal),
-    retry: false,
-  });
-
-  const columns: ColumnDef<NotificationDraft>[] = [
-    tableTextColumn({
-      accessorKey: "title",
-      header: "Title",
-      cell: ({ row }) => (
-        <span className="font-medium">{row.original.title}</span>
-      ),
-    }),
-    tableTextColumn({
-      accessorKey: "body",
-      header: "Message",
-      cell: ({ row }) => <span>{row.original.body}</span>,
-    }),
-    tableTextColumn({
-      accessorKey: "recipient",
-      header: "Recipient",
-      cell: ({ row }) => (
-        <div className="settings-icon-text">
-          <code>{row.original.recipient}</code>
-          {row.original.recipient && (
-            <a
-              href={`mailto:${encodeURIComponent(row.original.recipient)}?subject=${encodeURIComponent(row.original.title)}`}
-              aria-label="Open email"
-            >
-              Open email
-            </a>
-          )}
-        </div>
-      ),
-    }),
-    tableTokenColumn({
-      accessorKey: "status",
-      header: "Status",
-      cell: ({ row }) => (
-        <StatusBadge domain="notification" value={row.original.status} />
-      ),
-    }),
-    tableTokenColumn(
-      {
-        id: "actions",
-        header: "Actions",
-        enableSorting: false,
-        cell: ({ row }) => {
-        const draft = row.original;
-        const decide = (decision: "approve" | "dismiss", message: string) =>
-          void action.run(
-            () =>
-              settingsApi.decideNotification(
-                store.api,
-                context,
-                draft.id,
-                decision,
-              ),
-            ["notifications"],
-            message,
-          );
-        const reviewable = draft.status === "pending" && canManage(role);
-        const items: RowActionItem[] = [
-          ...(reviewable
-            ? [
-                {
-                  label: "Dismiss",
-                  icon: <X />,
-                  disabled: action.pending,
-                  disabledReason: "Another action is in progress.",
-                  onSelect: () => decide("dismiss", "Dismissal recorded."),
-                },
-              ]
-            : []),
-          {
-            label: "Copy draft message",
-            icon: <Copy />,
-            onSelect: () =>
-              void action.run(
-                () =>
-                  navigator.clipboard.writeText(
-                    draft.title + "\n\n" + draft.body,
-                  ),
-                [],
-                "Copied to clipboard.",
-              ),
-          },
-          {
-            label: "Open in email app",
-            icon: <Mail />,
-            href:
-              "mailto:" +
-              encodeURIComponent(draft.recipient) +
-              "?subject=" +
-              encodeURIComponent(draft.title) +
-              "&body=" +
-              encodeURIComponent(draft.body),
-          },
-        ];
-        return (
-          <RowActions
-            subject={draft.title}
-            primary={
-              reviewable
-                ? {
-                    label: "Approve",
-                    icon: <Check />,
-                    disabled: action.pending,
-                    disabledReason: "Another action is in progress.",
-                    onSelect: () => decide("approve", "Approval recorded."),
-                  }
-                : undefined
-            }
-            items={items}
-          />
-        );
-      },
-      },
-      "actions",
-    ),
-  ];
-
-  return (
-    <div className="settings-section-stack">
-      <SettingsSection
-        title="Notification drafts"
-        description="Review and authorize transactional notification drafts before dispatching."
-        actions={
-          <div className="settings-inline-actions">
-            <FilterField label="Status">
-              <Select
-                value={status}
-                onChange={(e) => setStatus(e.target.value)}
-              >
-                <option value="pending">Pending Drafts</option>
-                <option value="approved">Approved</option>
-                <option value="dismissed">Dismissed</option>
-              </Select>
-            </FilterField>
-            <Button variant="secondary" onClick={() => void query.refetch()}>
-              <RefreshCw aria-hidden="true" /> Refresh
-            </Button>
-          </div>
-        }
-      >
-        {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-
-        {query.isSuccess && query.data.length === 0 ? (
-          <div className="settings-empty" role="status">
-            <EmptyState
-              title={`No ${status} notification drafts.`}
-              description="New drafts appear here for review before they are sent."
-            />
-          </div>
-        ) : (
-          <DataTable
-            mode="client"
-            label="Notification Drafts"
-            data={query.data ?? []}
-            columns={columns}
-            getRowId={(r) => String(r.id)}
-            loading={query.isPending}
-            error={query.isError ? safeMessage(query.error) : undefined}
-            onRetry={() => void query.refetch()}
-          />
-        )}
-        <p className="settings-muted">
-          Showing up to 100 recent notifications for status:{" "}
-          <strong>{status}</strong>.
-        </p>
-      </SettingsSection>
-    </div>
-  );
-}
+import { ExportButton } from "../exports/public";
 
 export function SecuritySection() {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
+  const queryClient = useQueryClient();
+  const [linksOpen, setLinksOpen] = useState(false);
+  const [revokingId, setRevokingId] = useState<number | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
   // Local calendar dates (YYYY-MM-DD) for the default range: the last 30 days up to today.
   const [since, setSince] = useState<string>(() =>
     localCalendarDate(new Date(Date.now() - 30 * 86400000)),
@@ -239,6 +57,29 @@ export function SecuritySection() {
       settingsApi.events(store.api, context, filters, signal),
     retry: false,
   });
+
+  const shareLinksQuery = useQuery({
+    queryKey: queryKey(context, "share-links", "all"),
+    queryFn: ({ signal }) =>
+      communicationsApi.listAllShareLinks(store.api, context, signal),
+    enabled: linksOpen && canManage(role),
+    retry: false,
+  });
+
+  async function handleRevokeShareLink(linkId: number) {
+    setRevokeError(null);
+    setRevokingId(linkId);
+    try {
+      await communicationsApi.revokeShareLink(store.api, context, linkId);
+      await queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links"),
+      });
+    } catch (err) {
+      setRevokeError(safeMessage(err));
+    } finally {
+      setRevokingId(null);
+    }
+  }
 
   const columns: ColumnDef<NonNullable<typeof query.data>[number]>[] = [
     tableTokenColumn({
@@ -372,16 +213,144 @@ export function SecuritySection() {
 
         <div className="settings-toolbar settings-muted">
           <span>Showing up to 200 events within the selected range.</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void query.refetch()}
-          >
-            <RefreshCw aria-hidden="true" />
-            Refresh Audit Trail
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ExportButton
+              label="Export audit CSV"
+              spec={{
+                route: "events/export",
+                query: {
+                  event_type: eventType || undefined,
+                  since,
+                  until,
+                },
+                name: "audit-events",
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void query.refetch()}
+            >
+              <RefreshCw aria-hidden="true" />
+              Refresh Audit Trail
+            </Button>
+          </div>
         </div>
       </SettingsSection>
+
+      {canManage(role) && (
+        <SettingsSection
+          title="Portal Share Links"
+          description="Audit active customer portal links for quotes, invoices, and statements, and revoke access anytime."
+        >
+          <div className="settings-toolbar">
+            <span className="settings-muted">
+              Manage external customer links across the organization.
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setLinksOpen(true)}
+            >
+              <Link2 aria-hidden="true" />
+              Manage portal share links
+            </Button>
+          </div>
+        </SettingsSection>
+      )}
+
+      <Dialog
+        open={linksOpen}
+        size="lg"
+        onOpenChange={setLinksOpen}
+        title="Customer Portal Share Links"
+        description="View issued share links and immediately revoke external access if a link was shared mistakenly."
+        footer={
+          <Button type="button" onClick={() => setLinksOpen(false)}>
+            Close
+          </Button>
+        }
+      >
+        <div className="space-y-3">
+          {revokeError && <InlineAlert tone="error">{revokeError}</InlineAlert>}
+          <DataTable<ShareLinkRow>
+            mode="client"
+            variant="embedded"
+            label="Portal share links"
+            itemLabel={["link", "links"]}
+            data={shareLinksQuery.data ?? []}
+            loading={shareLinksQuery.isPending}
+            error={
+              shareLinksQuery.isError
+                ? safeMessage(shareLinksQuery.error)
+                : undefined
+            }
+            onRetry={() => void shareLinksQuery.refetch()}
+            emptyTitle="No portal share links"
+            emptyDescription="Links created when sharing invoices, quotes, or statements appear here."
+            getRowId={(r) => String(r.id)}
+            columns={[
+              tableTextColumn({
+                id: "target",
+                header: "Shared record",
+                cell: ({ row }) =>
+                  `${row.original.entity_type} · ${row.original.entity_label || `#${row.original.entity_id}`}`,
+              }),
+              tableTokenColumn({
+                id: "status",
+                header: "Status",
+                cell: ({ row }) => {
+                  if (row.original.revoked_at) {
+                    return <Badge tone="danger">Revoked</Badge>;
+                  }
+                  return <Badge tone="success">Active</Badge>;
+                },
+              }),
+              tableTokenColumn({
+                id: "expires_at",
+                header: "Expires",
+                cell: ({ row }) =>
+                  row.original.expires_at ? (
+                    <DateText value={row.original.expires_at} />
+                  ) : (
+                    "Never"
+                  ),
+              }),
+              tableTokenColumn({
+                id: "last_viewed_at",
+                header: "Last viewed",
+                cell: ({ row }) =>
+                  row.original.last_viewed_at ? (
+                    <DateText
+                      value={row.original.last_viewed_at}
+                      kind="timestamp"
+                    />
+                  ) : (
+                    "Never"
+                  ),
+              }),
+              {
+                id: "actions",
+                header: "",
+                cell: ({ row }) =>
+                  !row.original.revoked_at ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      pending={revokingId === row.original.id}
+                      onClick={() =>
+                        void handleRevokeShareLink(row.original.id)
+                      }
+                    >
+                      Revoke
+                    </Button>
+                  ) : null,
+              },
+            ]}
+          />
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -1,6 +1,13 @@
-import { useMemo, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CheckCircle2, CreditCard, ShieldCheck, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  CreditCard,
+  Download,
+  Printer,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import {
   Badge,
   Button,
@@ -19,7 +26,9 @@ import {
   tableTokenColumn,
 } from "../../design-system";
 import type { PortalPaymentRow, QuoteResponseRow } from "../../api/communications";
+import { safeMessage } from "../../api/errors";
 import { PortalBankCard } from "./portal-bank-card";
+import { downloadPortalDocumentPdf } from "./portal-pdf";
 import {
   extractDocumentMetadata,
   extractTaxSlabs,
@@ -117,6 +126,8 @@ export function PortalDocumentView({
   onRespond: (decision: "accepted" | "rejected") => Promise<void>;
   onStartPay: () => Promise<void>;
 }) {
+  const [pdfPending, setPdfPending] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const orgName = strVal(organization, "name", "Organization");
   const orgTaxId = strVal(organization, "tax_id");
   const orgAddress = strVal(organization, "address");
@@ -550,6 +561,43 @@ export function PortalDocumentView({
       </div>
 
       <aside className="portal-action-rail space-y-4">
+        <div className="portal-rail-card portal-no-print space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="flex-1"
+              pending={pdfPending}
+              onClick={() => {
+                setPdfError(null);
+                setPdfPending(true);
+                void downloadPortalDocumentPdf({
+                  doc,
+                  organization,
+                  clientTaxId: clientTaxId ?? undefined,
+                  paidMinor: effectivePaidMinor,
+                })
+                  .catch((err) => setPdfError(safeMessage(err)))
+                  .finally(() => setPdfPending(false));
+              }}
+            >
+              <Download aria-hidden="true" />
+              Download PDF
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => window.print()}
+            >
+              <Printer aria-hidden="true" />
+              Print
+            </Button>
+          </div>
+          {pdfError && <p className="text-xs text-danger">{pdfError}</p>}
+        </div>
+
         {docKind === "invoice" && (
           <div className="portal-rail-card space-y-3">
             <div className="space-y-1">

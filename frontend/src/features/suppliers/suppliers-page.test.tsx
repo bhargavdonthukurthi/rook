@@ -194,6 +194,9 @@ describe("SupplierDetailPage RecordPage & sensitive masking", () => {
       http.get(`${base}/organizations/:id/items`, () =>
         HttpResponse.json({ data: [], total: 0, limit: 200, offset: 0 }),
       ),
+      http.get(`${base}/organizations/:id/suppliers/11/attachments`, () =>
+        HttpResponse.json([]),
+      ),
       http.get(`${base}/organizations/:id/suppliers/11`, () =>
         HttpResponse.json({
           supplier: {

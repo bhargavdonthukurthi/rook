@@ -14,17 +14,18 @@ use crate::{
     db::portal::{
         CreateShareLinkPayload, QuoteRespondPayload, create_share_link,
         create_stripe_checkout_session, get_public_portal, get_public_portal_logo,
-        handle_stripe_webhook, list_share_links, respond_to_public_quote, revoke_share_link,
+        handle_stripe_webhook, list_all_org_share_links, list_share_links,
+        respond_to_public_quote, revoke_share_link,
     },
     error::AppError,
     routes::documents::document_module,
     state::AppState,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct ShareLinksQuery {
-    pub entity_type: String,
-    pub entity_id: i64,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<i64>,
 }
 
 pub async fn list_org_share_links(
@@ -33,21 +34,30 @@ pub async fn list_org_share_links(
     Query(q): Query<ShareLinksQuery>,
 ) -> Result<Json<Vec<JsonValue>>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    if q.entity_type == "document" {
-        let doc = find_by_id(&conn, ctx.org_id, q.entity_id)
-            .await?
-            .ok_or(AppError::ResourceNotFound)?;
-        let kind = doc
-            .get("kind")
-            .and_then(|v| v.as_str())
-            .unwrap_or("invoice");
-        ctx.require_module(&conn, document_module(kind)).await?;
-    } else {
-        ctx.require_module(&conn, "clients").await?;
+    match (q.entity_type.as_deref(), q.entity_id) {
+        (Some(entity_type), Some(entity_id)) => {
+            ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+            if entity_type == "document" {
+                let doc = find_by_id(&conn, ctx.org_id, entity_id)
+                    .await?
+                    .ok_or(AppError::ResourceNotFound)?;
+                let kind = doc
+                    .get("kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("invoice");
+                ctx.require_module(&conn, document_module(kind)).await?;
+            } else {
+                ctx.require_module(&conn, "clients").await?;
+            }
+            let rows = list_share_links(&conn, ctx.org_id, entity_type, entity_id).await?;
+            Ok(Json(rows))
+        }
+        _ => {
+            ctx.require_role(&["owner", "admin"])?;
+            let rows = list_all_org_share_links(&conn, ctx.org_id).await?;
+            Ok(Json(rows))
+        }
     }
-    let rows = list_share_links(&conn, ctx.org_id, &q.entity_type, q.entity_id).await?;
-    Ok(Json(rows))
 }
 
 pub async fn create_org_share_link(

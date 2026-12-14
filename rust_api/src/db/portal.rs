@@ -169,6 +169,32 @@ pub async fn list_share_links(
     Ok(out)
 }
 
+pub async fn list_all_org_share_links(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<Vec<JsonValue>, AppError> {
+    let mut rows = conn
+        .query(
+            r#"SELECT l.id, l.org_id, l.entity_type, l.entity_id, l.allow_payment,
+                      l.expires_at, l.revoked_at, l.last_viewed_at, l.created_at,
+                      CASE
+                          WHEN l.entity_type = 'document' THEN COALESCE((SELECT d.reference FROM documents d WHERE d.org_id = l.org_id AND d.id = l.entity_id), '')
+                          ELSE COALESCE((SELECT c.name FROM clients c WHERE c.org_id = l.org_id AND c.id = l.entity_id), '')
+                      END AS entity_label
+               FROM document_share_links l
+               WHERE l.org_id = ?
+               ORDER BY l.id DESC
+               LIMIT 200"#,
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
 pub async fn list_quote_responses(
     conn: &Connection,
     org_id: i64,

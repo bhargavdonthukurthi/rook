@@ -69,7 +69,7 @@ function activityRoute(
   if ((entityType === "contract" || entityType === "contracts" || entityType === "contract_change_order" || entityType === "contract_change_orders") && modules.includes("projects"))
     return `${base}/projects`;
   if (entityType === "letter" || entityType === "letters") {
-    if (modules.includes("letters")) return `${base}/letters/${entityId}`;
+    if (modules.includes("letters")) return `${base}/letters`;
   }
   if (
     (entityType === "project" ||
@@ -86,8 +86,8 @@ function activityRoute(
     return `${base}/timesheets`;
   if (entityType === "employee" && modules.includes("employees"))
     return `${base}/employees/${entityId}`;
-  if (eventType.startsWith("org.") && modules.includes("settings"))
-    return `${base}/settings/organization`;
+  if (eventType.startsWith("org."))
+    return `${base}/settings/profile`;
   return null;
 }
 

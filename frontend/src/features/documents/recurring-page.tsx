@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Play, Plus, Repeat, Trash2 } from "lucide-react";
+import { Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import {
   Badge,
   Breadcrumbs,
@@ -28,7 +28,11 @@ import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
-import { useClients, useResourceAction } from "../../api/resource-hooks";
+import {
+  useClients,
+  useProjects,
+  useResourceAction,
+} from "../../api/resource-hooks";
 import {
   recurringApi,
   useRecurringSchedules,
@@ -36,10 +40,16 @@ import {
 } from "../../api/recurring";
 import { ListPage } from "../../layouts";
 
+type DraftLine = {
+  description: string;
+  quantity: string;
+  unit_price_minor: number | null;
+};
+
 export default function RecurringInvoicesPage() {
   const navigate = useNavigate();
   const { store } = useAuth();
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   const toast = useOptionalToast();
   const currency = organization.currency;
   const canEdit = canEditNonRetail(role);
@@ -47,22 +57,70 @@ export default function RecurringInvoicesPage() {
 
   const query = useRecurringSchedules();
   const clientsQuery = useClients();
+  const projectsQuery = useProjects(modules.includes("projects"));
   const action = useResourceAction();
   const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
 
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<RecurringSchedule | null>(null);
   const [clientId, setClientId] = useState("");
+  const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
   const [frequency, setFrequency] = useState<"weekly" | "monthly" | "quarterly">(
     "monthly",
   );
   const [nextRunDate, setNextRunDate] = useState(String(today(organization)));
-  const [desc, setDesc] = useState("Monthly Retainer");
-  const [amount, setAmount] = useState<number | null>(null);
+  const [dueDays, setDueDays] = useState("30");
+  const [taxRate, setTaxRate] = useState("0");
+  const [note, setNote] = useState("");
+  const [lines, setLines] = useState<DraftLine[]>([
+    { description: "Monthly Retainer", quantity: "1", unit_price_minor: null },
+  ]);
   const [formError, setFormError] = useState<string | null>(null);
 
   const clients = clientsQuery.data ?? [];
+  const projects = projectsQuery.data ?? [];
   const rows = (query.data?.data ?? []).filter((row) => !row.archived_at);
+
+  function openCreateDialog() {
+    setEditing(null);
+    setClientId("");
+    setProjectId("");
+    setTitle("");
+    setFrequency("monthly");
+    setNextRunDate(String(today(organization)));
+    setDueDays("30");
+    setTaxRate("0");
+    setNote("");
+    setLines([
+      { description: "Monthly Retainer", quantity: "1", unit_price_minor: null },
+    ]);
+    setFormError(null);
+    setOpen(true);
+  }
+
+  function openEditDialog(sched: RecurringSchedule) {
+    setEditing(sched);
+    setClientId(String(sched.client_id));
+    setProjectId(sched.project_id ? String(sched.project_id) : "");
+    setTitle(sched.title);
+    setFrequency(sched.frequency);
+    setNextRunDate(sched.next_run_date);
+    setDueDays(String(sched.due_days ?? 30));
+    setTaxRate(String(sched.tax_rate ?? 0));
+    setNote(sched.note ?? "");
+    setLines(
+      sched.lines_json.length > 0
+        ? sched.lines_json.map((l) => ({
+            description: l.description,
+            quantity: String(l.quantity),
+            unit_price_minor: l.unit_price_minor,
+          }))
+        : [{ description: "", quantity: "1", unit_price_minor: null }],
+    );
+    setFormError(null);
+    setOpen(true);
+  }
 
   const columns = useMemo<ColumnDef<RecurringSchedule>[]>(
     () => [
@@ -70,6 +128,12 @@ export default function RecurringInvoicesPage() {
         id: "title",
         header: "Schedule",
         accessorKey: "title",
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2">
+            <span className="font-medium">{row.original.title}</span>
+            {!row.original.active && <Badge tone="neutral">Paused</Badge>}
+          </div>
+        ),
       }),
       tableTextColumn({
         id: "client_name",
@@ -110,41 +174,78 @@ export default function RecurringInvoicesPage() {
             return (
               <div className="flex items-center justify-end gap-1">
                 {canEdit && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="secondary"
-                    pending={action.pending}
-                    onClick={() => {
-                      void (async () => {
-                        let generatedId: number | null = null;
-                        let refNo = "";
-                        const ok = await action.run(
-                          async () => {
-                            const res = await recurringApi.generateNow(
+                  <>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="secondary"
+                      pending={action.pending}
+                      onClick={() => {
+                        void (async () => {
+                          let generatedId: number | null = null;
+                          let refNo = "";
+                          const ok = await action.run(
+                            async () => {
+                              const res = await recurringApi.generateNow(
+                                store.api,
+                                context,
+                                item.id,
+                              );
+                              generatedId = res.document_id;
+                              refNo = res.reference_no;
+                            },
+                            ["recurring-invoices", "documents"],
+                            "",
+                          );
+                          if (ok && generatedId) {
+                            toast?.notify({
+                              tone: "success",
+                              title: refNo
+                                ? `Draft ${refNo} created`
+                                : "Draft invoice created",
+                            });
+                            void navigate(
+                              `/org/${context.orgId}/invoices/${generatedId}`,
+                            );
+                          }
+                        })();
+                      }}
+                    >
+                      <Play size={12} aria-hidden="true" />
+                      Create draft
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`${item.active ? "Pause" : "Resume"} ${item.title}`}
+                      disabled={action.pending}
+                      onClick={() => {
+                        void action.run(
+                          () =>
+                            recurringApi.toggle(
                               store.api,
                               context,
                               item.id,
-                            );
-                            generatedId = res.document_id;
-                            refNo = res.reference_no;
-                          },
-                          ["recurring-invoices", "documents"],
-                          "",
+                              !item.active,
+                            ),
+                          ["recurring-invoices"],
+                          item.active ? "Schedule paused." : "Schedule resumed.",
                         );
-                        if (ok && generatedId) {
-                          toast?.notify({
-                            tone: "success",
-                            title: refNo ? `Draft ${refNo} created` : "Draft invoice created",
-                          });
-                          void navigate(`/org/${context.orgId}/invoices/${generatedId}`);
-                        }
-                      })();
-                    }}
-                  >
-                    <Play size={12} aria-hidden="true" />
-                    Create draft
-                  </Button>
+                      }}
+                    >
+                      <Pause size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Edit ${item.title}`}
+                      onClick={() => openEditDialog(item)}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                    </Button>
+                  </>
                 )}
                 {canDelete && (
                   <Button
@@ -167,45 +268,69 @@ export default function RecurringInvoicesPage() {
     [action, canDelete, canEdit, context, currency, navigate, store.api, toast],
   );
 
-  async function handleCreate() {
-    if (!clientId || !title.trim() || !desc.trim() || !amount || amount <= 0) {
-      setFormError("Client, title, description, and amount > 0 are required.");
+  async function handleSave() {
+    const validLines = lines
+      .map((l) => ({
+        description: l.description.trim(),
+        quantity: Number.parseFloat(l.quantity),
+        unit_price_minor: l.unit_price_minor ?? 0,
+      }))
+      .filter(
+        (l) =>
+          l.description.length > 0 &&
+          Number.isFinite(l.quantity) &&
+          l.quantity > 0 &&
+          l.unit_price_minor > 0,
+      );
+
+    if (!clientId || !title.trim() || validLines.length === 0) {
+      setFormError(
+        "Client, title, and at least one line with quantity and price > 0 are required.",
+      );
       return;
     }
+    const parsedDue = Number.parseInt(dueDays, 10);
+    const parsedTax = Number.parseFloat(taxRate);
     setFormError(null);
+
+    const payload = {
+      client_id: Number(clientId),
+      project_id: projectId ? Number(projectId) : undefined,
+      title: title.trim(),
+      frequency,
+      next_run_date: nextRunDate,
+      due_days: Number.isFinite(parsedDue) && parsedDue >= 0 ? parsedDue : 30,
+      tax_rate: Number.isFinite(parsedTax) && parsedTax >= 0 ? parsedTax : 0,
+      lines: validLines,
+      note: note.trim(),
+    };
+
     const ok = await action.run(
       async () => {
-        await recurringApi.create(store.api, context, {
-          client_id: Number(clientId),
-          title: title.trim(),
-          frequency,
-          next_run_date: nextRunDate,
-          lines: [
-            {
-              description: desc.trim(),
-              quantity: 1,
-              unit_price_minor: amount,
-            },
-          ],
-        });
+        if (editing) {
+          await recurringApi.update(store.api, context, editing.id, payload);
+        } else {
+          await recurringApi.create(store.api, context, payload);
+        }
       },
       ["recurring-invoices"],
       "",
     );
     if (!ok) {
-      setFormError("Could not create recurring schedule.");
+      setFormError("Could not save recurring schedule.");
       return;
     }
-    toast?.notify({ tone: "success", title: "Recurring schedule saved" });
-    setTitle("");
-    setAmount(null);
+    toast?.notify({
+      tone: "success",
+      title: editing ? "Recurring schedule updated" : "Recurring schedule saved",
+    });
     setOpen(false);
   }
 
   return (
     <ListPage
       title="Recurring Invoices & Retainers"
-      description="Define repeating billing schedules and issue draft invoices in one click."
+      description="Automate repeating retainer and maintenance billing schedules. Due active schedules generate draft invoices daily."
       breadcrumbs={
         <Breadcrumbs
           bare
@@ -225,7 +350,7 @@ export default function RecurringInvoicesPage() {
               <Button
                 type="button"
                 variant="primary"
-                onClick={() => setOpen(true)}
+                onClick={openCreateDialog}
               >
                 <Plus size={16} aria-hidden="true" />
                 New schedule
@@ -254,9 +379,14 @@ export default function RecurringInvoicesPage() {
 
       <Dialog
         open={open}
+        size="lg"
         onOpenChange={setOpen}
-        title="New recurring invoice schedule"
-        description="Create a repeating retainer or maintenance billing schedule."
+        title={
+          editing
+            ? `Edit ${editing.title}`
+            : "New recurring invoice schedule"
+        }
+        description="Configure repeating billing terms, tax rate, and line items."
         footer={
           <>
             <Button
@@ -270,7 +400,7 @@ export default function RecurringInvoicesPage() {
               type="button"
               variant="primary"
               pending={action.pending}
-              onClick={() => void handleCreate()}
+              onClick={() => void handleSave()}
             >
               <Repeat size={15} aria-hidden="true" />
               Save schedule
@@ -280,27 +410,27 @@ export default function RecurringInvoicesPage() {
       >
         <div className="space-y-4">
           {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
-          <FormField label="Client" required>
-            <Select
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-            >
-              <option value="">Select client</option>
-              {clients.map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
-          <FormField label="Schedule title" required>
-            <Input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Monthly Support Retainer"
-            />
-          </FormField>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField label="Client" required>
+              <Select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+              >
+                <option value="">Select client</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField label="Schedule title" required>
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Monthly Support Retainer"
+              />
+            </FormField>
             <FormField label="Frequency">
               <Select
                 value={frequency}
@@ -322,19 +452,137 @@ export default function RecurringInvoicesPage() {
                 onChange={(e) => setNextRunDate(e.target.value)}
               />
             </FormField>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Line description" required>
-              <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
+            <FormField label="Payment due days">
+              <Input
+                type="number"
+                min="0"
+                value={dueDays}
+                onChange={(e) => setDueDays(e.target.value)}
+              />
             </FormField>
-            <FormField label="Amount" required>
-              <MoneyInput
-                currency={currency}
-                value={amount}
-                onChange={setAmount}
+            <FormField label="Tax rate (%)">
+              <Input
+                type="number"
+                min="0"
+                step="any"
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
               />
             </FormField>
           </div>
+          {modules.includes("projects") && (
+            <FormField label="Project (optional)">
+              <Select
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                <option value="">No project</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
+          <div className="space-y-2">
+            {lines.map((line, idx) => (
+              <div
+                key={idx}
+                className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end"
+              >
+                <div className="md:col-span-6">
+                  <FormField label={idx === 0 ? "Line description" : ""}>
+                    <Input
+                      value={line.description}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, description: e.target.value }
+                              : row,
+                          ),
+                        )
+                      }
+                      placeholder="Service or retainer description"
+                    />
+                  </FormField>
+                </div>
+                <div className="md:col-span-2">
+                  <FormField label={idx === 0 ? "Qty" : ""}>
+                    <Input
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      value={line.quantity}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, quantity: e.target.value }
+                              : row,
+                          ),
+                        )
+                      }
+                    />
+                  </FormField>
+                </div>
+                <div className="md:col-span-3">
+                  <FormField label={idx === 0 ? "Unit price" : ""}>
+                    <MoneyInput
+                      currency={currency}
+                      value={line.unit_price_minor}
+                      onChange={(val) =>
+                        setLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, unit_price_minor: val }
+                              : row,
+                          ),
+                        )
+                      }
+                    />
+                  </FormField>
+                </div>
+                <div className="md:col-span-1 flex justify-end">
+                  {lines.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Remove line"
+                      onClick={() =>
+                        setLines((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() =>
+                setLines((prev) => [
+                  ...prev,
+                  { description: "", quantity: "1", unit_price_minor: null },
+                ])
+              }
+            >
+              <Plus size={14} aria-hidden="true" />
+              Add line
+            </Button>
+          </div>
+          <FormField label="Invoice note (optional)">
+            <Input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Optional payment or scope notes"
+            />
+          </FormField>
         </div>
       </Dialog>
 

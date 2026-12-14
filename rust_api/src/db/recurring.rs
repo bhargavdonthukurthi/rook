@@ -385,3 +385,126 @@ pub async fn generate_invoice_now(
         "reference_no": ref_no,
     }))
 }
+
+pub async fn update_recurring(
+    db: &Connection,
+    org_id: i64,
+    id: i64,
+    payload: CreateRecurringPayload,
+) -> Result<Value, AppError> {
+    let title = payload.title.trim();
+    if title.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Title is required".to_string(),
+        ));
+    }
+    if payload.lines.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Add at least one line item".to_string(),
+        ));
+    }
+    if !matches!(
+        payload.frequency.as_str(),
+        "weekly" | "monthly" | "quarterly"
+    ) {
+        return Err(AppError::UnprocessableEntity(
+            "Frequency must be weekly, monthly, or quarterly".to_string(),
+        ));
+    }
+    crate::db::verify_child(db, org_id, "clients", payload.client_id).await?;
+    if let Some(pid) = payload.project_id {
+        crate::db::verify_child(db, org_id, "projects", pid).await?;
+    }
+    let lines_json = serde_json::to_string(
+        &payload
+            .lines
+            .iter()
+            .map(|l| {
+                json!({
+                    "description": l.description.trim(),
+                    "quantity": l.quantity,
+                    "unit_price_minor": l.unit_price_minor,
+                })
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_string());
+
+    let affected = db
+        .execute(
+            r#"UPDATE recurring_schedules SET
+                client_id = ?, project_id = ?, title = ?, frequency = ?,
+                next_run_date = ?, due_days = ?, tax_rate = ?, lines_json = ?, note = ?
+               WHERE org_id = ? AND id = ?"#,
+            [
+                LibsqlValue::Integer(payload.client_id),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(title.to_string()),
+                LibsqlValue::Text(payload.frequency),
+                LibsqlValue::Text(payload.next_run_date.trim().to_string()),
+                LibsqlValue::Integer(payload.due_days.max(0)),
+                LibsqlValue::Real(payload.tax_rate.max(0.0)),
+                LibsqlValue::Text(lines_json),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(id),
+            ],
+        )
+        .await?;
+    if affected == 0 {
+        return Err(AppError::NotFound);
+    }
+    list_recurring(db, org_id).await
+}
+
+pub async fn process_due_recurring_schedules(
+    db: &Connection,
+    today_str: &str,
+) -> Result<usize, AppError> {
+    let mut rows = db
+        .query(
+            r#"SELECT r.id, r.org_id,
+                      COALESCE(
+                          r.created_by_user_id,
+                          (SELECT user_id FROM org_members WHERE org_id = r.org_id ORDER BY id ASC LIMIT 1),
+                          1
+                      ) AS uid
+               FROM recurring_schedules r
+               JOIN orgs o ON o.id = r.org_id AND o.status = 'active'
+               JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
+               WHERE r.active = 1 AND substr(r.next_run_date, 1, 10) <= ?
+               ORDER BY r.next_run_date ASC, r.id ASC
+               LIMIT 200"#,
+            [LibsqlValue::Text(today_str.to_string())],
+        )
+        .await?;
+
+    let mut due = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+        let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+        let uid = r.get_value(2)?.as_integer().copied().unwrap_or(1);
+        if id > 0 && org_id > 0 {
+            due.push((id, org_id, uid));
+        }
+    }
+
+    let mut generated = 0_usize;
+    for (id, org_id, uid) in due {
+        match generate_invoice_now(db, org_id, uid, id).await {
+            Ok(_) => generated += 1,
+            Err(err) => {
+                tracing::warn!(
+                    org_id,
+                    schedule_id = id,
+                    error = ?err,
+                    "Failed to auto-generate due recurring invoice schedule"
+                );
+            }
+        }
+    }
+    Ok(generated)
+}

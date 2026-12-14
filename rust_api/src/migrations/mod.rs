@@ -2970,104 +2970,199 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
-    if !versions.contains(&72) {
-        let tx = conn
-            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-            .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE projects ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE suppliers ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employees ADD COLUMN archived_previous_status TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE timesheets ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employee_advances ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employee_loans ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employee_reimbursements ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE payroll_runs ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE goods_ledger_entries ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE recurring_schedules ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE tax_rates ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE project_milestones ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE project_expenses ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE contracts ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE contract_items ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE contract_change_orders ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE pay_groups ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE pay_rate_rules ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employee_compensation ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE employee_documents ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE attachments ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE attachments ADD COLUMN deletion_started_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE invoice_payments ADD COLUMN archived_at TEXT",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE document_templates ADD COLUMN archived_at TEXT",
-        )
-        .await?;
         tx.execute("CREATE TABLE IF NOT EXISTS payment_reversals (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, payment_json TEXT NOT NULL, allocations_json TEXT NOT NULL DEFAULT '[]', reversed_by_user_id INTEGER, reversed_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, payment_id))", ()).await?;
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (72)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 73: Backfill clients.tax_id from meta_json where dropped by earlier payloads, and add index.
+    if !versions.contains(&73) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
+            .await?;
+        tx.execute(
+            r#"UPDATE clients
+               SET tax_id = COALESCE(
+                   NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
+                   NULLIF(TRIM(json_extract(meta_json, '$.trn')), ''),
+                   ''
+               )
+               WHERE TRIM(COALESCE(tax_id, '')) = ''
+                 AND json_valid(meta_json)
+                 AND COALESCE(
+                     NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
+                     NULLIF(TRIM(json_extract(meta_json, '$.trn')), '')
+                 ) IS NOT NULL"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_clients_org_tax_id ON clients(org_id, tax_id) WHERE tax_id <> ''",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (73)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 74: Supplier meta_json/status on purchase_entries, meta_json on recurring_schedules,
+    // and Dual-Zone expression indexes on hot meta_json fields.
+    if !versions.contains(&74) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE purchase_entries ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE purchase_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'POSTED'",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE recurring_schedules ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_suppliers_org_category ON suppliers(org_id, json_extract(meta_json, '$.category')) WHERE json_extract(meta_json, '$.category') IS NOT NULL",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_items_org_item_type ON items(org_id, json_extract(meta_json, '$.item_type')) WHERE json_extract(meta_json, '$.item_type') IS NOT NULL",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_clients_org_display_name ON clients(org_id, json_extract(meta_json, '$.display_name')) WHERE json_extract(meta_json, '$.display_name') IS NOT NULL",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (74)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 75: Unified company & petty cash expenses table + backfill from orgs.meta_json.daily_expenses and project_expenses.
+    if !versions.contains(&75) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'general' CHECK(source IN ('day_close', 'project', 'general')),
+                category TEXT NOT NULL DEFAULT 'other',
+                amount_minor INTEGER NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'USD',
+                expense_date TEXT NOT NULL,
+                payment_method TEXT NOT NULL DEFAULT 'cash',
+                project_id INTEGER,
+                supplier_id INTEGER,
+                tax_minor INTEGER NOT NULL DEFAULT 0,
+                vehicle TEXT NOT NULL DEFAULT '',
+                staff TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT '',
+                attachment_id INTEGER,
+                status TEXT NOT NULL DEFAULT 'POSTED' CHECK(status IN ('POSTED', 'VOID')),
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_expenses_org_date ON expenses(org_id, expense_date, id)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_expenses_org_source ON expenses(org_id, source, expense_date)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            r#"INSERT INTO expenses (
+                org_id, source, category, amount_minor, currency, expense_date,
+                payment_method, vehicle, staff, note, meta_json, created_at
+            )
+            SELECT
+                o.id,
+                'day_close',
+                COALESCE(json_extract(je.value, '$.category'), 'other'),
+                CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER),
+                COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
+                COALESCE(json_extract(je.value, '$.date'), date('now')),
+                'cash',
+                COALESCE(json_extract(je.value, '$.vehicle'), ''),
+                COALESCE(json_extract(je.value, '$.staff'), ''),
+                COALESCE(json_extract(je.value, '$.note'), ''),
+                json_object('legacy_id', json_extract(je.value, '$.id')),
+                COALESCE(json_extract(je.value, '$.created_at'), datetime('now'))
+            FROM orgs o
+            JOIN json_each(o.meta_json, '$.daily_expenses') je
+            WHERE json_valid(o.meta_json)
+              AND json_type(o.meta_json, '$.daily_expenses') = 'array'
+              AND CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER) > 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM expenses e
+                  WHERE e.org_id = o.id
+                    AND e.source = 'day_close'
+                    AND json_extract(e.meta_json, '$.legacy_id') = json_extract(je.value, '$.id')
+              )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            r#"INSERT INTO expenses (
+                org_id, source, category, amount_minor, currency, expense_date,
+                payment_method, project_id, note, meta_json, created_at
+            )
+            SELECT
+                p.org_id,
+                'project',
+                COALESCE(pe.type, 'Labor'),
+                COALESCE(pe.amount_minor, CAST(ROUND(COALESCE(pe.amount, 0) * 100.0) AS INTEGER)),
+                COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
+                COALESCE(NULLIF(pe.date_logged, ''), date('now')),
+                'bank',
+                pe.project_id,
+                COALESCE(pe.description, ''),
+                json_object('legacy_project_expense_id', pe.id),
+                COALESCE(pe.created_at, datetime('now'))
+            FROM project_expenses pe
+            JOIN projects p ON p.id = pe.project_id
+            JOIN orgs o ON o.id = p.org_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM expenses e
+                WHERE e.org_id = p.org_id
+                  AND e.source = 'project'
+                  AND json_extract(e.meta_json, '$.legacy_project_expense_id') = pe.id
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (75)",
             (),
         )
         .await?;

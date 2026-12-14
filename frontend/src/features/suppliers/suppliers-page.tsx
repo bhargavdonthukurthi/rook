@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, Truck, Wallet } from "lucide-react";
+import { Pencil, Plus, Trash2, Truck, Upload, Wallet, AlertTriangle } from "lucide-react";
 import {
+  Badge,
   Button,
   ConfirmDialog,
   CurrencyAmount,
@@ -11,9 +12,10 @@ import {
   ErrorState,
   ListHeader,
   MoneyText,
-  RowActions,
   FilterField,
+  RowActions,
   Select,
+  StatusBadge,
   SummaryStrip,
   SummaryTile,
   tableAmountColumn,
@@ -35,6 +37,11 @@ import {
   type Supplier,
 } from "../../api/suppliers";
 import { ListPage } from "../../layouts";
+import { ExportButton } from "../exports/public";
+import {
+  SpreadsheetImportDialog,
+  SUPPLIERS_IMPORT_CONFIG,
+} from "../imports/public";
 import { SupplierDialog } from "./supplier-dialog";
 
 export default function SuppliersPage() {
@@ -42,6 +49,7 @@ export default function SuppliersPage() {
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   useNewDeepLink(() => setEditing("new"));
 
   const query = useSuppliers();
@@ -56,6 +64,7 @@ export default function SuppliersPage() {
 
   const rows = (query.data?.data ?? []).filter((supplier) => Boolean(supplier.archived_at) === showArchived);
   const totalPayable = query.data?.total_payable_minor ?? 0;
+  const totalOverdue = query.data?.total_overdue_minor ?? 0;
 
   const columns = useMemo<ColumnDef<Supplier>[]>(
     () => [
@@ -63,20 +72,45 @@ export default function SuppliersPage() {
         id: "name",
         header: "Supplier",
         accessorKey: "name",
-        cell: ({ row }) => (
-          <Link
-            to={`/org/${context.orgId}/suppliers/${row.original.id}`}
-            className="font-medium underline-offset-4 hover:underline"
-          >
-            {row.original.name}
-          </Link>
-        ),
+        cell: ({ row }) => {
+          const meta = row.original.meta_json;
+          const code = typeof meta?.vendor_code === "string" ? meta.vendor_code.trim() : "";
+          const cat = typeof meta?.category === "string" ? meta.category.trim() : "";
+          return (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Link
+                  to={`/org/${context.orgId}/suppliers/${row.original.id}`}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  {row.original.name}
+                </Link>
+                {code && (
+                  <Badge tone="neutral">{code}</Badge>
+                )}
+              </div>
+              {cat && <span className="text-xs text-muted-foreground">{cat}</span>}
+            </div>
+          );
+        },
       }),
-      tableTokenColumn({
-        id: "phone",
-        header: "Phone",
-        accessorKey: "phone",
-        cell: ({ row }) => row.original.phone || "—",
+      tableTextColumn({
+        id: "contact",
+        header: "Contact",
+        cell: ({ row }) => {
+          const contactName =
+            typeof row.original.meta_json?.primary_contact_name === "string"
+              ? row.original.meta_json.primary_contact_name.trim()
+              : "";
+          return (
+            <div className="flex flex-col text-xs">
+              {contactName && <span className="font-medium text-sm">{contactName}</span>}
+              <span className="text-muted-foreground">
+                {row.original.phone || row.original.email || "—"}
+              </span>
+            </div>
+          );
+        },
       }),
       tableTokenColumn({
         id: "tax_id",
@@ -84,11 +118,32 @@ export default function SuppliersPage() {
         accessorKey: "tax_id",
         cell: ({ row }) => row.original.tax_id || "—",
       }),
+      tableTokenColumn({
+        id: "status",
+        header: "Status",
+        accessorKey: "status",
+        cell: ({ row }) => (
+          <StatusBadge domain="supplier" value={row.original.status || "Active"} />
+        ),
+      }),
       tableAmountColumn({
         id: "bill_count",
         header: "Bills",
         accessorKey: "bill_count",
         cell: ({ row }) => row.original.bill_count ?? 0,
+      }),
+      tableAmountColumn({
+        id: "overdue_minor",
+        header: "Overdue",
+        accessorKey: "overdue_minor",
+        cell: ({ row }) =>
+          (row.original.overdue_minor ?? 0) > 0 ? (
+            <span className="text-destructive font-medium">
+              <CurrencyAmount minor={row.original.overdue_minor} currency={currency} />
+            </span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       }),
       tableAmountColumn({
         id: "payable_minor",
@@ -164,6 +219,14 @@ export default function SuppliersPage() {
           />
           <SummaryTile
             scope="suppliers"
+            label="Overdue payable"
+            icon={AlertTriangle}
+            tone={totalOverdue > 0 ? "danger" : "neutral"}
+            pending={query.isLoading}
+            value={<MoneyText minor={totalOverdue} currency={currency} />}
+          />
+          <SummaryTile
+            scope="suppliers"
             label="Active suppliers"
             icon={Truck}
             pending={query.isLoading}
@@ -176,6 +239,36 @@ export default function SuppliersPage() {
           icon={<Truck />}
           objectLabel="Suppliers"
           title="Vendors"
+          actions={
+            <>
+              {canCreate && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setImportOpen(true)}
+                >
+                  <Upload size={16} aria-hidden="true" />
+                  Import
+                </Button>
+              )}
+              <ExportButton
+                label="Export"
+                spec={{ route: "suppliers/export", name: "suppliers" }}
+                variants={[
+                  {
+                    id: "suppliers",
+                    label: "Supplier directory (CSV)",
+                    spec: { route: "suppliers/export", name: "suppliers" },
+                  },
+                  {
+                    id: "purchases",
+                    label: "Purchases & AP ledger (CSV)",
+                    spec: { route: "purchases/export", name: "purchases" },
+                  },
+                ]}
+              />
+            </>
+          }
           primaryAction={
             canCreate && !showArchived ? (
               <Button
@@ -228,6 +321,11 @@ export default function SuppliersPage() {
       )}
 
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} supplier`} description={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.supplier.name}? Existing records remain available.`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { try { await suppliersApi[lifecycle.kind](store.api, context, lifecycle.supplier.id); await Promise.all(supplierResources.map((resource) => queryClient.invalidateQueries({ queryKey: queryKey(context, resource) }))); setLifecycle(null); } catch (err) { throw new Error(safeMessage(err), { cause: err }); } }} />}
+      <SpreadsheetImportDialog
+        config={SUPPLIERS_IMPORT_CONFIG}
+        open={importOpen}
+        onOpenChange={setImportOpen}
+      />
       {removing && (
         <ConfirmDialog
           open

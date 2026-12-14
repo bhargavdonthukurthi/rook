@@ -52,6 +52,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "client_template_defaults",
     "document_templates",
     "employees",
+    "expenses",
     "employee_compensation",
     "compensation_components",
     "timesheets",
@@ -1221,6 +1222,9 @@ pub async fn run_once_with_storage(
     let budget_count = detect_budget_thresholds(conn, &DEFAULT_BUDGET_THRESHOLDS).await?;
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
+    let today_str = today.format("%Y-%m-%d").to_string();
+    let recurring_generated =
+        crate::db::recurring::process_due_recurring_schedules(conn, &today_str).await?;
     let orgs_purged = purge_expired_orgs_with_storage(conn, storage, now, 30).await?;
 
     let backup_run = if let (Some(s), Some(k)) = (storage, backup_key) {
@@ -1248,6 +1252,7 @@ pub async fn run_once_with_storage(
         "budget": budget_count,
         "drafts_created": drafts_created,
         "drafts_expired": drafts_expired,
+        "recurring_generated": recurring_generated,
         "orgs_purged": orgs_purged,
         "backup": backup_run
     }))

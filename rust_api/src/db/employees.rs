@@ -1,4 +1,4 @@
-use crate::db::pii::{PII_FIELDS, PiiVault};
+use crate::db::pii::{PII_BANK_META_KEYS, PII_FIELDS, PiiVault};
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
 use chrono::Utc;
@@ -782,6 +782,16 @@ async fn save_employee_in_transaction(
         };
     }
 
+    let mut clean_meta = crate::db::replace_meta_preserving(
+        existing.as_ref().and_then(|e| e.get("meta_json")),
+        if payload.meta_json.is_object() {
+            Some(&payload.meta_json)
+        } else {
+            None
+        },
+        &[],
+    );
+
     let vault = PiiVault::default();
     let mut current_pii = serde_json::Map::new();
     if let Some(ref ex) = existing {
@@ -794,6 +804,15 @@ async fn save_employee_in_transaction(
                 current_pii.insert(f.to_string(), ex.get(f).cloned().unwrap_or(Value::Null));
             }
         }
+        if let Some(Value::Object(ex_meta)) = ex.get("meta_json") {
+            for &bank_key in PII_BANK_META_KEYS {
+                if !current_pii.contains_key(bank_key)
+                    && let Some(v) = ex_meta.get(bank_key)
+                {
+                    current_pii.insert(bank_key.to_string(), v.clone());
+                }
+            }
+        }
     }
 
     let mut pii_values = json!({
@@ -802,6 +821,28 @@ async fn save_employee_in_transaction(
         "passport_number": payload.passport_number.trim(),
         "date_of_birth": payload.date_of_birth,
     });
+    if let (Value::Object(pii_map), Value::Object(meta_obj)) = (&mut pii_values, &mut clean_meta) {
+        for &bank_key in PII_BANK_META_KEYS {
+            if let Some(val) = meta_obj.get(bank_key).and_then(|v| v.as_str()) {
+                let trimmed = val.trim();
+                if vault.is_enabled() {
+                    if existing.is_some() && (trimmed.contains('•') || trimmed.is_empty()) {
+                        if let Some(cur) = current_pii.get(bank_key) {
+                            pii_map.insert(bank_key.to_string(), cur.clone());
+                        }
+                    } else if !trimmed.is_empty() {
+                        pii_map.insert(bank_key.to_string(), json!(trimmed));
+                    }
+                    // Strip raw bank secrets from persisted meta_json once encrypted into pii_enc.
+                    meta_obj.remove(bank_key);
+                }
+            } else if vault.is_enabled() && existing.is_some() {
+                if let Some(cur) = current_pii.get(bank_key) {
+                    pii_map.insert(bank_key.to_string(), cur.clone());
+                }
+            }
+        }
+    }
 
     if vault.is_enabled() && existing.is_some() {
         if let Value::Object(ref mut map) = pii_values {
@@ -840,7 +881,7 @@ async fn save_employee_in_transaction(
         Utc::now().format("%Y-%m-%d").to_string()
     };
 
-    let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+    let meta_str = serde_json::to_string(&clean_meta).unwrap_or_else(|_| "{}".to_string());
 
     let target_id = if let Some(id) = employee_id {
         let upd_sql = r#"
@@ -2307,4 +2348,298 @@ pub async fn update_leave_status(
         .await?;
     let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
     Ok(shape_employee_leave(r_json))
+}
+
+pub async fn import_employees(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: Value,
+) -> Result<Value, AppError> {
+    let dry_run = payload
+        .get("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rows = payload
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(AppError::UnprocessableEntity(
+            "Employee import accepts 1 to 500 rows per request".to_string(),
+        ));
+    }
+    let duplicates = payload
+        .get("duplicates")
+        .and_then(|v| v.as_str())
+        .unwrap_or("update");
+
+    let get_str = |r: &Value, k: &str| -> String {
+        r.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+
+    struct ValidEmployeeRow {
+        idx: usize,
+        payload: EmployeePayload,
+        code_lower: String,
+        email_lower: String,
+        name_lower: String,
+    }
+
+    let mut errors: Vec<Value> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
+    let mut validated: Vec<Option<ValidEmployeeRow>> = Vec::with_capacity(rows.len());
+
+    for (idx, r) in rows.iter().enumerate() {
+        let name = get_str(r, "name");
+        if name.is_empty() {
+            errors.push(json!({
+                "index": idx,
+                "field": "name",
+                "message": "Employee name is required",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+        let joining_date = get_str(r, "joining_date");
+        if !joining_date.is_empty()
+            && chrono::NaiveDate::parse_from_str(&joining_date, "%Y-%m-%d").is_err()
+        {
+            errors.push(json!({
+                "index": idx,
+                "field": "joining_date",
+                "message": "Joining date must use YYYY-MM-DD format",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+
+        let salary_opt = match r.get("salary") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) if !s.trim().is_empty() => match s.trim().parse::<f64>() {
+                Ok(n) if n >= 0.0 => Some(n),
+                _ => {
+                    errors.push(json!({
+                        "index": idx,
+                        "field": "salary",
+                        "message": "Salary must be a valid non-negative number",
+                    }));
+                    results.push(
+                        json!({ "index": idx, "action": "error", "employee_id": Value::Null }),
+                    );
+                    validated.push(None);
+                    continue;
+                }
+            },
+            _ => None,
+        };
+
+        let mut meta = serde_json::Map::new();
+        for (k, v) in [
+            ("bank_name", get_str(r, "bank_name")),
+            ("account_number", get_str(r, "account_number")),
+            ("iban", get_str(r, "iban")),
+            ("ifsc_code", get_str(r, "ifsc_code")),
+            ("upi_id", get_str(r, "upi_id")),
+        ] {
+            if !v.is_empty() {
+                meta.insert(k.to_string(), json!(v));
+            }
+        }
+
+        let role = {
+            let r1 = get_str(r, "role");
+            if r1.is_empty() {
+                get_str(r, "designation")
+            } else {
+                r1
+            }
+        };
+        let worker_raw = get_str(r, "worker_type");
+        let worker_type = if worker_raw.eq_ignore_ascii_case("contractor") {
+            "contractor".to_string()
+        } else {
+            "employee".to_string()
+        };
+        let status_raw = get_str(r, "status");
+        let status = if status_raw.eq_ignore_ascii_case("inactive") {
+            "Inactive".to_string()
+        } else if status_raw.eq_ignore_ascii_case("terminated") {
+            "Terminated".to_string()
+        } else {
+            "Active".to_string()
+        };
+
+        let emp_code = get_str(r, "employee_code");
+        let email = get_str(r, "email");
+        let emp_json = json!({
+            "name": name,
+            "email": email,
+            "phone": get_str(r, "phone"),
+            "role": role,
+            "department": get_str(r, "department"),
+            "salary": salary_opt,
+            "joining_date": joining_date,
+            "status": status,
+            "nationality": get_str(r, "nationality"),
+            "national_id": get_str(r, "national_id"),
+            "passport_number": get_str(r, "passport_number"),
+            "worker_type": worker_type,
+            "employee_code": emp_code,
+            "employment_type": get_str(r, "employment_type"),
+            "work_location": get_str(r, "work_location"),
+            "address": get_str(r, "address"),
+            "meta_json": Value::Object(meta),
+        });
+        let parsed: EmployeePayload = match serde_json::from_value(emp_json) {
+            Ok(p) => p,
+            Err(err) => {
+                errors.push(json!({
+                    "index": idx,
+                    "field": "row",
+                    "message": format!("Invalid employee row: {}", err),
+                }));
+                results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+                validated.push(None);
+                continue;
+            }
+        };
+        validated.push(Some(ValidEmployeeRow {
+            idx,
+            code_lower: parsed.employee_code.trim().to_lowercase(),
+            email_lower: parsed.email.trim().to_lowercase(),
+            name_lower: parsed.name.trim().to_lowercase(),
+            payload: parsed,
+        }));
+    }
+
+    let mut by_code: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut by_email: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut by_name: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut ex_rows = db
+        .query(
+            "SELECT id, employee_code, email, name FROM employees WHERE org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = ex_rows.next().await? {
+        let j = row_to_json(&r)?;
+        let id = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let c = j
+            .get("employee_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let em = j
+            .get("email")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let nm = j
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if !c.is_empty() {
+            by_code.entry(c).or_insert(id);
+        }
+        if !em.is_empty() {
+            by_email.entry(em).or_insert(id);
+        }
+        if !nm.is_empty() {
+            by_name.entry(nm).or_insert(id);
+        }
+    }
+
+    let mut created = 0_i64;
+    let mut updated = 0_i64;
+    let mut skipped = 0_i64;
+    let will_commit = !dry_run && errors.is_empty();
+    let mut tx_opt = if will_commit {
+        Some(
+            db.transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+                .await?,
+        )
+    } else {
+        None
+    };
+
+    for item in validated.into_iter().flatten() {
+        let matched = (!item.code_lower.is_empty())
+            .then(|| by_code.get(&item.code_lower).copied())
+            .flatten()
+            .or_else(|| {
+                (!item.email_lower.is_empty())
+                    .then(|| by_email.get(&item.email_lower).copied())
+                    .flatten()
+            })
+            .or_else(|| by_name.get(&item.name_lower).copied());
+
+        if let Some(eid) = matched {
+            if duplicates == "skip" {
+                skipped += 1;
+                results.push(json!({ "index": item.idx, "action": "skip", "employee_id": eid }));
+                continue;
+            }
+            if let Some(tx) = tx_opt.as_ref() {
+                save_employee_in_transaction(tx, org_id, user_id, item.payload, Some(eid)).await?;
+            }
+            updated += 1;
+            results.push(json!({ "index": item.idx, "action": "update", "employee_id": eid }));
+        } else {
+            let new_id = if let Some(tx) = tx_opt.as_ref() {
+                let saved =
+                    save_employee_in_transaction(tx, org_id, user_id, item.payload, None).await?;
+                let id_opt = saved.get("id").and_then(|v| v.as_i64());
+                if let Some(nid) = id_opt {
+                    if !item.code_lower.is_empty() {
+                        by_code.insert(item.code_lower, nid);
+                    }
+                    if !item.email_lower.is_empty() {
+                        by_email.insert(item.email_lower, nid);
+                    }
+                    by_name.insert(item.name_lower, nid);
+                }
+                id_opt
+            } else {
+                None
+            };
+            created += 1;
+            results.push(json!({ "index": item.idx, "action": "create", "employee_id": new_id }));
+        }
+    }
+
+    if let Some(tx) = tx_opt.take() {
+        emit_event(
+            &tx,
+            org_id,
+            "employee.imported",
+            "employees",
+            org_id,
+            Some(&json!({ "created": created, "updated": updated, "skipped": skipped })),
+            user_id,
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    Ok(json!({
+        "dry_run": dry_run,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+        "warnings": [],
+        "results": results,
+    }))
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Banknote, Plus, RefreshCw } from "lucide-react";
+import { Banknote, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import {
   Button,
   buttonVariants,
@@ -30,6 +30,7 @@ import { safeMessage } from "../../api/errors";
 import { localCalendarDate } from "../../domain/dates";
 import { usePayrollRuns } from "./hooks";
 import { RunDialog } from "./run-dialogs";
+import { PayRateRulesDialog } from "./pay-rate-rules-dialog";
 import { disbursedNetForYear, type PayrollRun } from "./model";
 
 const STATUS_FILTERS = [
@@ -50,6 +51,7 @@ export default function PayrollPage() {
     q = usePayrollRuns(),
     creation = useWriteRecovery("payroll:create");
   const [create, setCreate] = useState(false),
+    [rulesOpen, setRulesOpen] = useState(false),
     [status, setStatus] = useState<string>("ALL");
 
   const runs = q.data ?? [];
@@ -100,14 +102,23 @@ export default function PayrollPage() {
           title="Pay runs"
           primaryAction={newRun}
           actions={
-            <Button
-              variant="secondary"
-              disabled={creation.state.pending || q.isFetching}
-              onClick={() => void q.refetch()}
-            >
-              <RefreshCw aria-hidden="true" />
-              Refresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setRulesOpen(true)}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                Pay rate rules
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={creation.state.pending || q.isFetching}
+                onClick={() => void q.refetch()}
+              >
+                <RefreshCw aria-hidden="true" />
+                Refresh
+              </Button>
+            </div>
           }
           resultCount={
             q.isLoading || q.isError
@@ -297,6 +308,7 @@ export default function PayrollPage() {
       />
 
       {create && <RunDialog key="new" close={() => setCreate(false)} />}
+      <PayRateRulesDialog open={rulesOpen} onOpenChange={setRulesOpen} />
     </ListPage>
   );
 }

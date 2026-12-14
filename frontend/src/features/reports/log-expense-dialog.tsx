@@ -12,13 +12,8 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction } from "../../api/resource-hooks";
-import { settingsApi } from "../../api/settings";
-import { organizationPayload } from "../settings/public";
-import {
-  EXPENSE_CATEGORIES,
-  addDailyExpense,
-  type ExpenseCategory,
-} from "../../domain/daily-expenses";
+import { operatingExpensesApi } from "../../api/expenses";
+import { EXPENSE_CATEGORIES } from "../../domain/daily-expenses";
 import { parseRetailStaffConfig } from "../../domain/outlets-staff";
 
 const expenseSchema = z.object({
@@ -77,23 +72,19 @@ export function LogExpenseDialog({
   });
 
   async function onSubmit(data: ExpenseFormData) {
-    const { nextMeta } = addDailyExpense(organization.meta_json, {
-      date,
-      category: data.category as ExpenseCategory,
-      amount_minor: data.amount_minor,
-      note: data.note,
-      vehicle: data.vehicle?.trim() || undefined,
-      staff: data.staff?.trim() || undefined,
-    });
-
     const ok = await action.run(
       () =>
-        settingsApi.saveOrganization(
-          store.api,
-          context,
-          organizationPayload(organization, { meta_json: nextMeta }),
-        ),
-      ["organization"],
+        operatingExpensesApi.create(store.api, context, {
+          source: "day_close",
+          category: data.category,
+          amount_minor: data.amount_minor,
+          expense_date: date,
+          payment_method: "cash",
+          vehicle: data.vehicle?.trim() || undefined,
+          staff: data.staff?.trim() || undefined,
+          note: data.note,
+        }),
+      ["operating-expenses", "daily-close", "organization"],
       "Cash out expense logged.",
     );
 

@@ -502,33 +502,22 @@ function SaleRecord({ id }: { id: number }) {
           getRowId={(payment) => String(payment.id)}
         />
       </RelatedList>
-      <DetailPanel title="Totals">
-        <DetailGrid
-          aria-label="Sale totals"
-          items={[
-            ...(taxView
-              ? [
-                  { label: "Subtotal", value: money(taxView.subtotalMinor) },
-                  ...(taxView.breakdown.length > 0
-                    ? taxView.breakdown.map((row) => ({
-                        label: `${taxLabel} ${formatTaxRate(row.rate)}${taxView.inclusive ? " (included)" : ""}`,
-                        value: money(row.tax_minor),
-                      }))
-                    : [{ label: taxLabel, value: money(taxView.taxMinor) }]),
-                ]
-              : []),
-            { label: "Bill amount", value: money(sale.amount_minor) },
-            {
-              label: "Paid",
-              value: voided ? undefined : money(sale.settled_minor),
-            },
-            {
-              label: "Balance",
-              value: voided ? undefined : money(sale.remaining_minor),
-            },
-          ]}
-        />
-      </DetailPanel>
+      {taxView && (
+        <DetailPanel title="Tax breakdown">
+          <DetailGrid
+            aria-label="Tax breakdown"
+            items={[
+              { label: "Subtotal", value: money(taxView.subtotalMinor) },
+              ...(taxView.breakdown.length > 0
+                ? taxView.breakdown.map((row) => ({
+                    label: `${taxLabel} ${formatTaxRate(row.rate)}${taxView.inclusive ? " (included)" : ""}`,
+                    value: money(row.tax_minor),
+                  }))
+                : [{ label: taxLabel, value: money(taxView.taxMinor) }]),
+            ]}
+          />
+        </DetailPanel>
+      )}
       {dialog === "payment" && (
         <PaymentDialog
           clientId={sale.client_id}

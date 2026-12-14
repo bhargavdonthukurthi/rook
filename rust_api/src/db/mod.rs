@@ -92,6 +92,8 @@ pub async fn verify_child(
         "account_entries",
         "goods_ledger_entries",
         "payment_applications",
+        "suppliers",
+        "purchase_entries",
     ];
     if !ALLOWED_TABLES.contains(&table) {
         return Err(crate::error::AppError::Internal(
@@ -195,6 +197,96 @@ pub fn append_pagination(
         sql.push_str(" LIMIT -1 OFFSET ?");
         args.push(libsql::Value::Integer(off.max(0)));
     }
+}
+
+fn strip_null_object_keys(map: &mut serde_json::Map<String, serde_json::Value>) {
+    let keys: Vec<String> = map
+        .iter()
+        .filter_map(|(k, v)| if v.is_null() { Some(k.clone()) } else { None })
+        .collect();
+    for k in keys {
+        map.remove(&k);
+    }
+}
+
+fn apply_rfc7396_merge(
+    target: &mut serde_json::Map<String, serde_json::Value>,
+    patch: &serde_json::Map<String, serde_json::Value>,
+) {
+    for (k, v) in patch {
+        if v.is_null() {
+            target.remove(k);
+        } else if let serde_json::Value::Object(patch_obj) = v {
+            match target.get_mut(k) {
+                Some(serde_json::Value::Object(existing_obj)) => {
+                    apply_rfc7396_merge(existing_obj, patch_obj);
+                }
+                _ => {
+                    let mut fresh = serde_json::Map::new();
+                    apply_rfc7396_merge(&mut fresh, patch_obj);
+                    target.insert(k.clone(), serde_json::Value::Object(fresh));
+                }
+            }
+        } else {
+            target.insert(k.clone(), v.clone());
+        }
+    }
+}
+
+/// Applies RFC 7396 JSON Merge Patch semantics for partial (`PATCH`) updates:
+/// - Omitted keys remain untouched from `existing`.
+/// - Keys explicitly set to `null` delete the key (unless protected by the server).
+/// - Nested JSON objects merge recursively.
+pub fn merge_meta_patch(
+    existing: Option<&serde_json::Value>,
+    patch: Option<&serde_json::Value>,
+    protected_keys: &[&str],
+) -> serde_json::Value {
+    let mut base = match existing {
+        Some(serde_json::Value::Object(m)) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    let Some(serde_json::Value::Object(patch_map)) = patch else {
+        return serde_json::Value::Object(base);
+    };
+    let mut sanitized_patch = patch_map.clone();
+    for &key in protected_keys {
+        sanitized_patch.remove(key);
+    }
+    apply_rfc7396_merge(&mut base, &sanitized_patch);
+    serde_json::Value::Object(base)
+}
+
+/// Normalizes a full (`PUT`) `meta_json` object submission:
+/// - Allows the caller to delete user-defined keys by omitting them or setting them to `null`.
+/// - Preserves server-owned `protected_keys` from `existing` when omitted in `incoming`.
+pub fn replace_meta_preserving(
+    existing: Option<&serde_json::Value>,
+    incoming: Option<&serde_json::Value>,
+    protected_keys: &[&str],
+) -> serde_json::Value {
+    let mut result = match incoming {
+        Some(serde_json::Value::Object(m)) => {
+            let mut copy = m.clone();
+            strip_null_object_keys(&mut copy);
+            copy
+        }
+        None => match existing {
+            Some(serde_json::Value::Object(m)) => m.clone(),
+            _ => serde_json::Map::new(),
+        },
+        _ => serde_json::Map::new(),
+    };
+    if let Some(serde_json::Value::Object(prev)) = existing {
+        for &key in protected_keys {
+            if !result.contains_key(key)
+                && let Some(val) = prev.get(key)
+            {
+                result.insert(key.clone(), val.clone());
+            }
+        }
+    }
+    serde_json::Value::Object(result)
 }
 
 pub async fn init_db(
@@ -324,5 +416,52 @@ pub async fn init_db(
                 .await?;
 
         Ok(db)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_merge_meta_patch_supports_explicit_null_deletion_and_protects_keys() {
+        let existing = json!({
+            "city": "Dubai",
+            "category": "Materials",
+            "bank_details": { "bank_name": "ADCB", "iban": "AE01" },
+            "exceptions": [{ "type": "WARN" }]
+        });
+        let patch = json!({
+            "city": null,
+            "bank_details": { "iban": null, "swift": "ADCBAEAA" },
+            "exceptions": null
+        });
+        let merged = merge_meta_patch(Some(&existing), Some(&patch), &["exceptions"]);
+        assert!(merged.get("city").is_none());
+        assert_eq!(merged["category"], json!("Materials"));
+        assert_eq!(merged["bank_details"]["bank_name"], json!("ADCB"));
+        assert!(merged["bank_details"].get("iban").is_none());
+        assert_eq!(merged["bank_details"]["swift"], json!("ADCBAEAA"));
+        assert_eq!(merged["exceptions"], json!([{ "type": "WARN" }]));
+    }
+
+    #[test]
+    fn test_replace_meta_preserving_allows_user_omission_while_keeping_protected_keys() {
+        let existing = json!({
+            "display_name": "Acme",
+            "custom_tag": "Old",
+            "collection_status": "escalated"
+        });
+        let incoming = json!({
+            "display_name": "Acme Updated",
+            "null_field": null
+        });
+        let replaced =
+            replace_meta_preserving(Some(&existing), Some(&incoming), &["collection_status"]);
+        assert_eq!(replaced["display_name"], json!("Acme Updated"));
+        assert!(replaced.get("custom_tag").is_none());
+        assert!(replaced.get("null_field").is_none());
+        assert_eq!(replaced["collection_status"], json!("escalated"));
     }
 }

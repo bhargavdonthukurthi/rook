@@ -667,10 +667,10 @@ async fn save_payroll_run_in_transaction(
         .as_ref()
         .map(|ids| serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string()));
 
-    let meta_str = match payload.get("meta_json") {
-        Some(Value::Object(m)) => serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()),
-        Some(Value::String(s)) => s.clone(),
-        _ => "{}".to_string(),
+    let incoming_meta_val = match payload.get("meta_json") {
+        Some(Value::Object(_)) => payload.get("meta_json").cloned(),
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).ok().filter(|v| v.is_object()),
+        _ => None,
     };
 
     let mut uow = UnitOfWork::new(db, org_id);
@@ -710,6 +710,17 @@ async fn save_payroll_run_in_transaction(
             .unwrap_or("");
 
         let changed_inputs = period_start != ex_ps || period_end != ex_pe || currency != ex_curr;
+        let preserved = if changed_inputs {
+            &[][..]
+        } else {
+            &["exceptions", "overrides"][..]
+        };
+        let merged_meta = crate::db::replace_meta_preserving(
+            existing.get("meta_json"),
+            incoming_meta_val.as_ref(),
+            preserved,
+        );
+        let meta_str = serde_json::to_string(&merged_meta).unwrap_or_else(|_| "{}".to_string());
 
         if changed_inputs {
             uow.add(
@@ -771,6 +782,10 @@ async fn save_payroll_run_in_transaction(
         uow.commit_in_transaction().await?;
         final_id = rid;
     } else {
+        let meta_str = serde_json::to_string(
+            &crate::db::replace_meta_preserving(None, incoming_meta_val.as_ref(), &[]),
+        )
+        .unwrap_or_else(|_| "{}".to_string());
         let run_number = claim_payroll_run_number(
             db,
             org_id,

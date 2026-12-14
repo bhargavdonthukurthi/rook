@@ -2,7 +2,7 @@ use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
 use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -172,4 +172,200 @@ pub async fn delete_expense(
     user_id: i64,
 ) -> Result<(), AppError> {
     crate::db::project_archives::delete(db, org_id, user_id, "expenses", expense_id).await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OperatingExpensePayload {
+    #[serde(default = "default_source")]
+    pub source: String,
+    #[serde(default = "default_category")]
+    pub category: String,
+    pub amount_minor: i64,
+    #[serde(default)]
+    pub expense_date: String,
+    #[serde(default = "default_method")]
+    pub payment_method: String,
+    #[serde(default)]
+    pub project_id: Option<i64>,
+    #[serde(default)]
+    pub supplier_id: Option<i64>,
+    #[serde(default)]
+    pub tax_minor: i64,
+    #[serde(default)]
+    pub vehicle: String,
+    #[serde(default)]
+    pub staff: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub meta_json: Value,
+}
+
+fn default_source() -> String {
+    "day_close".to_string()
+}
+
+fn default_category() -> String {
+    "other".to_string()
+}
+
+fn default_method() -> String {
+    "cash".to_string()
+}
+
+pub async fn list_operating_expenses(
+    db: &Connection,
+    org_id: i64,
+    source: Option<&str>,
+    expense_date: Option<&str>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
+    let mut sql = "SELECT * FROM expenses WHERE org_id = ? AND status = 'POSTED'".to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(src) = source.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND source = ?");
+        args.push(LibsqlValue::Text(src.to_string()));
+    }
+    if let Some(d) = expense_date.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND expense_date = ?");
+        args.push(LibsqlValue::Text(d.to_string()));
+    }
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND expense_date >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND expense_date <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    sql.push_str(" ORDER BY expense_date DESC, id DESC LIMIT 500");
+
+    let mut rows = db.query(&sql, args).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
+pub async fn create_operating_expense(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: OperatingExpensePayload,
+) -> Result<Value, AppError> {
+    if payload.amount_minor <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Expense amount must be greater than zero".to_string(),
+        ));
+    }
+    let source = match payload.source.trim() {
+        "day_close" | "project" | "general" => payload.source.trim().to_string(),
+        _ => "general".to_string(),
+    };
+    let expense_date = if payload.expense_date.trim().is_empty() {
+        chrono::Utc::now().format("%Y-%m-%d").to_string()
+    } else {
+        payload.expense_date.trim().to_string()
+    };
+    if let Some(pid) = payload.project_id {
+        crate::db::verify_child(db, org_id, "projects", pid).await?;
+    }
+    if let Some(sid) = payload.supplier_id {
+        crate::db::verify_child(db, org_id, "suppliers", sid).await?;
+    }
+
+    let mut org_rows = db
+        .query(
+            "SELECT currency FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let currency = if let Some(r) = org_rows.next().await? {
+        r.get_value(0)?
+            .as_text()
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| "USD".to_string())
+    } else {
+        "USD".to_string()
+    };
+
+    let meta_str = if payload.meta_json.is_object() {
+        payload.meta_json.to_string()
+    } else {
+        "{}".to_string()
+    };
+
+    db.execute(
+        r#"INSERT INTO expenses (
+            org_id, source, category, amount_minor, currency, expense_date,
+            payment_method, project_id, supplier_id, tax_minor, vehicle, staff,
+            note, meta_json, created_by_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(source.clone()),
+            LibsqlValue::Text(payload.category.trim().to_string()),
+            LibsqlValue::Integer(payload.amount_minor),
+            LibsqlValue::Text(currency),
+            LibsqlValue::Text(expense_date.clone()),
+            LibsqlValue::Text(payload.payment_method.trim().to_string()),
+            payload
+                .project_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            payload
+                .supplier_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(payload.tax_minor.max(0)),
+            LibsqlValue::Text(payload.vehicle.trim().to_string()),
+            LibsqlValue::Text(payload.staff.trim().to_string()),
+            LibsqlValue::Text(payload.note.trim().to_string()),
+            LibsqlValue::Text(meta_str),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    let new_id = db.last_insert_rowid();
+
+    emit_event(
+        db,
+        org_id,
+        "operating_expense.created",
+        "expenses",
+        new_id,
+        Some(&json!({ "source": source, "amount_minor": payload.amount_minor, "expense_date": expense_date })),
+        Some(user_id),
+    )
+    .await?;
+
+    let row = crate::db::verify_child(db, org_id, "expenses", new_id).await?;
+    Ok(row)
+}
+
+pub async fn void_operating_expense(
+    db: &Connection,
+    org_id: i64,
+    expense_id: i64,
+    user_id: i64,
+) -> Result<(), AppError> {
+    let _ = crate::db::verify_child(db, org_id, "expenses", expense_id).await?;
+    db.execute(
+        "UPDATE expenses SET status = 'VOID', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(expense_id)],
+    )
+    .await?;
+    emit_event(
+        db,
+        org_id,
+        "operating_expense.voided",
+        "expenses",
+        expense_id,
+        None,
+        Some(user_id),
+    )
+    .await?;
+    Ok(())
 }

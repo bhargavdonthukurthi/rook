@@ -295,6 +295,32 @@ pub async fn expected_figures(
     let mut tot_expected = 0_i64;
     let mut expected_cash = 0_i64;
 
+    let cash_expenses_minor = if crate::db::table_columns(conn, "expenses")
+        .await
+        .map(|cols| cols.contains("amount_minor"))
+        .unwrap_or(false)
+    {
+        let mut exp_rows = conn
+            .query(
+                "SELECT COALESCE(SUM(amount_minor), 0) FROM expenses \
+                 WHERE org_id = ? AND source = 'day_close' AND status = 'POSTED' \
+                 AND payment_method = 'cash' AND currency = ? AND expense_date = ?",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(currency.to_string()),
+                    LibsqlValue::Text(day.to_string()),
+                ],
+            )
+            .await?;
+        if let Some(r) = exp_rows.next().await? {
+            r.get_value(0)?.as_integer().copied().unwrap_or(0)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+
     for m in METHODS {
         let mut entry = method_map.remove(m).unwrap();
         let obj = entry.as_object_mut().unwrap();
@@ -306,7 +332,11 @@ pub async fn expected_figures(
             .get("refunded_minor")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        let exp = rec - ref_amt;
+        let exp = if m == "cash" {
+            rec - ref_amt - cash_expenses_minor
+        } else {
+            rec - ref_amt
+        };
         obj.insert("expected_minor".to_string(), json!(exp));
 
         tot_received += rec;
@@ -338,9 +368,11 @@ pub async fn expected_figures(
             "received_minor": tot_received,
             "refunded_minor": tot_refunded,
             "expected_minor": tot_expected,
+            "cash_expenses_minor": cash_expenses_minor,
             "unclassified_minor": unclassified_minor
         },
         "unclassified_count": unclassified_count,
+        "cash_expenses_minor": cash_expenses_minor,
         "expected_cash_minor": expected_cash
     }))
 }

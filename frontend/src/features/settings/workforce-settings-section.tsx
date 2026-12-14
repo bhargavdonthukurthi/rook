@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -12,6 +12,7 @@ import {
   RHFCheckbox,
 } from "../../design-system";
 import { SettingsCard, SettingsFormActions } from "../../layouts";
+import { PayRateRulesDialog } from "../payroll/public";
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -59,7 +60,8 @@ const workforceLabels: Record<string, string> = {
 
 export function WorkforceSettingsSection() {
   const { store } = useAuth();
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
+  const [rulesOpen, setRulesOpen] = useState(false);
   const defaults = useMemo(
     () => workforceDefaults(organization),
     [organization],
@@ -154,6 +156,7 @@ export function WorkforceSettingsSection() {
       : "No extra weekly cap";
 
   return (
+    <>
     <form
       onSubmit={form.handleSubmit(async (v) => {
         if (
@@ -452,5 +455,31 @@ export function WorkforceSettingsSection() {
         )}
       </SettingsFormActions>
     </form>
+
+    {modules.includes("payroll") && (
+      <div className="pt-4">
+        <SettingsCard
+          settingId="workforce-pay-rate-rules"
+          title="Hierarchical Pay Rate Rules"
+          description="Set hourly and overtime overrides by worker, project, trade role, or job site."
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm text-muted-foreground">
+              Applies automatically when calculating timesheet costing and payroll runs.
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setRulesOpen(true)}
+            >
+              Manage pay rate rules
+            </Button>
+          </div>
+        </SettingsCard>
+        <PayRateRulesDialog open={rulesOpen} onOpenChange={setRulesOpen} />
+      </div>
+    )}
+    </>
   );
 }

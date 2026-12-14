@@ -1,11 +1,13 @@
 use axum::{
     Json,
+    body::Body,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
+use tokio_stream::wrappers::ReceiverStream;
 
 use crate::auth::{CurrentUser, OrgContext};
 use crate::db::apikeys::{self, ApiKeyPayload};
@@ -26,7 +28,7 @@ pub async fn export_organization(
     Query(params): Query<ExportOrgQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner"])?;
+    ctx.require_role(&["owner", "admin"])?;
 
     let export =
         tenant::export_org(&conn, ctx.org_id, params.include_files, Some(ctx.user_id)).await?;
@@ -46,6 +48,85 @@ pub async fn export_organization(
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 
     Ok((headers, json_bytes).into_response())
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ExportBundleQuery {
+    pub datasets: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    #[serde(default = "default_true")]
+    pub include_files: bool,
+}
+
+pub async fn export_organization_bundle(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(params): Query<ExportBundleQuery>,
+) -> Result<Response, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+
+    let mut check_rows = conn
+        .query(
+            "SELECT 1 FROM orgs WHERE id = ? LIMIT 1",
+            [libsql::Value::Integer(ctx.org_id)],
+        )
+        .await?;
+    if check_rows.next().await?.is_none() {
+        return Err(AppError::NotFound);
+    }
+
+    let datasets: Vec<String> = params
+        .datasets
+        .as_deref()
+        .unwrap_or("all")
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let bg_state = state.clone();
+    let org_id = ctx.org_id;
+    let user_id = ctx.user_id;
+    let date_from = params.date_from.filter(|s| !s.trim().is_empty());
+    let date_to = params.date_to.filter(|s| !s.trim().is_empty());
+    let include_files = params.include_files;
+
+    tokio::spawn(async move {
+        if let Err(err) = tenant::stream_org_bundle_zip(
+            bg_state,
+            org_id,
+            user_id,
+            datasets,
+            date_from,
+            date_to,
+            include_files,
+            tx,
+        )
+        .await
+        {
+            tracing::error!(org_id, error = ?err, "Streaming org ZIP bundle failed");
+        }
+    });
+
+    let filename = format!("rook-org-{}-bundle.zip", ctx.org_id);
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename))
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"bundle.zip\"")),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+
+    let stream = ReceiverStream::new(rx);
+    Ok((headers, Body::from_stream(stream)).into_response())
 }
 
 #[derive(Debug, Deserialize, Default)]

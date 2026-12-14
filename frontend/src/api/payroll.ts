@@ -1,6 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { ApiClient, type RequestContext } from "./client";
 import { orgPath } from "./organizations";
+import { useAuth } from "../auth/provider";
+import { useWorkspace } from "../app/workspace-context";
+import { queryKey } from "../auth/session";
 import type {
   PayrollRunPayload,
   PayrollRunCalculatePayload,
@@ -8,6 +12,46 @@ import type {
   PayslipUpdatePayload,
 } from "./generated";
 import { payrollRunSchema, payslipSchema } from "../features/payroll/model";
+
+const text = z
+  .string()
+  .nullish()
+  .transform((v) => v ?? "");
+
+export const payRateRuleSchema = z.object({
+  id: z.number().int(),
+  org_id: z.number().int(),
+  rule_type: text,
+  employee_id: z.number().int().nullish(),
+  project_id: z.number().int().nullish(),
+  location: text,
+  role: text,
+  rate_minor: z.number().int().default(0),
+  overtime_rate_minor: z.number().int().default(0),
+  currency: text,
+  effective_from: text,
+  effective_to: z.string().nullish(),
+  notes: text,
+  is_active: z
+    .union([z.boolean(), z.number()])
+    .optional()
+    .transform((v) => v === undefined || v === true || v === 1),
+});
+export type PayRateRule = z.infer<typeof payRateRuleSchema>;
+
+export type SavePayRateRulePayload = {
+  rule_type: string;
+  employee_id?: number | null;
+  project_id?: number | null;
+  location?: string;
+  role?: string;
+  rate_minor: number;
+  overtime_rate_minor?: number;
+  currency?: string;
+  effective_from?: string;
+  effective_to?: string | null;
+  notes?: string;
+};
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/payroll-runs${id === undefined ? "" : `/${id}`}`;
 export const payrollCapabilitiesSchema = z.object({
@@ -132,4 +176,38 @@ export const payrollApi = {
       schema: payslipSchema,
       refresh: false,
     }),
+  listPayRateRules: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
+    a.request(`${orgPath(c)}/pay-rate-rules`, {
+      context: c,
+      signal,
+      schema: z.array(payRateRuleSchema),
+    }),
+  savePayRateRule: (
+    a: ApiClient,
+    c: RequestContext,
+    body: SavePayRateRulePayload,
+  ) =>
+    a.request(`${orgPath(c)}/pay-rate-rules`, {
+      context: c,
+      method: "POST",
+      body,
+      schema: payRateRuleSchema,
+    }),
+  deletePayRateRule: (a: ApiClient, c: RequestContext, ruleId: number) =>
+    a.request(`${orgPath(c)}/pay-rate-rules/${ruleId}`, {
+      context: c,
+      method: "DELETE",
+      response: "void",
+    }),
 };
+
+export function usePayRateRules(enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "pay-rate-rules"),
+    queryFn: ({ signal }) =>
+      payrollApi.listPayRateRules(store.api, context, signal),
+    enabled,
+  });
+}

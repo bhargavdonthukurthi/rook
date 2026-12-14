@@ -13,6 +13,7 @@ import {
 import { ListPage } from "../../layouts";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
+import { ExportButton } from "../exports/public";
 import { paymentMethods } from "./model";
 import { ALL_METHODS, PaymentSummary, PaymentsTable } from "./payments-table";
 import { ReceivedPayments } from "./received-table";
@@ -142,20 +143,30 @@ export default function PaymentsPage() {
             ) : undefined
           }
           actions={
-            availableSources.length > 1 ? (
-              <ButtonGroup label="Payment source">
-                {availableSources.map((key) => (
-                  <Button
-                    key={key}
-                    variant="secondary"
-                    aria-pressed={source === key}
-                    onClick={() => changeSource(key)}
-                  >
-                    {sourceLabels[key]}
-                  </Button>
-                ))}
-              </ButtonGroup>
-            ) : undefined
+            <div className="flex flex-wrap items-center gap-2">
+              {!mergedSource && hasInvoicePayments && (
+                <ExportButton
+                  spec={{
+                    route: "payments/export",
+                    name: "invoice-payments",
+                  }}
+                />
+              )}
+              {availableSources.length > 1 && (
+                <ButtonGroup label="Payment source">
+                  {availableSources.map((key) => (
+                    <Button
+                      key={key}
+                      variant="secondary"
+                      aria-pressed={source === key}
+                      onClick={() => changeSource(key)}
+                    >
+                      {sourceLabels[key]}
+                    </Button>
+                  ))}
+                </ButtonGroup>
+              )}
+            </div>
           }
         />
       }

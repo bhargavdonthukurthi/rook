@@ -1,8 +1,17 @@
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { AlertCircle, CheckCircle2, FileText, Lock, Receipt } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileText,
+  Lock,
+  Printer,
+  Receipt,
+} from "lucide-react";
 import {
   Badge,
+  Button,
   CurrencyAmount,
   DataTable,
   DateText,
@@ -20,7 +29,9 @@ import {
   tableTokenColumn,
 } from "../../design-system";
 import type { PortalCurrencyTotal, PortalPaymentRow } from "../../api/communications";
+import { safeMessage } from "../../api/errors";
 import { PortalBankCard } from "./portal-bank-card";
+import { downloadPortalStatementPdf } from "./portal-pdf";
 import { mapDocumentStatusForBadge, numVal, strVal } from "./portal-helpers";
 
 type StatementDocRow = {
@@ -101,6 +112,8 @@ export function PortalStatementView({
   expiresAt?: string | null;
 }) {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
+  const [pdfPending, setPdfPending] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const defaultCurrency = strVal(organization, "currency", "AED");
   const orgBank = strVal(organization, "bank_details");
 
@@ -455,6 +468,41 @@ export function PortalStatementView({
         </div>
 
         <aside className="portal-action-rail space-y-4">
+          <div className="portal-rail-card portal-no-print space-y-2">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                pending={pdfPending}
+                onClick={() => {
+                  setPdfError(null);
+                  setPdfPending(true);
+                  void downloadPortalStatementPdf({
+                    client,
+                    organization,
+                    rows: docRows,
+                  })
+                    .catch((err) => setPdfError(safeMessage(err)))
+                    .finally(() => setPdfPending(false));
+                }}
+              >
+                <Download aria-hidden="true" />
+                Download PDF
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => window.print()}
+              >
+                <Printer aria-hidden="true" />
+                Print
+              </Button>
+            </div>
+            {pdfError && <p className="text-xs text-danger">{pdfError}</p>}
+          </div>
           {orgBank && (
             <PortalBankCard
               bankDetailsRaw={orgBank}

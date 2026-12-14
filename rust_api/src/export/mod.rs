@@ -1,3 +1,5 @@
+pub mod zip;
+
 pub const BOM: &[u8] = b"\xef\xbb\xbf";
 pub const CRLF: &str = "\r\n";
 

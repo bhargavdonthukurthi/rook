@@ -273,6 +273,7 @@ export const dailyCloseSchema = z.object({
   }),
   /** How many payments and refunds are in `totals.unclassified_minor`. Always sent, 0 normally. */
   unclassified_count: count.default(0),
+  cash_expenses_minor: count.optional().default(0),
   expected_cash_minor: minor,
   /** True while the day is closed: entries dated that day cannot be recorded or voided. */
   locked: z.boolean(),

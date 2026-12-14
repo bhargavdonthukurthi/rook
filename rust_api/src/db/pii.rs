@@ -2,6 +2,7 @@ use fernet::Fernet;
 use serde_json::{Value, json};
 
 pub const PII_FIELDS: &[&str] = &["salary", "national_id", "passport_number", "date_of_birth"];
+pub const PII_BANK_META_KEYS: &[&str] = &["account_number", "ifsc_code", "upi_id", "iban"];
 
 #[derive(Clone)]
 pub struct PiiVault {
@@ -60,6 +61,11 @@ impl PiiVault {
                 values.get(field).cloned().unwrap_or(Value::Null),
             );
         }
+        for &bank_key in PII_BANK_META_KEYS {
+            if let Some(val) = values.get(bank_key).filter(|v| !v.is_null()) {
+                obj.insert(bank_key.to_string(), val.clone());
+            }
+        }
         let serialized = serde_json::to_string(&obj).ok()?;
         Some(primary.encrypt(serialized.as_bytes()))
     }
@@ -93,7 +99,13 @@ impl PiiVault {
                 Some(unsealed) => {
                     if let Value::Object(ref mut map) = row {
                         for (k, v) in unsealed {
-                            map.insert(k, v);
+                            if PII_BANK_META_KEYS.contains(&k.as_str()) {
+                                if let Some(Value::Object(meta_map)) = map.get_mut("meta_json") {
+                                    meta_map.insert(k, v);
+                                }
+                            } else {
+                                map.insert(k, v);
+                            }
                         }
                     }
                 }
@@ -103,6 +115,13 @@ impl PiiVault {
                         map.insert("national_id".to_string(), json!(""));
                         map.insert("passport_number".to_string(), json!(""));
                         map.insert("date_of_birth".to_string(), Value::Null);
+                        if let Some(Value::Object(meta_map)) = map.get_mut("meta_json") {
+                            for &bank_key in PII_BANK_META_KEYS {
+                                if meta_map.contains_key(bank_key) {
+                                    meta_map.insert(bank_key.to_string(), json!(""));
+                                }
+                            }
+                        }
                         map.insert("pii_unavailable".to_string(), json!(true));
                     }
                     return row;
@@ -126,6 +145,16 @@ impl PiiVault {
                     .to_string();
                 map.insert("national_id".to_string(), json!(mask_text(&nat_id)));
                 map.insert("passport_number".to_string(), json!(mask_text(&pass_no)));
+                if let Some(Value::Object(meta_map)) = map.get_mut("meta_json") {
+                    for &bank_key in PII_BANK_META_KEYS {
+                        if let Some(raw_val) = meta_map.get(bank_key).and_then(|v| v.as_str())
+                            && !raw_val.trim().is_empty()
+                        {
+                            let masked = mask_text(raw_val);
+                            meta_map.insert(bank_key.to_string(), json!(masked));
+                        }
+                    }
+                }
                 map.insert("pii_masked".to_string(), json!(true));
             }
         }
@@ -188,5 +217,40 @@ mod tests {
             Some("NAT-12345")
         );
         assert_eq!(opened.get("salary").and_then(|v| v.as_f64()), Some(50000.0));
+    }
+
+    #[test]
+    fn test_pii_vault_seals_and_masks_bank_meta_keys() {
+        let key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        let vault = PiiVault::new(key, true);
+        let data = json!({
+            "salary": 4000.0,
+            "national_id": "NAT-1",
+            "passport_number": "PASS-2",
+            "date_of_birth": "1992-01-01",
+            "account_number": "1234567890",
+            "ifsc_code": "HDFC0001234",
+            "iban": "AE070331234567890123456"
+        });
+        let token = vault.seal(&data).expect("seal bank keys");
+        let row = json!({
+            "id": 1,
+            "pii_enc": token,
+            "meta_json": { "bank_name": "ADCB" }
+        });
+
+        let masked = vault.shape_employee(row.clone(), false);
+        assert_eq!(masked["pii_masked"], json!(true));
+        assert_eq!(masked["meta_json"]["account_number"], json!("••••••7890"));
+        assert_eq!(masked["meta_json"]["ifsc_code"], json!("•••••••1234"));
+        assert_eq!(masked["meta_json"]["bank_name"], json!("ADCB"));
+
+        let revealed = vault.shape_employee(row, true);
+        assert_eq!(revealed["meta_json"]["account_number"], json!("1234567890"));
+        assert_eq!(revealed["meta_json"]["ifsc_code"], json!("HDFC0001234"));
+        assert_eq!(
+            revealed["meta_json"]["iban"],
+            json!("AE070331234567890123456")
+        );
     }
 }

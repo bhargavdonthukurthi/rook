@@ -434,7 +434,7 @@ test("other business types are unchanged, and only get the retail sections when 
   const retail = await panel("Who owes you");
   expect(
     retail.compareDocumentPosition(
-      screen.getByRole("heading", { name: "Workspace summary" }),
+      screen.getByRole("heading", { name: "Invoiced by month" }),
     ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   // The retail header actions belong to the retail layout only.

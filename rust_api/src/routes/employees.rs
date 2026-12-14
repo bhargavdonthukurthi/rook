@@ -13,7 +13,8 @@ use crate::{
         CompensationPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload,
         EmployeeTerminatePayload, archive_employee, delete_compensation, delete_employee,
         delete_employee_document, get_active_compensation, get_employee, get_employee_pii,
-        list_compensations, list_departments, list_employee_assignments, list_employee_documents,
+        import_employees, list_compensations, list_departments, list_employee_assignments,
+        list_employee_documents,
         list_employee_leaves, list_employees as db_list_employees, restore_employee,
         save_compensation, save_employee, save_employee_document, save_employee_leave,
         terminate_employee, update_leave_status,
@@ -405,4 +406,16 @@ pub async fn get_employee_attachments_handler(
         out.push(crate::db::row_to_json(&r)?);
     }
     Ok(Json(out))
+}
+
+pub async fn import_employees_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    ctx.require_module(&conn, "employees").await?;
+    let res = import_employees(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
+    Ok(Json(res))
 }

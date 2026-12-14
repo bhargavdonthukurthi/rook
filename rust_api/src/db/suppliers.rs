@@ -83,6 +83,26 @@ pub struct PurchaseBillPayload {
     pub method: Option<String>,
     #[serde(default)]
     pub project_id: Option<i64>,
+    #[serde(default)]
+    pub meta_json: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PurchaseEntryUpdatePayload {
+    #[serde(default)]
+    pub entry_date: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub reference_no: Option<String>,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<i64>,
+    #[serde(default)]
+    pub meta_json: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -201,41 +221,59 @@ pub async fn list_suppliers(
     search: Option<&str>,
 ) -> Result<Value, AppError> {
     let q = search.map(str::trim).filter(|s| !s.is_empty());
-    let sql = if q.is_some() {
-        r#"
-        SELECT
-            s.*,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' THEN p.amount_minor ELSE 0 END), 0) AS total_billed_minor,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'PAYMENT' THEN p.amount_minor ELSE 0 END), 0) AS total_paid_minor,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' THEN p.amount_minor WHEN p.entry_type = 'PAYMENT' THEN -p.amount_minor ELSE 0 END), 0) AS payable_minor,
-            SUM(CASE WHEN p.entry_type = 'BILL' THEN 1 ELSE 0 END) AS bill_count
-        FROM suppliers s
-        LEFT JOIN purchase_entries p ON p.org_id = s.org_id AND p.supplier_id = s.id
-        WHERE s.org_id = ? AND (s.name LIKE ? OR COALESCE(s.phone, '') LIKE ?)
-        GROUP BY s.id
-        ORDER BY s.name ASC
-        "#
+    let has_status = crate::db::table_columns(db, "purchase_entries")
+        .await
+        .map(|cols| cols.contains("status"))
+        .unwrap_or(false);
+    let active_cond = if has_status {
+        "COALESCE(p.status, 'POSTED') != 'VOID'"
     } else {
-        r#"
-        SELECT
+        "1 = 1"
+    };
+    let agg_select = format!(
+        r#"SELECT
             s.*,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' THEN p.amount_minor ELSE 0 END), 0) AS total_billed_minor,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'PAYMENT' THEN p.amount_minor ELSE 0 END), 0) AS total_paid_minor,
-            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' THEN p.amount_minor WHEN p.entry_type = 'PAYMENT' THEN -p.amount_minor ELSE 0 END), 0) AS payable_minor,
-            SUM(CASE WHEN p.entry_type = 'BILL' THEN 1 ELSE 0 END) AS bill_count
+            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' AND {active_cond} THEN p.amount_minor ELSE 0 END), 0) AS total_billed_minor,
+            COALESCE(SUM(CASE WHEN p.entry_type = 'PAYMENT' AND {active_cond} THEN p.amount_minor ELSE 0 END), 0) AS total_paid_minor,
+            COALESCE(SUM(CASE WHEN p.entry_type = 'BILL' AND {active_cond} THEN p.amount_minor WHEN p.entry_type = 'PAYMENT' AND {active_cond} THEN -p.amount_minor ELSE 0 END), 0) AS payable_minor,
+            SUM(CASE WHEN p.entry_type = 'BILL' AND {active_cond} THEN 1 ELSE 0 END) AS bill_count
         FROM suppliers s
-        LEFT JOIN purchase_entries p ON p.org_id = s.org_id AND p.supplier_id = s.id
+        LEFT JOIN purchase_entries p ON p.org_id = s.org_id AND p.supplier_id = s.id"#
+    );
+    let sql = if q.is_some() {
+        format!(
+            r#"{agg_select}
+        WHERE s.org_id = ? AND (
+            LOWER(s.name) LIKE ?
+            OR LOWER(COALESCE(s.phone, '')) LIKE ?
+            OR LOWER(COALESCE(s.email, '')) LIKE ?
+            OR LOWER(COALESCE(s.tax_id, '')) LIKE ?
+            OR LOWER(COALESCE(json_extract(s.meta_json, '$.primary_contact_name'), '')) LIKE ?
+            OR LOWER(COALESCE(json_extract(s.meta_json, '$.city'), '')) LIKE ?
+            OR LOWER(COALESCE(json_extract(s.meta_json, '$.vendor_code'), '')) LIKE ?
+        )
+        GROUP BY s.id
+        ORDER BY s.name ASC"#
+        )
+    } else {
+        format!(
+            r#"{agg_select}
         WHERE s.org_id = ?
         GROUP BY s.id
-        ORDER BY s.name ASC
-        "#
+        ORDER BY s.name ASC"#
+        )
     };
 
-    let stmt = db.prepare(sql).await?;
+    let stmt = db.prepare(&sql).await?;
     let mut rows = if let Some(pattern) = q {
-        let like = format!("%{}%", pattern);
+        let like = format!("%{}%", pattern.to_lowercase());
         stmt.query([
             LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(like.clone()),
+            LibsqlValue::Text(like.clone()),
+            LibsqlValue::Text(like.clone()),
+            LibsqlValue::Text(like.clone()),
+            LibsqlValue::Text(like.clone()),
             LibsqlValue::Text(like.clone()),
             LibsqlValue::Text(like),
         ])
@@ -244,11 +282,49 @@ pub async fn list_suppliers(
         stmt.query([LibsqlValue::Integer(org_id)]).await?
     };
 
+    let today_str = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let active_bills_cond = if has_status {
+        "COALESCE(status, 'POSTED') != 'VOID'"
+    } else {
+        "1 = 1"
+    };
+    let mut bill_stmt = db
+        .prepare(&format!(
+            "SELECT supplier_id, amount_minor, due_date FROM purchase_entries \
+             WHERE org_id = ? AND entry_type = 'BILL' AND {active_bills_cond} \
+             ORDER BY supplier_id ASC, entry_date ASC, id ASC"
+        ))
+        .await?;
+    let mut bill_rows = bill_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+    let mut bills_by_supplier: std::collections::HashMap<i64, Vec<(i64, Option<String>)>> =
+        std::collections::HashMap::new();
+    while let Some(b_row) = bill_rows.next().await? {
+        let sid = b_row.get::<i64>(0).unwrap_or(0);
+        let amt = b_row.get::<i64>(1).unwrap_or(0);
+        let due = b_row
+            .get::<Option<String>>(2)
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        bills_by_supplier.entry(sid).or_default().push((amt, due));
+    }
+
     let mut data = Vec::new();
     let mut total_payable_minor = 0i64;
+    let mut total_overdue_minor = 0i64;
     while let Some(row) = rows.next().await? {
-        let obj = row_to_json(&row)?;
+        let mut obj = row_to_json(&row)?;
+        let sid = obj["id"].as_i64().unwrap_or(0);
+        let paid_pool = obj["total_paid_minor"].as_i64().unwrap_or(0).max(0);
+        let (overdue_minor, overdue_bill_count) =
+            compute_fifo_overdue(&bills_by_supplier.remove(&sid).unwrap_or_default(), paid_pool, &today_str);
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("overdue_minor".to_string(), json!(overdue_minor));
+            map.insert("overdue_bill_count".to_string(), json!(overdue_bill_count));
+        }
         total_payable_minor += obj["payable_minor"].as_i64().unwrap_or(0);
+        total_overdue_minor += overdue_minor;
         data.push(obj);
     }
     let count = data.len();
@@ -256,7 +332,31 @@ pub async fn list_suppliers(
         "data": data,
         "count": count,
         "total_payable_minor": total_payable_minor,
+        "total_overdue_minor": total_overdue_minor,
     }))
+}
+
+fn compute_fifo_overdue(
+    bills: &[(i64, Option<String>)],
+    mut paid_pool: i64,
+    today: &str,
+) -> (i64, i64) {
+    let mut overdue_minor = 0i64;
+    let mut overdue_count = 0i64;
+    for (amt, due) in bills {
+        let amt = (*amt).max(0);
+        let covered = amt.min(paid_pool);
+        paid_pool -= covered;
+        let unpaid = amt - covered;
+        if unpaid > 0
+            && let Some(due_date) = due.as_deref()
+            && due_date < today
+        {
+            overdue_minor += unpaid;
+            overdue_count += 1;
+        }
+    }
+    (overdue_minor, overdue_count)
 }
 
 pub async fn create_supplier(
@@ -364,13 +464,56 @@ pub async fn get_supplier_statement(
     let mut total_paid_minor = 0i64;
     while let Some(row) = rows.next().await? {
         let obj = row_to_json(&row)?;
-        let amt = obj["amount_minor"].as_i64().unwrap_or(0);
-        match obj["entry_type"].as_str() {
-            Some("BILL") => total_billed_minor += amt,
-            Some("PAYMENT") => total_paid_minor += amt,
-            _ => {}
+        let is_void = obj["status"].as_str().unwrap_or("POSTED") == "VOID";
+        if !is_void {
+            let amt = obj["amount_minor"].as_i64().unwrap_or(0);
+            match obj["entry_type"].as_str() {
+                Some("BILL") => total_billed_minor += amt,
+                Some("PAYMENT") => total_paid_minor += amt,
+                _ => {}
+            }
         }
         entries.push(obj);
+    }
+
+    // Annotate active BILL entries with FIFO unpaid_minor and overdue status (oldest bills first).
+    let today_str = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let mut active_bill_indices: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, e)| {
+            let is_bill = e["entry_type"].as_str() == Some("BILL");
+            let is_void = e["status"].as_str().unwrap_or("POSTED") == "VOID";
+            if is_bill && !is_void { Some(idx) } else { None }
+        })
+        .collect();
+    // `entries` is DESC (`entry_date DESC, id DESC`), so reverse for chronological FIFO order.
+    active_bill_indices.reverse();
+    let mut paid_pool = total_paid_minor.max(0);
+    let mut overdue_minor = 0i64;
+    let mut overdue_bill_count = 0i64;
+    for idx in active_bill_indices {
+        let amt = entries[idx]["amount_minor"].as_i64().unwrap_or(0).max(0);
+        let covered = amt.min(paid_pool);
+        paid_pool -= covered;
+        let unpaid = amt - covered;
+        let due_date = entries[idx]["due_date"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let overdue = unpaid > 0
+            && due_date
+                .as_deref()
+                .is_some_and(|d| d < today_str.as_str());
+        if overdue {
+            overdue_minor += unpaid;
+            overdue_bill_count += 1;
+        }
+        if let Some(map) = entries[idx].as_object_mut() {
+            map.insert("unpaid_minor".to_string(), json!(unpaid));
+            map.insert("overdue".to_string(), json!(overdue));
+        }
     }
 
     Ok(json!({
@@ -380,6 +523,8 @@ pub async fn get_supplier_statement(
             "total_billed_minor": total_billed_minor,
             "total_paid_minor": total_paid_minor,
             "balance_minor": total_billed_minor - total_paid_minor,
+            "overdue_minor": overdue_minor,
+            "overdue_bill_count": overdue_bill_count,
         }
     }))
 }
@@ -389,6 +534,7 @@ pub async fn update_supplier(
     org_id: i64,
     supplier_id: i64,
     payload: SupplierUpdatePayload,
+    user_id: Option<i64>,
 ) -> Result<Value, AppError> {
     let existing = get_supplier_row(db, org_id, supplier_id).await?;
     if existing
@@ -438,16 +584,11 @@ pub async fn update_supplier(
         Some(ref v) => opt_text(Some(v)),
         None => opt_text(existing["notes"].as_str()),
     };
-    let meta_val = match payload.meta_json {
-        Some(ref v) if v.is_object() => v.clone(),
-        _ => {
-            if existing["meta_json"].is_object() {
-                existing["meta_json"].clone()
-            } else {
-                json!({})
-            }
-        }
-    };
+    let meta_val = crate::db::merge_meta_patch(
+        existing.get("meta_json"),
+        payload.meta_json.as_ref().filter(|v| v.is_object()),
+        &[],
+    );
     let meta_json_str = serde_json::to_string(&meta_val).unwrap_or_else(|_| "{}".to_string());
 
     db.execute(
@@ -455,7 +596,7 @@ pub async fn update_supplier(
            SET name = ?, phone = ?, email = ?, tax_id = ?, payment_terms_days = ?, address = ?, notes = ?, status = ?, meta_json = ?, updated_at = datetime('now')
            WHERE org_id = ? AND id = ?"#,
         [
-            LibsqlValue::Text(name),
+            LibsqlValue::Text(name.clone()),
             phone,
             email,
             tax_id,
@@ -469,6 +610,17 @@ pub async fn update_supplier(
         ],
     )
     .await?;
+
+    let _ = emit_event(
+        db,
+        org_id,
+        "supplier.updated",
+        "suppliers",
+        supplier_id,
+        Some(&json!({ "name": name })),
+        user_id,
+    )
+    .await;
 
     get_supplier_row(db, org_id, supplier_id).await
 }
@@ -702,12 +854,49 @@ pub async fn record_purchase_bill(
         .map(|s| crate::db::documents::normalize_tax_category(Some(s)).to_string())
         .unwrap_or_else(|| "standard".to_string());
 
-    let has_tax_cols = crate::db::table_columns(&tx, "purchase_entries")
+    let entry_cols = crate::db::table_columns(&tx, "purchase_entries")
         .await
-        .map(|cols| cols.contains("tax_minor"))
-        .unwrap_or(false);
+        .unwrap_or_default();
+    let has_tax_cols = entry_cols.contains("tax_minor");
+    let has_meta_col = entry_cols.contains("meta_json");
+    let meta_json_str = serde_json::to_string(
+        payload
+            .meta_json
+            .as_ref()
+            .filter(|v| v.is_object())
+            .unwrap_or(&json!({})),
+    )
+    .unwrap_or_else(|_| "{}".to_string());
 
-    if has_tax_cols {
+    if has_tax_cols && has_meta_col {
+        tx.execute(
+            r#"INSERT INTO purchase_entries (
+                org_id, supplier_id, entry_type, direction, amount_minor, tax_minor, tax_rate, tax_category,
+                currency, entry_date, due_date, reference_no, method, note, items_json, project_id, meta_json, status, created_by_user_id
+            ) VALUES (?, ?, 'BILL', 'CREDIT', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'POSTED', ?)"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(computed_total),
+                LibsqlValue::Integer(bill_tax_minor),
+                LibsqlValue::Real(bill_tax_rate),
+                LibsqlValue::Text(bill_tax_category),
+                LibsqlValue::Text(currency.clone()),
+                LibsqlValue::Text(entry_date.clone()),
+                opt_text(payload.due_date.as_deref()),
+                LibsqlValue::Text(bill_ref.clone()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(Value::Array(stored_lines).to_string()),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(meta_json_str),
+                user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await?;
+    } else if has_tax_cols {
         tx.execute(
             r#"INSERT INTO purchase_entries (
                 org_id, supplier_id, entry_type, direction, amount_minor, tax_minor, tax_rate, tax_category,
@@ -860,6 +1049,233 @@ pub async fn record_purchase_bill(
     get_supplier_statement(db, org_id, supplier_id).await
 }
 
+pub async fn update_purchase_entry(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+    entry_id: i64,
+    payload: PurchaseEntryUpdatePayload,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let _ = get_supplier_row(db, org_id, supplier_id).await?;
+    let mut rows = db
+        .query(
+            "SELECT * FROM purchase_entries WHERE org_id = ? AND supplier_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(entry_id),
+            ],
+        )
+        .await?;
+    let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let existing = row_to_json(&row)?;
+    while rows.next().await?.is_some() {}
+
+    if existing["status"].as_str().unwrap_or("POSTED") == "VOID" {
+        return Err(AppError::Conflict(
+            "Voided purchase entries cannot be modified".to_string(),
+        ));
+    }
+
+    if let Some(pid) = payload.project_id {
+        crate::db::verify_child(db, org_id, "projects", pid).await?;
+    }
+
+    let entry_date = payload
+        .entry_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| existing["entry_date"].as_str().unwrap_or("").to_string());
+    let due_date = match payload.due_date {
+        Some(ref d) => opt_text(Some(d)),
+        None => opt_text(existing["due_date"].as_str()),
+    };
+    let existing_ref = existing["reference_no"].as_str().unwrap_or("").to_string();
+    let reference_no = match payload
+        .reference_no
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(new_ref) if new_ref != existing_ref => {
+            claim_purchase_ref(db, org_id, "PB", Some(new_ref)).await?
+        }
+        _ => existing_ref,
+    };
+    let method = match payload.method {
+        Some(ref m) => opt_text(Some(m)),
+        None => opt_text(existing["method"].as_str()),
+    };
+    let note = payload
+        .note
+        .as_deref()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|| existing["note"].as_str().unwrap_or("").to_string());
+    let project_id = match payload.project_id {
+        Some(pid) => LibsqlValue::Integer(pid),
+        None => existing["project_id"]
+            .as_i64()
+            .map(LibsqlValue::Integer)
+            .unwrap_or(LibsqlValue::Null),
+    };
+    let merged_meta = crate::db::merge_meta_patch(
+        existing.get("meta_json"),
+        payload.meta_json.as_ref().filter(|v| v.is_object()),
+        &[],
+    );
+    let meta_json_str = serde_json::to_string(&merged_meta).unwrap_or_else(|_| "{}".to_string());
+
+    let cols = crate::db::table_columns(db, "purchase_entries")
+        .await
+        .unwrap_or_default();
+    if cols.contains("meta_json") {
+        db.execute(
+            "UPDATE purchase_entries \
+             SET entry_date = ?, due_date = ?, reference_no = ?, method = ?, note = ?, project_id = ?, meta_json = ? \
+             WHERE org_id = ? AND supplier_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(entry_date),
+                due_date,
+                LibsqlValue::Text(reference_no.clone()),
+                method,
+                LibsqlValue::Text(note),
+                project_id,
+                LibsqlValue::Text(meta_json_str),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(entry_id),
+            ],
+        )
+        .await?;
+    } else {
+        db.execute(
+            "UPDATE purchase_entries \
+             SET entry_date = ?, due_date = ?, reference_no = ?, method = ?, note = ?, project_id = ? \
+             WHERE org_id = ? AND supplier_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(entry_date),
+                due_date,
+                LibsqlValue::Text(reference_no.clone()),
+                method,
+                LibsqlValue::Text(note),
+                project_id,
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(entry_id),
+            ],
+        )
+        .await?;
+    }
+
+    let _ = emit_event(
+        db,
+        org_id,
+        "supplier.entry_updated",
+        "purchase_entries",
+        entry_id,
+        Some(&json!({ "supplier_id": supplier_id, "reference_no": reference_no })),
+        user_id,
+    )
+    .await;
+
+    get_supplier_statement(db, org_id, supplier_id).await
+}
+
+pub async fn void_purchase_entry(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+    entry_id: i64,
+    user_id: Option<i64>,
+) -> Result<Value, AppError> {
+    let _ = get_supplier_row(db, org_id, supplier_id).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
+        .query(
+            "SELECT * FROM purchase_entries WHERE org_id = ? AND supplier_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+                LibsqlValue::Integer(entry_id),
+            ],
+        )
+        .await?;
+    let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let existing = row_to_json(&row)?;
+    while rows.next().await?.is_some() {}
+
+    if existing["status"].as_str().unwrap_or("POSTED") == "VOID" {
+        return Err(AppError::Conflict(
+            "Purchase entry is already voided".to_string(),
+        ));
+    }
+
+    tx.execute(
+        "UPDATE purchase_entries SET status = 'VOID' WHERE org_id = ? AND supplier_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(supplier_id),
+            LibsqlValue::Integer(entry_id),
+        ],
+    )
+    .await?;
+
+    // Reverse any inventory restocking linked to this purchase entry.
+    tx.execute(
+        "DELETE FROM stock_movements WHERE org_id = ? AND reference_type = 'purchase_entry' AND reference_id = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entry_id)],
+    )
+    .await?;
+
+    emit_event(
+        &tx,
+        org_id,
+        "supplier.entry_voided",
+        "purchase_entries",
+        entry_id,
+        Some(&json!({
+            "supplier_id": supplier_id,
+            "entry_type": existing["entry_type"],
+            "reference_no": existing["reference_no"],
+        })),
+        user_id,
+    )
+    .await?;
+
+    tx.commit().await?;
+    get_supplier_statement(db, org_id, supplier_id).await
+}
+
+pub async fn list_supplier_attachments(
+    db: &Connection,
+    org_id: i64,
+    supplier_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let _ = get_supplier_row(db, org_id, supplier_id).await?;
+    let mut rows = db
+        .query(
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at \
+             FROM attachments \
+             WHERE org_id = ? AND owner_type = 'supplier' AND owner_id = ? \
+             ORDER BY id DESC",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(supplier_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(out)
+}
+
 pub async fn record_supplier_payment(
     db: &Connection,
     org_id: i64,
@@ -925,4 +1341,355 @@ pub async fn record_supplier_payment(
     tx.commit().await?;
 
     get_supplier_statement(db, org_id, supplier_id).await
+}
+
+pub async fn import_suppliers(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: Value,
+) -> Result<Value, AppError> {
+    let dry_run = payload
+        .get("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rows = payload
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(AppError::UnprocessableEntity(
+            "Supplier import accepts 1 to 500 rows per request".to_string(),
+        ));
+    }
+    let duplicates = payload
+        .get("duplicates")
+        .and_then(|v| v.as_str())
+        .unwrap_or("update");
+
+    let mut errors: Vec<Value> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
+
+    struct ValidSupplierRow {
+        idx: usize,
+        name: String,
+        vendor_code: String,
+        category: String,
+        status: String,
+        primary_contact_name: String,
+        primary_contact_role: String,
+        phone: String,
+        email: String,
+        remittance_email: String,
+        tax_id: String,
+        tax_treatment: String,
+        trade_license_no: String,
+        trade_license_expiry: String,
+        payment_terms_days: i64,
+        preferred_payment_method: String,
+        credit_limit_note: String,
+        address: String,
+        notes: String,
+        beneficiary_name: String,
+        bank_name: String,
+        account_number: String,
+        iban: String,
+        swift_bic: String,
+        ifsc_code: String,
+        upi_id: String,
+    }
+
+    let get_str = |r: &Value, k: &str| -> String {
+        r.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+
+    let mut validated: Vec<Option<ValidSupplierRow>> = Vec::with_capacity(rows.len());
+    for (idx, r) in rows.iter().enumerate() {
+        let name = get_str(r, "name");
+        if name.is_empty() {
+            errors.push(json!({
+                "index": idx,
+                "field": "name",
+                "message": "Supplier name is required",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "supplier_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+        let terms = match r.get("payment_terms_days") {
+            Some(Value::Number(n)) => n.as_i64().unwrap_or(30),
+            Some(Value::String(s)) if !s.trim().is_empty() => match s.trim().parse::<i64>() {
+                Ok(n) if (0..=365).contains(&n) => n,
+                _ => {
+                    errors.push(json!({
+                        "index": idx,
+                        "field": "payment_terms_days",
+                        "message": "Payment terms must be an integer between 0 and 365",
+                    }));
+                    results.push(json!({ "index": idx, "action": "error", "supplier_id": Value::Null }));
+                    validated.push(None);
+                    continue;
+                }
+            },
+            _ => 30,
+        };
+        let license_exp = get_str(r, "trade_license_expiry");
+        if !license_exp.is_empty() && chrono::NaiveDate::parse_from_str(&license_exp, "%Y-%m-%d").is_err() {
+            errors.push(json!({
+                "index": idx,
+                "field": "trade_license_expiry",
+                "message": "License expiry date must use YYYY-MM-DD format",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "supplier_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+
+        let status_raw = get_str(r, "status");
+        let status = if status_raw.eq_ignore_ascii_case("inactive") {
+            "Inactive".to_string()
+        } else {
+            "Active".to_string()
+        };
+
+        validated.push(Some(ValidSupplierRow {
+            idx,
+            name,
+            vendor_code: get_str(r, "vendor_code"),
+            category: get_str(r, "category"),
+            status,
+            primary_contact_name: get_str(r, "primary_contact_name"),
+            primary_contact_role: get_str(r, "primary_contact_role"),
+            phone: get_str(r, "phone"),
+            email: get_str(r, "email"),
+            remittance_email: get_str(r, "remittance_email"),
+            tax_id: get_str(r, "tax_id"),
+            tax_treatment: get_str(r, "tax_treatment"),
+            trade_license_no: get_str(r, "trade_license_no"),
+            trade_license_expiry: license_exp,
+            payment_terms_days: terms.clamp(0, 365),
+            preferred_payment_method: get_str(r, "preferred_payment_method"),
+            credit_limit_note: get_str(r, "credit_limit_note"),
+            address: get_str(r, "address"),
+            notes: get_str(r, "notes"),
+            beneficiary_name: get_str(r, "beneficiary_name"),
+            bank_name: get_str(r, "bank_name"),
+            account_number: get_str(r, "account_number"),
+            iban: get_str(r, "iban"),
+            swift_bic: get_str(r, "swift_bic"),
+            ifsc_code: get_str(r, "ifsc_code"),
+            upi_id: get_str(r, "upi_id"),
+        }));
+    }
+
+    // Snapshot existing suppliers for dedup matching
+    let mut by_code: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut by_name: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut by_tax: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut existing_meta: std::collections::HashMap<i64, Value> = std::collections::HashMap::new();
+
+    let mut ex_rows = db
+        .query(
+            "SELECT id, name, tax_id, meta_json FROM suppliers WHERE org_id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = ex_rows.next().await? {
+        let j = row_to_json(&r)?;
+        let id = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name_l = j
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let tax_l = j
+            .get("tax_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let meta_val = match j.get("meta_json") {
+            Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+            Some(v) if v.is_object() => v.clone(),
+            _ => json!({}),
+        };
+        let vc_l = meta_val
+            .get("vendor_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if !vc_l.is_empty() {
+            by_code.entry(vc_l).or_insert(id);
+        }
+        if !name_l.is_empty() {
+            by_name.entry(name_l).or_insert(id);
+        }
+        if !tax_l.is_empty() {
+            by_tax.entry(tax_l).or_insert(id);
+        }
+        existing_meta.insert(id, meta_val);
+    }
+
+    let mut created = 0_i64;
+    let mut updated = 0_i64;
+    let mut skipped = 0_i64;
+    let will_commit = !dry_run && errors.is_empty();
+    let mut tx_opt = if will_commit {
+        Some(
+            db.transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+                .await?,
+        )
+    } else {
+        None
+    };
+
+    for item in validated.into_iter().flatten() {
+        let matched_id = (!item.vendor_code.is_empty())
+            .then(|| by_code.get(&item.vendor_code.to_lowercase()).copied())
+            .flatten()
+            .or_else(|| {
+                (!item.tax_id.is_empty())
+                    .then(|| by_tax.get(&item.tax_id.to_lowercase()).copied())
+                    .flatten()
+            })
+            .or_else(|| by_name.get(&item.name.to_lowercase()).copied());
+
+        let build_meta_patch = || -> Value {
+            let mut m = serde_json::Map::new();
+            for (k, v) in [
+                ("vendor_code", &item.vendor_code),
+                ("category", &item.category),
+                ("primary_contact_name", &item.primary_contact_name),
+                ("primary_contact_role", &item.primary_contact_role),
+                ("remittance_email", &item.remittance_email),
+                ("tax_treatment", &item.tax_treatment),
+                ("trade_license_no", &item.trade_license_no),
+                ("trade_license_expiry", &item.trade_license_expiry),
+                ("preferred_payment_method", &item.preferred_payment_method),
+                ("credit_limit_note", &item.credit_limit_note),
+            ] {
+                if !v.is_empty() {
+                    m.insert(k.to_string(), json!(v));
+                }
+            }
+            let mut bank = serde_json::Map::new();
+            for (k, v) in [
+                ("beneficiary_name", &item.beneficiary_name),
+                ("bank_name", &item.bank_name),
+                ("account_number", &item.account_number),
+                ("iban", &item.iban),
+                ("swift_bic", &item.swift_bic),
+                ("ifsc_code", &item.ifsc_code),
+                ("upi_id", &item.upi_id),
+            ] {
+                if !v.is_empty() {
+                    bank.insert(k.to_string(), json!(v));
+                }
+            }
+            if !bank.is_empty() {
+                m.insert("bank_details".to_string(), Value::Object(bank));
+            }
+            Value::Object(m)
+        };
+
+        if let Some(eid) = matched_id {
+            if duplicates == "skip" {
+                skipped += 1;
+                results.push(json!({ "index": item.idx, "action": "skip", "supplier_id": eid }));
+                continue;
+            }
+            if let Some(tx) = tx_opt.as_ref() {
+                let prev = existing_meta.get(&eid).cloned().unwrap_or_else(|| json!({}));
+                let merged = crate::db::merge_meta_patch(&prev, &build_meta_patch(), &[]);
+                tx.execute(
+                    "UPDATE suppliers SET name=?, phone=?, email=?, tax_id=?, payment_terms_days=?, \
+                     address=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \
+                     WHERE org_id=? AND id=?",
+                    [
+                        LibsqlValue::Text(item.name.clone()),
+                        LibsqlValue::Text(item.phone.clone()),
+                        LibsqlValue::Text(item.email.clone()),
+                        LibsqlValue::Text(item.tax_id.clone()),
+                        LibsqlValue::Integer(item.payment_terms_days),
+                        LibsqlValue::Text(item.address.clone()),
+                        LibsqlValue::Text(item.notes.clone()),
+                        LibsqlValue::Text(item.status.clone()),
+                        LibsqlValue::Text(merged.to_string()),
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(eid),
+                    ],
+                )
+                .await?;
+                existing_meta.insert(eid, merged);
+            }
+            updated += 1;
+            results.push(json!({ "index": item.idx, "action": "update", "supplier_id": eid }));
+        } else {
+            let patch = build_meta_patch();
+            let sid = if let Some(tx) = tx_opt.as_ref() {
+                tx.execute(
+                    "INSERT INTO suppliers (org_id, name, phone, email, tax_id, payment_terms_days, address, notes, status, meta_json) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Text(item.name.clone()),
+                        LibsqlValue::Text(item.phone.clone()),
+                        LibsqlValue::Text(item.email.clone()),
+                        LibsqlValue::Text(item.tax_id.clone()),
+                        LibsqlValue::Integer(item.payment_terms_days),
+                        LibsqlValue::Text(item.address.clone()),
+                        LibsqlValue::Text(item.notes.clone()),
+                        LibsqlValue::Text(item.status.clone()),
+                        LibsqlValue::Text(patch.to_string()),
+                    ],
+                )
+                .await?;
+                let new_id = tx.last_insert_rowid();
+                if !item.vendor_code.is_empty() {
+                    by_code.insert(item.vendor_code.to_lowercase(), new_id);
+                }
+                if !item.tax_id.is_empty() {
+                    by_tax.insert(item.tax_id.to_lowercase(), new_id);
+                }
+                by_name.insert(item.name.to_lowercase(), new_id);
+                existing_meta.insert(new_id, patch);
+                Some(new_id)
+            } else {
+                None
+            };
+            created += 1;
+            results.push(json!({ "index": item.idx, "action": "create", "supplier_id": sid }));
+        }
+    }
+
+    if let Some(tx) = tx_opt.take() {
+        emit_event(
+            &tx,
+            org_id,
+            "supplier.imported",
+            "suppliers",
+            org_id,
+            Some(&json!({ "created": created, "updated": updated, "skipped": skipped })),
+            user_id,
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    Ok(json!({
+        "dry_run": dry_run,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+        "warnings": [],
+        "results": results,
+    }))
 }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
+import { Building2, ChevronDown, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
 import { communicationsApi } from "../../api/communications";
 import { SharePortalDialog } from "../documents/public";
 import { AllocatePaymentDialog } from "../documents/public";
@@ -14,6 +14,10 @@ import {
   DetailGrid,
   DetailPanel,
   Dialog,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   ErrorState,
   FormField,
   HighlightsPanel,
@@ -59,7 +63,6 @@ const CLIENT_TABS = [
   "related",
   "statement",
   "goods",
-  "account",
 ] as const;
 type ClientTab = (typeof CLIENT_TABS)[number];
 const statementUnavailable =
@@ -302,23 +305,6 @@ function ClientDetail({ id }: { id: number }) {
                     New invoice
                   </Link>
                 )}
-                {canEdit && modules.includes("sales") && (
-                  <Link
-                    to={`${base}/sales/new?clientId=${id}`}
-                    className={buttonVariants()}
-                  >
-                    <Plus aria-hidden="true" />
-                    New sale
-                  </Link>
-                )}
-                {modules.includes("customer_accounts") && (
-                  <Link
-                    to={`${base}/customer_accounts/${id}`}
-                    className={buttonVariants({ variant: "secondary" })}
-                  >
-                    Open account
-                  </Link>
-                )}
                 {canEdit && (
                   <Button variant="secondary" onClick={() => setEdit(true)}>
                     Edit client
@@ -341,39 +327,59 @@ function ClientDetail({ id }: { id: number }) {
                       <FileDown aria-hidden="true" />
                       View Statement of Account PDF
                     </Button>
-                    {canEdit && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => setStatementEmailOpen(true)}
-                      >
-                        <Mail aria-hidden="true" />
-                        Email statement
-                      </Button>
-                    )}
-                    {canEdit && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => setStatementPortalOpen(true)}
-                      >
-                        <Link2 aria-hidden="true" />
-                        Portal link
-                      </Button>
-                    )}
-                    {canEdit && modules.includes("payments") && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => setAllocateOpen(true)}
-                      >
-                        <Split aria-hidden="true" />
-                        Allocate payment
-                      </Button>
-                    )}
                     {!model && (
                       <span id={reasonId} className="sr-only">
                         {statementUnavailable}
                       </span>
                     )}
                   </>
+                )}
+                {((canEdit && modules.includes("sales")) ||
+                  modules.includes("customer_accounts") ||
+                  (showInvoiceStatement && canEdit)) && (
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="secondary">
+                        More actions
+                        <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {canEdit && modules.includes("sales") && (
+                        <DropdownMenuItem asChild>
+                          <Link to={`${base}/sales/new?clientId=${id}`}>
+                            <Plus aria-hidden="true" />
+                            New sale
+                          </Link>
+                        </DropdownMenuItem>
+                      )}
+                      {modules.includes("customer_accounts") && (
+                        <DropdownMenuItem asChild>
+                          <Link to={`${base}/customer_accounts/${id}`}>
+                            Open account
+                          </Link>
+                        </DropdownMenuItem>
+                      )}
+                      {showInvoiceStatement && canEdit && (
+                        <DropdownMenuItem onSelect={() => setStatementEmailOpen(true)}>
+                          <Mail aria-hidden="true" />
+                          Email statement
+                        </DropdownMenuItem>
+                      )}
+                      {showInvoiceStatement && canEdit && (
+                        <DropdownMenuItem onSelect={() => setStatementPortalOpen(true)}>
+                          <Link2 aria-hidden="true" />
+                          Portal link
+                        </DropdownMenuItem>
+                      )}
+                      {showInvoiceStatement && canEdit && modules.includes("payments") && (
+                        <DropdownMenuItem onSelect={() => setAllocateOpen(true)}>
+                          <Split aria-hidden="true" />
+                          Allocate payment
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
               </>
             }
@@ -388,9 +394,6 @@ function ClientDetail({ id }: { id: number }) {
             )}
             {modules.includes("goods_ledger") && (
               <TabsTrigger value="goods">Goods</TabsTrigger>
-            )}
-            {modules.includes("customer_accounts") && (
-              <TabsTrigger value="account">Account</TabsTrigger>
             )}
           </TabsList>
         }
@@ -480,26 +483,6 @@ function ClientDetail({ id }: { id: number }) {
             <ClientGoodsTab clientId={id} />
           ) : (
             <InlineAlert tone="info">Goods held module is disabled.</InlineAlert>
-          )}
-        </TabsContent>
-        <TabsContent value="account" className="page-content">
-          {modules.includes("customer_accounts") ? (
-            <DetailPanel title="Customer account">
-              <p className="text-secondary">
-                Credit sales, payments, returns and the running balance for this
-                customer.
-              </p>
-              <Link
-                to={`${base}/customer_accounts/${id}`}
-                className={buttonVariants({ variant: "secondary" })}
-              >
-                Open account statement
-              </Link>
-            </DetailPanel>
-          ) : (
-            <InlineAlert tone="info">
-              Customer accounts module is disabled.
-            </InlineAlert>
           )}
         </TabsContent>
       </RecordPage>

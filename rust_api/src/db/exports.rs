@@ -3,9 +3,11 @@ use std::collections::HashMap;
 
 use crate::db::customer_accounts;
 use crate::db::goods_ledger;
+use crate::db::pii::PiiVault;
 use crate::db::price_lists;
 use crate::db::retail_items;
 use crate::db::sales;
+use crate::db::suppliers;
 use crate::error::AppError;
 use crate::export::{
     build_csv, build_tally_sales_xml_for_regime, is_uae_tax_regime, milli_to_decimal,
@@ -1723,6 +1725,10 @@ pub async fn export_purchases(
 ) -> Result<ExportResult, AppError> {
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let has_status = crate::db::table_columns(conn, "purchase_entries")
+        .await
+        .map(|cols| cols.contains("status"))
+        .unwrap_or(false);
     let mut sql = "SELECT pe.entry_date, pe.due_date, pe.reference_no, pe.entry_type, pe.currency, \
         pe.amount_minor, COALESCE(pe.tax_minor, 0) AS tax_minor, COALESCE(pe.tax_rate, 0) AS tax_rate, \
         COALESCE(pe.tax_category, 'standard') AS tax_category, pe.method, pe.note, \
@@ -1730,6 +1736,9 @@ pub async fn export_purchases(
         FROM purchase_entries pe JOIN suppliers s ON s.id = pe.supplier_id AND s.org_id = pe.org_id \
         WHERE pe.org_id = ?"
         .to_string();
+    if has_status {
+        sql.push_str(" AND COALESCE(pe.status, 'POSTED') != 'VOID'");
+    }
     let mut args = vec![LibsqlValue::Integer(org_id)];
     if let Some(sid) = supplier_id {
         sql.push_str(" AND pe.supplier_id = ?");
@@ -2279,6 +2288,1082 @@ pub async fn export_b2b_tally(
         filename: safe_filename(&format!("tally-b2b-{}.xml", stamp)),
         content: xml.into_bytes(),
         is_xml: true,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+fn ensure_meta_object(row: &mut serde_json::Value) {
+    if let Some(obj) = row.as_object_mut() {
+        let parsed = match obj.get("meta_json") {
+            Some(serde_json::Value::Object(m)) => serde_json::Value::Object(m.clone()),
+            Some(serde_json::Value::String(s)) => serde_json::from_str::<serde_json::Value>(s)
+                .ok()
+                .filter(|v| v.is_object())
+                .unwrap_or_else(|| serde_json::json!({})),
+            _ => serde_json::json!({}),
+        };
+        obj.insert("meta_json".to_string(), parsed);
+    }
+}
+
+fn meta_text(row: &serde_json::Value, key: &str) -> String {
+    row.get("meta_json")
+        .and_then(|m| m.get(key))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+pub async fn export_suppliers(
+    conn: &Connection,
+    org_id: i64,
+    search: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let listed = suppliers::list_suppliers(conn, org_id, search).await?;
+    let list = listed
+        .get("data")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let tax_col = if is_uae { "TRN" } else { "Tax ID / GSTIN" };
+    let header = [
+        "ID",
+        "Name",
+        "Vendor Code",
+        "Category",
+        "Status",
+        "Primary Contact",
+        "Contact Title",
+        "Phone",
+        "Email",
+        "Remittance Email",
+        tax_col,
+        "Tax Treatment",
+        "Trade License",
+        "License Expiry",
+        "Payment Terms (Days)",
+        "Total Billed",
+        "Total Paid",
+        "Payable Balance",
+        "Overdue Payable",
+        "Address",
+        "Notes",
+    ];
+    let mut rows = Vec::with_capacity(list.len());
+    for s in &list {
+        let mut s_val = s.clone();
+        ensure_meta_object(&mut s_val);
+        let id = s_val.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let terms = s_val
+            .get("payment_terms_days")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(30);
+        let billed = s_val
+            .get("total_billed_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let paid = s_val
+            .get("total_paid_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let payable = s_val
+            .get("payable_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let overdue = s_val
+            .get("overdue_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        rows.push(vec![
+            sanitize_cell(&id.to_string(), true),
+            sanitize_cell(
+                s_val.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&meta_text(&s_val, "vendor_code"), false),
+            sanitize_cell(&meta_text(&s_val, "category"), false),
+            sanitize_cell(
+                s_val.get("status").and_then(|v| v.as_str()).unwrap_or("Active"),
+                false,
+            ),
+            sanitize_cell(&meta_text(&s_val, "primary_contact_name"), false),
+            sanitize_cell(&meta_text(&s_val, "primary_contact_role"), false),
+            phone_cell(s_val.get("phone").and_then(|v| v.as_str()).unwrap_or("")),
+            sanitize_cell(
+                s_val.get("email").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&meta_text(&s_val, "remittance_email"), false),
+            sanitize_cell(
+                s_val.get("tax_id").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&meta_text(&s_val, "tax_treatment"), false),
+            sanitize_cell(&meta_text(&s_val, "trade_license_no"), false),
+            sanitize_cell(&meta_text(&s_val, "trade_license_expiry"), false),
+            sanitize_cell(&terms.to_string(), true),
+            sanitize_cell(&minor_to_decimal(billed, Some(&currency)), true),
+            sanitize_cell(&minor_to_decimal(paid, Some(&currency)), true),
+            sanitize_cell(&minor_to_decimal(payable, Some(&currency)), true),
+            sanitize_cell(&minor_to_decimal(overdue, Some(&currency)), true),
+            sanitize_cell(
+                s_val.get("address").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                s_val.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "suppliers_csv".to_string(),
+        filename: safe_filename(&format!("suppliers-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_clients(
+    conn: &Connection,
+    org_id: i64,
+    q: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
+    let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+    let list = crate::db::clients::list_by_org_paginated(conn, org_id, q, Some(50000), Some(0))
+        .await?;
+
+    let tax_col = if is_uae { "TRN" } else { "Tax ID / GSTIN" };
+    let header = [
+        "ID",
+        "Name",
+        "Display Name",
+        "Contact Name",
+        "Email",
+        "Phone",
+        "Industry",
+        "Website",
+        tax_col,
+        "Status",
+        "Address",
+        "Notes",
+    ];
+    let mut rows = Vec::with_capacity(list.len());
+    for c in &list {
+        let mut c_val = c.clone();
+        ensure_meta_object(&mut c_val);
+        let id = c_val.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        rows.push(vec![
+            sanitize_cell(&id.to_string(), true),
+            sanitize_cell(
+                c_val.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&meta_text(&c_val, "display_name"), false),
+            sanitize_cell(
+                c_val
+                    .get("contact_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("email").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            phone_cell(c_val.get("phone").and_then(|v| v.as_str()).unwrap_or("")),
+            sanitize_cell(
+                c_val.get("industry").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("website").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("tax_id").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("status").and_then(|v| v.as_str()).unwrap_or("Active"),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("address").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                c_val.get("notes").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "clients_csv".to_string(),
+        filename: safe_filename(&format!("clients-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_employees(
+    conn: &Connection,
+    org_id: i64,
+    vault: &PiiVault,
+    reveal_sensitive: bool,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut rows_iter = conn
+        .query(
+            "SELECT * FROM employees WHERE org_id = ? ORDER BY employee_code ASC, name ASC LIMIT 50000",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+
+    let header = [
+        "ID",
+        "Employee Code",
+        "Name",
+        "Worker Type",
+        "Role / Designation",
+        "Department",
+        "Email",
+        "Phone",
+        "Joining Date",
+        "Status",
+        "Nationality",
+        "National ID",
+        "Passport #",
+        "Passport Expiry",
+        "Salary",
+        "Currency",
+        "Bank Name",
+        "Account Number",
+        "IBAN",
+        "IFSC / Routing",
+        "UPI ID",
+    ];
+
+    let mut rows = Vec::new();
+    while let Some(r) = rows_iter.next().await? {
+        let mut raw = crate::db::row::row_to_json(&r)?;
+        ensure_meta_object(&mut raw);
+        let shaped = vault.shape_employee(raw, reveal_sensitive);
+        let id = shaped.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let salary_str = match shaped.get("salary") {
+            Some(serde_json::Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        rows.push(vec![
+            sanitize_cell(&id.to_string(), true),
+            sanitize_cell(
+                shaped
+                    .get("employee_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("worker_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("employee"),
+                false,
+            ),
+            sanitize_cell(
+                shaped.get("role").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("department")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped.get("email").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            phone_cell(shaped.get("phone").and_then(|v| v.as_str()).unwrap_or("")),
+            sanitize_cell(
+                shaped
+                    .get("joining_date")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Active"),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("nationality")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("national_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("passport_number")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                shaped
+                    .get("passport_expiry")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&salary_str, !salary_str.is_empty()),
+            sanitize_cell(&currency, false),
+            sanitize_cell(&meta_text(&shaped, "bank_name"), false),
+            sanitize_cell(&meta_text(&shaped, "account_number"), false),
+            sanitize_cell(&meta_text(&shaped, "iban"), false),
+            sanitize_cell(&meta_text(&shaped, "ifsc_code"), false),
+            sanitize_cell(&meta_text(&shaped, "upi_id"), false),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "employees_csv".to_string(),
+        filename: safe_filename(&format!("employees-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_projects(conn: &Connection, org_id: i64) -> Result<ExportResult, AppError> {
+    let (_, currency, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut rows_iter = conn
+        .query(
+            "SELECT p.id, p.name, p.tagline, COALESCE(c.name, '') AS client_name, \
+             p.contract_value_minor, p.status, p.start_date, p.end_date, p.meta_json \
+             FROM projects p LEFT JOIN clients c ON c.id = p.client_id AND c.org_id = p.org_id \
+             WHERE p.org_id = ? ORDER BY p.id DESC LIMIT 50000",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+
+    let header = [
+        "ID",
+        "Project Name",
+        "Code",
+        "Client",
+        "Status",
+        "Currency",
+        "Contract Value",
+        "Start Date",
+        "End Date",
+        "Summary / Tagline",
+    ];
+    let mut rows = Vec::new();
+    while let Some(r) = rows_iter.next().await? {
+        let mut j = crate::db::row::row_to_json(&r)?;
+        ensure_meta_object(&mut j);
+        let id = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let contract_minor = j
+            .get("contract_value_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let code = meta_text(&j, "project_code");
+        rows.push(vec![
+            sanitize_cell(&id.to_string(), true),
+            sanitize_cell(j.get("name").and_then(|v| v.as_str()).unwrap_or(""), false),
+            sanitize_cell(&code, false),
+            sanitize_cell(
+                j.get("client_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("status").and_then(|v| v.as_str()).unwrap_or("Active"),
+                false,
+            ),
+            sanitize_cell(&currency, false),
+            sanitize_cell(&minor_to_decimal(contract_minor, Some(&currency)), true),
+            sanitize_cell(
+                j.get("start_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("end_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("tagline").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "projects_csv".to_string(),
+        filename: safe_filename(&format!("projects-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_timesheets(
+    conn: &Connection,
+    org_id: i64,
+    employee_id: Option<i64>,
+    project_id: Option<i64>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
+    status: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, currency, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut sql = "SELECT t.work_date, COALESCE(e.employee_code, '') AS employee_code, \
+        COALESCE(e.name, '') AS employee_name, COALESCE(p.name, '') AS project_name, \
+        t.total_hours, t.regular_hours, t.overtime_hours, t.is_billable, t.billing_category, \
+        t.cost_amount_minor, t.billable_amount_minor, t.status, t.location, t.notes \
+        FROM timesheets t \
+        LEFT JOIN employees e ON e.id = t.employee_id AND e.org_id = t.org_id \
+        LEFT JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id \
+        WHERE t.org_id = ?"
+        .to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(eid) = employee_id {
+        sql.push_str(" AND t.employee_id = ?");
+        args.push(LibsqlValue::Integer(eid));
+    }
+    if let Some(pid) = project_id {
+        sql.push_str(" AND t.project_id = ?");
+        args.push(LibsqlValue::Integer(pid));
+    }
+    if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(t.work_date, 1, 10) >= ?");
+        args.push(LibsqlValue::Text(df.to_string()));
+    }
+    if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND substr(t.work_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(dt.to_string()));
+    }
+    if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND t.status = ?");
+        args.push(LibsqlValue::Text(st.to_string()));
+    }
+    sql.push_str(" ORDER BY t.work_date DESC, t.id DESC LIMIT 100000");
+
+    let header = [
+        "Work Date",
+        "Employee Code",
+        "Employee Name",
+        "Project",
+        "Total Hours",
+        "Regular Hours",
+        "Overtime Hours",
+        "Billable",
+        "Billing Category",
+        "Cost Amount",
+        "Billable Amount",
+        "Status",
+        "Location",
+        "Notes",
+    ];
+    let mut rows = Vec::new();
+    let mut q_rows = conn.query(&sql, args).await?;
+    while let Some(r) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&r)?;
+        let total_h = j.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let reg_h = j.get("regular_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let ot_h = j
+            .get("overtime_hours")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let billable = j.get("is_billable").and_then(|v| v.as_i64()).unwrap_or(0) != 0;
+        let cost_minor = j
+            .get("cost_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let bill_minor = j
+            .get("billable_amount_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        rows.push(vec![
+            sanitize_cell(
+                j.get("work_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("employee_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("employee_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("project_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&format!("{:.2}", total_h), true),
+            sanitize_cell(&format!("{:.2}", reg_h), true),
+            sanitize_cell(&format!("{:.2}", ot_h), true),
+            sanitize_cell(yes_no(billable), false),
+            sanitize_cell(
+                j.get("billing_category")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("standard"),
+                false,
+            ),
+            sanitize_cell(&minor_to_decimal(cost_minor, Some(&currency)), true),
+            sanitize_cell(&minor_to_decimal(bill_minor, Some(&currency)), true),
+            sanitize_cell(
+                j.get("status").and_then(|v| v.as_str()).unwrap_or("DRAFT"),
+                false,
+            ),
+            sanitize_cell(
+                j.get("location").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(j.get("notes").and_then(|v| v.as_str()).unwrap_or(""), false),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "timesheets_csv".to_string(),
+        filename: safe_filename(&format!("timesheets-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_payroll_run(
+    conn: &Connection,
+    org_id: i64,
+    run_id: i64,
+    format: &str,
+    vault: &PiiVault,
+    reveal_bank: bool,
+) -> Result<ExportResult, AppError> {
+    let (org_name, org_cur, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut run_rows = conn
+        .query(
+            "SELECT run_number, period_start, period_end, pay_date, currency FROM payroll_runs WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(run_id)],
+        )
+        .await?;
+    let run_row = run_rows.next().await?.ok_or(AppError::NotFound)?;
+    let run_json = crate::db::row::row_to_json(&run_row)?;
+    let run_number = run_json
+        .get("run_number")
+        .and_then(|v| v.as_str())
+        .unwrap_or("run");
+    let run_currency = run_json
+        .get("currency")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&org_cur)
+        .to_string();
+    let period_start = run_json
+        .get("period_start")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let period_end = run_json
+        .get("period_end")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let pay_date = run_json
+        .get("pay_date")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let mut q_rows = conn
+        .query(
+            "SELECT p.*, e.name AS employee_name, e.employee_code, e.department, \
+             e.national_id AS emp_national_id, e.meta_json AS emp_meta_json, e.pii_enc AS emp_pii_enc \
+             FROM payslips p JOIN employees e ON e.id = p.employee_id AND e.org_id = p.org_id \
+             WHERE p.org_id = ? AND p.payroll_run_id = ? ORDER BY e.name ASC, p.id ASC",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(run_id)],
+        )
+        .await?;
+
+    let is_wps = format.eq_ignore_ascii_case("wps");
+    if is_wps {
+        let header = [
+            "Record Type",
+            "Employee MOL / ID",
+            "Employee Name",
+            "Agent / Routing Code",
+            "IBAN / Account Number",
+            "Pay Start Date",
+            "Pay End Date",
+            "Days in Period",
+            "Fixed Pay",
+            "Variable Pay",
+            "Net Pay",
+            "Currency",
+            "Payslip #",
+        ];
+        let days_in_period = match (
+            chrono::NaiveDate::parse_from_str(period_start, "%Y-%m-%d"),
+            chrono::NaiveDate::parse_from_str(period_end, "%Y-%m-%d"),
+        ) {
+            (Ok(s), Ok(e)) => (e - s).num_days().max(0) + 1,
+            _ => 30,
+        };
+        let mut rows = Vec::new();
+        let mut total_net_minor = 0_i64;
+        while let Some(r) = q_rows.next().await? {
+            let j = crate::db::row::row_to_json(&r)?;
+            let mut emp_obj = serde_json::json!({
+                "national_id": j.get("emp_national_id").cloned().unwrap_or(serde_json::json!("")),
+                "meta_json": j.get("emp_meta_json").cloned().unwrap_or(serde_json::json!("{}")),
+                "pii_enc": j.get("emp_pii_enc").cloned().unwrap_or(serde_json::Value::Null),
+            });
+            ensure_meta_object(&mut emp_obj);
+            let shaped_emp = vault.shape_employee(emp_obj, reveal_bank);
+            let iban = meta_text(&shaped_emp, "iban");
+            let account_no = meta_text(&shaped_emp, "account_number");
+            let bank_account = if !iban.is_empty() { iban } else { account_no };
+            let routing = {
+                let r1 = meta_text(&shaped_emp, "ifsc_code");
+                if !r1.is_empty() {
+                    r1
+                } else {
+                    meta_text(&shaped_emp, "bank_name")
+                }
+            };
+            let mol_id = {
+                let code = j
+                    .get("employee_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                let nat = shaped_emp
+                    .get("national_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !nat.is_empty() {
+                    nat.to_string()
+                } else {
+                    code.to_string()
+                }
+            };
+
+            let basic = j
+                .get("basic_salary_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let allowances = j
+                .get("allowances_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let ot = j
+                .get("overtime_pay_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let reimb = j
+                .get("reimbursements_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let ded = j
+                .get("total_deductions_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let net = j
+                .get("net_pay_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let fixed = (basic + allowances - ded).max(0);
+            let variable = ot + reimb;
+            total_net_minor += net;
+
+            rows.push(vec![
+                sanitize_cell("EDR", false),
+                sanitize_cell(&mol_id, false),
+                sanitize_cell(
+                    j.get("employee_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                    false,
+                ),
+                sanitize_cell(&routing, false),
+                sanitize_cell(&bank_account, false),
+                sanitize_cell(period_start, false),
+                sanitize_cell(period_end, false),
+                sanitize_cell(&days_in_period.to_string(), true),
+                sanitize_cell(&minor_to_decimal(fixed, Some(&run_currency)), true),
+                sanitize_cell(&minor_to_decimal(variable, Some(&run_currency)), true),
+                sanitize_cell(&minor_to_decimal(net, Some(&run_currency)), true),
+                sanitize_cell(&run_currency, false),
+                sanitize_cell(
+                    j.get("payslip_number")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(""),
+                    false,
+                ),
+            ]);
+        }
+        let edr_count = rows.len();
+        rows.push(vec![
+            sanitize_cell("SCR", false),
+            sanitize_cell(&org_name, false),
+            sanitize_cell("", false),
+            sanitize_cell("", false),
+            sanitize_cell("", false),
+            sanitize_cell(pay_date, false),
+            sanitize_cell("", false),
+            sanitize_cell(&edr_count.to_string(), true),
+            sanitize_cell("", false),
+            sanitize_cell("", false),
+            sanitize_cell(
+                &minor_to_decimal(total_net_minor, Some(&run_currency)),
+                true,
+            ),
+            sanitize_cell(&run_currency, false),
+            sanitize_cell(run_number, false),
+        ]);
+        return Ok(ExportResult {
+            kind: "payroll_wps".to_string(),
+            filename: safe_filename(&format!("wps-{}-{}.csv", run_number, stamp)),
+            content: build_csv(&header, &rows),
+            is_xml: false,
+            rows_count: edr_count,
+            applied_filters: vec![],
+        });
+    }
+
+    let header = [
+        "Payslip #",
+        "Employee Code",
+        "Employee Name",
+        "Department",
+        "Period Start",
+        "Period End",
+        "Pay Date",
+        "Currency",
+        "Basic Salary",
+        "Allowances",
+        "Overtime Pay",
+        "Gross Pay",
+        "Statutory Deductions",
+        "Advance Deduction",
+        "Loan Deduction",
+        "Other Deductions",
+        "Total Deductions",
+        "Reimbursements",
+        "Net Pay",
+        "Regular Hours",
+        "Overtime Hours",
+        "Status",
+    ];
+    let mut rows = Vec::new();
+    while let Some(r) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&r)?;
+        let cur = j
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&run_currency);
+        let amt = |k: &str| {
+            let v = j.get(k).and_then(|val| val.as_i64()).unwrap_or(0);
+            sanitize_cell(&minor_to_decimal(v, Some(cur)), true)
+        };
+        let reg_h = j.get("regular_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let ot_h = j
+            .get("overtime_hours")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        rows.push(vec![
+            sanitize_cell(
+                j.get("payslip_number")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("employee_code")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("employee_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("department").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("period_start")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("period_end").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("pay_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(cur, false),
+            amt("basic_salary_minor"),
+            amt("allowances_minor"),
+            amt("overtime_pay_minor"),
+            amt("gross_pay_minor"),
+            amt("statutory_deductions_minor"),
+            amt("advance_deduction_minor"),
+            amt("loan_deduction_minor"),
+            amt("other_deductions_minor"),
+            amt("total_deductions_minor"),
+            amt("reimbursements_minor"),
+            amt("net_pay_minor"),
+            sanitize_cell(&format!("{:.2}", reg_h), true),
+            sanitize_cell(&format!("{:.2}", ot_h), true),
+            sanitize_cell(
+                j.get("status").and_then(|v| v.as_str()).unwrap_or("DRAFT"),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "payroll_run_csv".to_string(),
+        filename: safe_filename(&format!("payroll-{}-{}.csv", run_number, stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_payroll_runs_summary(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<ExportResult, AppError> {
+    let (_, org_cur, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut q_rows = conn
+        .query(
+            "SELECT run_number, title, period_start, period_end, pay_date, currency, \
+             employees_count, total_gross_minor, total_deductions_minor, \
+             total_reimbursements_minor, total_net_minor, status, paid_date, payment_reference \
+             FROM payroll_runs WHERE org_id = ? ORDER BY period_end DESC, id DESC LIMIT 10000",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let header = [
+        "Run #",
+        "Title",
+        "Period Start",
+        "Period End",
+        "Pay Date",
+        "Currency",
+        "Employees",
+        "Total Gross",
+        "Total Deductions",
+        "Total Reimbursements",
+        "Total Net",
+        "Status",
+        "Paid Date",
+        "Payment Reference",
+    ];
+    let mut rows = Vec::new();
+    while let Some(r) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&r)?;
+        let cur = j
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&org_cur);
+        let amt = |k: &str| {
+            let v = j.get(k).and_then(|val| val.as_i64()).unwrap_or(0);
+            sanitize_cell(&minor_to_decimal(v, Some(cur)), true)
+        };
+        let emp_count = j
+            .get("employees_count")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        rows.push(vec![
+            sanitize_cell(
+                j.get("run_number").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(j.get("title").and_then(|v| v.as_str()).unwrap_or(""), false),
+            sanitize_cell(
+                j.get("period_start")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("period_end").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("pay_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(cur, false),
+            sanitize_cell(&emp_count.to_string(), true),
+            amt("total_gross_minor"),
+            amt("total_deductions_minor"),
+            amt("total_reimbursements_minor"),
+            amt("total_net_minor"),
+            sanitize_cell(
+                j.get("status").and_then(|v| v.as_str()).unwrap_or("DRAFT"),
+                false,
+            ),
+            sanitize_cell(
+                j.get("paid_date").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("payment_reference")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "payroll_runs_csv".to_string(),
+        filename: safe_filename(&format!("payroll-runs-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
+        rows_count: count,
+        applied_filters: vec![],
+    })
+}
+
+pub async fn export_events(
+    conn: &Connection,
+    org_id: i64,
+    event_type: Option<&str>,
+    since: Option<&str>,
+    until: Option<&str>,
+) -> Result<ExportResult, AppError> {
+    let (_, _, _, stamp) = org_export_context(conn, org_id).await?;
+    let mut sql = "SELECT id, event_type, entity_type, entity_id, created_by_user_id, \
+        ip_address, payload_json, created_at FROM events WHERE org_id = ?"
+        .to_string();
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    if let Some(et) = event_type.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(" AND event_type = ?");
+        args.push(LibsqlValue::Text(et.to_string()));
+    }
+    if let Some(s) = since.map(str::trim).filter(|v| !v.is_empty()) {
+        sql.push_str(" AND substr(created_at, 1, 10) >= ?");
+        args.push(LibsqlValue::Text(s.to_string()));
+    }
+    if let Some(u) = until.map(str::trim).filter(|v| !v.is_empty()) {
+        sql.push_str(" AND substr(created_at, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(u.to_string()));
+    }
+    sql.push_str(" ORDER BY id DESC LIMIT 100000");
+
+    let header = [
+        "ID",
+        "Timestamp",
+        "Event Type",
+        "Entity Type",
+        "Entity ID",
+        "Actor User ID",
+        "IP Address",
+        "Payload JSON",
+    ];
+    let mut rows = Vec::new();
+    let mut q_rows = conn.query(&sql, args).await?;
+    while let Some(r) = q_rows.next().await? {
+        let j = crate::db::row::row_to_json(&r)?;
+        let id = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let eid = j
+            .get("entity_id")
+            .and_then(|v| v.as_i64())
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        let uid = j
+            .get("created_by_user_id")
+            .and_then(|v| v.as_i64())
+            .map(|n| n.to_string())
+            .unwrap_or_default();
+        rows.push(vec![
+            sanitize_cell(&id.to_string(), true),
+            sanitize_cell(
+                j.get("created_at").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("event_type").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("entity_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(&eid, !eid.is_empty()),
+            sanitize_cell(&uid, !uid.is_empty()),
+            sanitize_cell(
+                j.get("ip_address").and_then(|v| v.as_str()).unwrap_or(""),
+                false,
+            ),
+            sanitize_cell(
+                j.get("payload_json")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}"),
+                false,
+            ),
+        ]);
+    }
+    let count = rows.len();
+    Ok(ExportResult {
+        kind: "events_csv".to_string(),
+        filename: safe_filename(&format!("audit-events-{}.csv", stamp)),
+        content: build_csv(&header, &rows),
+        is_xml: false,
         rows_count: count,
         applied_filters: vec![],
     })

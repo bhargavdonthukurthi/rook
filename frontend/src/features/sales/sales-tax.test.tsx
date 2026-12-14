@@ -140,12 +140,12 @@ test("the sale detail shows each line's tax and Subtotal / tax per rate / bill a
   expect(lines[1]).toHaveTextContent(/18% · .*0\.180/);
   expect(lines[2]).toHaveTextContent(/5% · .*0\.017/);
   expect(lines[3]).toHaveTextContent(/0% · .*0\.000/);
-  const totals = within(await panel("Totals"));
-  expect(totals.getByText("Subtotal").nextElementSibling).toHaveTextContent(/1\.336/);
-  expect(totals.getByText("GST 0%").nextElementSibling).toHaveTextContent(/0\.000/);
-  expect(totals.getByText("GST 5%").nextElementSibling).toHaveTextContent(/0\.017/);
-  expect(totals.getByText("GST 18%").nextElementSibling).toHaveTextContent(/0\.180/);
-  expect(totals.getByText("Bill amount").nextElementSibling).toHaveTextContent(/1\.533/);
+  const taxBreakdown = within(await panel("Tax breakdown"));
+  expect(taxBreakdown.getByText("Subtotal").nextElementSibling).toHaveTextContent(/1\.336/);
+  expect(taxBreakdown.getByText("GST 0%").nextElementSibling).toHaveTextContent(/0\.000/);
+  expect(taxBreakdown.getByText("GST 5%").nextElementSibling).toHaveTextContent(/0\.017/);
+  expect(taxBreakdown.getByText("GST 18%").nextElementSibling).toHaveTextContent(/0\.180/);
+  expect(screen.getByText("Bill amount").nextElementSibling).toHaveTextContent(/1\.533/);
 });
 
 test("the sale detail's receipt shows the subtotal, tax per rate and the registration number", async () => {
@@ -186,8 +186,8 @@ test("a sale detail without tax is unchanged: no Tax column, no Subtotal", async
   expect(
     within(lines[0]!).queryByRole("columnheader", { name: "Tax" }),
   ).toBeNull();
-  const totals = within(await panel("Totals"));
-  expect(totals.queryByText("Subtotal")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Tax breakdown" })).toBeNull();
+  expect(screen.queryByText("Subtotal")).toBeNull();
 });
 
 test("a part-covered line is measured against what is owed for it, tax included", async () => {

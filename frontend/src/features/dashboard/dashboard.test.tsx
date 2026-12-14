@@ -112,11 +112,6 @@ function handlers(serverInvoicedMinor = 12345) {
     ),
   );
 }
-// DetailPanel is a plain section (no region name), so panels are found through their heading.
-async function findPanel(name: string) {
-  const heading = await screen.findByRole("heading", { name });
-  return heading.closest("section")!;
-}
 const ALL_MODULES = [
   "dashboard",
   "invoices",
@@ -144,13 +139,8 @@ test("org landing mounts real dashboard, groups saved money and source periods, 
   const invoiced = await screen.findByRole("region", { name: "Invoiced KWD" });
   expect(await within(invoiced).findByText(/12\.345/)).toBeVisible();
   expect(screen.queryByText(/999,999/)).not.toBeInTheDocument();
-  const period = await findPanel("Invoiced this period");
-  // The USD draft is reported separately and the void invoice is not reported at all.
-  expect(
-    await within(period).findByText(/Not included: 1 draft/),
-  ).toBeVisible();
-  expect(within(period).getByText(/20\.00/)).toBeVisible();
-  expect(within(period).queryByText(/90\.00/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Invoiced this period" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Workspace summary" })).toBeNull();
   const matured = screen.getByRole("region", { name: "Matured retention" });
   expect(matured).toHaveTextContent("1.000");
   // Matured retention chips open the specific invoice.
@@ -180,11 +170,7 @@ test("org landing mounts real dashboard, groups saved money and source periods, 
       `/org/21/${path}`,
     );
   await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("link", { name: "Edit Org Details" }));
-  expect(
-    await screen.findByRole("textbox", { name: "Legal company name" }),
-  ).toHaveValue("Alpha");
-  expect(router.state.location.pathname).toBe("/org/21/settings/profile");
+  expect(router.state.location.pathname).toBe("/org/21/dashboard");
 });
 test("period selector is real: month hides last month's invoice, all time shows it, and the choice lives in ?period=", async () => {
   handlers(17345);
@@ -201,14 +187,10 @@ test("period selector is real: month hides last month's invoice, all time shows 
       .filter((button) => button.getAttribute("aria-pressed") === "true")
       .map((button) => button.textContent);
   expect(pressed()).toEqual(["This month"]);
-  const periodPanel = await findPanel("Invoiced this period");
   // Last month's INV-LAST (5.000) is not part of this month's invoiced total or the activity list.
-  const kwd = screen.getByRole("region", { name: "Invoiced KWD" });
+  const kwd = await screen.findByRole("region", { name: "Invoiced KWD" });
   expect(await within(kwd).findByText(/12\.345/)).toBeVisible();
   expect(within(kwd).queryByText(/17\.345/)).not.toBeInTheDocument();
-  expect(
-    await within(periodPanel).findByText(/1 invoice issued/),
-  ).toBeVisible();
   expect(screen.queryByRole("link", { name: "INV-LAST" })).toBeNull();
   // Outstanding is a point-in-time all-time balance: unaffected by the period.
   expect(
@@ -221,7 +203,6 @@ test("period selector is real: month hides last month's invoice, all time shows 
   expect(router.state.location.search).toBe("?period=all");
   expect(pressed()).toEqual(["All time"]);
   expect(await within(kwd).findByText(/17\.345/)).toBeVisible();
-  expect(within(periodPanel).getByText(/2 invoices issued/)).toBeVisible();
   expect(screen.getByRole("link", { name: "INV-LAST" })).toHaveAttribute(
     "href",
     "/org/21/invoices/9",
@@ -316,14 +297,11 @@ test("viewer dashboard hides write shortcuts and disabled module records, with r
   failed = false;
   await user.click(screen.getByRole("button", { name: /Retry|Try again/i }));
   expect(
-    await screen.findByRole("heading", { name: "Workspace summary" }),
+    await screen.findByRole("heading", { name: "Command Center" }),
   ).toBeVisible();
   // With no other module enabled the viewer has nothing to quick-start.
   expect(
     screen.queryByRole("button", { name: /Quick actions/ }),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole("link", { name: "Edit Org Details" }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("heading", { name: "Recent activity" }),
@@ -390,14 +368,9 @@ test("corrupt invoice summary leaves authoritative all-time KPIs usable and peri
   await user.click(
     await screen.findByRole("button", { name: "Refresh dashboard" }),
   );
-  const panel = await findPanel("Invoiced this period");
-  expect(
-    await within(panel).findByRole("alert"),
-  ).toBeVisible();
-  expect(within(panel).queryByText(/invoices? issued/)).not.toBeInTheDocument();
   // A period total needs valid invoice summaries, so it says so instead of showing a made-up zero.
   expect(
-    within(screen.getByRole("region", { name: "Invoiced KWD" })).getByText(
+    await within(screen.getByRole("region", { name: "Invoiced KWD" })).findByText(
       "Unavailable",
     ),
   ).toBeVisible();

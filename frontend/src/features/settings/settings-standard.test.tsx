@@ -64,6 +64,7 @@ test.each<[Role, string[]]>([
       "Accounting & Tally",
       "Security & Access",
       "Integrations & API",
+      "Data & Export",
     ],
   ],
   [

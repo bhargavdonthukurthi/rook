@@ -1,7 +1,7 @@
 use crate::auth::OrgContext;
 use crate::db::recurring::{
     CreateRecurringPayload, create_recurring, delete_recurring, generate_invoice_now,
-    list_recurring, set_recurring_archived, toggle_recurring,
+    list_recurring, set_recurring_archived, toggle_recurring, update_recurring,
 };
 use crate::error::AppError;
 use crate::state::AppState;
@@ -39,6 +39,19 @@ pub async fn create(
     org_ctx.require_module(&conn, "invoices").await?;
     let data = create_recurring(&conn, org_ctx.org_id, org_ctx.user_id, payload).await?;
     Ok((StatusCode::CREATED, Json(data)))
+}
+
+pub async fn update(
+    State(state): State<AppState>,
+    org_ctx: OrgContext,
+    Path((_org_id, id)): Path<(i64, i64)>,
+    Json(payload): Json<CreateRecurringPayload>,
+) -> Result<Json<Value>, AppError> {
+    org_ctx.require_role(&["owner", "admin", "member"])?;
+    let conn = state.db.connect()?;
+    org_ctx.require_module(&conn, "invoices").await?;
+    let data = update_recurring(&conn, org_ctx.org_id, id, payload).await?;
+    Ok(Json(data))
 }
 
 pub async fn toggle(

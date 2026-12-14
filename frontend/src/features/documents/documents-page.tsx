@@ -2,7 +2,7 @@ import { isRatesOnly } from "../../domain/quote-pricing";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
+import { ChevronDown, Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
@@ -10,6 +10,10 @@ import {
   CurrencyAmount,
   DataTable,
   DateField,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   FilterField,
   MoneyText,
   DateText,
@@ -49,6 +53,7 @@ import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
+import { ExportButton } from "../exports/public";
 import { DraftImportDialog } from "./draft-import-dialog";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
@@ -378,6 +383,17 @@ export default function DocumentsPage() {
       : []),
   ];
 
+  const exportQuery = {
+    status: status === ALL || status === "unpaid" || status === "pending" ? undefined : status,
+    date_from: from || undefined,
+    date_to: to || undefined,
+  };
+  const exportUnavailableReason = client
+    ? "Clear the client filter to export this document list."
+    : status === "unpaid" || status === "pending"
+      ? "Select All or a specific server status to export."
+      : undefined;
+
   const newDocument =
     kind === "credit_note" ? (
       <Link
@@ -388,28 +404,35 @@ export default function DocumentsPage() {
       </Link>
     ) : canEdit ? (
       <div className="flex flex-wrap items-center gap-2">
-        <Link
-          to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
-          className={buttonVariants({ variant: "secondary" })}
-        >
-          Templates
-        </Link>
-        {kind === "invoice" && (
-          <>
-            <Link
-              to={`/org/${context.orgId}/credit-notes`}
-              className={buttonVariants({ variant: "secondary" })}
-            >
-              Credit notes
-            </Link>
-            <Link
-              to={`${path}/recurring`}
-              className={buttonVariants({ variant: "secondary" })}
-            >
-              Recurring
-            </Link>
-          </>
-        )}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="secondary">
+              Manage
+              <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem asChild>
+              <Link to={`/org/${context.orgId}/documents/templates?kind=${kind}`}>
+                Templates
+              </Link>
+            </DropdownMenuItem>
+            {kind === "invoice" && (
+              <>
+                <DropdownMenuItem asChild>
+                  <Link to={`/org/${context.orgId}/credit-notes`}>
+                    Credit notes
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to={`${path}/recurring`}>
+                    Recurring invoices
+                  </Link>
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button
           type="button"
           variant="secondary"
@@ -483,6 +506,60 @@ export default function DocumentsPage() {
                     : "Invoices"
               }
               title={`All ${noun}s`}
+              actions={
+                kind === "invoice" ? (
+                  <ExportButton
+                    unavailableReason={exportUnavailableReason}
+                    spec={{
+                      route: "invoices/export",
+                      name: "invoices",
+                      query: exportQuery,
+                    }}
+                    variants={[
+                      {
+                        id: "xero",
+                        label: "Xero Invoices CSV",
+                        description: "Line-item import format for Xero",
+                        spec: {
+                          route: "exports/accounting/xero",
+                          name: "xero-invoices",
+                          query: { date_from: from || undefined, date_to: to || undefined },
+                        },
+                      },
+                      {
+                        id: "quickbooks",
+                        label: "QuickBooks Online CSV",
+                        description: "Invoice & credit memo import format",
+                        spec: {
+                          route: "exports/accounting/quickbooks",
+                          name: "quickbooks-invoices",
+                          query: { date_from: from || undefined, date_to: to || undefined },
+                        },
+                      },
+                      {
+                        id: "tally",
+                        label: "Accounting Voucher XML",
+                        description: "Tally Prime / B2B XML vouchers",
+                        spec: {
+                          route: "exports/accounting/tally",
+                          name: "accounting-b2b-vouchers",
+                          extension: "xml",
+                          query: { date_from: from || undefined, date_to: to || undefined },
+                        },
+                      },
+                    ]}
+                  />
+                ) : (
+                  <ExportButton
+                    unavailableReason={exportUnavailableReason}
+                    spec={{
+                      route: kind === "quote" ? "quotes/export" : "credit-notes/export",
+                      name: kind === "quote" ? "quotes" : "credit-notes",
+                      query: exportQuery,
+                    }}
+                  />
+                )
+              }
               primaryAction={newDocument}
               chips={chips}
               onClearChips={clearFilters}

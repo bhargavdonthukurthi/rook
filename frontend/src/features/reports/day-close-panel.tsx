@@ -22,11 +22,13 @@ import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
+import { operatingExpensesApi, useOperatingExpenses } from "../../api/expenses";
 import { organizationPayload } from "../settings/public";
 import {
   deleteDailyExpense,
   expenseCategoryLabel,
   expensesForDate,
+  normalizeExpenseCategory,
   parseDailyExpenses,
   totalExpensesMinor,
 } from "../../domain/daily-expenses";
@@ -332,17 +334,63 @@ export function DayClosePanel() {
   const [loggingExpense, setLoggingExpense] = useState(false);
   const [removingExpense, setRemovingExpense] = useState<{
     id: string;
+    sqlId?: number;
     note: string;
   } | null>(null);
   const failed = query.isError ? safeMessage(query.error) : undefined;
   const reportCurrency = data?.currency || currency;
 
-  const allExpenses = parseDailyExpenses(organization.meta_json);
-  const dayExpenses = data ? expensesForDate(allExpenses, data.date) : [];
+  const sqlExpensesQuery = useOperatingExpenses(
+    { source: "day_close", date: data?.date },
+    Boolean(data?.date),
+  );
+  const sqlExpenses = sqlExpensesQuery.data ?? [];
+  const migratedLegacyIds = new Set(
+    sqlExpenses
+      .map((e) => e.meta_json?.legacy_id)
+      .filter((v): v is string => typeof v === "string" && v.length > 0),
+  );
+  const legacyDayExpenses = data
+    ? expensesForDate(parseDailyExpenses(organization.meta_json), data.date).filter(
+        (e) => !migratedLegacyIds.has(e.id),
+      )
+    : [];
+  const dayExpenses = [
+    ...sqlExpenses.map((e) => ({
+      id: `sql-${e.id}`,
+      sqlId: e.id,
+      date: e.expense_date,
+      category: normalizeExpenseCategory(e.category),
+      amount_minor: e.amount_minor,
+      vehicle: e.vehicle || undefined,
+      staff: e.staff || undefined,
+      note: e.note,
+      created_at: e.created_at || "",
+    })),
+    ...legacyDayExpenses.map((e) => ({
+      ...e,
+      sqlId: undefined as number | undefined,
+    })),
+  ];
   const totalDayExpenses = totalExpensesMinor(dayExpenses);
+  const unbookedPettyCashMinor = Math.max(
+    0,
+    totalDayExpenses - (data?.cash_expenses_minor ?? 0),
+  );
 
-  async function handleDeleteExpense(id: string) {
-    const nextMeta = deleteDailyExpense(organization.meta_json, id);
+  async function handleDeleteExpense(expense: {
+    id: string;
+    sqlId?: number;
+  }) {
+    if (expense.sqlId !== undefined) {
+      await action.run(
+        () => operatingExpensesApi.remove(store.api, context, expense.sqlId!),
+        ["operating-expenses", "daily-close"],
+        "Expense removed.",
+      );
+      return;
+    }
+    const nextMeta = deleteDailyExpense(organization.meta_json, expense.id);
     await action.run(
       () =>
         settingsApi.saveOrganization(
@@ -543,7 +591,11 @@ export function DayClosePanel() {
                         variant="ghost"
                         size="sm"
                         onClick={() =>
-                          setRemovingExpense({ id: exp.id, note: exp.note })
+                          setRemovingExpense({
+                            id: exp.id,
+                            sqlId: exp.sqlId,
+                            note: exp.note,
+                          })
                         }
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -569,13 +621,13 @@ export function DayClosePanel() {
             key={`${data.date}:${data.close?.id ?? 0}:${data.close?.status ?? "open"}`}
             data={data}
             currency={reportCurrency}
-            pettyCashOutMinor={totalDayExpenses}
+            pettyCashOutMinor={unbookedPettyCashMinor}
           />
         ) : (
           <CloseGrid
             data={data}
             currency={reportCurrency}
-            pettyCashOutMinor={totalDayExpenses}
+            pettyCashOutMinor={unbookedPettyCashMinor}
           />
         ))}
       {noteForReaders && <p className="reports-note">{noteForReaders}</p>}
@@ -605,7 +657,7 @@ export function DayClosePanel() {
             if (!open) setRemovingExpense(null);
           }}
           onConfirm={async () => {
-            await handleDeleteExpense(removingExpense.id);
+            await handleDeleteExpense(removingExpense);
             setRemovingExpense(null);
           }}
         />

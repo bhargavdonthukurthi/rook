@@ -107,10 +107,11 @@ test("a paid cash sale shows its header, items as paid, the payment that settled
   expect(payments[0]).toHaveTextContent("UPI");
   expect(payments[0]).toHaveTextContent(/5\.500/);
 
-  const totals = within(await panel("Totals"));
-  expect(totals.getByText("Bill amount").nextElementSibling).toHaveTextContent(/5\.500/);
-  expect(totals.getByText("Paid").nextElementSibling).toHaveTextContent(/5\.500/);
-  expect(totals.getByText("Balance").nextElementSibling).toHaveTextContent(/0\.000/);
+  const highlights = within(screen.getByText("Bill amount").closest("dl")!);
+  expect(highlights.getByText("Bill amount").nextElementSibling).toHaveTextContent(/5\.500/);
+  expect(highlights.getByText("Paid").nextElementSibling).toHaveTextContent(/5\.500/);
+  expect(highlights.getByText("Balance").nextElementSibling).toHaveTextContent(/0\.000/);
+  expect(screen.queryByRole("heading", { name: "Totals" })).toBeNull();
   // Plain wording: no ledger terms anywhere.
   expect(document.body).not.toHaveTextContent(/debit|credit|settle/i);
 });
@@ -134,8 +135,8 @@ test("a part-paid credit sale shows covered and open lines in plain words, its o
   expect(payment).toHaveTextContent(/6\.000.* of .*9\.000/);
   expect(within(payment).queryByText("Paid with the sale")).toBeNull();
 
-  const totals = within(await panel("Totals"));
-  expect(totals.getByText("Balance").nextElementSibling).toHaveTextContent(/7\.000/);
+  const highlights = within(screen.getByText("Balance").closest("dl")!);
+  expect(highlights.getByText("Balance").nextElementSibling).toHaveTextContent(/7\.000/);
 });
 
 test("Record payment opens the payment dialog for this customer", async () => {

@@ -280,14 +280,15 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
   {
     id: "data",
     label: "Data & Export",
-    subtitle: "Full workspace JSON export & organization lifecycle",
+    subtitle:
+      "Modular ZIP backup archive, bulk spreadsheet imports & organization lifecycle",
     icon: Database,
     scope: "common",
     group: "workspace",
     groupTitle: "Workspace",
-    allowed: (role) => role === "owner",
+    allowed: canManage,
     keywords:
-      "data export json backup download lifecycle offboarding archive purge wipe danger",
+      "data export json zip bundle backup download import csv excel bulk lifecycle offboarding archive purge wipe danger",
   },
 ] as const;
 

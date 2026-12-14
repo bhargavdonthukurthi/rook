@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     auth::OrgContext,
-    db::clients::{list_by_org_paginated, save_client},
+    db::clients::{import_clients, list_by_org_paginated, save_client},
     error::AppError,
     state::AppState,
 };
@@ -16,6 +16,8 @@ use crate::{
 pub struct ClientListQuery {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 // Pydantic matching schema
@@ -35,6 +37,8 @@ pub struct ClientPayload {
     #[serde(default)]
     pub website: String,
     #[serde(default)]
+    pub tax_id: String,
+    #[serde(default)]
     pub notes: String,
     #[serde(default = "default_status")]
     pub status: String,
@@ -53,7 +57,14 @@ pub async fn list_clients(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "clients").await?;
-    let clients = list_by_org_paginated(&conn, ctx.org_id, query.limit, query.offset).await?;
+    let clients = list_by_org_paginated(
+        &conn,
+        ctx.org_id,
+        query.q.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await?;
     Ok(Json(clients))
 }
 
@@ -153,4 +164,16 @@ pub async fn get_client_overview(
         "projects": projects,
         "documents": documents,
     })))
+}
+
+pub async fn import_clients_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "clients").await?;
+    ctx.require_edit()?;
+    let res = import_clients(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
+    Ok(Json(res))
 }

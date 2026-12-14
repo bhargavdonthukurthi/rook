@@ -1641,6 +1641,360 @@ pub async fn save_timesheet(
     get_timesheet(db, org_id, existing_id.unwrap_or(committed_id), is_admin).await
 }
 
+pub async fn import_timesheets(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: &Value,
+    is_admin: bool,
+) -> Result<Value, AppError> {
+    let dry_run = payload
+        .get("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let rows = payload
+        .get("rows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() || rows.len() > 500 {
+        return Err(AppError::UnprocessableEntity(
+            "Timesheet import accepts 1 to 500 rows per request".to_string(),
+        ));
+    }
+    let duplicates = payload
+        .get("duplicates")
+        .and_then(|v| v.as_str())
+        .unwrap_or("update");
+
+    // Resolve lookup maps for employees and projects
+    let mut emp_by_code: HashMap<String, i64> = HashMap::new();
+    let mut emp_by_name: HashMap<String, i64> = HashMap::new();
+    let mut e_rows = db
+        .query(
+            "SELECT id, employee_code, name FROM employees WHERE org_id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = e_rows.next().await? {
+        let j = row_to_json(&r)?;
+        let eid = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let code = j
+            .get("employee_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let name = j
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if !code.is_empty() {
+            emp_by_code.entry(code).or_insert(eid);
+        }
+        if !name.is_empty() {
+            emp_by_name.entry(name).or_insert(eid);
+        }
+    }
+
+    let mut proj_by_name: HashMap<String, i64> = HashMap::new();
+    let mut p_rows = db
+        .query(
+            "SELECT id, name FROM projects WHERE org_id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = p_rows.next().await? {
+        let j = row_to_json(&r)?;
+        let pid = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let name = j
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if !name.is_empty() {
+            proj_by_name.entry(name).or_insert(pid);
+        }
+    }
+
+    let get_str = |r: &Value, k: &str| -> String {
+        r.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let get_f64 = |r: &Value, k: &str| -> Option<f64> {
+        match r.get(k) {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().parse::<f64>().ok(),
+            _ => None,
+        }
+    };
+
+    struct ValidTimesheetRow {
+        idx: usize,
+        employee_id: i64,
+        project_id: Option<i64>,
+        work_date: String,
+        payload: Value,
+    }
+
+    let mut errors: Vec<Value> = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
+    let mut validated: Vec<Option<ValidTimesheetRow>> = Vec::with_capacity(rows.len());
+
+    for (idx, r) in rows.iter().enumerate() {
+        let emp_code = get_str(r, "employee_code").to_lowercase();
+        let emp_name = {
+            let n = get_str(r, "employee_name").to_lowercase();
+            if n.is_empty() {
+                get_str(r, "employee").to_lowercase()
+            } else {
+                n
+            }
+        };
+        let emp_id = r
+            .get("employee_id")
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id > 0)
+            .or_else(|| {
+                (!emp_code.is_empty())
+                    .then(|| emp_by_code.get(&emp_code).copied())
+                    .flatten()
+            })
+            .or_else(|| {
+                (!emp_name.is_empty())
+                    .then(|| emp_by_name.get(&emp_name).copied())
+                    .flatten()
+            });
+        let Some(eid) = emp_id else {
+            errors.push(json!({
+                "index": idx,
+                "field": "employee_code",
+                "message": "Employee could not be matched by employee_code or employee_name",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "timesheet_id": Value::Null }));
+            validated.push(None);
+            continue;
+        };
+
+        let work_date = get_str(r, "work_date");
+        if NaiveDate::parse_from_str(&work_date, "%Y-%m-%d").is_err() {
+            errors.push(json!({
+                "index": idx,
+                "field": "work_date",
+                "message": "work_date must use YYYY-MM-DD format",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "timesheet_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+
+        let Some(total_hours) = get_f64(r, "total_hours").filter(|&h| h > 0.0 && h <= 24.0) else {
+            errors.push(json!({
+                "index": idx,
+                "field": "total_hours",
+                "message": "total_hours must be greater than 0 and at most 24",
+            }));
+            results.push(json!({ "index": idx, "action": "error", "timesheet_id": Value::Null }));
+            validated.push(None);
+            continue;
+        };
+
+        let proj_str = {
+            let p1 = get_str(r, "project_name").to_lowercase();
+            if p1.is_empty() {
+                get_str(r, "project").to_lowercase()
+            } else {
+                p1
+            }
+        };
+        let project_id = r
+            .get("project_id")
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id > 0)
+            .or_else(|| {
+                (!proj_str.is_empty())
+                    .then(|| proj_by_name.get(&proj_str).copied())
+                    .flatten()
+            });
+        if !proj_str.is_empty() && project_id.is_none() {
+            errors.push(json!({
+                "index": idx,
+                "field": "project",
+                "message": format!("Project '{}' not found", proj_str),
+            }));
+            results.push(json!({ "index": idx, "action": "error", "timesheet_id": Value::Null }));
+            validated.push(None);
+            continue;
+        }
+
+        let is_billable = match r.get("is_billable") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::String(s)) => {
+                let l = s.trim().to_ascii_lowercase();
+                !matches!(l.as_str(), "no" | "false" | "0" | "n")
+            }
+            _ => true,
+        };
+
+        let ts_payload = json!({
+            "employee_id": eid,
+            "project_id": project_id,
+            "work_date": work_date,
+            "total_hours": total_hours,
+            "regular_hours": get_f64(r, "regular_hours"),
+            "overtime_hours": get_f64(r, "overtime_hours"),
+            "is_billable": is_billable,
+            "billing_category": {
+                let bc = get_str(r, "billing_category");
+                if bc.is_empty() { "standard".to_string() } else { bc }
+            },
+            "location": get_str(r, "location"),
+            "notes": get_str(r, "notes"),
+        });
+
+        validated.push(Some(ValidTimesheetRow {
+            idx,
+            employee_id: eid,
+            project_id,
+            work_date,
+            payload: ts_payload,
+        }));
+    }
+
+    // Existing (employee_id, project_id_or_0, work_date) index for duplicate resolution
+    let mut existing_map: HashMap<(i64, i64, String), (i64, String)> = HashMap::new();
+    let mut ts_rows = db
+        .query(
+            "SELECT id, employee_id, COALESCE(project_id, 0) AS pid, work_date, status FROM timesheets WHERE org_id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    while let Some(r) = ts_rows.next().await? {
+        let j = row_to_json(&r)?;
+        let tid = j.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let eid = j.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let pid = j.get("pid").and_then(|v| v.as_i64()).unwrap_or(0);
+        let wd = j
+            .get("work_date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let st = j
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("DRAFT")
+            .to_string();
+        existing_map.insert((eid, pid, wd), (tid, st));
+    }
+
+    let mut created = 0_i64;
+    let mut updated = 0_i64;
+    let mut skipped = 0_i64;
+    let will_commit = !dry_run && errors.is_empty();
+
+    if will_commit {
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await?;
+        let policy = load_org_workforce_policy(&tx, org_id).await?;
+        let mut batch = BatchContext::default();
+        let mut uow = UnitOfWork::new(&tx, org_id);
+
+        for item in validated.into_iter().flatten() {
+            let key = (
+                item.employee_id,
+                item.project_id.unwrap_or(0),
+                item.work_date.clone(),
+            );
+            if let Some((tid, st)) = existing_map.get(&key).cloned() {
+                if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
+                    skipped += 1;
+                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                    continue;
+                }
+                let prepared = prepare_timesheet_save_with_policy(
+                    &tx,
+                    org_id,
+                    &item.payload,
+                    Some(tid),
+                    user_id,
+                    is_admin,
+                    &mut batch,
+                    &policy,
+                )
+                .await?;
+                prepared.queue(&mut uow, user_id, true);
+                updated += 1;
+                results.push(json!({ "index": item.idx, "action": "update", "timesheet_id": tid }));
+            } else {
+                let prepared = prepare_timesheet_save_with_policy(
+                    &tx,
+                    org_id,
+                    &item.payload,
+                    None,
+                    user_id,
+                    is_admin,
+                    &mut batch,
+                    &policy,
+                )
+                .await?;
+                prepared.queue(&mut uow, user_id, true);
+                created += 1;
+                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+            }
+        }
+
+        uow.commit_in_transaction().await?;
+        crate::db::events::emit_event(
+            &tx,
+            org_id,
+            "timesheet.imported",
+            "timesheets",
+            org_id,
+            Some(&json!({ "created": created, "updated": updated, "skipped": skipped })),
+            Some(user_id),
+        )
+        .await?;
+        tx.commit().await?;
+    } else {
+        for item in validated.into_iter().flatten() {
+            let key = (
+                item.employee_id,
+                item.project_id.unwrap_or(0),
+                item.work_date,
+            );
+            if let Some((tid, st)) = existing_map.get(&key) {
+                if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
+                    skipped += 1;
+                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                } else {
+                    updated += 1;
+                    results.push(json!({ "index": item.idx, "action": "update", "timesheet_id": tid }));
+                }
+            } else {
+                created += 1;
+                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+            }
+        }
+    }
+
+    Ok(json!({
+        "dry_run": dry_run,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors,
+        "warnings": [],
+        "results": results,
+    }))
+}
+
 /// Saves one worker's whole week (creates, edits and removals) inside a single
 /// immediate write transaction, so parallel project saves cannot bypass caps.
 pub async fn save_timesheet_week(

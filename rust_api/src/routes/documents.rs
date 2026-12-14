@@ -15,7 +15,7 @@ use crate::{
         documents::{
             DocumentPayload, convert_quote_to_invoice as db_convert_quote,
             document_transitions as db_document_transitions, ensure_document_reference, find_by_id,
-            find_by_id_with_client, list_by_org_and_kind_paginated, pdf_matches_reference,
+            find_by_id_with_client, list_by_org_and_kind_filtered, pdf_matches_reference,
             save_document_with_modules, set_document_status,
         },
         uow::UnitOfWork,
@@ -29,6 +29,10 @@ use crate::{
 pub struct DocumentQueryWithKind {
     pub kind: Option<String>,
     pub client_id: Option<i64>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub po_number: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub summary: Option<bool>,
@@ -180,11 +184,13 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    let documents = list_by_org_and_kind_paginated(
+    let documents = list_by_org_and_kind_filtered(
         &conn,
         ctx.org_id,
         kind,
         query.client_id,
+        query.q.as_deref(),
+        query.po_number.as_deref(),
         query.limit,
         query.offset,
         query.summary.unwrap_or(false),
