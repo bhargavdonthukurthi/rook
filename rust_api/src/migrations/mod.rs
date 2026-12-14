@@ -14,35 +14,6 @@ pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppE
             return Err(AppError::Database(err));
         }
     }
-    // Repair metadata indexes installed before malformed JSON was guarded. Backups preserve raw
-    // legacy values, so writes and restores must not fail merely because metadata is invalid.
-    if !versions.contains(&76) {
-        let tx = conn
-            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-            .await?;
-        if table_exists(&tx, "suppliers").await? {
-            tx.execute("DROP INDEX IF EXISTS idx_suppliers_org_category", ())
-                .await?;
-            tx.execute("CREATE INDEX idx_suppliers_org_category ON suppliers(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END IS NOT NULL", ()).await?;
-        }
-        if table_exists(&tx, "items").await? {
-            tx.execute("DROP INDEX IF EXISTS idx_items_org_item_type", ())
-                .await?;
-            tx.execute("CREATE INDEX idx_items_org_item_type ON items(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END IS NOT NULL", ()).await?;
-        }
-        if table_exists(&tx, "clients").await? {
-            tx.execute("DROP INDEX IF EXISTS idx_clients_org_display_name", ())
-                .await?;
-            tx.execute("CREATE INDEX idx_clients_org_display_name ON clients(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END IS NOT NULL", ()).await?;
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (76)",
-            (),
-        )
-        .await?;
-        tx.commit().await?;
-    }
-
 
     Ok(())
 }
@@ -3139,8 +3110,11 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
         if table_exists(&tx, "clients").await? {
-            execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
-                .await?;
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''",
+            )
+            .await?;
             tx.execute(
                 r#"UPDATE clients
                    SET tax_id = COALESCE(
@@ -3286,9 +3260,9 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
                     json_object('legacy_id', json_extract(je.value, '$.id')),
                     COALESCE(json_extract(je.value, '$.created_at'), datetime('now'))
                 FROM orgs o
-                JOIN json_each(o.meta_json, '$.daily_expenses') je
+                JOIN json_each(CASE WHEN json_valid(o.meta_json) THEN o.meta_json ELSE '{}' END, '$.daily_expenses') je
                 WHERE json_valid(o.meta_json)
-                  AND json_type(o.meta_json, '$.daily_expenses') = 'array'
+                  AND json_type(CASE WHEN json_valid(o.meta_json) THEN o.meta_json ELSE '{}' END, '$.daily_expenses') = 'array'
                   AND CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER) > 0
                   AND NOT EXISTS (
                       SELECT 1 FROM expenses e
@@ -3372,7 +3346,6 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-
 
     Ok(())
 }
