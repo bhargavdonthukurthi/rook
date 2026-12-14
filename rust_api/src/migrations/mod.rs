@@ -3243,7 +3243,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
                 pe.project_id,
                 COALESCE(pe.description, ''),
                 json_object('legacy_project_expense_id', pe.id),
-                COALESCE(pe.created_at, datetime('now'))
+                COALESCE(NULLIF(pe.date_logged, ''), datetime('now'))
             FROM project_expenses pe
             JOIN projects p ON p.id = pe.project_id
             JOIN orgs o ON o.id = p.org_id
