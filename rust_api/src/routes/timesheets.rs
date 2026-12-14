@@ -155,13 +155,28 @@ pub async fn delete_timesheet_handler(
 pub async fn list_archived_timesheets_handler(
     State(state): State<AppState>,
     ctx: OrgContext,
+    Query(query): Query<ArchivedTimesheetQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     ctx.require_role(&["owner"])?;
     let conn = state.conn()?;
     ctx.require_timesheets(&conn).await?;
     Ok(Json(
-        crate::db::timesheets::list_archived_timesheets(&conn, ctx.org_id).await?,
+        crate::db::timesheets::list_archived_timesheets(
+            &conn,
+            ctx.org_id,
+            query.q.as_deref(),
+            query.limit,
+            query.offset,
+        )
+        .await?,
     ))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ArchivedTimesheetQuery {
+    q: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 }
 
 pub async fn archive_timesheet_handler(

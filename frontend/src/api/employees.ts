@@ -21,6 +21,8 @@ import { ApiError } from "./errors";
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/employees${id === undefined ? "" : `/${id}`}`;
 export const employeesApi = {
+  archived: (a: ApiClient, c: RequestContext, q: string, offset: number) =>
+    a.request(`${path(c)}/archived`, { context: c, query: { q: q.trim() || undefined, offset }, schema: z.array(z.object({ id: z.number().int(), name: z.string() })) }),
   list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
     a.request(path(c), { context: c, signal, schema: z.array(employeeSchema) }),
   get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>

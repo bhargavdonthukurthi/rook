@@ -53,6 +53,7 @@ pub struct LetterListQuery {
     pub client_id: Option<i64>,
     pub letter_type: Option<String>,
     pub q: Option<String>,
+    pub archived: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -86,6 +87,17 @@ pub async fn list_letters(
 
     let mut clauses = vec!["org_id = ?".to_string()];
     let mut args = vec![LibsqlValue::Integer(ctx.org_id)];
+
+    if let Some(archived) = query.archived {
+        clauses.push(
+            if archived {
+                "archived_at IS NOT NULL"
+            } else {
+                "archived_at IS NULL"
+            }
+            .to_string(),
+        );
+    }
 
     if let Some(emp_id) = query.employee_id {
         clauses.push("employee_id = ?".to_string());

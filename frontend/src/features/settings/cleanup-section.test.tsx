@@ -92,3 +92,22 @@ test("restores an archived document template and explains its default", async ()
   await user.click(within(confirm).getByRole("button", { name: "Confirm restore" }));
   await waitFor(() => expect(restored).toBe(true));
 });
+
+test("searches all archived suppliers on the server and resets pagination", async () => {
+  const requests: Array<{ q: string; offset: string }> = [];
+  server.use(http.get(`${base}/organizations/21/suppliers/archived`, ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    requests.push({ q: params.get("q") ?? "", offset: params.get("offset") ?? "0" });
+    if (params.get("q") === "Acme") return HttpResponse.json([{ id: 501, name: "Acme Supplies" }]);
+    return HttpResponse.json(Array.from({ length: 101 }, (_, index) => ({ id: index + 1, name: `Supplier ${index + 1}` })));
+  }));
+  const { user } = await coreSetup("/org/21/settings/cleanup", "owner", ["suppliers"]);
+  await user.click(await screen.findByLabelText("Record type"));
+  await user.click(await screen.findByRole("option", { name: "Suppliers" }));
+  await screen.findByRole("button", { name: "Restore Supplier 1" });
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(requests.some((request) => request.offset === "100")).toBe(true));
+  await user.type(screen.getByLabelText("Search records"), "Acme");
+  expect(await screen.findByRole("button", { name: "Restore Acme Supplies" })).toBeVisible();
+  expect(requests).toContainEqual({ q: "Acme", offset: "0" });
+});

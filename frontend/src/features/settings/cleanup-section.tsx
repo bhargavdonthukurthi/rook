@@ -85,7 +85,10 @@ export function CleanupSection() {
       if (selected === "taxes") return { rows: (await settingsApi.archivedTaxes(api, context)).map((row) => ({ id: row.id, name: `${row.name} · ${row.percent}%` })), hasMore: false };
       if (selected === "employeeDocuments" || selected === "employeeAttachments") return { rows: (await employeesApi.archivedEmployeeFiles(api, context, selected === "employeeDocuments" ? "documents" : "attachments")).map((row) => ({ id: row.id, name: row.name, canDelete: row.can_delete, deleteReason: row.delete_reason, deletionPending: row.deletion_pending })), hasMore: false };
       if (selected === "compensations") return { rows: (await employeesApi.archivedCompensations(api, context)).map((row) => ({ id: row.id, name: `${row.employee_name} · ${row.effective_from}`, canDelete: false })), hasMore: false };
-      if (selected === "employees") return { rows: (await employeesApi.list(api, context)).filter((row) => row.status === "Archived"), hasMore: false };
+      if (selected === "employees") {
+        const records = await employeesApi.archived(api, context, debouncedSearch, page * 100);
+        return { rows: records.slice(0, 100), hasMore: records.length > 100 };
+      }
       if (selected === "contracts" || selected === "contractItems" || selected === "changeOrders") {
         const kind = selected === "contracts" ? "contracts" : selected === "contractItems" ? "items" : "changes";
         const records = await billingApi.archivedRecords(api, context, kind, { q: debouncedSearch, limit: 101, offset: page * 100 });
@@ -100,14 +103,20 @@ export function CleanupSection() {
         const result = selected === "projects" ? await projectsApi.search(api, context, params) : await clientsApi.search(api, context, params);
         return { rows: result.data, hasMore: result.total > (page + 1) * 100 };
       }
-      if (selected === "suppliers") return { rows: (await suppliersApi.list(api, context)).data.filter((row) => !!row.archived_at), hasMore: false };
-      if (selected === "timesheets") return { rows: (await timesheetsApi.archived(api, context)).map((row) => ({ id: row.id, name: `${row.employee_name} · ${row.work_date} · ${row.total_hours} h`, canDelete: !["APPROVED", "LOCKED"].includes(row.status) && !row.invoice_id })), hasMore: false };
+      if (selected === "suppliers") {
+        const records = await suppliersApi.archived(api, context, debouncedSearch, page * 100);
+        return { rows: records.slice(0, 100), hasMore: records.length > 100 };
+      }
+      if (selected === "timesheets") {
+        const records = await timesheetsApi.archived(api, context, { q: debouncedSearch, limit: 101, offset: page * 100 });
+        return { rows: records.slice(0, 100).map((row) => ({ id: row.id, name: `${row.employee_name} · ${row.work_date} · ${row.total_hours} h`, canDelete: !["APPROVED", "LOCKED"].includes(row.status) && !row.invoice_id })), hasMore: records.length > 100 };
+      }
       if (selected === "payRules" && activeRules) return { rows: (await employeesApi.payRateRules(api, context)).map((row) => ({ id: row.id, name: `${row.rule_type} rule #${row.id}`, canDelete: false })), hasMore: false };
       if (selected === "payGroups" || selected === "payRules") return { rows: (await employeesApi.archivedPayrollSetup(api, context, selected === "payGroups" ? "groups" : "rules")).map((row) => ({ id: row.id, name: row.name, canDelete: row.can_delete })), hasMore: false };
       if (selected === "payroll") return { rows: (await payrollApi.list(api, context)).filter((row) => !!row.archived_at).map((row) => ({ id: row.id, name: `${row.run_number} · ${row.title}`, canDelete: ["DRAFT", "CALCULATED", "CANCELLED"].includes(row.status) })), hasMore: false };
       if (selected === "letters") {
-        const rows = await lettersApi.list(api, context, undefined, { limit: 200, offset: page * 200 });
-        return { rows: rows.filter((row) => !!row.archived_at).map((row) => ({ id: row.id, name: `${row.subject || row.letter_type} · ${row.candidate_name || "Recipient"}` })), hasMore: rows.length === 200 };
+        const rows = await lettersApi.list(api, context, undefined, { archived: true, q: debouncedSearch, limit: 200, offset: page * 200 });
+        return { rows: rows.map((row) => ({ id: row.id, name: `${row.subject || row.letter_type} · ${row.candidate_name || "Recipient"}` })), hasMore: rows.length === 200 };
       }
       if (selected === "quote" || selected === "invoice" || selected === "credit_note") return { rows: (await documentsApi.listAny(api, context, selected)).filter((row) => !!row.archived_at).map((row) => ({ id: row.id, name: `${row.reference || "Draft"} · ${row.recipient || "Recipient"}`, canDelete: row.status === "draft" })), hasMore: false };
       if (selected === "recurring") return { rows: (await recurringApi.list(api, context)).data.filter((row) => !!row.archived_at).map((row) => ({ id: row.id, name: row.title, canDelete: !row.last_run_at })), hasMore: false };
@@ -116,12 +125,12 @@ export function CleanupSection() {
       if (selected === "goods") return { rows: (await goodsApi.archived(api, context)).map((row) => ({ id: row.id, name: `${row.direction === "IN" ? "Holding" : "Release"} · ${row.description || "Goods"} · ${row.entry_date}`, canDelete: false })), hasMore: false };
       if (selected === "advances" || selected === "loans" || selected === "reimbursements") return { rows: (await financeApi.archived(api, context, selected)).map((row) => ({ id: row.id, name: `${row.employee_name} · ${row.reference}`, canDelete: row.status === (selected === "reimbursements" ? "DRAFT" : "REQUESTED") })), hasMore: false };
       if (selected === "items") {
-        const result = await itemsApi.list(api, context, { archived: true, limit: 100, offset: page * 100 });
+        const result = await itemsApi.list(api, context, { archived: true, q: debouncedSearch, limit: 100, offset: page * 100 });
         return { rows: result.data.filter((row) => !!row.archived_at), hasMore: result.total > (page + 1) * 100 };
       }
       if (selected === "priceLists") {
-        const result = await priceListsApi.list(api, context, { include_archived: true, limit: 100, offset: page * 100 });
-        return { rows: result.data.filter((row) => !!row.archived_at), hasMore: result.total > (page + 1) * 100 };
+        const result = await priceListsApi.list(api, context, { archived_only: true, q: debouncedSearch, limit: 100, offset: page * 100 });
+        return { rows: result.data, hasMore: result.total > (page + 1) * 100 };
       }
       return { rows: [], hasMore: false };
     },
@@ -163,13 +172,13 @@ export function CleanupSection() {
       await queryClient.invalidateQueries({ predicate: (entry) => entry.queryKey[0] === context.sessionKey && entry.queryKey[3] === context.orgId });
     }
   }
-  const visible = ["clients", "projects", "contracts", "contractItems", "changeOrders", "milestones", "expenses"].includes(selected) ? (query.data?.rows ?? []) : (query.data?.rows ?? []).filter((row) => row.name.toLowerCase().includes(search.toLowerCase()));
+  const visible = ["clients", "projects", "contracts", "contractItems", "changeOrders", "milestones", "expenses", "items", "priceLists", "letters", "suppliers", "timesheets", "employees"].includes(selected) ? (query.data?.rows ?? []) : (query.data?.rows ?? []).filter((row) => row.name.toLowerCase().includes(search.toLowerCase()));
   return (
     <SettingsSection title="Cleanup" description="Review archived records, restore them, or permanently delete eligible records.">
       <FilterField label="Record type"><Select value={selected} onChange={(event) => { setSelection(event.target.value as Kind | ""); setPage(0); setSearch(""); setActiveRules(false); }}><option value="">Choose a record type</option>{available.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</Select></FilterField>
       {selected === "payRules" && <FilterField label="View"><Select value={activeRules ? "active" : "archived"} onChange={(event) => setActiveRules(event.target.value === "active")}><option value="archived">Archived pay rate rules</option><option value="active">Unarchived pay rate rules</option></Select></FilterField>}
       {selected === "templates" && <TemplateCleanup />}
-      {selected && selected !== "templates" && <FilterField label="Search this page"><Input value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></FilterField>}
+      {selected && selected !== "templates" && <FilterField label="Search records"><Input value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></FilterField>}
       {query.isLoading && selected && selected !== "templates" && <LoadingState label="Loading archived records" />}
       {query.isError && <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />}
       {query.isSuccess && <DataTable<RecordRow>
@@ -181,7 +190,7 @@ export function CleanupSection() {
           { id: "actions", header: "Actions", enableSorting: false, cell: ({ row }) => activeRules && selected === "payRules" ? <Button variant="secondary" aria-label={`Archive ${row.original.name}`} onClick={() => setIntent({ kind: "archive", row: row.original })}>Archive</Button> : <span className="flex flex-wrap gap-2">{!row.original.deletionPending && row.original.canRestore !== false && <Button variant="secondary" aria-label={`Restore ${row.original.name}`} onClick={() => setIntent({ kind: "restore", row: row.original })}>Restore</Button>}{row.original.canReverse && <Button variant="destructive" aria-label={`Reverse ${row.original.name}`} onClick={() => setIntent({ kind: "reverse", row: row.original })}>Reverse payment</Button>}{row.original.canDelete !== false && <Button variant="destructive" aria-label={`Delete ${row.original.name} permanently`} onClick={() => setIntent({ kind: "delete", row: row.original })}>{row.original.deletionPending ? "Retry deletion" : "Delete permanently"}</Button>}</span> },
         ] satisfies ColumnDef<RecordRow>[]}
       />}
-      {(selected === "items" || selected === "priceLists" || selected === "letters" || selected === "clients" || selected === "projects" || selected === "contracts" || selected === "contractItems" || selected === "changeOrders" || selected === "milestones" || selected === "expenses") && <div className="flex gap-2"><Button variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button variant="secondary" disabled={!query.data?.hasMore} onClick={() => setPage(page + 1)}>Next</Button></div>}
+      {(selected === "items" || selected === "priceLists" || selected === "letters" || selected === "suppliers" || selected === "timesheets" || selected === "employees" || selected === "clients" || selected === "projects" || selected === "contracts" || selected === "contractItems" || selected === "changeOrders" || selected === "milestones" || selected === "expenses") && <div className="flex gap-2"><Button variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button variant="secondary" disabled={!query.data?.hasMore} onClick={() => setPage(page + 1)}>Next</Button></div>}
       {intent && <ConfirmDialog open title={`${intent.kind === "archive" ? "Archive" : intent.kind === "restore" ? "Restore" : intent.kind === "reverse" ? "Reverse payment for" : "Permanently delete"} ${intent.row.name}?`} description={intent.kind === "reverse" ? "This reverses the payment and recalculates the invoice balance. An audit record will be kept. It does not issue a refund." : intent.kind === "archive" ? "Archive this rate rule? It will end no later than the current UTC date and remain applicable to earlier work dates. Restoring it will not reopen its end date." : intent.kind === "restore" ? (selected === "payRules" ? "The rule will return to the list with its existing end date. Create a new rule to apply a rate after that date." : selected === "compensations" ? "The revision will return with its existing end date. Create a new revision for later dates." : "The record will be available again. Its existing history remains intact.") : "This permanently removes the record. Records with protected history cannot be deleted."} confirmLabel={intent.kind === "reverse" ? "Confirm reversal" : intent.kind === "archive" ? "Confirm archive" : intent.kind === "restore" ? "Confirm restore" : "Confirm deletion"} onOpenChange={(open) => { if (!open) setIntent(null); }} onConfirm={() => apply(intent.row, intent.kind)} />}
     </SettingsSection>
   );

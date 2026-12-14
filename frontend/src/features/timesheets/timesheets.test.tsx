@@ -214,7 +214,7 @@ test("a week the server rejects saves nothing, keeps the typed hours and saves o
   expect(within(dialog).queryByText(/Some entries failed/)).not.toBeInTheDocument();
   expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("4");
   expect(within(dialog).getByLabelText("Site Wed hours")).toHaveValue("5");
-  expect(within(dialog).getByRole("button", { name: "Save Timesheet" })).toBeEnabled();
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save Timesheet" })).toBeEnabled());
   failDay = "";
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),

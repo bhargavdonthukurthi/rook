@@ -27,6 +27,39 @@ pub struct EmployeeListQuery {
     pub status: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ArchivedEmployeesQuery {
+    q: Option<String>,
+    offset: Option<i64>,
+}
+
+pub async fn archived_employees(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<ArchivedEmployeesQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_read()?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    let term = query
+        .q
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{term}%");
+    let mut rows = conn.query(
+        "SELECT id, name FROM employees WHERE org_id = ? AND status = 'Archived' AND name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE, id LIMIT 101 OFFSET ?",
+        (ctx.org_id, pattern, query.offset.unwrap_or(0).max(0)),
+    ).await?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().await? {
+        records.push(json!({"id": row.get::<i64>(0)?, "name": row.get::<String>(1)?}));
+    }
+    Ok(Json(records))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ActiveCompQuery {
     pub date: Option<String>,

@@ -425,6 +425,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/employees/import",
             post(employees::import_employees_handler),
         )
+        .route("/api/v1/organizations/{org_id}/employees/archived", get(employees::archived_employees))
         .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}",
             get(employees::get_employee_handler)
@@ -1005,6 +1006,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/suppliers/import",
             post(suppliers::import_suppliers_handler),
         )
+        .route("/api/v1/organizations/{org_id}/suppliers/archived", get(suppliers::archived))
         .route(
             "/api/v1/organizations/{org_id}/suppliers/{supplier_id}",
             get(suppliers::detail)
