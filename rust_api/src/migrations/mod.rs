@@ -29,6 +29,23 @@ async fn table_exists(conn: &Connection, table: &str) -> Result<bool, AppError> 
     Ok(found)
 }
 
+async fn table_has_columns(
+    conn: &Connection,
+    table: &str,
+    required: &[&str],
+) -> Result<bool, AppError> {
+    let mut rows = conn
+        .query(&format!("PRAGMA table_info({})", table), ())
+        .await?;
+    let mut cols = std::collections::HashSet::new();
+    while let Some(row) = rows.next().await? {
+        if let Ok(name) = row.get::<String>(1) {
+            cols.insert(name);
+        }
+    }
+    Ok(required.iter().all(|c| cols.contains(*c)))
+}
+
 pub const CURRENT_MODULE_IDS: [&str; 19] = crate::modules::CANONICAL_MODULE_IDS;
 
 pub const RETAIL_MODULE_IDS: [&str; 6] = [
@@ -3256,6 +3273,8 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         if table_exists(&tx, "project_expenses").await?
             && table_exists(&tx, "projects").await?
             && table_exists(&tx, "orgs").await?
+            && table_has_columns(&tx, "project_expenses", &["type", "date_logged", "amount"])
+                .await?
         {
             tx.execute(
                 r#"INSERT INTO expenses (
