@@ -60,7 +60,7 @@ test("sales page: totals tiles, the On credit filter and a sale's detail", async
   await expect(page.getByRole("heading", { name: "Items" })).toBeVisible();
   await expect(page.getByText("Gift wrapping")).toBeVisible();
   await expect(page.getByText("Nothing has been paid on this bill yet.")).toBeVisible();
-  await expect(page.getByLabel("Sale totals")).toContainText(amount("1,280.00"));
+  await expect(page.getByRole("region", { name: "S-000009 summary" })).toContainText(amount("1,280.00"));
   expect(errors).toEqual([]);
 });
 

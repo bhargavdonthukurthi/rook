@@ -16,6 +16,7 @@ import {
   Breadcrumbs,
   Button,
   ConfirmDialog,
+  Combobox,
   CurrencyAmount,
   DataTable,
   DateText,
@@ -59,7 +60,8 @@ import { parseBankDetails } from "../../domain/bank-details";
 import { maskSecret } from "../employees/public";
 import { safeMessage } from "../../api/errors";
 import { useItems } from "../../api/items";
-import { useProjects, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useProjectSearch } from "../../api/record-search";
 import {
   supplierResources,
   suppliersApi,
@@ -238,9 +240,6 @@ export default function SupplierDetailPage() {
     { stock: "low", limit: 50, offset: 0 },
     billOpen && modules.includes("inventory"),
   );
-  const projectsQuery = useProjects(
-    (billOpen || entryEditing) && modules.includes("projects"),
-  );
   const action = useResourceAction();
 
   const defaultDate = String(today(organization));
@@ -266,6 +265,7 @@ export default function SupplierDetailPage() {
   const [editProjectId, setEditProjectId] = useState("");
   const [editNote, setEditNote] = useState("");
   const [editEntryError, setEditEntryError] = useState<string | null>(null);
+  const projectsQuery = useProjectSearch((billOpen || entryEditing) && modules.includes("projects"), Number(entryEditing ? editProjectId : billProjectId) || undefined);
 
   const [payDate, setPayDate] = useState<string>(defaultDate);
   const [payAmount, setPayAmount] = useState<number | null>(null);
@@ -1355,18 +1355,18 @@ export default function SupplierDetailPage() {
           </FormField>
           {modules.includes("projects") && (
             <FormField label="Link to project (job costing, optional)">
-              <Select
+              <Combobox
                 id="bill-project"
-                value={billProjectId}
-                onChange={(e) => setBillProjectId(e.target.value)}
-              >
-                <option value="">No project</option>
-                {(projectsQuery.data ?? []).map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
+                value={billProjectId || null}
+                onValueChange={(value) => setBillProjectId(value ?? "")}
+                options={projectsQuery.data.map((project) => ({ value: String(project.id), label: project.name }))}
+                onQueryChange={projectsQuery.setQuery}
+                filterOptions={false}
+                loading={projectsQuery.isFetching}
+                emptyText={projectsQuery.isError ? "Projects could not be loaded." : "No matching projects."}
+                placeholder="No project"
+                clearable
+              />
             </FormField>
           )}
         </div>
@@ -1579,18 +1579,18 @@ export default function SupplierDetailPage() {
                 {selectedEntry.entry_type === "BILL" &&
                   modules.includes("projects") && (
                     <FormField label="Project">
-                      <Select
+                      <Combobox
                         id="edit-entry-project"
-                        value={editProjectId}
-                        onChange={(e) => setEditProjectId(e.target.value)}
-                      >
-                        <option value="">No project</option>
-                        {(projectsQuery.data ?? []).map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </Select>
+                        value={editProjectId || null}
+                        onValueChange={(value) => setEditProjectId(value ?? "")}
+                        options={projectsQuery.data.map((project) => ({ value: String(project.id), label: project.name }))}
+                        onQueryChange={projectsQuery.setQuery}
+                        filterOptions={false}
+                        loading={projectsQuery.isFetching}
+                        emptyText={projectsQuery.isError ? "Projects could not be loaded." : "No matching projects."}
+                        placeholder="No project"
+                        clearable
+                      />
                     </FormField>
                   )}
                 <FormField label="Note">
