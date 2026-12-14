@@ -3168,21 +3168,21 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         }
         if table_exists(&tx, "suppliers").await? {
             tx.execute(
-                "CREATE INDEX IF NOT EXISTS idx_suppliers_org_category ON suppliers(org_id, json_extract(meta_json, '$.category')) WHERE json_extract(meta_json, '$.category') IS NOT NULL",
+                "CREATE INDEX IF NOT EXISTS idx_suppliers_org_category ON suppliers(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END) WHERE json_valid(meta_json) AND json_extract(meta_json, '$.category') IS NOT NULL",
                 (),
             )
             .await?;
         }
         if table_exists(&tx, "items").await? {
             tx.execute(
-                "CREATE INDEX IF NOT EXISTS idx_items_org_item_type ON items(org_id, json_extract(meta_json, '$.item_type')) WHERE json_extract(meta_json, '$.item_type') IS NOT NULL",
+                "CREATE INDEX IF NOT EXISTS idx_items_org_item_type ON items(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END) WHERE json_valid(meta_json) AND json_extract(meta_json, '$.item_type') IS NOT NULL",
                 (),
             )
             .await?;
         }
         if table_exists(&tx, "clients").await? {
             tx.execute(
-                "CREATE INDEX IF NOT EXISTS idx_clients_org_display_name ON clients(org_id, json_extract(meta_json, '$.display_name')) WHERE json_extract(meta_json, '$.display_name') IS NOT NULL",
+                "CREATE INDEX IF NOT EXISTS idx_clients_org_display_name ON clients(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END) WHERE json_valid(meta_json) AND json_extract(meta_json, '$.display_name') IS NOT NULL",
                 (),
             )
             .await?;
