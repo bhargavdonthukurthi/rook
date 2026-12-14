@@ -589,8 +589,8 @@ pub async fn export_employees(
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let reveal_sensitive = matches!(ctx.role.as_str(), "owner" | "admin");
-    let res =
-        exports::export_employees(&conn, ctx.org_id, &state.pii_vault, reveal_sensitive).await?;
+    let pii_vault = crate::db::pii::PiiVault::default();
+    let res = exports::export_employees(&conn, ctx.org_id, &pii_vault, reveal_sensitive).await?;
     deliver_export(&conn, &ctx, res).await
 }
 
@@ -662,12 +662,13 @@ pub async fn export_payroll_run(
     }
     ctx.require_payroll(&conn).await?;
     let reveal_bank = matches!(ctx.role.as_str(), "owner" | "admin");
+    let pii_vault = crate::db::pii::PiiVault::default();
     let res = exports::export_payroll_run(
         &conn,
         ctx.org_id,
         run_id,
         fmt,
-        &state.pii_vault,
+        &pii_vault,
         reveal_bank,
     )
     .await?;

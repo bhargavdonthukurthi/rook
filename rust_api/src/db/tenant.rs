@@ -331,6 +331,8 @@ pub async fn stream_org_bundle_zip(
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?;
 
+    let pii_vault = crate::db::pii::PiiVault::default();
+
     if wants("clients") {
         if let Ok(res) = exports::export_clients(&conn, org_id, None).await {
             write_bundle_csv(&mut zip, "csv/clients.csv", "clients", res, &mut exported_datasets).await?;
@@ -391,7 +393,7 @@ pub async fn stream_org_bundle_zip(
         }
     }
     if wants("employees") {
-        if let Ok(res) = exports::export_employees(&conn, org_id, &state.pii_vault, true).await {
+        if let Ok(res) = exports::export_employees(&conn, org_id, &pii_vault, true).await {
             write_bundle_csv(&mut zip, "csv/employees.csv", "employees", res, &mut exported_datasets).await?;
         }
     }
@@ -423,7 +425,7 @@ pub async fn stream_org_bundle_zip(
             }
             for (run_id, run_no) in runs {
                 if let Ok(res) =
-                    exports::export_payroll_run(&conn, org_id, run_id, "csv", &state.pii_vault, true)
+                    exports::export_payroll_run(&conn, org_id, run_id, "csv", &pii_vault, true)
                         .await
                 {
                     let safe_rn = sanitize_zip_path(if run_no.is_empty() { "run" } else { &run_no });

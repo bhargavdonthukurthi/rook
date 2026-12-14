@@ -288,7 +288,7 @@ pub async fn list_suppliers(
     } else {
         "1 = 1"
     };
-    let mut bill_stmt = db
+    let bill_stmt = db
         .prepare(&format!(
             "SELECT supplier_id, amount_minor, due_date FROM purchase_entries \
              WHERE org_id = ? AND entry_type = 'BILL' AND {active_bills_cond} \
@@ -1607,7 +1607,7 @@ pub async fn import_suppliers(
             }
             if let Some(tx) = tx_opt.as_ref() {
                 let prev = existing_meta.get(&eid).cloned().unwrap_or_else(|| json!({}));
-                let merged = crate::db::merge_meta_patch(&prev, &build_meta_patch(), &[]);
+                let merged = crate::db::merge_meta_patch(Some(&prev), Some(&build_meta_patch()), &[]);
                 tx.execute(
                     "UPDATE suppliers SET name=?, phone=?, email=?, tax_id=?, payment_terms_days=?, \
                      address=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \

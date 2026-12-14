@@ -455,7 +455,7 @@ pub async fn import_clients(
             }
             if let Some(tx) = tx_opt.as_ref() {
                 let prev = existing_meta.get(&eid).cloned().unwrap_or_else(|| json!({}));
-                let merged = crate::db::merge_meta_patch(&prev, &patch, &[]);
+                let merged = crate::db::merge_meta_patch(Some(&prev), Some(&patch), &[]);
                 tx.execute(
                     "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, \
                      industry=?, website=?, tax_id=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \

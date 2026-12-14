@@ -282,7 +282,7 @@ pub fn replace_meta_preserving(
             if !result.contains_key(key)
                 && let Some(val) = prev.get(key)
             {
-                result.insert(key.clone(), val.clone());
+                result.insert((*key).to_string(), val.clone());
             }
         }
     }
