@@ -17,6 +17,18 @@ pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppE
     Ok(())
 }
 
+async fn table_exists(conn: &Connection, table: &str) -> Result<bool, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+            [LibsqlValue::Text(table.to_string())],
+        )
+        .await?;
+    let found = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    Ok(found)
+}
+
 pub const CURRENT_MODULE_IDS: [&str; 19] = crate::modules::CANONICAL_MODULE_IDS;
 
 pub const RETAIL_MODULE_IDS: [&str; 6] = [
@@ -3079,29 +3091,31 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
+        if table_exists(&tx, "clients").await? {
+            execute_ignore_dup(&tx, "ALTER TABLE clients ADD COLUMN tax_id TEXT NOT NULL DEFAULT ''")
+                .await?;
+            tx.execute(
+                r#"UPDATE clients
+                   SET tax_id = COALESCE(
+                       NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
+                       NULLIF(TRIM(json_extract(meta_json, '$.trn')), ''),
+                       ''
+                   )
+                   WHERE TRIM(COALESCE(tax_id, '')) = ''
+                     AND json_valid(meta_json)
+                     AND COALESCE(
+                         NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
+                         NULLIF(TRIM(json_extract(meta_json, '$.trn')), '')
+                     ) IS NOT NULL"#,
+                (),
+            )
             .await?;
-        tx.execute(
-            r#"UPDATE clients
-               SET tax_id = COALESCE(
-                   NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
-                   NULLIF(TRIM(json_extract(meta_json, '$.trn')), ''),
-                   ''
-               )
-               WHERE TRIM(COALESCE(tax_id, '')) = ''
-                 AND json_valid(meta_json)
-                 AND COALESCE(
-                     NULLIF(TRIM(json_extract(meta_json, '$.tax_id')), ''),
-                     NULLIF(TRIM(json_extract(meta_json, '$.trn')), '')
-                 ) IS NOT NULL"#,
-            (),
-        )
-        .await?;
-        tx.execute(
-            "CREATE INDEX IF NOT EXISTS idx_clients_org_tax_id ON clients(org_id, tax_id) WHERE tax_id <> ''",
-            (),
-        )
-        .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_clients_org_tax_id ON clients(org_id, tax_id) WHERE tax_id <> ''",
+                (),
+            )
+            .await?;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (73)",
             (),
@@ -3116,36 +3130,46 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE purchase_entries ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE purchase_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'POSTED'",
-        )
-        .await?;
-        execute_ignore_dup(
-            &tx,
-            "ALTER TABLE recurring_schedules ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
-        )
-        .await?;
-        tx.execute(
-            "CREATE INDEX IF NOT EXISTS idx_suppliers_org_category ON suppliers(org_id, json_extract(meta_json, '$.category')) WHERE json_extract(meta_json, '$.category') IS NOT NULL",
-            (),
-        )
-        .await?;
-        tx.execute(
-            "CREATE INDEX IF NOT EXISTS idx_items_org_item_type ON items(org_id, json_extract(meta_json, '$.item_type')) WHERE json_extract(meta_json, '$.item_type') IS NOT NULL",
-            (),
-        )
-        .await?;
-        tx.execute(
-            "CREATE INDEX IF NOT EXISTS idx_clients_org_display_name ON clients(org_id, json_extract(meta_json, '$.display_name')) WHERE json_extract(meta_json, '$.display_name') IS NOT NULL",
-            (),
-        )
-        .await?;
+        if table_exists(&tx, "purchase_entries").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE purchase_entries ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            .await?;
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE purchase_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'POSTED'",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "recurring_schedules").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE recurring_schedules ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "suppliers").await? {
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_suppliers_org_category ON suppliers(org_id, json_extract(meta_json, '$.category')) WHERE json_extract(meta_json, '$.category') IS NOT NULL",
+                (),
+            )
+            .await?;
+        }
+        if table_exists(&tx, "items").await? {
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_items_org_item_type ON items(org_id, json_extract(meta_json, '$.item_type')) WHERE json_extract(meta_json, '$.item_type') IS NOT NULL",
+                (),
+            )
+            .await?;
+        }
+        if table_exists(&tx, "clients").await? {
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_clients_org_display_name ON clients(org_id, json_extract(meta_json, '$.display_name')) WHERE json_extract(meta_json, '$.display_name') IS NOT NULL",
+                (),
+            )
+            .await?;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (74)",
             (),
@@ -3195,67 +3219,74 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             (),
         )
         .await?;
-        tx.execute(
-            r#"INSERT INTO expenses (
-                org_id, source, category, amount_minor, currency, expense_date,
-                payment_method, vehicle, staff, note, meta_json, created_at
+        if table_exists(&tx, "orgs").await? {
+            tx.execute(
+                r#"INSERT INTO expenses (
+                    org_id, source, category, amount_minor, currency, expense_date,
+                    payment_method, vehicle, staff, note, meta_json, created_at
+                )
+                SELECT
+                    o.id,
+                    'day_close',
+                    COALESCE(json_extract(je.value, '$.category'), 'other'),
+                    CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER),
+                    COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
+                    COALESCE(json_extract(je.value, '$.date'), date('now')),
+                    'cash',
+                    COALESCE(json_extract(je.value, '$.vehicle'), ''),
+                    COALESCE(json_extract(je.value, '$.staff'), ''),
+                    COALESCE(json_extract(je.value, '$.note'), ''),
+                    json_object('legacy_id', json_extract(je.value, '$.id')),
+                    COALESCE(json_extract(je.value, '$.created_at'), datetime('now'))
+                FROM orgs o
+                JOIN json_each(o.meta_json, '$.daily_expenses') je
+                WHERE json_valid(o.meta_json)
+                  AND json_type(o.meta_json, '$.daily_expenses') = 'array'
+                  AND CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER) > 0
+                  AND NOT EXISTS (
+                      SELECT 1 FROM expenses e
+                      WHERE e.org_id = o.id
+                        AND e.source = 'day_close'
+                        AND json_extract(e.meta_json, '$.legacy_id') = json_extract(je.value, '$.id')
+                  )"#,
+                (),
             )
-            SELECT
-                o.id,
-                'day_close',
-                COALESCE(json_extract(je.value, '$.category'), 'other'),
-                CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER),
-                COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
-                COALESCE(json_extract(je.value, '$.date'), date('now')),
-                'cash',
-                COALESCE(json_extract(je.value, '$.vehicle'), ''),
-                COALESCE(json_extract(je.value, '$.staff'), ''),
-                COALESCE(json_extract(je.value, '$.note'), ''),
-                json_object('legacy_id', json_extract(je.value, '$.id')),
-                COALESCE(json_extract(je.value, '$.created_at'), datetime('now'))
-            FROM orgs o
-            JOIN json_each(o.meta_json, '$.daily_expenses') je
-            WHERE json_valid(o.meta_json)
-              AND json_type(o.meta_json, '$.daily_expenses') = 'array'
-              AND CAST(COALESCE(json_extract(je.value, '$.amount_minor'), 0) AS INTEGER) > 0
-              AND NOT EXISTS (
-                  SELECT 1 FROM expenses e
-                  WHERE e.org_id = o.id
-                    AND e.source = 'day_close'
-                    AND json_extract(e.meta_json, '$.legacy_id') = json_extract(je.value, '$.id')
-              )"#,
-            (),
-        )
-        .await?;
-        tx.execute(
-            r#"INSERT INTO expenses (
-                org_id, source, category, amount_minor, currency, expense_date,
-                payment_method, project_id, note, meta_json, created_at
+            .await?;
+        }
+        if table_exists(&tx, "project_expenses").await?
+            && table_exists(&tx, "projects").await?
+            && table_exists(&tx, "orgs").await?
+        {
+            tx.execute(
+                r#"INSERT INTO expenses (
+                    org_id, source, category, amount_minor, currency, expense_date,
+                    payment_method, project_id, note, meta_json, created_at
+                )
+                SELECT
+                    p.org_id,
+                    'project',
+                    COALESCE(pe.type, 'Labor'),
+                    COALESCE(pe.amount_minor, CAST(ROUND(COALESCE(pe.amount, 0) * 100.0) AS INTEGER)),
+                    COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
+                    COALESCE(NULLIF(pe.date_logged, ''), date('now')),
+                    'bank',
+                    pe.project_id,
+                    COALESCE(pe.description, ''),
+                    json_object('legacy_project_expense_id', pe.id),
+                    COALESCE(NULLIF(pe.date_logged, ''), datetime('now'))
+                FROM project_expenses pe
+                JOIN projects p ON p.id = pe.project_id
+                JOIN orgs o ON o.id = p.org_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM expenses e
+                    WHERE e.org_id = p.org_id
+                      AND e.source = 'project'
+                      AND json_extract(e.meta_json, '$.legacy_project_expense_id') = pe.id
+                )"#,
+                (),
             )
-            SELECT
-                p.org_id,
-                'project',
-                COALESCE(pe.type, 'Labor'),
-                COALESCE(pe.amount_minor, CAST(ROUND(COALESCE(pe.amount, 0) * 100.0) AS INTEGER)),
-                COALESCE(NULLIF(TRIM(o.currency), ''), 'USD'),
-                COALESCE(NULLIF(pe.date_logged, ''), date('now')),
-                'bank',
-                pe.project_id,
-                COALESCE(pe.description, ''),
-                json_object('legacy_project_expense_id', pe.id),
-                COALESCE(NULLIF(pe.date_logged, ''), datetime('now'))
-            FROM project_expenses pe
-            JOIN projects p ON p.id = pe.project_id
-            JOIN orgs o ON o.id = p.org_id
-            WHERE NOT EXISTS (
-                SELECT 1 FROM expenses e
-                WHERE e.org_id = p.org_id
-                  AND e.source = 'project'
-                  AND json_extract(e.meta_json, '$.legacy_project_expense_id') = pe.id
-            )"#,
-            (),
-        )
-        .await?;
+            .await?;
+        }
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (75)",
             (),
