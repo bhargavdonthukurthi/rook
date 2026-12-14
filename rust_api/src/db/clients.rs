@@ -4,6 +4,17 @@ use crate::routes::clients::ClientPayload;
 use libsql::{Connection, Value as LibsqlValue};
 use serde_json::{Value, json};
 
+async fn clients_has_tax_id(db: &Connection) -> Result<bool, AppError> {
+    let mut rows = db.query("PRAGMA table_info(clients)", ()).await?;
+    let mut found = false;
+    while let Some(row) = rows.next().await? {
+        if row.get::<String>(1).ok().as_deref() == Some("tax_id") {
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
 pub async fn list_by_org(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
     list_by_org_paginated(db, org_id, None, None, None).await
 }
@@ -19,13 +30,24 @@ pub async fn list_by_org_paginated(
     let mut args = vec![LibsqlValue::Integer(org_id)];
     if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
         let like = format!("%{}%", q.to_lowercase());
-        sql.push_str(
-            " AND (LOWER(name) LIKE ? OR LOWER(contact_name) LIKE ? OR LOWER(email) LIKE ? \
-             OR LOWER(phone) LIKE ? OR LOWER(COALESCE(tax_id, '')) LIKE ? \
-             OR LOWER(COALESCE(json_extract(meta_json, '$.display_name'), '')) LIKE ?)",
-        );
-        for _ in 0..6 {
-            args.push(LibsqlValue::Text(like.clone()));
+        if clients_has_tax_id(db).await? {
+            sql.push_str(
+                " AND (LOWER(name) LIKE ? OR LOWER(contact_name) LIKE ? OR LOWER(email) LIKE ? \
+                 OR LOWER(phone) LIKE ? OR LOWER(COALESCE(tax_id, '')) LIKE ? \
+                 OR LOWER(COALESCE(json_extract(meta_json, '$.display_name'), '')) LIKE ?)",
+            );
+            for _ in 0..6 {
+                args.push(LibsqlValue::Text(like.clone()));
+            }
+        } else {
+            sql.push_str(
+                " AND (LOWER(name) LIKE ? OR LOWER(contact_name) LIKE ? OR LOWER(email) LIKE ? \
+                 OR LOWER(phone) LIKE ? \
+                 OR LOWER(COALESCE(json_extract(meta_json, '$.display_name'), '')) LIKE ?)",
+            );
+            for _ in 0..5 {
+                args.push(LibsqlValue::Text(like.clone()));
+            }
         }
     }
     sql.push_str(" ORDER BY created_at DESC, id DESC");
@@ -118,6 +140,7 @@ pub async fn save_client(
     };
     let meta_json_str = serde_json::to_string(&merged_meta).unwrap_or_else(|_| "{}".to_string());
 
+    let has_tax_id = clients_has_tax_id(db).await?;
     let mut args = vec![
         LibsqlValue::Text(payload.name.clone()),
         LibsqlValue::Text(payload.contact_name.clone()),
@@ -126,11 +149,13 @@ pub async fn save_client(
         LibsqlValue::Text(payload.address.clone()),
         LibsqlValue::Text(payload.industry.clone()),
         LibsqlValue::Text(payload.website.clone()),
-        LibsqlValue::Text(tax_id),
-        LibsqlValue::Text(payload.notes.clone()),
-        LibsqlValue::Text(payload.status.clone()),
-        LibsqlValue::Text(meta_json_str),
     ];
+    if has_tax_id {
+        args.push(LibsqlValue::Text(tax_id));
+    }
+    args.push(LibsqlValue::Text(payload.notes.clone()));
+    args.push(LibsqlValue::Text(payload.status.clone()));
+    args.push(LibsqlValue::Text(meta_json_str));
 
     let final_id;
 
@@ -139,25 +164,30 @@ pub async fn save_client(
         args.push(LibsqlValue::Integer(org_id));
         args.push(LibsqlValue::Integer(id));
 
-        db.execute(
+        let sql = if has_tax_id {
             "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, \
              website=?, tax_id=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \
-             WHERE org_id = ? AND id = ?",
-            args,
-        )
-        .await?;
+             WHERE org_id = ? AND id = ?"
+        } else {
+            "UPDATE clients SET name=?, contact_name=?, email=?, phone=?, address=?, industry=?, \
+             website=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \
+             WHERE org_id = ? AND id = ?"
+        };
+        db.execute(sql, args).await?;
         final_id = id;
     } else {
         // INSERT
         let mut insert_args = vec![LibsqlValue::Integer(org_id)];
         insert_args.extend(args);
 
-        db.execute(
+        let sql = if has_tax_id {
             "INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, tax_id, notes, status, meta_json) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            insert_args,
-        )
-        .await?;
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        } else {
+            "INSERT INTO clients (org_id, name, contact_name, email, phone, address, industry, website, notes, status, meta_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        };
+        db.execute(sql, insert_args).await?;
         final_id = db.last_insert_rowid();
     }
 
