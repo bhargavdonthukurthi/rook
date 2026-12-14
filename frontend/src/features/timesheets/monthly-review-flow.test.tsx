@@ -64,6 +64,7 @@ test("approval sends only visible submitted entry IDs and reports authoritative 
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeEnabled());
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approve" }));
@@ -111,6 +112,7 @@ test("late full-month reload cannot clear review uncertainty after filter scope 
   const { user } = await coreSetup("/org/21/timesheets", "owner", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "monthly employees" });
   await chooseOption(user, screen.getByRole("combobox", { name: "Project" }), "Site");
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Ada Worker" })).toBeEnabled());
   await user.click(screen.getByRole("checkbox", { name: "Select Ada Worker" }));
   await user.click(screen.getByRole("button", { name: "Approve submitted hours" }));
   await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm approve" }));

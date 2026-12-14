@@ -6,7 +6,6 @@ import {
   IconButton,
   RHFCombobox,
   RHFField,
-  RHFSelect,
   RHFTextarea,
   cn,
 } from "../../design-system";
@@ -33,6 +32,10 @@ export function ClientCard({
   hasClientsModule,
   hasProjectsModule,
   initialClientId,
+  onClientQuery,
+  onProjectQuery,
+  clientsLoading,
+  projectsLoading,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
@@ -41,6 +44,10 @@ export function ClientCard({
   hasClientsModule: boolean;
   hasProjectsModule: boolean;
   initialClientId?: number;
+  onClientQuery?: (query: string) => void;
+  onProjectQuery?: (query: string) => void;
+  clientsLoading?: boolean;
+  projectsLoading?: boolean;
 }) {
   const customFields = useFieldArray({
     control: form.control,
@@ -138,6 +145,9 @@ export function ClientCard({
               options={clientOptions}
               placeholder="Search name or email, or enter details manually"
               emptyText="No matching clients. Clear the search or enter details manually."
+              onQueryChange={onClientQuery}
+              filterOptions={!onClientQuery}
+              loading={clientsLoading}
               onValueChange={(id) => chooseClient(id ?? "")}
             />
           </div>
@@ -293,10 +303,15 @@ export function ClientCard({
             <Briefcase className="h-4 w-4 text-muted-foreground shrink-0" />
             <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
               {hasProjectsModule ? (
-                <RHFSelect
+                <RHFCombobox
                   control={form.control}
                   name="projectId"
                   label="Linked Project"
+                  placeholder="Search projects"
+                  clearable
+                  onQueryChange={onProjectQuery}
+                  filterOptions={!onProjectQuery}
+                  loading={projectsLoading}
                   onValueChange={(id) => {
                     const p = projects.find((proj) => String(proj.id) === id);
                     if (p) {
@@ -305,13 +320,7 @@ export function ClientCard({
                       form.setValue("projectId", "", { shouldDirty: true });
                     }
                   }}
-                  options={[
-                    { value: "", label: "No linked project" },
-                    ...projects.map((p) => ({
-                      value: String(p.id),
-                      label: p.name,
-                    })),
-                  ]}
+                  options={projects.map((p) => ({ value: String(p.id), label: p.name }))}
                 />
               ) : null}
               <RHFField

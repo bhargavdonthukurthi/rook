@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Package, Plus, Users } from "lucide-react";
 import {
   Button,
+  Combobox,
   DataTable,
   FilterField,
   ListHeader,
@@ -15,7 +16,7 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { useGoodsList, useGoodsSummary } from "../../api/goods";
-import { useClients } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
 import { safeMessage } from "../../api/errors";
 import {
   canEditRecords,
@@ -75,7 +76,7 @@ export default function GoodsPage() {
   const older = params.get(OLDER_PARAM) === "1";
   const tableState = readTableState(params);
   const search = useDebouncedValue(tableState.globalFilter.trim());
-  const clients = useClients();
+  const clients = useClientSearch(true, Number(customer) || undefined);
   const summary = useGoodsSummary();
   const list = useGoodsList({
     status,
@@ -250,19 +251,18 @@ export default function GoodsPage() {
         filters={
           <>
             <FilterField label="Customer">
-              <Select
-                value={customer}
-                onChange={(event) =>
-                  changeFilters({ customer: event.target.value })
-                }
-              >
-                <option value="">All customers</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {clientDisplayName(c)}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                aria-label="Customer"
+                value={customer || null}
+                onValueChange={(value) => changeFilters({ customer: value ?? "" })}
+                options={customers.map((c) => ({ value: String(c.id), label: clientDisplayName(c) }))}
+                placeholder="All customers"
+                clearable
+                onQueryChange={clients.setQuery}
+                filterOptions={false}
+                loading={clients.isFetching}
+                emptyText={clients.isError ? "Could not load customers." : "No matching customers."}
+              />
             </FilterField>
             <FilterField label="Status">
               <Select

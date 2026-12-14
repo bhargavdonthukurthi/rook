@@ -29,6 +29,7 @@ pub mod portal;
 pub mod price_lists;
 pub mod project_archives;
 pub mod projects;
+pub mod record_search;
 pub mod recurring;
 pub mod references;
 pub mod reports;

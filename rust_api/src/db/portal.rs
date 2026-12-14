@@ -532,7 +532,7 @@ pub async fn get_public_portal(
         let mut credited_minor = 0_i64;
         if doc_kind == "invoice" {
             paid_minor = get_paid_minor(conn, target.org_id, target.entity_id).await?;
-            credited_minor = get_credited_minor(conn, target.org_id, target.entity_id).await;
+            credited_minor = get_credited_minor(conn, target.org_id, target.entity_id).await?;
             let mut pay_rows = conn
                 .query(
                     "SELECT id, amount_minor, payment_date, method, notes \
@@ -1165,7 +1165,7 @@ pub async fn handle_stripe_webhook(
         .and_then(|v| v.as_str())
         .unwrap_or("approved");
     let paid_before = get_paid_minor(&tx, org_id, invoice_id).await?;
-    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await?;
     let exp = currency_exponent(Some(&currency));
     let applied_minor =
         amount_minor.min((total_minor - retention_minor - credited_minor - paid_before).max(0));

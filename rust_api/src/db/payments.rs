@@ -61,28 +61,7 @@ pub async fn get_paid_minor(
     org_id: i64,
     invoice_id: i64,
 ) -> Result<i64, AppError> {
-    let check = db.prepare("SELECT 1 FROM invoice_payments LIMIT 1").await;
-    if check.is_err() {
-        return Ok(0);
-    }
-
-    let stmt = db
-        .prepare(
-            "SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM invoice_payments WHERE org_id = ? AND invoice_id = ?",
-        )
-        .await?;
-    let mut rows = stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(invoice_id),
-        ])
-        .await?;
-    if let Some(row) = rows.next().await? {
-        let r = row_to_json(&row)?;
-        Ok(r.get("paid").and_then(|v| v.as_i64()).unwrap_or(0))
-    } else {
-        Ok(0)
-    }
+    crate::db::documents::get_paid_minor(db, org_id, invoice_id).await
 }
 
 async fn get_payment_columns(db: &Connection) -> Result<HashSet<String>, AppError> {
@@ -173,7 +152,7 @@ pub async fn add_payment(
     let amount_minor = to_minor(payload.amount, exp);
 
     let paid = get_paid_minor(&tx, org_id, invoice_id).await?;
-    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await?;
     let total_minor = invoice
         .get("total_minor")
         .and_then(|v| v.as_i64())
@@ -421,7 +400,7 @@ pub async fn reverse_payment(
         .unwrap_or("draft");
 
     let curr_paid = get_paid_minor(&tx, org_id, invoice_id).await?;
-    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await;
+    let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await?;
     let payment_amount_minor = payment
         .get("amount_minor")
         .and_then(|v| v.as_i64())
@@ -732,7 +711,7 @@ pub async fn allocate_multi_invoice_payment(
         let exp = currency_exponent(Some(&inv_currency));
         let alloc_minor = to_minor(target.amount, exp);
         let paid = get_paid_minor(&tx, org_id, target.invoice_id).await?;
-        let credited_minor = get_credited_minor(&tx, org_id, target.invoice_id).await;
+        let credited_minor = get_credited_minor(&tx, org_id, target.invoice_id).await?;
         let total_minor = invoice
             .get("total_minor")
             .and_then(|v| v.as_i64())

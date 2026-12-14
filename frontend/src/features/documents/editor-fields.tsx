@@ -25,7 +25,7 @@ import {
   Select,
 } from "../../design-system";
 import { documentPageMargins } from "../../document-engine/table-layout";
-import { useClients, useProjects } from "../../api/resource-hooks";
+import { useClientSearch, useProjectSearch } from "../../api/record-search";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
@@ -100,8 +100,10 @@ export function EditorFields({
   const hasPriceBook = capabilities.priceBook;
   const hasClients = capabilities.clients;
   const hasProjects = capabilities.projects;
-  const clients = useClients(hasClients);
-  const projects = useProjects(hasProjects);
+  const selectedClientId = Number(useWatch({ control: form.control, name: "clientId" })) || initialClientId;
+  const selectedProjectId = Number(useWatch({ control: form.control, name: "projectId" })) || undefined;
+  const clients = useClientSearch(hasClients, selectedClientId);
+  const projects = useProjectSearch(hasProjects, selectedProjectId);
 
   const items = useFieldArray({ control: form.control, name: "items" });
   const watchedItems = useWatch({ control: form.control, name: "items" });
@@ -272,6 +274,10 @@ export function EditorFields({
             hasClientsModule={hasClients}
             hasProjectsModule={hasProjects}
             initialClientId={initialClientId}
+            onClientQuery={clients.setQuery}
+            onProjectQuery={projects.setQuery}
+            clientsLoading={clients.isFetching}
+            projectsLoading={projects.isFetching}
           />
           {clients.isError && (
             <div className="mt-3">
@@ -280,6 +286,9 @@ export function EditorFields({
                 retry.
               </InlineAlert>
             </div>
+          )}
+          {projects.isError && (
+            <div className="mt-3"><InlineAlert tone="error">Project choices could not load. Retry the search or enter the project name manually.</InlineAlert></div>
           )}
         </section>
       </div>

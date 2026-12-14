@@ -6,11 +6,13 @@ import {
   FormDialog,
   FormErrorSummary,
   RHFField,
+  RHFCombobox,
   RHFSelect,
   RHFTextarea,
   InlineAlert,
 } from "../../design-system";
-import { useClients, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
 import { projectsApi } from "../../api/projects";
 import type { Project } from "../../api/resource-schemas";
 import { useAuth } from "../../auth/provider";
@@ -48,7 +50,6 @@ export function ProjectDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
-  const clients = useClients();
   const form = useForm<ProjectForm>({
     resolver: zodResolver(projectFormSchema),
     defaultValues: {
@@ -67,6 +68,12 @@ export function ProjectDialog({
       end_date: current?.end_date?.slice(0, 10) ?? "",
     },
   });
+  const selectedClient = Number(form.watch("client_id")) || undefined;
+  const clients = useClientSearch(true, selectedClient);
+  const setClientQuery = clients.setQuery;
+  useEffect(() => {
+    if (!current && !prefill?.client_id && prefill?.client_name) setClientQuery(prefill.client_name);
+  }, [setClientQuery, current, prefill?.client_id, prefill?.client_name]);
   useEffect(() => {
     if (current || !clients.data || clients.data.length === 0) return;
     const currentId = form.getValues("client_id");
@@ -157,12 +164,17 @@ export function ProjectDialog({
         hint="Briefly describe the deliverables (for example, Exterior MEP works)."
         required
       />
-      <RHFSelect
+      <RHFCombobox
         control={form.control}
         name="client_id"
         label="Client profile"
+        placeholder="Search clients"
         required
-        options={[{ value: "", label: "Choose a client" }, ...choices]}
+        clearable
+        options={choices}
+        onQueryChange={clients.setQuery}
+        filterOptions={false}
+        loading={clients.isFetching}
       />
       <RHFField
         control={form.control}

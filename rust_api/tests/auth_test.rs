@@ -208,7 +208,7 @@ fn decode_claims(config: &Config, token: &str) -> Value {
     validation.set_audience(&[config.jwt_audience.as_str()]);
     decode::<Value>(
         token,
-        &DecodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &DecodingKey::from_secret(config.jwt_secret.as_bytes()).unwrap(),
         &validation,
     )
     .unwrap()
@@ -685,7 +685,7 @@ async fn test_issued_tokens_are_identity_only_and_complete() {
 async fn test_wrong_issuer_audience_and_algorithm_are_rejected() {
     let state = setup_auth_test_db().await;
     let app = create_router(state.clone());
-    let secret = EncodingKey::from_secret(state.config.jwt_secret.as_bytes());
+    let secret = EncodingKey::from_secret(state.config.jwt_secret.as_bytes()).unwrap();
 
     let mut wrong_issuer = test_claims("access");
     wrong_issuer.iss = "wrong-issuer".to_string();

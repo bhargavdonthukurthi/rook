@@ -38,7 +38,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -311,7 +311,7 @@ async fn test_firebase_exchange() {
             "iat": now - 10,
             "exp": now + 3600,
         }),
-        &EncodingKey::from_secret(b"attacker-secret"),
+        &EncodingKey::from_secret(b"attacker-secret").unwrap(),
     )
     .unwrap();
 

@@ -459,3 +459,17 @@ async fn test_zero_value_payment_application_and_excessive_document_are_rejected
         Err(AppError::UnprocessableEntity(_))
     ));
 }
+
+#[tokio::test]
+async fn dashboard_legacy_totals_use_organization_currency_and_exponent() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute("INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'yen', 'Yen', 'JPY'), (2, 'dinar', 'Dinar', 'KWD')", ()).await.unwrap();
+    conn.execute("INSERT INTO documents (org_id, kind, reference, status, total_minor, balance_due_minor, currency) VALUES (1, 'invoice', 'JPY-1', 'approved', 1234, 1234, 'JPY'), (1, 'invoice', 'USD-1', 'approved', 999999, 999999, 'USD'), (2, 'invoice', 'KWD-1', 'approved', 1234, 1234, 'KWD')", ()).await.unwrap();
+    let yen = analytics::dashboard(&conn, 1).await.unwrap();
+    assert_eq!(yen["total_invoiced"], 1234.0);
+    assert_eq!(yen["total_outstanding"], 1234.0);
+    assert_eq!(yen["by_currency"].as_array().unwrap().len(), 2);
+    let dinar = analytics::dashboard(&conn, 2).await.unwrap();
+    assert_eq!(dinar["total_invoiced"], 1.234);
+}

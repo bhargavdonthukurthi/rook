@@ -43,7 +43,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }

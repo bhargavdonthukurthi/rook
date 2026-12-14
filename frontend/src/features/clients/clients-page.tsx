@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQuery } from "@tanstack/react-query";
+import { queryKey } from "../../auth/session";
 import { Building2, FilePlus, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import {
   Button,
@@ -20,7 +22,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { useClients, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
 import { clientsApi } from "../../api/clients";
 import type { Client } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
@@ -52,7 +54,6 @@ function Unset() {
 export default function ClientsPage() {
   const { store } = useAuth();
   const { context, role, modules } = useWorkspace();
-  const query = useClients(true, true);
   const failure = useRef("");
   const action = useResourceAction((error) => {
     failure.current = safeMessage(error);
@@ -66,10 +67,22 @@ export default function ClientsPage() {
   useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
-  const clients = useMemo(() => query.data ?? [], [query.data]);
+  const tableState = readTableState(params);
+  const [search, setSearch] = useState(tableState.globalFilter);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(tableState.globalFilter), 250);
+    return () => window.clearTimeout(timer);
+  }, [tableState.globalFilter]);
+  const sort = tableState.sorting[0];
+  const query = useQuery({
+    queryKey: queryKey(context, "clients", "page", search, status, showArchived, tableState.pagination.pageIndex, tableState.pagination.pageSize, sort?.id, sort?.desc),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { q: search, status, archived: showArchived, limit: tableState.pagination.pageSize, offset: tableState.pagination.pageIndex * tableState.pagination.pageSize, sort: sort?.id ?? "created_at", desc: sort?.desc ?? true }, signal),
+    retry: false,
+  });
+  const clients = useMemo(() => query.data?.data ?? [], [query.data]);
   const rows = useMemo(
-    () => clients.filter((c) => Boolean(c.archived_at) === showArchived && (!status || c.status === status)),
-    [clients, status, showArchived],
+    () => clients,
+    [clients],
   );
   const statusOptions = useMemo(() => {
     const values: string[] = [...clientStatuses];
@@ -233,13 +246,14 @@ export default function ClientsPage() {
       }
     >
       <DataTable
-        mode="client"
+        mode="server"
+        rowCount={query.data?.total ?? 0}
         label="Clients"
         itemLabel={["client", "clients"]}
         data={rows}
         columns={columns}
         getRowId={(r) => String(r.id)}
-        state={readTableState(params)}
+        state={tableState}
         onStateChange={(state) =>
           setParams(
             withStatus(writeTableState(params, state), latestStatus.current),
@@ -248,7 +262,7 @@ export default function ClientsPage() {
         }
         filters={
           <>
-          <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active clients</option><option value="archived">Archived clients</option></Select></FilterField>
+          <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => { setShowArchived(event.target.value === "archived"); const next = new URLSearchParams(params); next.set("table.page", "0"); setParams(next, { replace: true }); }}><option value="active">Active clients</option><option value="archived">Archived clients</option></Select></FilterField>
           <FilterField label="Status">
             <Select
               value={status}

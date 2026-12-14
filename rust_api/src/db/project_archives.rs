@@ -1,4 +1,4 @@
-use crate::db::{emit_event, references::has_references, row_to_json};
+use crate::db::{emit_event, references::ReferenceCatalog, row_to_json};
 use crate::error::AppError;
 use libsql::Connection;
 use serde_json::{Value, json};
@@ -17,31 +17,82 @@ async fn protected(
     kind: &str,
     id: i64,
     record: &Value,
+    catalog: &ReferenceCatalog,
 ) -> Result<bool, AppError> {
     Ok(kind == "expenses"
         || record.get("invoice_id").is_some_and(|v| !v.is_null())
         || crate::db::references::has_invoice_source(db, org_id, "milestone", id).await?
-        || has_references(db, org_id, id, &["milestone_id"], &[]).await?)
+        || catalog
+            .has_references(db, org_id, id, &["milestone_id"], &[])
+            .await?)
 }
 
-pub async fn archived(db: &Connection, org_id: i64, kind: &str) -> Result<Vec<Value>, AppError> {
+pub async fn archived(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    query: crate::db::references::ArchiveQuery,
+) -> Result<Vec<Value>, AppError> {
     let (table, name) = table(kind)?;
-    let sql = format!(
-        "SELECT r.*, p.name AS project_name FROM {table} r JOIN projects p ON p.id = r.project_id WHERE p.org_id = ? AND r.archived_at IS NOT NULL ORDER BY r.archived_at DESC, r.id DESC"
+    let mut sql = format!(
+        "SELECT r.*, p.name AS project_name FROM {table} r JOIN projects p ON p.id = r.project_id WHERE p.org_id = ? AND r.archived_at IS NOT NULL"
     );
-    let mut rows = db.query(&sql, [org_id]).await?;
+    let mut args = vec![libsql::Value::Integer(org_id)];
+    if let Some(q) = query
+        .q
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty())
+    {
+        let pattern = format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        );
+        sql.push_str(&format!(
+            " AND (r.{name} LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')"
+        ));
+        args.push(libsql::Value::Text(pattern.clone()));
+        args.push(libsql::Value::Text(pattern));
+    }
+    sql.push_str(" ORDER BY r.archived_at DESC, r.id DESC");
+    crate::db::append_pagination(&mut sql, &mut args, query.limit, query.offset);
+    let mut rows = db.query(&sql, args).await?;
     let mut records = Vec::new();
     while let Some(row) = rows.next().await? {
         records.push(row_to_json(&row)?);
     }
     drop(rows);
     let mut result = Vec::new();
+    let ids: Vec<i64> = records
+        .iter()
+        .map(|r| {
+            r.get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| AppError::Internal("Record missing id".into()))
+        })
+        .collect::<Result<_, _>>()?;
+    let (referenced, sources) = if kind == "milestones" {
+        let catalog = ReferenceCatalog::load(db).await?;
+        (
+            catalog
+                .referenced_ids(db, org_id, &ids, &["milestone_id"])
+                .await?,
+            crate::db::references::invoice_source_ids(db, org_id, "milestone", &ids).await?,
+        )
+    } else {
+        Default::default()
+    };
     for record in records {
         let id = record
             .get("id")
             .and_then(Value::as_i64)
             .ok_or_else(|| AppError::Internal("Record missing id".into()))?;
-        result.push(json!({ "id": id, "project_id": record["project_id"], "name": record.get(name).and_then(Value::as_str).unwrap_or(""), "project_name": record["project_name"], "can_delete": !protected(db, org_id, kind, id, &record).await? }));
+        let protected = kind == "expenses"
+            || record.get("invoice_id").is_some_and(|v| !v.is_null())
+            || referenced.contains(&id)
+            || sources.contains(&id);
+        result.push(json!({ "id": id, "project_id": record["project_id"], "name": record.get(name).and_then(Value::as_str).unwrap_or(""), "project_name": record["project_name"], "can_delete": !protected }));
     }
     Ok(result)
 }
@@ -117,7 +168,8 @@ pub async fn delete(
             "Archive this record before deleting it.".into(),
         ));
     }
-    if protected(&tx, org_id, kind, id, &record).await? {
+    let catalog = ReferenceCatalog::load(&tx).await?;
+    if protected(&tx, org_id, kind, id, &record, &catalog).await? {
         return Err(AppError::Conflict(
             "This record has protected financial history and must be retained.".into(),
         ));

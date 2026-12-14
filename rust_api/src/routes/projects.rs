@@ -16,6 +16,20 @@ pub struct ProjectQuery {
     offset: Option<i64>,
 }
 
+pub async fn search_projects(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(mut query): Query<crate::db::record_search::RecordSearch>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "projects").await?;
+    query.search_client_name = ctx.is_module_enabled(&conn, "clients").await?;
+    Ok(Json(
+        crate::db::record_search::page(&conn, ctx.org_id, "projects", query).await?,
+    ))
+}
+
 pub async fn list_projects(
     State(state): State<AppState>,
     ctx: OrgContext,

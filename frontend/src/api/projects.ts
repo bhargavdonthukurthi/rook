@@ -12,7 +12,8 @@ import type {
   ExpensePayload,
 } from "./generated";
 export const projectsApi = {
-  archivedRecords: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses") => api.request(`${orgPath(context)}/project-record-archives/${kind}`, { context, schema: z.array(z.object({ id: z.number().int(), project_id: z.number().int(), name: z.string(), project_name: z.string(), can_delete: z.boolean() })) }),
+  search: (api: ApiClient, context: RequestContext, query: { q?: string; id?: number; limit?: number; offset?: number; client_id?: number; archived?: boolean; include_archived?: boolean; status?: string; sort?: string; desc?: boolean }, signal?: AbortSignal) => api.request(`${orgPath(context)}/projects/search`, { context, signal, query, schema: z.object({ data: z.array(projectSchema), total: z.number().int(), limit: z.number().int(), offset: z.number().int() }) }),
+  archivedRecords: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", query?: { q?: string; limit?: number; offset?: number }) => api.request(`${orgPath(context)}/project-record-archives/${kind}`, { context, query, schema: z.array(z.object({ id: z.number().int(), project_id: z.number().int(), name: z.string(), project_name: z.string(), can_delete: z.boolean() })) }),
   archiveRecord: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", id: number) => api.request(`${orgPath(context)}/project-record-archives/${kind}/${id}/archive`, { context, method: "POST", response: "void" }),
   restoreRecord: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", id: number) => api.request(`${orgPath(context)}/project-record-archives/${kind}/${id}/restore`, { context, method: "POST", response: "void" }),
   removeArchivedRecord: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", id: number) => api.request(`${orgPath(context)}/${kind}/${id}`, { context, method: "DELETE", response: "void" }),

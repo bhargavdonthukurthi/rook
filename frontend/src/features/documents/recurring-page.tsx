@@ -7,6 +7,7 @@ import {
   Breadcrumbs,
   Button,
   ConfirmDialog,
+  Combobox,
   CurrencyAmount,
   DataTable,
   DateText,
@@ -28,11 +29,8 @@ import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
-import {
-  useClients,
-  useProjects,
-  useResourceAction,
-} from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useClientSearch, useProjectSearch } from "../../api/record-search";
 import {
   recurringApi,
   useRecurringSchedules,
@@ -56,8 +54,7 @@ export default function RecurringInvoicesPage() {
   const canDelete = canManage(role);
 
   const query = useRecurringSchedules();
-  const clientsQuery = useClients();
-  const projectsQuery = useProjects(modules.includes("projects"));
+
   const action = useResourceAction();
   const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
 
@@ -65,6 +62,8 @@ export default function RecurringInvoicesPage() {
   const [editing, setEditing] = useState<RecurringSchedule | null>(null);
   const [clientId, setClientId] = useState("");
   const [projectId, setProjectId] = useState("");
+  const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
+  const projectsQuery = useProjectSearch(open && modules.includes("projects"), Number(projectId) || undefined);
   const [title, setTitle] = useState("");
   const [frequency, setFrequency] = useState<"weekly" | "monthly" | "quarterly">(
     "monthly",
@@ -412,17 +411,17 @@ export default function RecurringInvoicesPage() {
           {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormField label="Client" required>
-              <Select
-                value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-              >
-                <option value="">Select client</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                aria-label="Client"
+                value={clientId || null}
+                onValueChange={(value) => setClientId(value ?? "")}
+                options={clients.map((client) => ({ value: String(client.id), label: client.name }))}
+                onQueryChange={clientsQuery.setQuery}
+                filterOptions={false}
+                loading={clientsQuery.isFetching}
+                emptyText={clientsQuery.isError ? "Clients could not be loaded." : "No matching clients"}
+                placeholder="Search clients"
+              />
             </FormField>
             <FormField label="Schedule title" required>
               <Input
@@ -472,17 +471,18 @@ export default function RecurringInvoicesPage() {
           </div>
           {modules.includes("projects") && (
             <FormField label="Project (optional)">
-              <Select
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
-              >
-                <option value="">No project</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                aria-label="Project (optional)"
+                value={projectId || null}
+                onValueChange={(value) => setProjectId(value ?? "")}
+                options={projects.map((project) => ({ value: String(project.id), label: project.name }))}
+                onQueryChange={projectsQuery.setQuery}
+                filterOptions={false}
+                loading={projectsQuery.isFetching}
+                emptyText={projectsQuery.isError ? "Projects could not be loaded." : "No matching projects"}
+                placeholder="No project"
+                clearable
+              />
             </FormField>
           )}
           <div className="space-y-2">

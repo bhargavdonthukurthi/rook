@@ -25,7 +25,8 @@ import {
   type GoodsRelease,
 } from "../../api/goods";
 import { safeMessage } from "../../api/errors";
-import { useClients, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
@@ -79,7 +80,6 @@ export function ReceiveGoodsDialog({
   const { context, organization, role } = useWorkspace();
   // One Idempotency-Key per dialog open: a retry after an error or a timeout replays instead of taking the goods in twice.
   const write = useWriteKey();
-  const clients = useClients();
   const form = useForm<ReceiveForm>({
     resolver: zodResolver(receiveFormSchema),
     defaultValues: {
@@ -92,6 +92,7 @@ export function ReceiveGoodsDialog({
       note: "",
     },
   });
+  const clients = useClientSearch(true, Number(form.watch("client_id")) || undefined);
   const action = useResourceAction((e) =>
     mapFormError(e, form.setError, receiveFields),
   );
@@ -154,7 +155,10 @@ export function ReceiveGoodsDialog({
         disabled={clientId !== undefined}
         options={options}
         placeholder="Search customers"
-        emptyText="No matching customers."
+        onQueryChange={clients.setQuery}
+        filterOptions={false}
+        loading={clients.isFetching}
+        emptyText={clients.isError ? "Could not load customers. Try again." : "No matching customers."}
       />
       <RHFField
         control={form.control}

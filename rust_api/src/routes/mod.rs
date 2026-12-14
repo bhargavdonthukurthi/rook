@@ -172,6 +172,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/apply-preset",
             post(organizations::apply_preset),
         )
+        .route("/api/v1/organizations/{org_id}/clients/search", get(clients::search_clients))
         .route(
             "/api/v1/organizations/{org_id}/clients",
             get(clients::list_clients).post(clients::create_client),
@@ -195,6 +196,7 @@ pub fn create_router(state: AppState) -> Router {
             get(document_templates::get_client_template_defaults)
                 .put(document_templates::set_client_template_default),
         )
+        .route("/api/v1/organizations/{org_id}/projects/search", get(projects::search_projects))
         .route(
             "/api/v1/organizations/{org_id}/projects",
             get(projects::list_projects).post(projects::create_project),

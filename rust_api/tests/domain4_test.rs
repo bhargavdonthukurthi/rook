@@ -193,7 +193,7 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 72) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69)",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 76) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69, 73)",
         (),
     )
     .await
@@ -281,7 +281,7 @@ fn create_auth_token(user_id: i64, _email: &str, secret: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
     )
     .unwrap()
 }

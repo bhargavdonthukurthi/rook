@@ -1405,36 +1405,25 @@ pub async fn delete_item(
     drop(sm_rows);
     drop(sm_check);
 
-    // Check sales / invoices
-    let patterns = [
-        format!("%\"itemId\": {}%", item_id),
-        format!("%\"itemId\":{}%", item_id),
-    ];
-    for p in &patterns {
-        let ae_check = tx
-            .prepare("SELECT 1 FROM account_entries WHERE org_id = ? AND items_json LIKE ? LIMIT 1")
-            .await?;
-        let mut ae_rows = ae_check
-            .query([LibsqlValue::Integer(org_id), LibsqlValue::Text(p.clone())])
-            .await?;
-        if ae_rows.next().await?.is_some() {
-            return Err(AppError::Conflict(
-                "This item is used on sales or invoices and cannot be deleted; archive it instead"
-                    .to_string(),
-            ));
-        }
-
-        let doc_check = tx
-            .prepare("SELECT 1 FROM documents WHERE org_id = ? AND items_json LIKE ? LIMIT 1")
-            .await?;
-        let mut doc_rows = doc_check
-            .query([LibsqlValue::Integer(org_id), LibsqlValue::Text(p.clone())])
-            .await?;
-        if doc_rows.next().await?.is_some() {
-            return Err(AppError::Conflict(
-                "This item is used on sales or invoices and cannot be deleted; archive it instead"
-                    .to_string(),
-            ));
+    // Parse historical JSON rather than matching a numeric prefix in its text.
+    // Invalid JSON or an unrecognized reference value is retained conservatively.
+    for table in ["account_entries", "documents"] {
+        let sql = format!(
+            r#"SELECT 1 FROM {table} AS t
+            WHERE t.org_id = ? AND (
+                NOT json_valid(t.items_json) OR t.items_json IS NULL OR EXISTS (
+                    SELECT 1 FROM json_tree(CASE WHEN json_valid(t.items_json) THEN t.items_json ELSE '[]' END) AS j
+                    WHERE j.key IN ('itemId', 'item_id') AND (
+                        (j.type = 'integer' AND j.atom = ?) OR
+                        (j.type = 'text' AND (trim(j.atom) = '' OR j.atom GLOB '*[^0-9]*' OR CAST(j.atom AS INTEGER) = ?)) OR
+                        j.type NOT IN ('integer', 'text')
+                    )
+                )
+            ) LIMIT 1"#
+        );
+        let mut refs = tx.query(&sql, [org_id, item_id, item_id]).await?;
+        if refs.next().await?.is_some() {
+            return Err(AppError::Conflict("This item is used by, or may be referenced in, saved records and cannot be deleted.".into()));
         }
     }
 

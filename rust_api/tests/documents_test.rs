@@ -108,10 +108,10 @@ async fn setup_doc_test_db() -> AppState {
     conn.execute(
         r#"CREATE TABLE documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, project_id INTEGER,
-            kind TEXT NOT NULL CHECK(kind IN ('quote','invoice')), reference TEXT, recipient TEXT,
+            kind TEXT NOT NULL CHECK(kind IN ('quote','invoice','credit_note')), credited_document_id INTEGER, reference TEXT, recipient TEXT,
             client_email TEXT NOT NULL DEFAULT '', client_address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
             issue_date TEXT, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tax_percent REAL NOT NULL DEFAULT 0,
-            items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
+            items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, total_minor INTEGER NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
             storage_key TEXT, created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT, project TEXT NOT NULL DEFAULT '', payment_terms TEXT NOT NULL DEFAULT '',
             bank_details TEXT NOT NULL DEFAULT '', pdf_layout TEXT NOT NULL DEFAULT 'letterhead',
@@ -258,7 +258,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }

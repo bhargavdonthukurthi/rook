@@ -34,7 +34,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -520,4 +520,39 @@ async fn test_modules_and_preset_application() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["business_type"], "agency");
     assert!(body["changes"].is_object());
+}
+
+#[tokio::test]
+async fn member_creation_rolls_back_if_employee_creation_fails() {
+    let (state, _, _, _) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+    conn.execute("CREATE TRIGGER reject_test_employee BEFORE INSERT ON employees WHEN NEW.email = 'new-member@example.test' BEGIN SELECT RAISE(ABORT, 'employee write failed'); END", ()).await.unwrap();
+    let result = rust_api::db::organizations::add_member(
+        &conn,
+        1,
+        "owner",
+        1,
+        false,
+        "new-member@example.test",
+        "New Member",
+        "member",
+        Some("a sufficiently long password"),
+        true,
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert!(result.is_err());
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM users WHERE email = 'new-member@example.test'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        0
+    );
 }

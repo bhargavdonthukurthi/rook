@@ -1,5 +1,5 @@
 use crate::{
-    db::{emit_event, references::has_references, row_to_json},
+    db::{emit_event, references::ReferenceCatalog, row_to_json},
     error::AppError,
 };
 use libsql::Connection;
@@ -20,9 +20,14 @@ async fn protected(
     kind: &str,
     id: i64,
     record: &Value,
+    catalog: &ReferenceCatalog,
 ) -> Result<bool, AppError> {
     Ok(match kind {
-        "contracts" => has_references(db, org, id, &["contract_id"], &[]).await?,
+        "contracts" => {
+            catalog
+                .has_references(db, org, id, &["contract_id"], &[])
+                .await?
+        }
         "items" => {
             record
                 .get("billed_amount_minor")
@@ -30,35 +35,88 @@ async fn protected(
                 .unwrap_or(0)
                 != 0
                 || crate::db::references::has_invoice_source(db, org, "sov_item", id).await?
-                || has_references(db, org, id, &["contract_item_id"], &[]).await?
+                || catalog
+                    .has_references(db, org, id, &["contract_item_id"], &[])
+                    .await?
         }
         "changes" => {
             record.get("status").and_then(Value::as_str) != Some("DRAFT")
-                || has_references(db, org, id, &["change_order_id"], &[]).await?
+                || catalog
+                    .has_references(db, org, id, &["change_order_id"], &[])
+                    .await?
         }
         _ => return Err(AppError::NotFound),
     })
 }
 
-pub async fn list(db: &Connection, org: i64, kind: &str) -> Result<Vec<Value>, AppError> {
+pub async fn list(
+    db: &Connection,
+    org: i64,
+    kind: &str,
+    query: crate::db::references::ArchiveQuery,
+) -> Result<Vec<Value>, AppError> {
     let (table, name) = info(kind)?;
-    let sql = format!(
-        "SELECT * FROM {table} WHERE org_id = ? AND archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC"
-    );
-    let mut rows = db.query(&sql, [org]).await?;
+    let mut sql = format!("SELECT * FROM {table} WHERE org_id = ? AND archived_at IS NOT NULL");
+    let mut args = vec![libsql::Value::Integer(org)];
+    if let Some(q) = query
+        .q
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty())
+    {
+        sql.push_str(&format!(" AND {name} LIKE ? ESCAPE '\\'"));
+        args.push(libsql::Value::Text(format!(
+            "%{}%",
+            q.replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_")
+        )));
+    }
+    sql.push_str(" ORDER BY archived_at DESC, id DESC");
+    crate::db::append_pagination(&mut sql, &mut args, query.limit, query.offset);
+    let mut rows = db.query(&sql, args).await?;
     let mut records = Vec::new();
     while let Some(row) = rows.next().await? {
         records.push(row_to_json(&row)?);
     }
     drop(rows);
     let mut result = Vec::new();
+    let ids: Vec<i64> = records
+        .iter()
+        .map(|r| {
+            r.get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| AppError::Internal("Record missing id".into()))
+        })
+        .collect::<Result<_, _>>()?;
+    let catalog = ReferenceCatalog::load(db).await?;
+    let column = match kind {
+        "contracts" => "contract_id",
+        "items" => "contract_item_id",
+        "changes" => "change_order_id",
+        _ => return Err(AppError::NotFound),
+    };
+    let referenced = catalog.referenced_ids(db, org, &ids, &[column]).await?;
+    let sources = if kind == "items" {
+        crate::db::references::invoice_source_ids(db, org, "sov_item", &ids).await?
+    } else {
+        Default::default()
+    };
     for record in records {
         let id = record
             .get("id")
             .and_then(Value::as_i64)
             .ok_or_else(|| AppError::Internal("Record missing id".into()))?;
         let display = record.get(name).and_then(Value::as_str).unwrap_or("");
-        result.push(serde_json::json!({"id": id, "name": display, "can_delete": !protected(db, org, kind, id, &record).await?}));
+        let protected = referenced.contains(&id)
+            || sources.contains(&id)
+            || (kind == "items"
+                && record
+                    .get("billed_amount_minor")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    != 0)
+            || (kind == "changes" && record.get("status").and_then(Value::as_str) != Some("DRAFT"));
+        result.push(serde_json::json!({"id": id, "name": display, "can_delete": !protected}));
     }
     Ok(result)
 }
@@ -133,7 +191,8 @@ pub async fn delete(
             "Archive this record before deleting it.".into(),
         ));
     }
-    let is_protected = protected(&tx, org, kind, id, &record).await?;
+    let catalog = ReferenceCatalog::load(&tx).await?;
+    let is_protected = protected(&tx, org, kind, id, &record, &catalog).await?;
     if is_protected {
         return Err(AppError::Conflict(
             "This record has linked or billed history and must be retained.".into(),

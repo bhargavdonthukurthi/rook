@@ -50,6 +50,19 @@ fn default_status() -> String {
     "Active".to_string()
 }
 
+pub async fn search_clients(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<crate::db::record_search::RecordSearch>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "clients").await?;
+    Ok(Json(
+        crate::db::record_search::page(&conn, ctx.org_id, "clients", query).await?,
+    ))
+}
+
 pub async fn list_clients(
     State(state): State<AppState>,
     ctx: OrgContext,

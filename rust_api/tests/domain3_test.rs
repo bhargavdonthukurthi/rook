@@ -175,7 +175,7 @@ async fn setup_domain3_test_db() -> AppState {
     conn.execute(
         r#"CREATE TABLE documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, project_id INTEGER,
-            contract_id INTEGER, kind TEXT NOT NULL CHECK(kind IN ('quote','invoice')), reference TEXT, recipient TEXT,
+            contract_id INTEGER, kind TEXT NOT NULL CHECK(kind IN ('quote','invoice','credit_note')), credited_document_id INTEGER, reference TEXT, recipient TEXT,
             client_email TEXT NOT NULL DEFAULT '', client_address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
             issue_date TEXT, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tax_percent REAL NOT NULL DEFAULT 0,
             items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, total_minor INTEGER NOT NULL DEFAULT 0,
@@ -332,7 +332,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(b"test_jwt_secret_at_least_32_bytes_long"),
+        &EncodingKey::from_secret(b"test_jwt_secret_at_least_32_bytes_long").unwrap(),
     )
     .unwrap()
 }

@@ -320,10 +320,8 @@ describe("document status and client picker", () => {
       await screen.findByRole("option", { name: /^Legal Client/ }),
     ).toBeVisible();
     await user.type(picker, "zzz");
-    expect(screen.queryByRole("listbox", { name: "Saved client" })).toBeNull();
-    // Shown in the popup and mirrored in the combobox's polite status region.
-    expect(screen.getAllByText(/No matching clients/).length).toBeGreaterThan(
-      0,
-    );
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Saved client" })).toBeNull());
+    // The debounced server search announces its empty result.
+    expect((await screen.findAllByText(/No matching clients/)).length).toBeGreaterThan(0);
   });
 });

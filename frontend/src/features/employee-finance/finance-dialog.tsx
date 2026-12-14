@@ -9,6 +9,7 @@ import {
   StatusBadge,
   RHFField,
   RHFSelect,
+  RHFCombobox,
   RHFTextarea,
   RHFCheckbox,
   InlineAlert,
@@ -17,7 +18,7 @@ import {
 import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { useProjects } from "../../api/resource-hooks";
+import { useProjectSearch } from "../../api/record-search";
 import { financeApi, type FinanceActionBody } from "../../api/employee-finance";
 import { localCalendarDate, dateOnlySchema } from "../../domain/dates";
 import { toMinor, exponentForCurrency, decimalMoney } from "../../domain/money";
@@ -67,9 +68,6 @@ export function FinanceDialog({
   const recovery = useWriteRecovery(financeRecoveryKey(employeeId, kind));
   const [row, setRow] = useState(current),
     [reconcile, setReconcile] = useState(recovery.state.required);
-  const projects = useProjects(
-    kind === "reimbursements" && modules.includes("projects"),
-  );
   const form = useForm<FinanceForm>({
       resolver: zodResolver(financeFormSchema),
       defaultValues: financeDefaults(kind, currency, current),
@@ -77,6 +75,7 @@ export function FinanceDialog({
     v = form.watch(),
     cur = financeCurrency(row, currency),
     noun = labels[kind];
+  const projects = useProjectSearch(kind === "reimbursements" && modules.includes("projects"), Number(v.project) || undefined);
   const reload = async () => {
     const version = recovery.recovery.snapshot().version;
     if (recovery.recovery.snapshot().pending) return;
@@ -320,17 +319,21 @@ export function FinanceDialog({
                 label="Expense date"
                 inputProps={{ type: "date" }}
               />
-              <RHFSelect
+              <RHFCombobox
                 control={form.control}
                 name="project"
                 label="Attributed project"
+                placeholder="General / Overhead"
+                clearable
+                onQueryChange={projects.setQuery}
+                filterOptions={false}
+                loading={projects.isFetching}
                 disabled={
                   !modules.includes("projects") ||
                   projects.isPending ||
                   projects.isError
                 }
                 options={[
-                  { value: "", label: "General / Overhead" },
                   ...(projects.data ?? []).map((p) => ({
                     value: String(p.id),
                     label: p.name,

@@ -107,7 +107,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count, 75, "All 75 schema migrations must be applied");
+    assert_eq!(count, 76, "All 76 schema migrations must be applied");
 
     // Second run must be completely idempotent (no errors, no duplicates)
     migrate(&conn)
@@ -128,7 +128,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, 75, "Migration count remains 75");
+    assert_eq!(count2, 76, "Migration count remains 76");
 
     // Verify key tables exist
     let tables = [
@@ -1568,4 +1568,31 @@ async fn test_reminder_worker_skips_missing_email_and_deduplicates_pending_remin
         .copied()
         .unwrap();
     assert_eq!(cnt, 1);
+}
+
+#[tokio::test]
+async fn metadata_index_upgrade_allows_legacy_invalid_json() {
+    let conn = create_memory_db().await;
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (1, 'legacy-metadata', 'Legacy')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("DROP INDEX idx_clients_org_display_name", ())
+        .await
+        .unwrap();
+    conn.execute("CREATE INDEX idx_clients_org_display_name ON clients(org_id, json_extract(meta_json, '$.display_name')) WHERE json_extract(meta_json, '$.display_name') IS NOT NULL", ()).await.unwrap();
+    conn.execute("DELETE FROM schema_migrations WHERE version = 76", ())
+        .await
+        .unwrap();
+    migrate(&conn).await.unwrap();
+    conn.execute(
+        "INSERT INTO clients (org_id, name, meta_json) VALUES (1, 'Legacy', 'invalid-json')",
+        (),
+    )
+    .await
+    .unwrap();
+    migrate(&conn).await.unwrap();
 }

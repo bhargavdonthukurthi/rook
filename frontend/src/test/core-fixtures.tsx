@@ -95,6 +95,23 @@ export const coreExpense = {
   date_logged: "2026-10-10",
   meta_json: { keep: 1 },
 };
+// Keep search fixtures in sync with each test's mutable list handler.
+async function searchFixture(request: Request) {
+  const url = new URL(request.url);
+  const params = url.searchParams;
+  const response = await fetch(`${url.origin}${url.pathname.replace(/\/search$/, "")}`);
+  if (!response.ok) return new HttpResponse(null, { status: response.status });
+  const rows = await response.json() as Array<{ id: number; name: string; status?: string; archived_at?: string | null; client_id?: number; email?: string; phone?: string; contact_name?: string; tagline?: string; meta_json?: { display_name?: string } }>;
+  const q = (params.get("q") ?? "").toLowerCase();
+  const id = params.get("id");
+  const ids = params.get("ids")?.split(",");
+  const status = params.get("status");
+  const clientId = params.get("client_id");
+  const filtered = rows.filter((row) => (!id || String(row.id) === id) && (!ids || ids.includes(String(row.id))) && (!status || row.status === status) && (!clientId || String(row.client_id) === clientId) && (params.get("include_archived") === "true" || (!!row.archived_at === (params.get("archived") === "true"))) && (!q || [row.name, row.email, row.phone, row.contact_name, row.tagline, row.status, row.meta_json?.display_name].some((value) => value?.toLowerCase().includes(q))));
+  const limit = Number(params.get("limit") || 25);
+  const offset = Number(params.get("offset") || 0);
+  return HttpResponse.json({ data: filtered.slice(offset, offset + limit), total: filtered.length, limit, offset });
+}
 configure({ asyncUtilTimeout: 10000 });
 export async function coreSetup(
   path: string,
@@ -118,6 +135,7 @@ export async function coreSetup(
     http.get(`${base}/organizations/:id/modules`, () =>
       HttpResponse.json(modules),
     ),
+    http.get(`${base}/organizations/:id/clients/search`, ({ request }) => searchFixture(request)),
     http.get(`${base}/organizations/:id/clients`, () =>
       HttpResponse.json([coreClient]),
     ),
@@ -125,6 +143,7 @@ export async function coreSetup(
     http.get(`${base}/organizations/:id/clients/:clientId/overview`, () =>
       HttpResponse.json({ client: coreClient, projects: [], documents: [] }),
     ),
+    http.get(`${base}/organizations/:id/projects/search`, ({ request }) => searchFixture(request)),
     http.get(`${base}/organizations/:id/projects`, () =>
       HttpResponse.json([coreProject]),
     ),

@@ -14,6 +14,36 @@ pub async fn execute_ignore_dup(conn: &Connection, sql: &str) -> Result<(), AppE
             return Err(AppError::Database(err));
         }
     }
+    // Repair metadata indexes installed before malformed JSON was guarded. Backups preserve raw
+    // legacy values, so writes and restores must not fail merely because metadata is invalid.
+    if !versions.contains(&76) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        if table_exists(&tx, "suppliers").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_suppliers_org_category", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_suppliers_org_category ON suppliers(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END IS NOT NULL", ()).await?;
+        }
+        if table_exists(&tx, "items").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_items_org_item_type", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_items_org_item_type ON items(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END IS NOT NULL", ()).await?;
+        }
+        if table_exists(&tx, "clients").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_clients_org_display_name", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_clients_org_display_name ON clients(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END IS NOT NULL", ()).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (76)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+
     Ok(())
 }
 
@@ -3313,6 +3343,36 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
+
+    // Repair metadata indexes installed before malformed JSON was guarded. Backups preserve raw
+    // legacy values, so writes and restores must not fail merely because metadata is invalid.
+    if !versions.contains(&76) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        if table_exists(&tx, "suppliers").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_suppliers_org_category", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_suppliers_org_category ON suppliers(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.category') END IS NOT NULL", ()).await?;
+        }
+        if table_exists(&tx, "items").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_items_org_item_type", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_items_org_item_type ON items(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.item_type') END IS NOT NULL", ()).await?;
+        }
+        if table_exists(&tx, "clients").await? {
+            tx.execute("DROP INDEX IF EXISTS idx_clients_org_display_name", ())
+                .await?;
+            tx.execute("CREATE INDEX idx_clients_org_display_name ON clients(org_id, CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END) WHERE CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END IS NOT NULL", ()).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (76)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
 
     Ok(())
 }
