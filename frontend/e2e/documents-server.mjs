@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { URL } from "node:url";
 const { Request, Headers, Response, structuredClone } = globalThis;
 import { getResponse, http, HttpResponse } from "msw";
+import { recordSearchFixture } from "./record-search-fixture.mjs";
 const origin = "http://127.0.0.1:4183",
   base = `${origin}/api/v1`;
 const tokens = {
@@ -130,6 +131,8 @@ export const handlers = [
   http.get(`${base}/organizations/:id`, ({ params }) =>
     HttpResponse.json(org(Number(params.id))),
   ),
+  http.get(`${base}/organizations/:id/clients/search`, ({ request }) => HttpResponse.json(recordSearchFixture(request, [{ id: 4, name: "Legal Client", email: "client@example.test", address: "Address", status: "Active", meta_json: { display_name: "Short Client", salutation: "The Manager" } }]))),
+  http.get(`${base}/organizations/:id/projects/search`, ({ request }) => HttpResponse.json(recordSearchFixture(request, []))),
   http.get(`${base}/organizations/:id/clients`, () =>
     HttpResponse.json([
       {

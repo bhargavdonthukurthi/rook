@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
 import { URL } from "node:url";
+import { recordSearchFixture } from "./record-search-fixture.mjs";
 
 let entries, runs, writes, options;
 const employees = [
@@ -158,8 +159,8 @@ createServer(async (req, res) => {
                 : []),
             ]
           : [];
-    else if (path.endsWith("/projects"))
-      result = [
+    else if (path.endsWith("/projects") || path.endsWith("/projects/search")) {
+      const rows = [
         {
           id: 5,
           org_id: orgId,
@@ -177,6 +178,8 @@ createServer(async (req, res) => {
           meta_json: {},
         },
       ];
+      result = path.endsWith("/search") ? recordSearchFixture({ url: url.href }, rows) : rows;
+    }
     else if (path.endsWith("/timesheets/summary"))
       result = {
         entries_count: entries.length,

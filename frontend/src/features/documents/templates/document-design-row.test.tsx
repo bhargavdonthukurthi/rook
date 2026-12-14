@@ -1,8 +1,9 @@
 /* eslint-disable local/feature-policy -- the tests compare user-chosen document colours (user data, not theme colours) */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../../test/identity-fixtures";
+import { coreClient } from "../../../test/core-fixtures";
 import {
   FULL_DOCUMENT_MODULES,
   libraryWith,
@@ -340,7 +341,9 @@ test("a new document starts from the organization's default template, copied in"
   const { user } = await setupTemplates("/org/21/invoices/new?clientId=4", { world });
   const select = await designSelect();
   expect(select).toHaveValue("Site invoice");
-  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  const saveDraft = screen.getByRole("button", { name: "Save draft" });
+  await waitFor(() => expect(saveDraft).toBeEnabled());
+  await user.click(saveDraft);
   await waitFor(() => expect(saves).toHaveLength(1));
   // The template does not ask for a page layout, so the organization default applies.
   expect(saves[0]!.pdf_layout).toBe("compact_clean");
@@ -432,4 +435,27 @@ test("an organization with no library at all starts an invoice from the Tax invo
   expect(saves[0]!.pdf_layout).toBe("letterhead");
   expect(snapshotOf(saves).kind).toBe("tax_invoice");
   expect(metaOf(saves)).toMatchObject({ show_subtotal: true, hide_table_headers: false });
+});
+
+
+test("waits for a linked customer before saving a new document", async () => {
+  const saves = newDocument("invoice");
+  const { user, router, queryClient } = await setupTemplates("/org/21/invoices", { world: worldWith([siteInvoice], { invoice: "i1" }) });
+  await screen.findByRole("heading", { name: "Invoices" });
+  queryClient.removeQueries({ predicate: (query) => query.queryKey.includes("clients") });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  server.use(http.get(`${base}/organizations/:id/clients/search`, async () => {
+    await gate;
+    return HttpResponse.json({ data: [coreClient], total: 1, limit: 1, offset: 0 });
+  }));
+  await act(async () => { void router.navigate("/org/21/invoices/new?clientId=4"); });
+  const save = await screen.findByRole("button", { name: "Save draft" });
+  expect(save).toBeDisabled();
+  expect(screen.getAllByText("Loading selected client…").length).toBeGreaterThan(0);
+  await act(async () => release());
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saves[0]).toMatchObject({ client_id: 4 });
 });

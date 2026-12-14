@@ -33,6 +33,7 @@ import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { ApiError, safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
+import { useClientSearch } from "../../api/record-search";
 import {
   browserDraftStorage,
   DraftStore,
@@ -142,8 +143,11 @@ export function DocumentEditor({
   onSaved?: (row: DocumentRow, ready: boolean) => void;
   finishAction?: { label: string; pending: boolean; onFinish: () => void };
 }) {
-  const { context, organization, role } = useWorkspace();
+  const { context, organization, role, modules } = useWorkspace();
   const { store } = useAuth();
+  const loadInitialClient = !!initialClientId && !current && modules.includes("clients");
+  const initialClient = useClientSearch(loadInitialClient, initialClientId);
+  const initialClientPending = loadInitialClient && initialClient.isPending;
   const invalidate = useInvalidateDocuments();
   const [base, setBase] = useState(initial);
   const [version, setVersion] = useState(
@@ -443,13 +447,13 @@ export function DocumentEditor({
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (role !== "viewer" && !pending && !unfinished)
+        if (role !== "viewer" && !pending && !unfinished && !initialClientPending)
           void form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))();
       }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [form, pending, unfinished, pre, save, role]);
+  }, [form, pending, unfinished, pre, save, role, initialClientPending]);
 
   const activeCurrency = values.currencyCode || organization.currency || "USD";
   const ratesOnly =
@@ -487,11 +491,12 @@ export function DocumentEditor({
           variant="secondary"
           size="sm"
           pending={pending}
-          disabled={unfinished}
+          disabled={unfinished || initialClientPending}
         >
           {pre ? "Save draft" : "Save changes"}
         </Button>
       )}
+      {initialClientPending && <span role="status" className="text-secondary text-sm">Loading selected client…</span>}
       {finishAction && (
         <Button
           type="button"
@@ -510,7 +515,7 @@ export function DocumentEditor({
           variant="primary"
           size="sm"
           pending={pending}
-          disabled={unfinished}
+          disabled={unfinished || initialClientPending}
           onClick={form.handleSubmit(() => setConfirm(true))}
         >
           <Check aria-hidden="true" />
@@ -532,7 +537,7 @@ export function DocumentEditor({
       wide={true}
       saveActions={null}
       unsaved={dirty}
-      onSubmit={form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))}
+      onSubmit={form.handleSubmit((v) => { if (!initialClientPending) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
     >
       <div className="document-editor-page">

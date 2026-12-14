@@ -453,9 +453,9 @@ test("prefills reference, currency, matched client, Payment Application toggle, 
     within(dialog).getByLabelText("Mark header as Payment Application"),
   ).toBeChecked();
 
-  await user.click(
-    within(dialog).getByRole("button", { name: "Create invoice draft" }),
-  );
+  const createDraft = within(dialog).getByRole("button", { name: "Create invoice draft" });
+  await waitFor(() => expect(createDraft).toBeEnabled());
+  await user.click(createDraft);
   await waitFor(() =>
     expect(router.state.location.pathname).toBe("/org/21/invoices/101/edit"),
   );
@@ -734,4 +734,27 @@ test("continues in background, notifies via toast on SSE ready, and resumes draf
   await waitFor(() =>
     expect(router.state.location.pathname).toBe("/org/21/invoices/102/edit"),
   );
+});
+
+test("does not automatically choose between customers with the same detected name", async () => {
+  await useNativeMultipart();
+  server.use(http.post(`${base}/organizations/21/document-imports`, () => HttpResponse.json({
+    id: "job-ambiguous", org_id: 21, source_name: "bill.pdf", mime_type: "application/pdf", file_size_bytes: 12,
+    status: "ready", document_kind: "invoice", parsed_payload: {
+      extraction_status: "extracted_ai", client_name_hint: "Legal Client",
+      custom_table: { label: "Imported line", headers: ["Description", "Amount"], rows: [["Service", "10.00"]], amount_column_index: 1 },
+    },
+  }, { status: 202 })));
+  const { user } = await coreSetup("/org/21/invoices", "owner", ["clients", "invoices", "quotes"]);
+  server.use(http.get(`${base}/organizations/:id/clients/search`, ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const rows = params.has("exact_name") ? [coreClient, { ...coreClient, id: 55 }] : [coreClient];
+    return HttpResponse.json({ data: rows, total: rows.length, limit: 50, offset: 0 });
+  }));
+  await user.click(await screen.findByRole("button", { name: "Import draft" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.upload(within(dialog).getByLabelText(/Source file/i), new NodeFile(["%PDF-1.7"], "bill.pdf", { type: "application/pdf" }) as unknown as File);
+  await within(dialog).findByText("Imported line");
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Create invoice draft" })).toBeEnabled());
+  expect(within(dialog).getByRole("combobox", { name: /Client \(optional\)/ })).toHaveValue("");
 });

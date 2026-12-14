@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Default, Deserialize)]
 pub struct RecordSearch {
     pub q: Option<String>,
+    pub exact_name: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub id: Option<i64>,
@@ -13,6 +14,7 @@ pub struct RecordSearch {
     pub client_id: Option<i64>,
     pub archived: Option<bool>,
     pub include_archived: Option<bool>,
+    pub exclude_walk_in: Option<bool>,
     pub status: Option<String>,
     pub sort: Option<String>,
     pub desc: Option<bool>,
@@ -46,6 +48,9 @@ pub async fn page(
             " AND archived_at IS NULL"
         });
     }
+    if kind == "clients" && params.exclude_walk_in.unwrap_or(false) {
+        where_sql.push_str(" AND (CASE WHEN json_valid(meta_json) THEN json_type(meta_json, '$.walk_in') END) IS NOT 'true'");
+    }
     if let Some(id) = params.id {
         where_sql.push_str(" AND id = ?");
         args.push(SqlValue::Integer(id));
@@ -70,6 +75,17 @@ pub async fn page(
     {
         where_sql.push_str(" AND client_id = ?");
         args.push(SqlValue::Integer(id));
+    }
+    if kind == "clients"
+        && let Some(name) = params
+            .exact_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    {
+        where_sql.push_str(" AND (LOWER(TRIM(name)) = LOWER(?) OR LOWER(TRIM(CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.display_name') END)) = LOWER(?))");
+        args.push(SqlValue::Text(name.to_string()));
+        args.push(SqlValue::Text(name.to_string()));
     }
     if let Some(status) = params.status.filter(|s| !s.is_empty()) {
         where_sql.push_str(" AND status = ?");

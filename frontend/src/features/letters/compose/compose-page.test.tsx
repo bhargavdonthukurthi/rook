@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { Editor } from "@tiptap/react";
 import { base, server } from "../../../test/identity-fixtures";
+import { coreClient } from "../../../test/core-fixtures";
 import { stubProseMirrorDom } from "../../../test/prosemirror-dom";
 import { chooseOption } from "../../../test/select";
 import {
@@ -361,4 +362,29 @@ test("custom template generates custom field inputs and per-document fillable ta
     expect(specText).toContain("DXB-4421");
     expect(specText).toContain("Safety Harness");
   });
+});
+
+
+test("searches customers when composing a letter and keeps the selected recipient", async () => {
+  const { user } = await open("/org/21/letters/compose?letter=5", { saved: savedRow });
+  const subject = await screen.findByLabelText("Subject");
+  await user.clear(subject);
+  await user.type(subject, "Unsaved subject");
+  let searched = "";
+  server.use(http.get(`${base}/organizations/:id/clients/search`, ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    searched = params.get("q") ?? "";
+    const client = { ...coreClient, id: 99, name: "Distant Customer", address: "Far Street", meta_json: {} };
+    const data = params.get("id") === "99" || searched.toLowerCase().includes("distant") ? [client] : [];
+    return HttpResponse.json({ data, total: data.length, limit: 50, offset: 0 });
+  }));
+  await user.click(await screen.findByRole("button", { name: "Customer" }));
+  const picker = screen.getByRole("combobox", { name: /^Customer/ });
+  await user.click(picker);
+  await user.type(picker, "Distant");
+  await waitFor(() => expect(searched).toBe("Distant"));
+  await user.click(await screen.findByRole("option", { name: /Distant Customer/ }));
+  expect(picker).toHaveValue("Distant Customer");
+  expect(screen.getByLabelText("Address")).toHaveValue("Far Street");
+  expect(screen.getByLabelText("Subject")).toHaveValue("Unsaved subject");
 });

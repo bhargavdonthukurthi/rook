@@ -48,6 +48,52 @@ async fn search_is_paged_literal_and_scoped_to_the_organization() {
     .await
     .unwrap();
     assert_eq!(selected["total"], 0);
+    let exact = page(
+        &conn,
+        1,
+        "clients",
+        RecordSearch {
+            exact_name: Some(" aqua one ".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(exact["total"], 1);
+    assert_eq!(exact["data"][0]["id"], 1);
+    let no_partial = page(
+        &conn,
+        1,
+        "clients",
+        RecordSearch {
+            exact_name: Some("Aqua".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(no_partial["total"], 0);
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, status) VALUES (6, 1, 'Aqua One', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    let duplicate = page(
+        &conn,
+        1,
+        "clients",
+        RecordSearch {
+            exact_name: Some("Aqua One".into()),
+            limit: Some(1),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(duplicate["total"], 2);
+    assert_eq!(duplicate["data"].as_array().unwrap().len(), 1);
+
     let projects = page(
         &conn,
         1,
@@ -86,4 +132,19 @@ async fn search_is_paged_literal_and_scoped_to_the_organization() {
     .await
     .unwrap();
     assert_eq!(search_without_clients["total"], 0);
+    conn.execute("INSERT INTO clients (id, org_id, name, status, meta_json) VALUES (7, 1, 'System Walk-in', 'Active', '{\"walk_in\":true}'), (8, 1, 'System Legacy', 'Active', 'invalid-json')", ()).await.unwrap();
+    let real = page(
+        &conn,
+        1,
+        "clients",
+        RecordSearch {
+            q: Some("System".into()),
+            exclude_walk_in: Some(true),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(real["total"], 1);
+    assert_eq!(real["data"][0]["id"], 8);
 }

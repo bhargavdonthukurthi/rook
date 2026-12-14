@@ -13,14 +13,14 @@ import {
 import { useStockSummary } from "../../api/stock";
 import { useGoodsSummary } from "../../api/goods";
 import { useItems } from "../../api/items";
-import { useClients } from "../../api/resource-hooks";
+import { clientsApi } from "../../api/clients";
 import { dashboardApi } from "../../api/dashboard";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatNumber } from "../../domain/number-format";
-import { countCustomers, plural, setupProgress } from "./retail-model";
+import { plural, setupProgress } from "./retail-model";
 import "./retail.css";
 
 /** Small cards of the retail dashboard. Each one owns its request, so one failing call never blanks the page. */
@@ -240,14 +240,21 @@ export function GettingStarted({
   priceBook: boolean;
   clients: boolean;
 }) {
-  // A shop with entries already has customers, so the (possibly long) clients list is only fetched while it is empty.
+  // Only a count is needed for setup; exclude the system walk-in customer on the server.
   const needClients = clients && entries === 0;
-  const clientList = useClients(needClients);
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const clientList = useQuery({
+    queryKey: queryKey(context, "clients", "setup-count"),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { limit: 1, exclude_walk_in: true }, signal),
+    enabled: needClients,
+    retry: false,
+  });
   const items = useItems({ limit: 1, offset: 0 }, priceBook);
   if (needClients && !clientList.isSuccess) return null;
   if (priceBook && !items.isSuccess) return null;
   const progress = setupProgress({
-    customers: clientList.data ? countCustomers(clientList.data) : null,
+    customers: clientList.data?.total ?? null,
     items: items.data?.total ?? null,
     entries,
     itemsApplicable: priceBook,

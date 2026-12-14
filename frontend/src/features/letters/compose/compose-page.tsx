@@ -19,7 +19,8 @@ import { useWorkspace } from "../../../app/workspace-context";
 import { can, canManage } from "../../../auth/permissions";
 import { queryKey } from "../../../auth/session";
 import { safeMessage } from "../../../api/errors";
-import { useClients, useResourceAction } from "../../../api/resource-hooks";
+import { useResourceAction } from "../../../api/resource-hooks";
+import { useClientSearch } from "../../../api/record-search";
 import type { Client } from "../../../api/resource-schemas";
 import {
   TEMPLATES_RESOURCE,
@@ -130,7 +131,7 @@ function ComposeOwner() {
   const employeesOn = modules.includes("employees");
   const clientsOn = modules.includes("clients");
   const employees = useEmployees(employeesOn);
-  const clients = useClients(clientsOn);
+  const clients = useClientSearch(clientsOn, Number(frozen.clientId) || undefined);
   const last = useLetters({ limit: 1 }, letterId === null && !badLetter);
   const header = {
     title: "Compose a letter",
@@ -202,7 +203,7 @@ function ComposeOwner() {
       versions={templates.versions}
       row={letterId !== null ? (letter.data ?? null) : null}
       employees={employees}
-      clients={clients}
+      initialClients={clients}
       lastLetter={last.data?.[0] ?? null}
       frozen={frozen}
       employeesEnabled={employeesOn}
@@ -252,7 +253,7 @@ function Composer({
   versions,
   row,
   employees,
-  clients,
+  initialClients,
   lastLetter,
   frozen,
   employeesEnabled,
@@ -262,7 +263,7 @@ function Composer({
   versions: ReadonlyMap<string, number>;
   row: LetterRow | null;
   employees: ReturnType<typeof useEmployees>;
-  clients: ReturnType<typeof useClients>;
+  initialClients: ReturnType<typeof useClientSearch>;
   lastLetter: LetterRow | null;
   frozen: Frozen;
   employeesEnabled: boolean;
@@ -300,13 +301,14 @@ function Composer({
       ? employees.data?.find((x) => String(x.id) === frozen.employeeId)
       : undefined;
     const c = frozen.clientId
-      ? clients.data?.find((x) => String(x.id) === frozen.clientId)
+      ? initialClients.data?.find((x) => String(x.id) === frozen.clientId)
       : undefined;
     if (e) form = applyEmployee(form, e);
     else if (c) form = applyClient(form, c);
     return { form, deleted: false };
   });
   const [form, setForm] = useState<ComposeForm>(init.form);
+  const clients = useClientSearch(clientsEnabled, Number(form.clientId) || undefined);
   const [baseline, setBaseline] = useState(() => formSnapshot(init.form));
   const [savedId, setSavedId] = useState<number | null>(row?.id ?? null);
   const [savedRow, setSavedRow] = useState<LetterRow | null>(row);

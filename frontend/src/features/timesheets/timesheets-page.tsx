@@ -8,6 +8,7 @@ import {
   Button,
   ButtonGroup,
   ConfirmDialog,
+  Combobox,
   CurrencyAmount,
   DataTable,
   DateText,
@@ -67,7 +68,7 @@ import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { useEmployees } from "../employees/public";
 import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
-import { useProjects } from "../../api/resource-hooks";
+import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
 import { useOwnedAction } from "../../api/owned-action";
@@ -302,7 +303,7 @@ function Timesheets({
   const query = useTimesheets({ ...filter, status: status || undefined }),
     summary = useTimesheetSummary(filter),
     employees = useEmployees(modules.includes("employees")),
-    projects = useProjects(modules.includes("projects")),
+    projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined),
     leaves = useLeaves(
       { start_date: week, end_date: weekDates(week, orgStandards)[6]! },
       modules.includes("employees"),
@@ -618,17 +619,18 @@ function Timesheets({
               </Select>
             </FilterField>
             <FilterField label="Project">
-              <Select
-                value={project}
-                onChange={(e) => setProject(e.target.value)}
-              >
-                <option value="">All projects ({projectOptions.size})</option>
-                {[...projectOptions.values()].map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                aria-label="Project"
+                value={project || null}
+                onValueChange={(value) => setProject(value ?? "")}
+                options={[...projectOptions.values()].map((p) => ({ value: String(p.id), label: p.name }))}
+                placeholder="All projects"
+                onQueryChange={projects.setQuery}
+                filterOptions={false}
+                loading={projects.isFetching}
+                emptyText={projects.isError ? "Projects could not be loaded." : "No matching projects."}
+                clearable
+              />
             </FilterField>
             <FilterField label="Status">
               <Select

@@ -27,7 +27,7 @@ export function useClientSearch(enabled: boolean, selectedId?: number) {
     const row = selected.data?.data[0];
     return row && !rows.some((item) => item.id === row.id) ? [row, ...rows] : rows;
   }, [page.data, selected.data, search.input, search.term]);
-  return { data, error: page.error ?? selected.error, isPending: page.isPending, isError: page.isError || selected.isError, isFetching: page.isFetching || search.input.trim() !== search.term, refetch: page.refetch, setQuery: search.setInput };
+  return { data, error: page.error ?? selected.error, isPending: (page.isPending && search.term === "") || (enabled && !!selectedId && selected.isPending && !page.data?.data.some((row) => row.id === selectedId)), isError: page.isError || selected.isError, isFetching: page.isFetching || selected.isFetching || search.input.trim() !== search.term, refetch: () => Promise.all([page.refetch(), ...(enabled && selectedId ? [selected.refetch()] : [])]), setQuery: search.setInput };
 }
 
 export function useProjectSearch(enabled: boolean, selectedId?: number) {
@@ -41,5 +41,5 @@ export function useProjectSearch(enabled: boolean, selectedId?: number) {
     const row = selected.data?.data[0];
     return row && !rows.some((item) => item.id === row.id) ? [row, ...rows] : rows;
   }, [page.data, selected.data, search.input, search.term]);
-  return { data, error: page.error ?? selected.error, isPending: page.isPending, isError: page.isError || selected.isError, isFetching: page.isFetching || search.input.trim() !== search.term, refetch: page.refetch, setQuery: search.setInput };
+  return { data, error: page.error ?? selected.error, isPending: (page.isPending && search.term === "") || (enabled && !!selectedId && selected.isPending && !page.data?.data.some((row) => row.id === selectedId)), isError: page.isError || selected.isError, isFetching: page.isFetching || selected.isFetching || search.input.trim() !== search.term, refetch: () => Promise.all([page.refetch(), ...(enabled && selectedId ? [selected.refetch()] : [])]), setQuery: search.setInput };
 }

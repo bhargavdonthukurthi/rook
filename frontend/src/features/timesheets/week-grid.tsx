@@ -6,12 +6,14 @@ import {
   Button,
   IconButton,
   InlineAlert,
-  Select,
+  Combobox,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { formatHours } from "../../domain/number-format";
 import { localCalendarDate } from "../../domain/dates";
 import type { Project } from "../../api/resource-schemas";
+import { useProjectSearch } from "../../api/record-search";
+import { useWorkspace } from "../../app/workspace-context";
 import {
   dayNamesFor,
   emptyRow,
@@ -30,6 +32,28 @@ export type WeekFormValues = z.infer<typeof weekFormSchema>;
 export type WeekFormFields = FieldArrayWithId<WeekFormValues, "rows", "fieldId">;
 
 export const GENERAL_PROJECT = "General / Overhead";
+
+function ProjectPicker({ label, value, disabled, known, onChange }: {
+  label: string; value: number | null | undefined; disabled: boolean;
+  known: readonly Pick<Project, "id" | "name">[];
+  onChange: (id: number | null, name?: string) => void;
+}) {
+  const { modules } = useWorkspace();
+  const search = useProjectSearch(modules.includes("projects"), value ?? undefined);
+  const [typed, setTyped] = useState("");
+  const selected = value ? known.find((project) => project.id === value) : undefined;
+  const selectedMatches = selected && (!typed.trim() || selected.name.toLowerCase().includes(typed.trim().toLowerCase()));
+  const choices = selectedMatches && !search.data.some((project) => project.id === selected.id) ? [selected, ...search.data] : search.data;
+  const visible = typed.trim() ? choices.filter((project) => project.name.toLowerCase().includes(typed.trim().toLowerCase())) : choices;
+  return <Combobox
+    aria-label={label} value={value ? String(value) : null} disabled={disabled}
+    options={[...(typed.trim() ? [] : [{ value: "", label: `${GENERAL_PROJECT} (None)` }]), ...visible.map((project) => ({ value: String(project.id), label: project.name }))]}
+    onValueChange={(next) => { const id = next ? Number(next) : null; onChange(id, choices.find((project) => project.id === id)?.name); }}
+    onQueryChange={(query) => { setTyped(query); search.setQuery(query); }} filterOptions={false} loading={search.isFetching}
+    emptyText={search.isError ? "Projects could not be loaded." : "No matching projects."}
+    placeholder={`${GENERAL_PROJECT} (None)`} clearable
+  />;
+}
 
 type CellCoordinate = { row: number; day: number };
 
@@ -95,6 +119,7 @@ export function WeekGrid({
   onRemoveRow: (row: number) => void;
 }) {
   const tableRef = useRef<HTMLTableElement>(null);
+  const [knownProjectNames, setKnownProjectNames] = useState<Record<number, string>>({});
   const [pasteMessage, setPasteMessage] = useState("");
   const [pasteWarning, setPasteWarning] = useState("");
   const [lastRestPaste, setLastRestPaste] = useState<
@@ -107,7 +132,7 @@ export function WeekGrid({
   const projectName = (projectId: number | null | undefined) =>
     projectId == null
       ? GENERAL_PROJECT
-      : (projects.find((p) => p.id === projectId)?.name ??
+      : (projects.find((p) => p.id === projectId)?.name ?? knownProjectNames[projectId] ??
         `Project #${projectId}`);
   const names = rows.map((row) => projectName(row.projectId));
   /** Accessible name of a row: the project, plus "row N" only when two rows share a project. */
@@ -323,25 +348,16 @@ export function WeekGrid({
               return (
                 <tr key={field.fieldId}>
                   <th scope="row" className="week-grid-project">
-                    <Select
-                      aria-label={`Project for ${rowLabel(r)}`}
-                      value={rows[r]?.projectId ?? ""}
+                    <ProjectPicker
+                      label={`Project for ${rowLabel(r)}`}
+                      value={rows[r]?.projectId}
                       disabled={rowRestricted || locked}
-                      onChange={(event) =>
-                        form.setValue(
-                          `rows.${r}.projectId`,
-                          event.target.value ? Number(event.target.value) : null,
-                          { shouldDirty: true },
-                        )
-                      }
-                    >
-                      <option value="">{GENERAL_PROJECT} (None)</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </Select>
+                      known={projects}
+                      onChange={(id, name) => {
+                        if (id && name) setKnownProjectNames((previous) => ({ ...previous, [id]: name }));
+                        form.setValue(`rows.${r}.projectId`, id, { shouldDirty: true });
+                      }}
+                    />
                   </th>
                   {days.map((date, d) => {
                     const rest = isRestDay(d, standards);

@@ -8,7 +8,7 @@ import { useAuth } from '../auth/provider';
 import { useWorkspace } from '../app/workspace-context';
 import { queryKey } from '../auth/session';
 export const clientsApi={
- search:(api:ApiClient,context:RequestContext,query:{q?:string;id?:number;ids?:string;limit?:number;offset?:number;archived?:boolean;include_archived?:boolean;status?:string;sort?:string;desc?:boolean},signal?:AbortSignal)=>api.request(`${orgPath(context)}/clients/search`,{context,signal,query,schema:z.object({data:z.array(clientSchema),total:z.number().int(),limit:z.number().int(),offset:z.number().int()})}),
+ search:(api:ApiClient,context:RequestContext,query:{q?:string;exact_name?:string;id?:number;ids?:string;limit?:number;offset?:number;archived?:boolean;include_archived?:boolean;exclude_walk_in?:boolean;status?:string;sort?:string;desc?:boolean},signal?:AbortSignal)=>api.request(`${orgPath(context)}/clients/search`,{context,signal,query,schema:z.object({data:z.array(clientSchema),total:z.number().int(),limit:z.number().int(),offset:z.number().int()})}),
  list:(api:ApiClient,context:RequestContext,signal?:AbortSignal)=>api.request(`${orgPath(context)}/clients`,{context,signal,schema:z.array(clientSchema)}),
  save:(api:ApiClient,context:RequestContext,body:ClientPayload,id?:number)=>api.request(`${orgPath(context)}/clients${id===undefined?'':`/${id}`}`,{context,method:id===undefined?'POST':'PUT',body,schema:clientSchema}),
  remove:(api:ApiClient,context:RequestContext,id:number)=>api.request(`${orgPath(context)}/clients/${id}`,{context,method:'DELETE',response:'void'}),

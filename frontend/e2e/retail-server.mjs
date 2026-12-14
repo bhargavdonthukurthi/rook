@@ -2068,12 +2068,15 @@ function route(method, path, query, data) {
   if (sub === "/clients/search" && get) {
     const q = (query.get("q") ?? "").trim().toLowerCase();
     const id = query.get("id");
+    const exactName = query.get("exact_name")?.trim().toLowerCase();
     const ids = query.get("ids")?.split(",");
     const status = query.get("status");
     const includeArchived = query.get("include_archived") === "true";
     const archived = query.get("archived") === "true";
     const matching = clients.filter((client) =>
+      (query.get("exclude_walk_in") !== "true" || client.meta_json?.walk_in !== true) &&
       (!id || String(client.id) === id) && (!ids || ids.includes(String(client.id))) &&
+      (!exactName || [client.name, client.meta_json?.display_name].some((value) => String(value ?? "").trim().toLowerCase() === exactName)) &&
       (!status || client.status === status) && (includeArchived || !!client.archived_at === archived) &&
       (!q || [client.name, client.contact_name, client.email, client.phone, client.status, client.meta_json?.display_name].some((value) => String(value ?? "").toLowerCase().includes(q))),
     );

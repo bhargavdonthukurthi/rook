@@ -38,7 +38,6 @@ import { DetailPage, RecordPage } from "../../layouts";
 import { renderDocumentPdf } from "../../api/render-document-pdf";
 import { withOrgBranding } from "../../api/org-pdf-branding";
 import {
-  useClients,
   useProjects,
   useResourceAction,
 } from "../../api/resource-hooks";
@@ -87,7 +86,11 @@ export default function ClientPage() {
 function ClientDetail({ id }: { id: number }) {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
-  const clients = useClients(true, true);
+  const clients = useQuery({
+    queryKey: queryKey(context, "clients", "detail", id),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { id, include_archived: true, limit: 1 }, signal),
+    retry: false,
+  });
   const action = useResourceAction();
   const navigate = useNavigate();
   const documentStyle = useDocumentStyle();
@@ -131,7 +134,7 @@ function ClientDetail({ id }: { id: number }) {
     enabled: modules.includes("quotes"),
     retry: false,
   });
-  const client = clients.data?.find((c) => c.id === id);
+  const client = clients.data?.data[0];
   const base = `/org/${context.orgId}`;
   const canEdit = canEditRecords(role) && !client?.archived_at;
   const ready =

@@ -101,13 +101,14 @@ async function searchFixture(request: Request) {
   const params = url.searchParams;
   const response = await fetch(`${url.origin}${url.pathname.replace(/\/search$/, "")}`);
   if (!response.ok) return new HttpResponse(null, { status: response.status });
-  const rows = await response.json() as Array<{ id: number; name: string; status?: string; archived_at?: string | null; client_id?: number; email?: string; phone?: string; contact_name?: string; tagline?: string; meta_json?: { display_name?: string } }>;
+  const rows = await response.json() as Array<{ id: number; name: string; status?: string; archived_at?: string | null; client_id?: number; email?: string; phone?: string; contact_name?: string; tagline?: string; meta_json?: { display_name?: string; walk_in?: boolean } }>;
   const q = (params.get("q") ?? "").toLowerCase();
   const id = params.get("id");
+  const exactName = params.get("exact_name")?.trim().toLowerCase();
   const ids = params.get("ids")?.split(",");
   const status = params.get("status");
   const clientId = params.get("client_id");
-  const filtered = rows.filter((row) => (!id || String(row.id) === id) && (!ids || ids.includes(String(row.id))) && (!status || row.status === status) && (!clientId || String(row.client_id) === clientId) && (params.get("include_archived") === "true" || (!!row.archived_at === (params.get("archived") === "true"))) && (!q || [row.name, row.email, row.phone, row.contact_name, row.tagline, row.status, row.meta_json?.display_name].some((value) => value?.toLowerCase().includes(q))));
+  const filtered = rows.filter((row) => (params.get("exclude_walk_in") !== "true" || row.meta_json?.walk_in !== true) && (!exactName || [row.name, row.meta_json?.display_name].some((value) => value?.trim().toLowerCase() === exactName)) && (!id || String(row.id) === id) && (!ids || ids.includes(String(row.id))) && (!status || row.status === status) && (!clientId || String(row.client_id) === clientId) && (params.get("include_archived") === "true" || (!!row.archived_at === (params.get("archived") === "true"))) && (!q || [row.name, row.email, row.phone, row.contact_name, row.tagline, row.status, row.meta_json?.display_name].some((value) => value?.toLowerCase().includes(q))));
   const limit = Number(params.get("limit") || 25);
   const offset = Number(params.get("offset") || 0);
   return HttpResponse.json({ data: filtered.slice(offset, offset + limit), total: filtered.length, limit, offset });
