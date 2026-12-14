@@ -28,6 +28,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Test deployment selection
+        run: python3 -m unittest discover -s scripts -p test_deployment_changes.py
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 

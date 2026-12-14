@@ -12,6 +12,8 @@ Companion to `ARCHITECTURE.md` §10.6 and §11. Everything here is something the
 
 - `.github/workflows/deploy-staging.yml` deploys `develop` to staging; `deploy.yml` deploys `main` to production. Migrations are applied by the API at startup, so **watch the staging API logs after every deploy and promote to `main` only when they are clean**.
 - One-time setup: create the Turso database (`turso db create rook-staging`, or `turso db create rook-staging --from-db <production>` for a branch), create a token, and add the repository secrets `STAGING_BACKEND_ENV` (the full contents of `backend/.env.staging`) and `STAGING_API_BASE_URL`. Use different `JWT_SECRET`, `PII_ENCRYPTION_KEY` and `BACKUP_ENCRYPTION_KEY` values from production so a staging leak cannot decrypt production data.
+- Pushes deploy only the affected components: `rust_api/`, deployment scripts and compose files select the backend; `frontend/` and `wrangler.toml` select the frontend. Changes to deployment workflows or the shared selector deploy both. Documentation-only changes deploy neither. The selector compares all commits in the push and deploys both if it cannot determine the changes.
+- To redeploy after a failed deploy or a secret/configuration change, open the relevant GitHub Actions deployment workflow, choose **Run workflow**, and select `backend`, `frontend`, or `all` (the default). A later unrelated push does not automatically retry a failed deployment.
 - Set `ENVIRONMENT=production` in the production env file. It turns off `/docs`, `/redoc` and the OpenAPI schema (override with `ENABLE_API_DOCS=true` only for a short, deliberate debugging window).
 
 ## 2. Backups and the restore drill

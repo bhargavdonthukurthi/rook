@@ -5,13 +5,41 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment target
+        type: choice
+        options: [all, backend, frontend]
+        default: all
+        required: true
 
 jobs:
+  changes:
+    name: Detect deployment changes
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify deployment selection
+        run: python3 -m unittest discover -s scripts -p test_deployment_changes.py
+      - name: Select deployment targets
+        id: filter
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+          DEPLOY_TARGET: ${{ inputs.target }}
+        run: python3 scripts/deployment_changes.py >> "$GITHUB_OUTPUT"
+
   # ==========================================
   # 1. Backend Verification & VM Deploy
   # ==========================================
   verify-backend:
     name: Backend tests (rust)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -121,6 +149,8 @@ jobs:
   # ==========================================
   build-web:
     name: Build Web Frontend
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
