@@ -2,6 +2,8 @@ import { PortfolioProfitability } from "../billing/public";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
+import { useQuery } from "@tanstack/react-query";
+import { queryKey } from "../../auth/session";
 import { FolderKanban, Plus, Trash2 } from "lucide-react";
 import {
   Button,
@@ -27,11 +29,10 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import {
-  useClients,
-  useProjects,
   useResourceAction,
 } from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
+import { clientsApi } from "../../api/clients";
 import type { Project } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
@@ -48,8 +49,6 @@ const STATUS_PARAM = "status";
 export default function ProjectsPage() {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
-  const query = useProjects(true, undefined, true);
-  const clients = useClients(modules.includes("clients"), true);
   const action = useResourceAction();
   const [params, setParams] = useSearchParams();
   const [editing, setEditing] = useState<Project | "new" | null>(null);
@@ -106,26 +105,42 @@ export default function ProjectsPage() {
     setParams(next, { replace: true });
   }
   const tableState = readTableState(params);
+  const [search, setSearch] = useState(tableState.globalFilter);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(tableState.globalFilter), 250);
+    return () => window.clearTimeout(timer);
+  }, [tableState.globalFilter]);
+  const sort = tableState.sorting[0];
+  const query = useQuery({
+    queryKey: queryKey(context, "projects", "page", search, status, showArchived, tableState.pagination.pageIndex, tableState.pagination.pageSize, sort?.id, sort?.desc),
+    queryFn: ({ signal }) => projectsApi.search(store.api, context, { q: search, status, archived: showArchived, limit: tableState.pagination.pageSize, offset: tableState.pagination.pageIndex * tableState.pagination.pageSize, sort: sort?.id ?? "created_at", desc: sort?.desc ?? true }, signal),
+    retry: false,
+  });
+  const clientIds = [...new Set((query.data?.data ?? []).map((project) => project.client_id).filter((id): id is number => id != null))].sort((a, b) => a - b).join(",");
+  const clients = useQuery({
+    queryKey: queryKey(context, "clients", "project-page", clientIds),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { ids: clientIds, limit: 100, include_archived: true }, signal),
+    enabled: modules.includes("clients") && !!clientIds,
+    retry: false,
+  });
   const clientNames = useMemo(
     () =>
-      new Map((clients.data ?? []).map((c) => [c.id, clientDisplayName(c)])),
+      new Map((clients.data?.data ?? []).map((c) => [c.id, clientDisplayName(c)])),
     [clients.data],
   );
   const statuses = useMemo(
     () => [
       ...new Set([
         ...Object.keys(statusRegistry.project ?? {}),
-        ...(query.data ?? []).map((p) => p.status),
+        ...(query.data?.data ?? []).map((p) => p.status),
       ]),
     ],
     [query.data],
   );
   const rows = useMemo(
     () =>
-      (query.data ?? []).filter(
-        (project) => Boolean(project.archived_at) === showArchived && (!status || project.status === status),
-      ),
-    [query.data, status, showArchived],
+      query.data?.data ?? [],
+    [query.data],
   );
   const chips: FilterChip[] = status
     ? [
@@ -151,6 +166,7 @@ export default function ProjectsPage() {
       tableTextColumn({
         id: "client",
         header: "Client",
+        enableSorting: false,
         accessorFn: (project) =>
           project.client_id ? (clientNames.get(project.client_id) ?? "") : "",
         cell: ({ row }) => {
@@ -278,7 +294,8 @@ export default function ProjectsPage() {
     >
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       <DataTable
-        mode="client"
+        mode="server"
+        rowCount={query.data?.total ?? 0}
         label="Projects"
         itemLabel={["project", "projects"]}
         resultCount
@@ -287,7 +304,7 @@ export default function ProjectsPage() {
         getRowId={(r) => String(r.id)}
         state={tableState}
         onStateChange={(state) => writeUrl(state, statusRef.current)}
-        loading={query.isPending}
+        loading={query.isPending || (modules.includes("clients") && !!clientIds && clients.isPending)}
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
         isFiltered={status !== "" || showArchived}
@@ -298,7 +315,7 @@ export default function ProjectsPage() {
         filters={
           <>
           <FilterField label="View">
-            <Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}>
+            <Select value={showArchived ? "archived" : "active"} onChange={(event) => { setShowArchived(event.target.value === "archived"); writeUrl({ ...tableState, pagination: { ...tableState.pagination, pageIndex: 0 } }, status); }}>
               <option value="active">Active projects</option>
               <option value="archived">Archived projects</option>
             </Select>

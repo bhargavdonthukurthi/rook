@@ -21,6 +21,39 @@ pub struct SupplierListQuery {
     pub search: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ArchivedSuppliersQuery {
+    pub q: Option<String>,
+    pub offset: Option<i64>,
+}
+
+pub async fn archived(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<ArchivedSuppliersQuery>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_read()?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "suppliers").await?;
+    let search = query
+        .q
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{search}%");
+    let mut rows = conn.query(
+        "SELECT id, name FROM suppliers WHERE org_id = ? AND archived_at IS NOT NULL AND name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE, id LIMIT 101 OFFSET ?",
+        (ctx.org_id, pattern, query.offset.unwrap_or(0).max(0)),
+    ).await?;
+    let mut data = Vec::new();
+    while let Some(row) = rows.next().await? {
+        data.push(serde_json::json!({"id": row.get::<i64>(0)?, "name": row.get::<String>(1)?}));
+    }
+    Ok(Json(serde_json::json!(data)))
+}
+
 pub async fn list(
     State(state): State<AppState>,
     org_ctx: OrgContext,

@@ -2065,6 +2065,25 @@ function route(method, path, query, data) {
       upcoming_retentions: [],
       recent_documents: [],
     });
+  if (sub === "/clients/search" && get) {
+    const q = (query.get("q") ?? "").trim().toLowerCase();
+    const id = query.get("id");
+    const exactName = query.get("exact_name")?.trim().toLowerCase();
+    const ids = query.get("ids")?.split(",");
+    const status = query.get("status");
+    const includeArchived = query.get("include_archived") === "true";
+    const archived = query.get("archived") === "true";
+    const matching = clients.filter((client) =>
+      (query.get("exclude_walk_in") !== "true" || client.meta_json?.walk_in !== true) &&
+      (!id || String(client.id) === id) && (!ids || ids.includes(String(client.id))) &&
+      (!exactName || [client.name, client.meta_json?.display_name].some((value) => String(value ?? "").trim().toLowerCase() === exactName)) &&
+      (!status || client.status === status) && (includeArchived || !!client.archived_at === archived) &&
+      (!q || [client.name, client.contact_name, client.email, client.phone, client.status, client.meta_json?.display_name].some((value) => String(value ?? "").toLowerCase().includes(q))),
+    );
+    const limit = Math.min(100, Math.max(1, Number(query.get("limit")) || 25));
+    const offset = Math.max(0, Number(query.get("offset")) || 0);
+    return json({ data: matching.slice(offset, offset + limit), total: matching.length, limit, offset });
+  }
   if (sub === "/clients" && get) return json(clients);
   // One customer's overview (the statement and the sale dialog read credit days from it).
   const clientOverview = /^\/clients\/(\d+)\/overview$/.exec(sub);

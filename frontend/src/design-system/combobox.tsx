@@ -510,6 +510,9 @@ export type RHFComboboxProps<T extends FieldValues> = {
   clearable?: boolean;
   onCreate?: (query: string) => void;
   onValueChange?: (value: string | null) => void;
+  onQueryChange?: (query: string) => void;
+  filterOptions?: boolean;
+  loading?: boolean;
 };
 
 /** Searchable select bound to a string field; an empty/absent form value means "nothing selected". */
@@ -526,6 +529,9 @@ export function RHFCombobox<T extends FieldValues>({
   clearable,
   onCreate,
   onValueChange,
+  onQueryChange,
+  filterOptions,
+  loading,
 }: RHFComboboxProps<T>) {
   return (
     <Controller
@@ -554,6 +560,9 @@ export function RHFCombobox<T extends FieldValues>({
             emptyText={emptyText}
             clearable={clearable}
             onCreate={onCreate}
+            onQueryChange={onQueryChange}
+            filterOptions={filterOptions}
+            loading={loading}
             onValueChange={(next) => {
               field.onChange(next ?? "");
               onValueChange?.(next);

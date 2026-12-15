@@ -18,7 +18,8 @@ import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
-import { useClients, useTaxes } from "../../api/resource-hooks";
+import { useTaxes } from "../../api/resource-hooks";
+import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
@@ -81,14 +82,18 @@ function LinkedSource({
   const { context, organization, modules } = useWorkspace();
   const source = useDocument(workflow === "milestone" ? null : id);
   const taxes = useTaxes();
-  const clients = useClients(
-    workflow === "milestone" && modules.includes("clients"),
-  );
   const project = useQuery({
     queryKey: queryKey(context, "project", projectId),
     queryFn: ({ signal }) =>
       projectsApi.get(store.api, context, projectId, signal),
     enabled: workflow === "milestone",
+    retry: false,
+  });
+  const clientId = project.data?.client_id;
+  const clients = useQuery({
+    queryKey: queryKey(context, "clients", "detail", clientId),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { id: clientId ?? undefined, include_archived: true, limit: 1 }, signal),
+    enabled: workflow === "milestone" && modules.includes("clients") && !!clientId,
     retry: false,
   });
   const milestones = useQuery({
@@ -104,7 +109,7 @@ function LinkedSource({
           project,
           milestones,
           taxes,
-          ...(modules.includes("clients") ? [clients] : []),
+          ...(modules.includes("clients") && clientId ? [clients] : []),
         ]
       : [source, taxes];
   // Freeze initialization for this keyed source lifetime. A refresh cannot replace
@@ -158,7 +163,7 @@ function LinkedSource({
         organization,
         p,
         m,
-        clients.data?.find((c) => c.id === p.client_id),
+        clients.data?.data[0],
       );
       link = (saved) =>
         projectsApi.saveMilestone(

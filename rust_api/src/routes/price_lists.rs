@@ -28,6 +28,8 @@ pub struct PriceListQuery {
     pub q: Option<String>,
     #[serde(default)]
     pub include_archived: bool,
+    #[serde(default)]
+    pub archived_only: bool,
     #[serde(default = "default_page_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -75,6 +77,7 @@ pub async fn list_price_lists(
         ctx.org_id,
         query.q.as_deref(),
         query.include_archived,
+        query.archived_only,
         query.limit.clamp(1, 200),
         query.offset.max(0),
     )

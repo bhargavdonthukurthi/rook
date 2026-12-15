@@ -148,6 +148,12 @@ export type SupplierPaymentPayload = {
 export const supplierResources = ["suppliers", "items", "stock", "reports"] as const;
 
 export const suppliersApi = {
+  archived(api: ApiClient, context: RequestContext, q: string, offset: number) {
+    return api.request(`${orgPath(context)}/suppliers/archived`, {
+      context, query: { q: q.trim() || undefined, offset },
+      schema: z.array(z.object({ id: z.number().int(), name: z.string() })),
+    });
+  },
   list(api: ApiClient, context: RequestContext, search = "") {
     return api.request(`${orgPath(context)}/suppliers`, {
       query: search.trim() ? { search: search.trim() } : undefined,

@@ -1,7 +1,7 @@
 use crate::{auth::OrgContext, db::contract_archives, error::AppError, state::AppState};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use serde_json::Value;
@@ -10,12 +10,13 @@ pub async fn list(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org, kind)): Path<(i64, String)>,
+    Query(query): Query<crate::db::references::ArchiveQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     ctx.require_role(&["owner"])?;
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     Ok(Json(
-        contract_archives::list(&conn, ctx.org_id, &kind).await?,
+        contract_archives::list(&conn, ctx.org_id, &kind, query).await?,
     ))
 }
 async fn set(

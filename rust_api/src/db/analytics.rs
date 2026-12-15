@@ -23,8 +23,11 @@ pub async fn org_currency(conn: &Connection, org_id: i64) -> Result<String, AppE
     Ok(cur)
 }
 
-fn from_minor(minor: i64) -> f64 {
-    (minor as f64) / 100.0
+fn from_minor(minor: i64, currency: &str) -> f64 {
+    crate::db::documents::from_minor(
+        minor,
+        crate::db::documents::currency_exponent(Some(currency)),
+    )
 }
 
 const DASHBOARD_DOCUMENT_COLUMNS: &str = "id, org_id, client_id, project_id, kind, reference, recipient, \
@@ -94,10 +97,10 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
                  (SELECT COUNT(*) FROM invoice_payments WHERE org_id = ?1) AS payments, \
                  (SELECT COUNT(*) FROM project_milestones m JOIN projects p ON p.id = m.project_id WHERE p.org_id = ?1) AS milestones, \
                  (SELECT COALESCE(SUM(e.amount_minor), 0) FROM project_expenses e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?1) AS total_expenses_minor, \
-                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
-                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
-                 COALESCE(SUM(CASE WHEN status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
-                 COALESCE(SUM(CASE WHEN status NOT IN ('draft', 'open', 'pending_approval', 'void') AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
+                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
+                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
+                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
+                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'open', 'pending_approval', 'void') AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
                  FROM documents WHERE org_id = ?1 AND kind = 'invoice'",
                 [LibsqlValue::Integer(org_id)],
             )
@@ -282,10 +285,10 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
                 "cost_minor": cost_m,
                 "profit_minor": prof_m,
                 "currency": currency,
-                "contract_value": from_minor(cv_m),
-                "revenue": from_minor(rev_m),
-                "cost": from_minor(cost_m),
-                "profit": from_minor(prof_m)
+                "contract_value": from_minor(cv_m, &currency),
+                "revenue": from_minor(rev_m, &currency),
+                "cost": from_minor(cost_m, &currency),
+                "profit": from_minor(prof_m, &currency)
             })
         })
         .collect();
@@ -293,13 +296,13 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     Ok(json!({
         "stats": stats,
         "upcoming_retentions": upcoming_retentions,
-        "total_expenses": from_minor(total_expenses_minor),
+        "total_expenses": from_minor(total_expenses_minor, &currency),
         "total_expenses_minor": total_expenses_minor,
         "projects_profitability": profitability,
-        "total_invoiced": from_minor(tot_inv_m),
-        "total_outstanding": from_minor(tot_out_m),
-        "total_retention_locked": from_minor(tot_ret_m),
-        "month_billing": from_minor(month_bill_m),
+        "total_invoiced": from_minor(tot_inv_m, &currency),
+        "total_outstanding": from_minor(tot_out_m, &currency),
+        "total_retention_locked": from_minor(tot_ret_m, &currency),
+        "month_billing": from_minor(month_bill_m, &currency),
         "by_currency": by_currency,
         "recent_documents": recent_documents,
         "invoice_summaries": invoice_summaries,

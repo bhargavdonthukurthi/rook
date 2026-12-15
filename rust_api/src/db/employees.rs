@@ -2506,7 +2506,8 @@ pub async fn import_employees(
                     "field": "row",
                     "message": format!("Invalid employee row: {}", err),
                 }));
-                results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+                results
+                    .push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
                 validated.push(None);
                 continue;
             }

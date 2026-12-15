@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { base, server, memoryStorage, identity } from "../../test/identity-fixtures";
-import { coreOrg } from "../../test/core-fixtures";
+import { coreOrg, coreProject } from "../../test/core-fixtures";
 import { SessionStore } from "../../auth/session";
 import { AuthProvider } from "../../auth/provider";
 import { ToastProvider } from "../../design-system";
@@ -174,7 +174,7 @@ describe("SuppliersPage delete parity", () => {
 });
 
 describe("SupplierDetailPage RecordPage & sensitive masking", () => {
-  async function setupDetail(role: Role = "owner") {
+  async function setupDetail(role: Role = "owner", withProjects = false) {
     server.use(
       http.get(`${base}/auth/me`, () =>
         HttpResponse.json({
@@ -189,7 +189,7 @@ describe("SupplierDetailPage RecordPage & sensitive masking", () => {
         HttpResponse.json({ ...coreOrg, id: Number(params.id) }),
       ),
       http.get(`${base}/organizations/:id/modules`, () =>
-        HttpResponse.json(["suppliers", "inventory", "price_book"]),
+        HttpResponse.json(["suppliers", "inventory", "price_book", ...(withProjects ? ["projects"] : [])]),
       ),
       http.get(`${base}/organizations/:id/items`, () =>
         HttpResponse.json({ data: [], total: 0, limit: 200, offset: 0 }),
@@ -251,7 +251,7 @@ describe("SupplierDetailPage RecordPage & sensitive masking", () => {
       context,
       organization: { ...coreOrg, currency: "AED" } as unknown as Organization,
       role,
-      modules: ["suppliers", "inventory", "price_book"],
+      modules: ["suppliers", "inventory", "price_book", ...(withProjects ? ["projects"] : [])],
     };
 
     const user = userEvent.setup();
@@ -297,4 +297,23 @@ describe("SupplierDetailPage RecordPage & sensitive masking", () => {
     expect(screen.queryByRole("button", { name: "Reveal bank details" })).not.toBeInTheDocument();
     expect(screen.getAllByText(/Only owners and admins can reveal them/i)).toHaveLength(2);
   });
+
+  test("searches projects while recording a purchase bill", async () => {
+    let query = "";
+    server.use(http.get(`${base}/organizations/:id/projects/search`, ({ request }) => {
+      query = new URL(request.url).searchParams.get("q") ?? "";
+      const data = coreProject.name.toLowerCase().includes(query.toLowerCase()) ? [coreProject] : [];
+      return HttpResponse.json({ data, total: data.length, limit: 50, offset: 0 });
+    }));
+    const { user } = await setupDetail("owner", true);
+    await user.click((await screen.findAllByRole("button", { name: "Record purchase bill" }))[0]!);
+    const dialog = screen.getByRole("dialog", { name: "Record purchase bill" });
+    const project = within(dialog).getByRole("combobox", { name: "Link to project (job costing, optional)" });
+    await user.click(project);
+    await user.type(project, "Site");
+    await waitFor(() => expect(query).toBe("Site"));
+    await user.click(await screen.findByRole("option", { name: "Site" }));
+    expect(project).toHaveValue("Site");
+  });
+
 });

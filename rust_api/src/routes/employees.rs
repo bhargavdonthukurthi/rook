@@ -14,10 +14,9 @@ use crate::{
         EmployeeTerminatePayload, archive_employee, delete_compensation, delete_employee,
         delete_employee_document, get_active_compensation, get_employee, get_employee_pii,
         import_employees, list_compensations, list_departments, list_employee_assignments,
-        list_employee_documents,
-        list_employee_leaves, list_employees as db_list_employees, restore_employee,
-        save_compensation, save_employee, save_employee_document, save_employee_leave,
-        terminate_employee, update_leave_status,
+        list_employee_documents, list_employee_leaves, list_employees as db_list_employees,
+        restore_employee, save_compensation, save_employee, save_employee_document,
+        save_employee_leave, terminate_employee, update_leave_status,
     },
     error::AppError,
     state::AppState,
@@ -26,6 +25,39 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct EmployeeListQuery {
     pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ArchivedEmployeesQuery {
+    q: Option<String>,
+    offset: Option<i64>,
+}
+
+pub async fn archived_employees(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<ArchivedEmployeesQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    ctx.require_read()?;
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "employees").await?;
+    let term = query
+        .q
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{term}%");
+    let mut rows = conn.query(
+        "SELECT id, name FROM employees WHERE org_id = ? AND status = 'Archived' AND name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE, id LIMIT 101 OFFSET ?",
+        (ctx.org_id, pattern, query.offset.unwrap_or(0).max(0)),
+    ).await?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().await? {
+        records.push(json!({"id": row.get::<i64>(0)?, "name": row.get::<String>(1)?}));
+    }
+    Ok(Json(records))
 }
 
 #[derive(Debug, Deserialize)]

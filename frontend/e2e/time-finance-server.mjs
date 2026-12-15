@@ -1,6 +1,7 @@
 // Test-only HTTP fixture for built Task 8 UI. Never imported into production.
 import { createServer } from "node:http";
 import { Buffer } from "node:buffer";
+import { recordSearchFixture } from "./record-search-fixture.mjs";
 const { URL, structuredClone } = globalThis;
 const origin = "http://127.0.0.1:4178";
 const employee = {
@@ -242,17 +243,10 @@ createServer(async (req, res) => {
       };
     else if (p.endsWith("/modules")) result = modules;
     else if (p.endsWith("/members")) result = [];
-    else if (p.endsWith("/projects"))
-      result = [
-        {
-          id: 5,
-          org_id: 21,
-          name: "Site",
-          start_date: "2026-01-01",
-          status: "Active",
-          meta_json: {},
-        },
-      ];
+    else if (p.endsWith("/projects") || p.endsWith("/projects/search")) {
+      const rows = [{ id: 5, org_id: 21, name: "Site", start_date: "2026-01-01", status: "Active", meta_json: {} }];
+      result = p.endsWith("/search") ? recordSearchFixture({ url: url.href }, rows) : rows;
+    }
     else if (p.includes("/employees") && !modules.includes("employees")) {
       status = 403;
       result = { detail: "Employees disabled" };

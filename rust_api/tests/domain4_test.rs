@@ -193,7 +193,7 @@ async fn setup_domain4_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 72) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69)",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 76) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 69, 73)",
         (),
     )
     .await
@@ -281,7 +281,7 @@ fn create_auth_token(user_id: i64, _email: &str, secret: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(secret.as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -1858,4 +1858,22 @@ async fn test_suppliers_purchase_bill_restocks_inventory_and_tracks_payable() {
         patched_json["meta_json"]["address_components"]["city"],
         "Bengaluru"
     );
+}
+
+#[tokio::test]
+async fn archived_price_list_search_pages_only_archived_matches() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute("INSERT INTO price_lists (org_id, name, archived_at) VALUES (1, 'Active alpha', NULL), (1, 'Archived alpha', '2026-01-01'), (1, 'Archived beta', '2026-01-01')", ()).await.unwrap();
+    let result =
+        rust_api::db::price_lists::list_price_lists(&conn, 1, Some("alpha"), false, true, 1, 0)
+            .await
+            .unwrap();
+    assert_eq!(result["total"], 1);
+    assert_eq!(result["data"][0]["name"], "Archived alpha");
+    let next = rust_api::db::price_lists::list_price_lists(&conn, 1, None, false, true, 1, 1)
+        .await
+        .unwrap();
+    assert_eq!(next["total"], 2);
+    assert_eq!(next["data"].as_array().unwrap().len(), 1);
 }

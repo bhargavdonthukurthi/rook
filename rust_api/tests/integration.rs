@@ -74,7 +74,7 @@ async fn setup_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, name TEXT NOT NULL,
             contact_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
             address TEXT NOT NULL DEFAULT '', industry TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Active',
+            notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'Active', tax_id TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT NOT NULL DEFAULT (datetime('now')),
             meta_json TEXT NOT NULL DEFAULT '{}'
@@ -154,10 +154,10 @@ async fn setup_test_db() -> AppState {
     conn.execute(
         r#"CREATE TABLE documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER, project_id INTEGER,
-            kind TEXT NOT NULL CHECK(kind IN ('quote','invoice')), reference TEXT, recipient TEXT,
+            kind TEXT NOT NULL CHECK(kind IN ('quote','invoice','credit_note')), credited_document_id INTEGER, reference TEXT, recipient TEXT,
             client_email TEXT NOT NULL DEFAULT '', client_address TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
             issue_date TEXT, due_date TEXT, notes TEXT NOT NULL DEFAULT '', tax_percent REAL NOT NULL DEFAULT 0,
-            items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
+            items_json TEXT NOT NULL DEFAULT '[]', total REAL NOT NULL DEFAULT 0, total_minor INTEGER NOT NULL DEFAULT 0, balance_due REAL NOT NULL DEFAULT 0,
             storage_key TEXT, created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')),
             updated_at TEXT, project TEXT NOT NULL DEFAULT '', payment_terms TEXT NOT NULL DEFAULT '',
             bank_details TEXT NOT NULL DEFAULT '', pdf_layout TEXT NOT NULL DEFAULT 'letterhead',
@@ -509,7 +509,7 @@ fn create_valid_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -534,7 +534,7 @@ fn create_expired_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }

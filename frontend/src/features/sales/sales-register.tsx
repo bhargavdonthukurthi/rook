@@ -24,7 +24,7 @@ import {
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
 import { useCustomerSearch } from "../../api/accounts";
-import { useClients } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
 import {
   SALES_PAGE_SIZE,
   useSales,
@@ -84,7 +84,7 @@ function CustomerFilter({
 }) {
   const [typed, setTyped] = useState("");
   const search = useCustomerSearch(useDebounced(typed, SEARCH_DELAY_MS));
-  const clients = useClients();
+  const clients = useClientSearch(clientId !== null, clientId ?? undefined);
   const options = useMemo<ComboboxOption[]>(() => {
     const list = (search.data?.data ?? []).map(
       (row): ComboboxOption => ({

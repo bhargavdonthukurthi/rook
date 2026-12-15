@@ -1,10 +1,11 @@
 import { beforeAll, afterAll, afterEach, describe, test, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { http, HttpResponse } from "msw";
+import userEvent from "@testing-library/user-event";
 import { base, server, memoryStorage, identity } from "../../test/identity-fixtures";
-import { coreOrg } from "../../test/core-fixtures";
+import { coreOrg, coreClient, coreProject } from "../../test/core-fixtures";
 import { SessionStore } from "../../auth/session";
 import { AuthProvider } from "../../auth/provider";
 import { ToastProvider } from "../../design-system";
@@ -18,7 +19,7 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-async function setup(role: Role = "owner") {
+async function setup(role: Role = "owner", modules = ["invoices", "clients"]) {
   server.use(
     http.get(`${base}/auth/me`, () =>
       HttpResponse.json({
@@ -33,7 +34,7 @@ async function setup(role: Role = "owner") {
       HttpResponse.json({ ...coreOrg, id: Number(params.id) }),
     ),
     http.get(`${base}/organizations/:id/modules`, () =>
-      HttpResponse.json(["invoices", "clients"]),
+      HttpResponse.json(modules),
     ),
     http.get(`${base}/organizations/:id/clients`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/:id/recurring-invoices`, () =>
@@ -74,7 +75,7 @@ async function setup(role: Role = "owner") {
     context,
     organization: { ...coreOrg, currency: "AED" } as unknown as Organization,
     role,
-    modules: ["invoices", "clients"],
+    modules,
   };
 
   render(
@@ -108,4 +109,26 @@ describe("RecurringInvoicesPage ListPage migration", () => {
     expect(screen.queryByRole("button", { name: /Create draft/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Delete Monthly Support Retainer/i })).not.toBeInTheDocument();
   });
+});
+
+
+test("saves a recurring schedule with the selected client and project", async () => {
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/:id/clients/search`, () => HttpResponse.json({ data: [coreClient], total: 1, limit: 50, offset: 0 })),
+    http.get(`${base}/organizations/:id/projects/search`, () => HttpResponse.json({ data: [coreProject], total: 1, limit: 50, offset: 0 })),
+    http.post(`${base}/organizations/:id/recurring-invoices`, async ({ request }) => { saved = await request.json() as Record<string, unknown>; return HttpResponse.json({ data: [] }); }),
+  );
+  const user = userEvent.setup();
+  await setup("owner", ["invoices", "clients", "projects"]);
+  await user.click(await screen.findByRole("button", { name: /New schedule/i }));
+  const dialog = screen.getByRole("dialog");
+  await user.click(within(dialog).getByRole("combobox", { name: "Client" }));
+  await user.click(await screen.findByRole("option", { name: "Legal Client" }));
+  await user.click(within(dialog).getByRole("combobox", { name: "Project (optional)" }));
+  await user.click(await screen.findByRole("option", { name: "Site" }));
+  await user.type(within(dialog).getByLabelText(/^Schedule title/), "Maintenance");
+  await user.type(within(dialog).getByLabelText(/^Unit price/), "100");
+  await user.click(within(dialog).getByRole("button", { name: "Save schedule" }));
+  await waitFor(() => expect(saved).toMatchObject({ client_id: 4, project_id: 5, title: "Maintenance" }));
 });

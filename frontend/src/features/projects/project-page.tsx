@@ -34,7 +34,8 @@ import {
   useTabParam,
 } from "../../design-system";
 import { DetailPage, RecordPage } from "../../layouts";
-import { useClients, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
 import type { Milestone, Expense } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
@@ -96,7 +97,13 @@ export default function ProjectPage() {
     enabled: valid,
     retry: false,
   });
-  const clients = useClients(modules.includes("clients"));
+  const clientId = project.data?.client_id;
+  const clients = useQuery({
+    queryKey: queryKey(context, "clients", "detail", clientId),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { id: clientId ?? undefined, include_archived: true, limit: 1 }, signal),
+    enabled: modules.includes("clients") && !!clientId,
+    retry: false,
+  });
   const [edit, setEdit] = useState(false);
   const [milestone, setMilestone] = useState<Milestone | "new" | null>(null);
   const [expense, setExpense] = useState<Expense | "new" | null>(null);
@@ -324,7 +331,7 @@ export default function ProjectPage() {
         />
       </DetailPage>
     );
-  if (!project.data)
+  if (!project.data || (modules.includes("clients") && !!clientId && clients.isPending))
     return (
       <DetailPage title="Project">
         <LoadingState label="Loading project" />
@@ -332,7 +339,7 @@ export default function ProjectPage() {
     );
   const p = project.data;
   const client = p.client_id
-    ? (clients.data ?? []).find((c) => c.id === p.client_id)
+    ? clients.data?.data[0]
     : undefined;
   const clientLabel = client
     ? clientDisplayName(client)

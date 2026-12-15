@@ -381,7 +381,8 @@ fn make_token(
     encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &EncodingKey::from_secret(config.jwt_secret.as_bytes())
+            .map_err(|e| AppError::Internal(format!("Invalid JWT signing key: {e}")))?,
     )
     .map_err(|e| AppError::Internal(format!("Failed to sign JWT: {}", e)))
 }
@@ -423,7 +424,8 @@ fn decode_token(
 
     let token_data = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &DecodingKey::from_secret(config.jwt_secret.as_bytes())
+            .map_err(|_| AppError::Unauthorized("Invalid or expired token".to_string()))?,
         &validation,
     )
     .map_err(|_| AppError::Unauthorized("Invalid or expired token".to_string()))?;

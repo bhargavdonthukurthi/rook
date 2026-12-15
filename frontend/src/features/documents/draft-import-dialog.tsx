@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { queryKey } from "../../auth/session";
 import { CheckCircle2, FileSpreadsheet, FileUp } from "lucide-react";
 import {
   Badge,
@@ -20,7 +22,8 @@ import {
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
-import { useClients } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
+import { clientsApi } from "../../api/clients";
 import { safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import {
@@ -89,27 +92,6 @@ function tablesFromJobPayload(
   return [primary, ...additional];
 }
 
-function matchClientByName(
-  clients: readonly { id: number; name: string; meta_json?: Record<string, unknown> }[],
-  hint: string,
-): string | null {
-  const needle = hint.trim().toLowerCase();
-  if (!needle) return null;
-  const exact = clients.find(
-    (c) =>
-      c.name.trim().toLowerCase() === needle ||
-      clientDisplayName(c as Parameters<typeof clientDisplayName>[0])
-        .trim()
-        .toLowerCase() === needle,
-  );
-  if (exact) return String(exact.id);
-  const partial = clients.filter((c) => {
-    const name = c.name.trim().toLowerCase();
-    return name.includes(needle) || needle.includes(name);
-  });
-  return partial.length === 1 ? String(partial[0]!.id) : null;
-}
-
 function waitMs(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -140,7 +122,6 @@ export function DraftImportDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
-  const clientsQuery = useClients();
   const invalidateDocuments = useInvalidateDocuments();
   const watcher = useOptionalImportWatcher();
   const toast = useOptionalToast();
@@ -200,6 +181,14 @@ export function DraftImportDialog({
   const [clientChoice, setClientChoice] = useState<string | null | undefined>(
     undefined,
   );
+  const clientsQuery = useClientSearch(true, Number(clientChoice) || undefined);
+  const clientNameHint = typeof job?.parsed_payload?.client_name_hint === "string" ? job.parsed_payload.client_name_hint : null;
+  const exactMatch = useQuery({
+    queryKey: queryKey(context, "clients", "import-exact", clientNameHint),
+    queryFn: ({ signal }) => clientsApi.search(store.api, context, { exact_name: clientNameHint ?? "", limit: 2 }, signal),
+    enabled: phase === "ready" && clientChoice === undefined && !!clientNameHint?.trim(),
+    retry: false,
+  });
   const [reference, setReference] = useState(() => {
     const hint = initialReady?.parsed_payload?.reference_hint;
     return typeof hint === "string" ? hint.trim() : "";
@@ -226,7 +215,11 @@ export function DraftImportDialog({
     return () => owner.abort();
   }, []);
 
-  const clients = useMemo(() => clientsQuery.data ?? [], [clientsQuery.data]);
+  const clients = useMemo(() => {
+    const rows = clientsQuery.data;
+    const exact = exactMatch.data?.total === 1 ? exactMatch.data.data[0] : undefined;
+    return exact && !rows.some((row) => row.id === exact.id) ? [exact, ...rows] : rows;
+  }, [clientsQuery.data, exactMatch.data]);
   const clientOptions = useMemo(
     () =>
       clients.map((c) => ({
@@ -251,10 +244,6 @@ export function DraftImportDialog({
     typeof job?.parsed_payload?.extraction_status === "string"
       ? job.parsed_payload.extraction_status
       : null;
-  const clientNameHint =
-    typeof job?.parsed_payload?.client_name_hint === "string"
-      ? job.parsed_payload.client_name_hint
-      : null;
   const reportedTotalMinor = (() => {
     const rec = job?.parsed_payload?.reconciliation;
     if (!rec || typeof rec !== "object") return null;
@@ -266,12 +255,7 @@ export function DraftImportDialog({
       ? reportedTotalMinor === grandTotalMinor
       : null;
 
-  const autoMatchedClientId = useMemo(() => {
-    if (phase !== "ready" || !clientNameHint || clients.length === 0) {
-      return null;
-    }
-    return matchClientByName(clients, clientNameHint);
-  }, [clientNameHint, clients, phase]);
+  const autoMatchedClientId = exactMatch.data?.total === 1 ? String(exactMatch.data.data[0]?.id ?? "") || null : null;
   const clientId =
     clientChoice === undefined ? autoMatchedClientId : clientChoice;
 
@@ -306,13 +290,6 @@ export function DraftImportDialog({
         ) {
           setMarkPaymentApp(true);
         }
-        const hint = payload.client_name_hint;
-        if (typeof hint === "string" && hint.trim()) {
-          const matchedId = matchClientByName(clients, hint);
-          if (matchedId) {
-            setClientChoice((prev) => (prev === undefined ? matchedId : prev));
-          }
-        }
       }
 
       const extracted = tablesFromJobPayload(payload);
@@ -320,7 +297,7 @@ export function DraftImportDialog({
       setReconciliation(buildChecksFromTables(extracted, effectiveCurrency));
       setPhase("ready");
     },
-    [capabilities.progressiveInvoices, clients, currencyCodes, defaultCurrency, kind],
+    [capabilities.progressiveInvoices, currencyCodes, defaultCurrency, kind],
   );
 
   // Register initialJob once if provided (state was initialized synchronously above).
@@ -599,6 +576,10 @@ export function DraftImportDialog({
 
   async function handleCreateDraft() {
     if (phase !== "ready" || submitting) return;
+    if (exactMatch.isFetching || (clientId && !clients.some((client) => String(client.id) === clientId))) {
+      setError("The selected client is still loading. Please try again.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
@@ -741,7 +722,7 @@ export function DraftImportDialog({
           )}
           <Button
             type="button"
-            disabled={phase !== "ready" || submitting}
+            disabled={phase !== "ready" || submitting || exactMatch.isFetching || (!!clientId && !clients.some((client) => String(client.id) === clientId))}
             onClick={() => void handleCreateDraft()}
           >
             {submitting ? "Creating draft..." : `Create ${noun} draft`}
@@ -957,6 +938,11 @@ export function DraftImportDialog({
             <Separator />
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {exactMatch.isError && clientChoice === undefined && (
+                <InlineAlert tone="error" action={<Button variant="secondary" size="sm" onClick={() => void exactMatch.refetch()}>Try again</Button>}>
+                  Could not match the detected client. Choose one manually or try again.
+                </InlineAlert>
+              )}
               <FormField
                 label="Client (optional)"
                 hint={
@@ -969,6 +955,9 @@ export function DraftImportDialog({
                   options={clientOptions}
                   value={clientId}
                   onValueChange={(next) => setClientChoice(next)}
+                  onQueryChange={clientsQuery.setQuery}
+                  filterOptions={false}
+                  loading={clientsQuery.isFetching}
                   placeholder={
                     clientsQuery.isPending
                       ? "Loading clients..."

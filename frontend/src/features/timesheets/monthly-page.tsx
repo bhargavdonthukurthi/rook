@@ -8,6 +8,7 @@ import {
   BulkActionBar,
   Button,
   ButtonGroup,
+  Combobox,
   DateText,
   FilterField,
   FormDialog,
@@ -39,7 +40,7 @@ import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { useEmployees } from "../employees/public";
-import { useProjects } from "../../api/resource-hooks";
+import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
 import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../../api/write-recovery";
@@ -139,7 +140,7 @@ export function MonthlyTimesheets({
     { start_date: range.start, end_date: range.end },
     rosterEnabled,
   );
-  const projects = useProjects(modules.includes("projects"));
+  const projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined);
   const ready =
     !query.isPending &&
     !query.isError &&
@@ -323,20 +324,18 @@ export function MonthlyTimesheets({
           />
           <div className="timesheets-filters">
             <FilterField label="Project">
-              <Select
-                value={project}
-                onChange={(event) => {
-                  setProject(event.target.value);
-                  resetScope();
-                }}
-              >
-                <option value="">All projects</option>
-                {(projects.data ?? []).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                aria-label="Project"
+                value={project || null}
+                onValueChange={(value) => { setProject(value ?? ""); resetScope(); }}
+                options={projects.data.map((item) => ({ value: String(item.id), label: item.name }))}
+                placeholder="All projects"
+                clearable
+                onQueryChange={projects.setQuery}
+                filterOptions={false}
+                loading={projects.isFetching}
+                emptyText={projects.isError ? "Could not load projects." : "No matching projects."}
+              />
             </FilterField>
             <FilterField label="Status">
               <Select
@@ -435,7 +434,7 @@ export function MonthlyTimesheets({
             standards={orgStandards}
             rows={rows}
             leaves={leaves.data ?? []}
-            loading={query.isPending || (rosterEnabled && roster.isPending)}
+            loading={query.isPending || (rosterEnabled && roster.isPending) || (modules.includes("projects") && projects.isPending)}
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => {
               void query.refetch();
@@ -456,7 +455,7 @@ export function MonthlyTimesheets({
           selectedEmployeeIds={selectedIds}
           onSelectedEmployeeIdsChange={setSelectedIds}
           onReview={setDetail}
-          loading={query.isPending || (rosterEnabled && roster.isPending)}
+          loading={query.isPending || (rosterEnabled && roster.isPending) || (modules.includes("projects") && projects.isPending)}
           error={
             query.isError
               ? safeMessage(query.error)

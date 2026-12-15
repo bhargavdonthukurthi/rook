@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
   Button,
+  Combobox,
   DateText,
   Dialog,
   FormField,
@@ -12,7 +13,7 @@ import {
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { useClients } from "../../api/resource-hooks";
+import { useClientSearch } from "../../api/record-search";
 import { paymentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { useDocuments, useInvalidateDocuments } from "./hooks";
@@ -37,11 +38,11 @@ export function AllocatePaymentDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const invalidate = useInvalidateDocuments();
-  const clientsQuery = useClients();
   const invoicesQuery = useDocuments("invoice", open);
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const clientId = defaultClientId ? String(defaultClientId) : selectedClientId;
+  const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
   const [totalAmount, setTotalAmount] = useState("");
   const [paymentDate, setPaymentDate] = useState(calendarToday());
   const [method, setMethod] = useState<string>(paymentMethods[0] ?? "Bank Transfer");
@@ -157,21 +158,18 @@ export function AllocatePaymentDialog({
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Client" required>
-            <Select
-              value={clientId}
-              onChange={(e) => {
-                setSelectedClientId(e.target.value);
-                setAllocMap({});
-              }}
+            <Combobox
+              aria-label="Client"
+              value={clientId || null}
+              onValueChange={(value) => { setSelectedClientId(value ?? ""); setAllocMap({}); }}
+              options={clientsQuery.data.map((client) => ({ value: String(client.id), label: client.name }))}
+              onQueryChange={clientsQuery.setQuery}
+              filterOptions={false}
+              loading={clientsQuery.isFetching}
+              emptyText={clientsQuery.isError ? "Clients could not be loaded." : "No matching clients"}
+              placeholder="Search clients"
               disabled={busy || Boolean(defaultClientId)}
-            >
-              <option value="">Choose client...</option>
-              {(clientsQuery.data ?? []).map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            />
           </FormField>
           <FormField label={`Total received (${currency})`} required>
             <Input

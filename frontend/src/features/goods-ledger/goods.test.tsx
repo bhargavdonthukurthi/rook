@@ -639,13 +639,20 @@ test("a long customer list is searched by typing, in the filter and when receivi
     http.get(`${base}/organizations/:id/clients`, () =>
       HttpResponse.json(customers),
     ),
+    http.get(`${base}/organizations/:id/clients/search`, ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const q = (params.get("q") ?? "").toLowerCase();
+      const id = params.get("id");
+      const matches = customers.filter((customer) => (!id || String(customer.id) === id) && customer.name.toLowerCase().includes(q));
+      return HttpResponse.json({ data: matches.slice(0, 50), total: matches.length, limit: 50, offset: 0 });
+    }),
   );
   await queryClient.invalidateQueries();
 
   const filter = screen.getByLabelText("Customer");
   await waitFor(async () => {
     await user.click(filter);
-    expect(await screen.findAllByRole("option")).toHaveLength(200);
+    expect(await screen.findAllByRole("option")).toHaveLength(50);
     await user.keyboard("{Escape}");
   });
   await searchAndChoose(user, filter, "0431", "Customer 0431");
@@ -657,9 +664,8 @@ test("a long customer list is searched by typing, in the filter and when receivi
   const customer = within(dialog).getByRole("combobox", { name: /Customer/ });
   await user.click(customer);
   await user.type(customer, "0500");
-  const options = await screen.findAllByRole("option");
-  expect(options).toHaveLength(1);
-  await user.click(options[0]!);
+  const option = await screen.findByRole("option", { name: /Customer 0500/ });
+  await user.click(option);
   await user.type(within(dialog).getByLabelText(/^Description/), "Parcel");
   await user.type(within(dialog).getByLabelText(/^Quantity/), "1");
   await user.click(

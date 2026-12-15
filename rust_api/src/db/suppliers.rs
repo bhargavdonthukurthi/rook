@@ -317,8 +317,11 @@ pub async fn list_suppliers(
         let mut obj = row_to_json(&row)?;
         let sid = obj["id"].as_i64().unwrap_or(0);
         let paid_pool = obj["total_paid_minor"].as_i64().unwrap_or(0).max(0);
-        let (overdue_minor, overdue_bill_count) =
-            compute_fifo_overdue(&bills_by_supplier.remove(&sid).unwrap_or_default(), paid_pool, &today_str);
+        let (overdue_minor, overdue_bill_count) = compute_fifo_overdue(
+            &bills_by_supplier.remove(&sid).unwrap_or_default(),
+            paid_pool,
+            &today_str,
+        );
         if let Some(map) = obj.as_object_mut() {
             map.insert("overdue_minor".to_string(), json!(overdue_minor));
             map.insert("overdue_bill_count".to_string(), json!(overdue_bill_count));
@@ -502,10 +505,7 @@ pub async fn get_supplier_statement(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let overdue = unpaid > 0
-            && due_date
-                .as_deref()
-                .is_some_and(|d| d < today_str.as_str());
+        let overdue = unpaid > 0 && due_date.as_deref().is_some_and(|d| d < today_str.as_str());
         if overdue {
             overdue_minor += unpaid;
             overdue_bill_count += 1;
@@ -1431,7 +1431,9 @@ pub async fn import_suppliers(
                         "field": "payment_terms_days",
                         "message": "Payment terms must be an integer between 0 and 365",
                     }));
-                    results.push(json!({ "index": idx, "action": "error", "supplier_id": Value::Null }));
+                    results.push(
+                        json!({ "index": idx, "action": "error", "supplier_id": Value::Null }),
+                    );
                     validated.push(None);
                     continue;
                 }
@@ -1439,7 +1441,9 @@ pub async fn import_suppliers(
             _ => 30,
         };
         let license_exp = get_str(r, "trade_license_expiry");
-        if !license_exp.is_empty() && chrono::NaiveDate::parse_from_str(&license_exp, "%Y-%m-%d").is_err() {
+        if !license_exp.is_empty()
+            && chrono::NaiveDate::parse_from_str(&license_exp, "%Y-%m-%d").is_err()
+        {
             errors.push(json!({
                 "index": idx,
                 "field": "trade_license_expiry",
@@ -1515,7 +1519,9 @@ pub async fn import_suppliers(
             .trim()
             .to_lowercase();
         let meta_val = match j.get("meta_json") {
-            Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({})),
+            Some(Value::String(s)) => {
+                serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!({}))
+            }
             Some(v) if v.is_object() => v.clone(),
             _ => json!({}),
         };
@@ -1606,8 +1612,12 @@ pub async fn import_suppliers(
                 continue;
             }
             if let Some(tx) = tx_opt.as_ref() {
-                let prev = existing_meta.get(&eid).cloned().unwrap_or_else(|| json!({}));
-                let merged = crate::db::merge_meta_patch(Some(&prev), Some(&build_meta_patch()), &[]);
+                let prev = existing_meta
+                    .get(&eid)
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let merged =
+                    crate::db::merge_meta_patch(Some(&prev), Some(&build_meta_patch()), &[]);
                 tx.execute(
                     "UPDATE suppliers SET name=?, phone=?, email=?, tax_id=?, payment_terms_days=?, \
                      address=?, notes=?, status=?, meta_json=?, updated_at=datetime('now') \

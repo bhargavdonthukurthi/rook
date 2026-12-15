@@ -298,7 +298,7 @@ async fn setup_domain6_test_db() -> AppState {
     conn.execute(
         r#"CREATE TABLE documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER,
-            project_id INTEGER, kind TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '',
+            project_id INTEGER, kind TEXT NOT NULL, credited_document_id INTEGER, reference TEXT NOT NULL DEFAULT '',
             recipient TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'draft', issue_date TEXT NOT NULL, due_date TEXT,
             tax_percent REAL NOT NULL DEFAULT 0, project TEXT NOT NULL DEFAULT '',
@@ -368,7 +368,7 @@ async fn setup_domain6_test_db() -> AppState {
     .await
     .unwrap();
     conn.execute(
-        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 72) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v != 66",
+        "WITH RECURSIVE versions(v) AS (VALUES(1) UNION ALL SELECT v + 1 FROM versions WHERE v < 76) INSERT INTO schema_migrations(version) SELECT v FROM versions WHERE v NOT IN (66, 73)",
         (),
     )
     .await

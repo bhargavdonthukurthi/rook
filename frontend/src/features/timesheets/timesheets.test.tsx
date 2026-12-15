@@ -214,7 +214,7 @@ test("a week the server rejects saves nothing, keeps the typed hours and saves o
   expect(within(dialog).queryByText(/Some entries failed/)).not.toBeInTheDocument();
   expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("4");
   expect(within(dialog).getByLabelText("Site Wed hours")).toHaveValue("5");
-  expect(within(dialog).getByRole("button", { name: "Save Timesheet" })).toBeEnabled();
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save Timesheet" })).toBeEnabled());
   failDay = "";
   await user.click(
     within(dialog).getByRole("button", { name: "Save Timesheet" }),
@@ -815,6 +815,18 @@ test("week dialog worker and project pickers are searchable for long lists", asy
     ),
   );
   const { user } = await openWeek();
+  let projectSearch = "";
+  server.use(http.get(`${base}/organizations/:org/projects/search`, ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const q = (params.get("q") ?? "").toLowerCase();
+    if (q) projectSearch = q;
+    const projects = [
+      { id: 5, org_id: 21, name: "Site", status: "Active", start_date: "2026-10-10", meta_json: {} },
+      { id: 6, org_id: 21, name: "Harbour Tower", status: "Active", start_date: "2026-10-10", meta_json: {} },
+    ];
+    const data = projects.filter((project) => (!params.get("id") || String(project.id) === params.get("id")) && project.name.toLowerCase().includes(q));
+    return HttpResponse.json({ data, total: data.length, limit: 50, offset: 0 });
+  }));
   await user.click(await screen.findByRole("button", { name: /log week timesheet/i }));
   const dialog = within(screen.getByRole("dialog"));
   await searchAndChoose(user, dialog.getByLabelText("Worker *"), "0250", "Crew Member 0250");
@@ -823,4 +835,6 @@ test("week dialog worker and project pickers are searchable for long lists", asy
   expect(shownOption(siteCell)).toBe("Site");
   await searchAndChoose(user, siteCell, "harb", "Harbour Tower");
   expect(shownOption(siteCell)).toBe("Harbour Tower");
+  expect(projectSearch).toBe("harb");
+  expect((await dialog.findAllByLabelText(/^Harbour Tower.*Mon hours$/)).length).toBeGreaterThan(0);
 });

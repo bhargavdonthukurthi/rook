@@ -16,7 +16,7 @@ import {
   type ComboboxOption,
 } from "../../../design-system";
 import { safeMessage } from "../../../api/errors";
-import type { Client } from "../../../api/resource-schemas";
+import type { useClientSearch } from "../../../api/record-search";
 import {
   knownVariablesForTemplate,
   variablesForSchemaKind,
@@ -45,7 +45,7 @@ export interface ComposeFormProps {
   /** The template a saved letter was written on, shown under the select. */
   writtenOn: string;
   employees: UseQueryResult<Employee[]>;
-  clients: UseQueryResult<Client[]>;
+  clients: ReturnType<typeof useClientSearch>;
   employeesEnabled: boolean;
   clientsEnabled: boolean;
   onPickTemplate: (key: string) => void;
@@ -217,6 +217,9 @@ export function ComposeFormPane(props: ComposeFormProps) {
                 placeholder={props.clients.isPending ? "Loading customers..." : "Search customers"}
                 disabled={props.clients.isPending}
                 emptyText="No customers match"
+                onQueryChange={props.clients.setQuery}
+                filterOptions={false}
+                loading={props.clients.isFetching}
                 clearable
                 clearLabel="Clear customer"
                 onValueChange={props.onPickClient}

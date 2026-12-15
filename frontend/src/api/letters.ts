@@ -49,6 +49,7 @@ export type LetterListParams = {
   clientId?: number;
   letterType?: string;
   q?: string;
+  archived?: boolean;
   limit?: number;
   offset?: number;
 };
@@ -79,6 +80,7 @@ export const lettersApi = {
         client_id: params.clientId,
         letter_type: params.letterType || undefined,
         q: params.q?.trim() || undefined,
+        archived: params.archived,
         limit: params.limit,
         offset: params.offset,
       },

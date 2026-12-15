@@ -2,7 +2,7 @@ import { useState } from "react";
 import { InlineAlert } from "../../design-system";
 import { useDocumentTemplates } from "../../api/document-templates";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
-import { useClients } from "../../api/resource-hooks";
+import { clientsApi } from "../../api/clients";
 import { salesApi, type SaleDetail } from "../../api/sales";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -36,10 +36,17 @@ export function useSaleReceipt() {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const { library } = useDocumentTemplates();
-  const clients = useClients();
   const pdf = usePdfPreview();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+
+  async function loadClient(id: number) {
+    const result = await clientsApi.search(store.api, context, { id, include_archived: true, limit: 1 });
+    if (!store.isCurrent(context)) throw new Error("Workspace changed.");
+    const client = result.data[0];
+    if (!client) throw new Error("Customer is unavailable.");
+    return client;
+  }
 
   async function showSale(sale: SaleDetail, size: ReceiptSize = "a4") {
     if (!hasReceipt(sale)) {
@@ -49,7 +56,7 @@ export function useSaleReceipt() {
     const payment = paymentEntry(sale);
     const hasPayment = payment && payment.status === "active" && payment.amount_minor > 0;
     const settledMinor = hasPayment ? payment.amount_minor : (sale.settled_minor ?? 0);
-    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const client = await loadClient(sale.client_id);
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
     const currency = sale.currency || organization.currency;
@@ -106,7 +113,7 @@ export function useSaleReceipt() {
     settled: SaleDetail["settled_by"][number],
     size: ReceiptSize = "a4",
   ) {
-    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const client = await loadClient(sale.client_id);
     const name = sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
     const currency = sale.currency || organization.currency;
@@ -199,7 +206,7 @@ export function useSaleReceipt() {
       setError("This sale is void and has no delivery challan.");
       return;
     }
-    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const client = await loadClient(sale.client_id);
     const name =
       sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
@@ -273,7 +280,7 @@ export function useSaleReceipt() {
   }
 
   async function shareWhatsApp(sale: SaleDetail) {
-    const client = clients.data?.find((c) => c.id === sale.client_id);
+    const client = await loadClient(sale.client_id);
     const name =
       sale.client_name || client?.name || `Customer ${sale.client_id}`;
     const phone = client?.phone ?? "";
@@ -324,7 +331,8 @@ export function useSaleReceipt() {
     show,
     showSale: async (sale: SaleDetail, size: ReceiptSize) => {
       setError("");
-      await showSale(sale, size);
+      try { await showSale(sale, size); }
+      catch (failure) { if (store.isCurrent(context) && !isAbort(failure)) setError("The receipt could not be prepared. Please try again."); }
     },
     showPayment: async (
       sale: SaleDetail,
@@ -332,7 +340,8 @@ export function useSaleReceipt() {
       size: ReceiptSize = "a5",
     ) => {
       setError("");
-      await showPayment(sale, settled, size);
+      try { await showPayment(sale, settled, size); }
+      catch (failure) { if (store.isCurrent(context) && !isAbort(failure)) setError("The receipt could not be prepared. Please try again."); }
     },
     showChallan,
     showChallanById,

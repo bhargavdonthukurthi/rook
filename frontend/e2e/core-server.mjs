@@ -4,6 +4,7 @@ const { Request, Headers, Response } = globalThis;
 import { URL } from "node:url";
 import { Buffer } from "node:buffer";
 import { getResponse, http, HttpResponse } from "msw";
+import { recordSearchFixture } from "./record-search-fixture.mjs";
 const base = "http://127.0.0.1:4181/api/v1";
 const tokens = {
   access_token: "browser-access",
@@ -84,6 +85,8 @@ const handlers = [
       });
     },
   ),
+  http.get(`${base}/organizations/:id/clients/search`, ({ request }) => HttpResponse.json(recordSearchFixture(request, [client]))),
+  http.get(`${base}/organizations/:id/projects/search`, ({ request }) => HttpResponse.json(recordSearchFixture(request, [project]))),
   http.get(`${base}/organizations/:id/clients`, () =>
     HttpResponse.json([client]),
   ),

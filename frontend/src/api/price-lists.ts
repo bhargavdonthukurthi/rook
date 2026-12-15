@@ -147,6 +147,7 @@ export const PRICE_BATCH_SIZE = 500;
 
 export type PriceListParams = {
   include_archived?: boolean;
+  archived_only?: boolean;
   q?: string;
   limit?: number;
   offset?: number;

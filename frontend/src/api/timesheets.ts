@@ -46,8 +46,8 @@ export const myTimesheetsApi = {
 export const weekApiFor = (role: string) =>
   role === "employee" ? myTimesheetsApi : timesheetsApi;
 export const timesheetsApi = {
-  archived: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
-    a.request(`${path(c)}/archived`, { context: c, signal, schema: z.array(z.object({ id: z.number().int(), work_date: z.string(), employee_name: z.string(), total_hours: z.number(), status: z.string(), invoice_id: z.number().nullish() })) }),
+  archived: (a: ApiClient, c: RequestContext, params?: { q?: string; limit?: number; offset?: number }, signal?: AbortSignal) =>
+    a.request(`${path(c)}/archived`, { context: c, signal, query: params, schema: z.array(z.object({ id: z.number().int(), work_date: z.string(), employee_name: z.string(), total_hours: z.number(), status: z.string(), invoice_id: z.number().nullish() })) }),
   archive: (a: ApiClient, c: RequestContext, id: number) =>
     a.request(`${path(c, id)}/archive`, { context: c, method: "POST", schema: timesheetSchema, refresh: false }),
   restore: (a: ApiClient, c: RequestContext, id: number) =>

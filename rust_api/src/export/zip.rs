@@ -196,8 +196,8 @@ impl StreamingZipWriter {
             self.write_raw(&cd).await?;
         }
 
-        let cd_size = u32::try_from(self.offset.saturating_sub(u64::from(cd_offset)))
-            .unwrap_or(u32::MAX);
+        let cd_size =
+            u32::try_from(self.offset.saturating_sub(u64::from(cd_offset))).unwrap_or(u32::MAX);
         let count = u16::try_from(records.len()).unwrap_or(u16::MAX);
 
         let mut eocd = Vec::with_capacity(22);
@@ -248,10 +248,7 @@ impl ZipEntryDeflater {
         Ok(())
     }
 
-    pub async fn finish(
-        mut self,
-        writer: &mut StreamingZipWriter,
-    ) -> Result<(), io::Error> {
+    pub async fn finish(mut self, writer: &mut StreamingZipWriter) -> Result<(), io::Error> {
         let mut out = [0_u8; DEFLATE_SCRATCH_BYTES];
         loop {
             let before_out = self.compress.total_out();

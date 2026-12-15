@@ -696,77 +696,34 @@ pub fn check_transition(
     )))
 }
 
-pub async fn get_paid_minor(db: &Connection, org_id: i64, invoice_id: i64) -> i64 {
-    let check = db.prepare("SELECT 1 FROM invoice_payments LIMIT 1").await;
-    if check.is_err() {
-        return 0;
-    }
-    let stmt = match db
-        .prepare(
-            "SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM invoice_payments WHERE org_id = ? AND invoice_id = ?",
-        )
-        .await
-    {
-        Ok(s) => s,
-        Err(_) => return 0,
-    };
-    match stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(invoice_id),
-        ])
-        .await
-    {
-        Ok(mut rows) => {
-            if let Ok(Some(row)) = rows.next().await {
-                if let Ok(j) = row_to_json(&row) {
-                    j.get("paid").and_then(|v| v.as_i64()).unwrap_or(0)
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        }
-        Err(_) => 0,
-    }
+/// Financial aggregates must fail closed when a database read fails.
+async fn invoice_aggregate(
+    db: &Connection,
+    sql: &str,
+    args: Vec<LibsqlValue>,
+) -> Result<i64, AppError> {
+    let mut rows = db.query(sql, args).await?;
+    let row = rows
+        .next()
+        .await?
+        .ok_or_else(|| AppError::Internal("Financial aggregate returned no row".into()))?;
+    Ok(row.get::<i64>(0)?)
 }
 
-pub async fn get_credited_minor(db: &Connection, org_id: i64, invoice_id: i64) -> i64 {
-    let check = db
-        .prepare("SELECT credited_document_id FROM documents LIMIT 1")
-        .await;
-    if check.is_err() {
-        return 0;
-    }
-    let stmt = match db
-        .prepare(
-            "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status = 'approved'",
-        )
-        .await
-    {
-        Ok(s) => s,
-        Err(_) => return 0,
-    };
-    match stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(invoice_id),
-        ])
-        .await
-    {
-        Ok(mut rows) => {
-            if let Ok(Some(row)) = rows.next().await {
-                row_to_json(&row)
-                    .ok()
-                    .and_then(|j| j.get("credited").and_then(|v| v.as_i64()))
-                    .unwrap_or(0)
-            } else {
-                0
-            }
-        }
-        Err(_) => 0,
-    }
+pub async fn get_paid_minor(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+) -> Result<i64, AppError> {
+    invoice_aggregate(db, "SELECT COALESCE(SUM(amount_minor), 0) FROM invoice_payments WHERE org_id = ? AND invoice_id = ?", vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)]).await
+}
+
+pub async fn get_credited_minor(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+) -> Result<i64, AppError> {
+    invoice_aggregate(db, "SELECT COALESCE(SUM(total_minor), 0) FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status = 'approved'", vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)]).await
 }
 
 pub async fn get_total_active_credit_minor(
@@ -774,35 +731,20 @@ pub async fn get_total_active_credit_minor(
     org_id: i64,
     invoice_id: i64,
     exclude_doc_id: Option<i64>,
-) -> i64 {
-    let check = db
-        .prepare("SELECT credited_document_id FROM documents LIMIT 1")
-        .await;
-    if check.is_err() {
-        return 0;
-    }
+) -> Result<i64, AppError> {
     let sql = if exclude_doc_id.is_some() {
-        "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void' AND id != ?"
+        "SELECT COALESCE(SUM(total_minor), 0) FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void' AND id != ?"
     } else {
-        "SELECT COALESCE(SUM(total_minor), 0) AS credited FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void'"
+        "SELECT COALESCE(SUM(total_minor), 0) FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status != 'void'"
     };
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Integer(invoice_id),
     ];
-    if let Some(ex) = exclude_doc_id {
-        args.push(LibsqlValue::Integer(ex));
+    if let Some(id) = exclude_doc_id {
+        args.push(LibsqlValue::Integer(id));
     }
-    if let Ok(stmt) = db.prepare(sql).await
-        && let Ok(mut rows) = stmt.query(args).await
-        && let Ok(Some(row)) = rows.next().await
-    {
-        return row_to_json(&row)
-            .ok()
-            .and_then(|j| j.get("credited").and_then(|v| v.as_i64()))
-            .unwrap_or(0);
-    }
-    0
+    invoice_aggregate(db, sql, args).await
 }
 
 pub fn derive_invoice_state_with_credit(
@@ -1303,8 +1245,10 @@ pub async fn list_by_org_and_kind_paginated(
     offset: Option<i64>,
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
-    list_by_org_and_kind_filtered(db, org_id, kind, client_id, None, None, limit, offset, summary)
-        .await
+    list_by_org_and_kind_filtered(
+        db, org_id, kind, client_id, None, None, limit, offset, summary,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2010,8 +1954,14 @@ pub async fn save_document_with_modules(
                     )
                 });
             let active_credits =
-                get_total_active_credit_minor(db, org_id, orig_id, document_id).await;
-            if status != "void" && active_credits + b.total > orig_total_minor {
+                get_total_active_credit_minor(db, org_id, orig_id, document_id).await?;
+            if status != "void"
+                && active_credits.checked_add(b.total).ok_or_else(|| {
+                    AppError::UnprocessableEntity(
+                        "Credit total exceeds the maximum allowed limit".into(),
+                    )
+                })? > orig_total_minor
+            {
                 return Err(AppError::UnprocessableEntity(
                     "Credit note total exceeds remaining creditable balance on the invoice"
                         .to_string(),
@@ -2114,7 +2064,7 @@ pub async fn save_document_with_modules(
 
     let paid_minor = if let Some(id) = document_id {
         if payload.kind == "invoice" {
-            get_paid_minor(db, org_id, id).await
+            get_paid_minor(db, org_id, id).await?
         } else {
             0
         }
@@ -2123,7 +2073,7 @@ pub async fn save_document_with_modules(
     };
     let credited_minor = if let Some(id) = document_id {
         if payload.kind == "invoice" {
-            get_credited_minor(db, org_id, id).await
+            get_credited_minor(db, org_id, id).await?
         } else {
             0
         }
@@ -2759,8 +2709,8 @@ pub async fn sync_credited_invoice_balance(
         .get("retention_amount_minor")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    let paid_minor = get_paid_minor(db, org_id, invoice_id).await;
-    let credited_minor = get_credited_minor(db, org_id, invoice_id).await;
+    let paid_minor = get_paid_minor(db, org_id, invoice_id).await?;
+    let credited_minor = get_credited_minor(db, org_id, invoice_id).await?;
     let (balance_minor, new_status) = derive_invoice_state_with_credit(
         total_minor,
         retention_minor,
@@ -3026,7 +2976,7 @@ pub async fn set_document_status(
     }
 
     let paid_minor = if kind == "invoice" {
-        get_paid_minor(db, org_id, document_id).await
+        get_paid_minor(db, org_id, document_id).await?
     } else {
         0
     };
@@ -3170,7 +3120,7 @@ pub async fn document_transitions(
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
     let paid_minor = if kind == "invoice" {
-        get_paid_minor(db, org_id, document_id).await
+        get_paid_minor(db, org_id, document_id).await?
     } else {
         0
     };

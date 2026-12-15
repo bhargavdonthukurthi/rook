@@ -707,26 +707,58 @@ pub async fn add_member(
         display_name.trim().to_string()
     };
 
-    let mut user_rows = db
+    // Hash outside the write transaction, then re-read the account and permissions inside it.
+    let mut rows = db
         .query(
-            "SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",
             [LibsqlValue::Text(clean_email.clone())],
         )
         .await?;
-
-    let existing_user = if let Some(r) = user_rows.next().await? {
-        Some(row_to_json(&r)?)
-    } else {
+    let exists = rows.next().await?.is_some();
+    drop(rows);
+    let password_hash = if exists {
         None
+    } else {
+        let raw_password = password
+            .filter(|p| !p.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                let mut bytes = [0u8; 16];
+                rand::thread_rng().fill(&mut bytes);
+                base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
+            });
+        static HASH_SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+            std::sync::OnceLock::new();
+        let permit = HASH_SLOTS
+            .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| AppError::Internal(format!("Password hashing unavailable: {e}")))?;
+        Some(
+            tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                bcrypt::hash(raw_password, bcrypt::DEFAULT_COST)
+            })
+            .await
+            .map_err(|e| AppError::Internal(format!("Password hashing task failed: {e}")))?
+            .map_err(|e| AppError::Internal(format!("Failed to hash password: {e}")))?,
+        )
     };
-
-    let user_id = if let Some(u) = existing_user {
-        let uid = u.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        drop(user_rows);
-        let tx = db
-            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-            .await?;
-        let live_role = current_manager_role(&tx, org_id, invited_by, is_super_admin).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let live_role = current_manager_role(&tx, org_id, invited_by, is_super_admin).await?;
+    check_role_grant(&live_role, role)?;
+    let mut rows = tx
+        .query(
+            "SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",
+            [LibsqlValue::Text(clean_email.clone())],
+        )
+        .await?;
+    let existing = rows.next().await?.map(|r| r.get::<i64>(0)).transpose()?;
+    drop(rows);
+    let user_id = if let Some(uid) = existing {
         let target = check_member_change(&tx, org_id, &live_role, uid, Some(role), false).await?;
         if target.is_some() {
             tx.execute(
@@ -750,19 +782,11 @@ pub async fn add_member(
             )
             .await?;
         }
-        crate::db::events::emit_event(
-            &tx,
-            org_id,
-            "org.member_added",
-            "users",
-            uid,
-            Some(&json!({ "role": role })),
-            Some(invited_by),
-        )
-        .await?;
-        tx.commit().await?;
         uid
     } else {
+        let hash = password_hash.ok_or_else(|| {
+            AppError::Conflict("Account changed while adding the member. Try again.".into())
+        })?;
         let base: String = clean_email
             .split('@')
             .next()
@@ -771,88 +795,56 @@ pub async fn add_member(
             .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
             .collect();
         let base = if base.is_empty() { "user" } else { &base };
-
         let mut username = base.to_string();
         let mut suffix = 1;
-        while db
-            .query(
-                "SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1",
-                [LibsqlValue::Text(username.clone())],
-            )
-            .await?
-            .next()
-            .await?
-            .is_some()
-        {
+        loop {
+            let mut rows = tx
+                .query(
+                    "SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1",
+                    [LibsqlValue::Text(username.clone())],
+                )
+                .await?;
+            let exists = rows.next().await?.is_some();
+            drop(rows);
+            if !exists {
+                break;
+            }
             suffix += 1;
-            username = format!("{}{}", base, suffix);
+            username = format!("{base}{suffix}");
         }
-
-        let raw_password = password
-            .filter(|p| !p.trim().is_empty())
-            .map(|p| p.to_string())
-            .unwrap_or_else(|| {
-                let mut bytes = [0u8; 16];
-                rand::thread_rng().fill(&mut bytes);
-                base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
-            });
-
-        let password_hash = bcrypt::hash(&raw_password, bcrypt::DEFAULT_COST)
-            .map_err(|e| AppError::Internal(format!("Failed to hash password: {}", e)))?;
-
-        let mut uow = UnitOfWork::new(db, org_id);
-        uow.add(
-            "INSERT INTO users (username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'active')",
-            vec![
-                LibsqlValue::Text(username),
-                LibsqlValue::Text(clean_email.clone()),
-                LibsqlValue::Text(clean_name.clone()),
-                LibsqlValue::Text(password_hash),
-            ],
-        );
-        let uid = uow.commit().await?;
-
-        let mut uow2 = UnitOfWork::new(db, org_id);
-        uow2.add(
+        tx.execute("INSERT INTO users (username, email, display_name, password_hash, status) VALUES (?, ?, ?, ?, 'active')", [LibsqlValue::Text(username), LibsqlValue::Text(clean_email.clone()), LibsqlValue::Text(clean_name.clone()), LibsqlValue::Text(hash)]).await?;
+        let uid = tx.last_insert_rowid();
+        tx.execute(
             "INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)",
-            vec![
+            [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(uid),
                 LibsqlValue::Text(role.to_string()),
                 LibsqlValue::Integer(invited_by),
             ],
-        );
-        uow2.event("org.member_added", "users", uid, json!({ "role": role }));
-        uow2.commit().await?;
+        )
+        .await?;
         uid
     };
-
     if create_hr_employee {
-        let mut emp_rows = db
-            .query(
-                "SELECT id FROM employees WHERE org_id = ? AND (email = ? COLLATE NOCASE OR name = ? COLLATE NOCASE) LIMIT 1",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Text(clean_email.clone()), LibsqlValue::Text(clean_name.clone())],
-            )
-            .await?;
-        if emp_rows.next().await?.is_none() {
-            let emp_role = employee_role.unwrap_or(role);
-            let dept = department.unwrap_or("");
-            let sal = salary.unwrap_or(0.0);
-            let mut uow_emp = UnitOfWork::new(db, org_id);
-            uow_emp.add(
-                "INSERT INTO employees (org_id, name, email, role, department, salary, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')",
-                vec![
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text(clean_name.clone()),
-                    LibsqlValue::Text(clean_email.clone()),
-                    LibsqlValue::Text(emp_role.to_string()),
-                    LibsqlValue::Text(dept.to_string()),
-                    LibsqlValue::Real(sal),
-                ],
-            );
-            let _ = uow_emp.commit().await;
+        let mut rows = tx.query("SELECT id FROM employees WHERE org_id = ? AND (email = ? COLLATE NOCASE OR name = ? COLLATE NOCASE) LIMIT 1", [LibsqlValue::Integer(org_id), LibsqlValue::Text(clean_email.clone()), LibsqlValue::Text(clean_name.clone())]).await?;
+        let exists = rows.next().await?.is_some();
+        drop(rows);
+        if !exists {
+            tx.execute("INSERT INTO employees (org_id, name, email, role, department, salary, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')", [LibsqlValue::Integer(org_id), LibsqlValue::Text(clean_name.clone()), LibsqlValue::Text(clean_email.clone()), LibsqlValue::Text(employee_role.unwrap_or(role).to_string()), LibsqlValue::Text(department.unwrap_or("").to_string()), LibsqlValue::Real(salary.unwrap_or(0.0))]).await?;
         }
     }
+    crate::db::events::emit_event(
+        &tx,
+        org_id,
+        "org.member_added",
+        "users",
+        user_id,
+        Some(&json!({ "role": role })),
+        Some(invited_by),
+    )
+    .await?;
+    tx.commit().await?;
 
     Ok(json!({
         "user_id": user_id,

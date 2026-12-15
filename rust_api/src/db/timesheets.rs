@@ -1921,7 +1921,8 @@ pub async fn import_timesheets(
             if let Some((tid, st)) = existing_map.get(&key).cloned() {
                 if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
                     skipped += 1;
-                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                    results
+                        .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
                     continue;
                 }
                 let prepared = prepare_timesheet_save_with_policy(
@@ -1952,7 +1953,9 @@ pub async fn import_timesheets(
                 .await?;
                 prepared.queue(&mut uow, user_id, true);
                 created += 1;
-                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+                results.push(
+                    json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }),
+                );
             }
         }
 
@@ -1978,14 +1981,19 @@ pub async fn import_timesheets(
             if let Some((tid, st)) = existing_map.get(&key) {
                 if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
                     skipped += 1;
-                    results.push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
+                    results
+                        .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
                 } else {
                     updated += 1;
-                    results.push(json!({ "index": item.idx, "action": "update", "timesheet_id": tid }));
+                    results.push(
+                        json!({ "index": item.idx, "action": "update", "timesheet_id": tid }),
+                    );
                 }
             } else {
                 created += 1;
-                results.push(json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }));
+                results.push(
+                    json!({ "index": item.idx, "action": "create", "timesheet_id": Value::Null }),
+                );
             }
         }
     }
@@ -2491,8 +2499,18 @@ pub async fn set_timesheet_archived(
 pub async fn list_archived_timesheets(
     db: &Connection,
     org_id: i64,
+    q: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
 ) -> Result<Vec<Value>, AppError> {
-    let mut rows = db.query("SELECT t.id, t.work_date, t.total_hours, t.status, t.invoice_id, e.name AS employee_name FROM timesheets t JOIN employees e ON e.id = t.employee_id AND e.org_id = t.org_id WHERE t.org_id = ? AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC, t.id DESC", [org_id]).await?;
+    let term = q
+        .unwrap_or("")
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let pattern = format!("%{term}%");
+    let mut rows = db.query("SELECT t.id, t.work_date, t.total_hours, t.status, t.invoice_id, e.name AS employee_name FROM timesheets t JOIN employees e ON e.id = t.employee_id AND e.org_id = t.org_id WHERE t.org_id = ? AND t.archived_at IS NOT NULL AND (e.name LIKE ? ESCAPE '\\' OR t.work_date LIKE ? ESCAPE '\\') ORDER BY t.archived_at DESC, t.id DESC LIMIT ? OFFSET ?", (org_id, pattern.clone(), pattern, limit.map(|n| n.clamp(1, 101)).unwrap_or(-1), offset.unwrap_or(0).max(0))).await?;
     let mut records = Vec::new();
     while let Some(row) = rows.next().await? {
         records.push(row_to_json(&row)?);

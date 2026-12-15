@@ -872,3 +872,36 @@ async fn test_uae_vat_201_per_line_categories_and_accounting_exports() {
         );
     }
 }
+
+#[tokio::test]
+async fn archived_supplier_search_is_paginated_and_tenant_scoped() {
+    let (state, token) = setup_phase3_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (2, 'other', 'Other')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 105) INSERT INTO suppliers (org_id, name, archived_at) SELECT 1, printf('Archived %03d', x), '2026-01-01' FROM n", ()).await.unwrap();
+    conn.execute("INSERT INTO suppliers (org_id, name, archived_at) VALUES (1, 'Needle Co', '2026-01-01'), (2, 'Needle Secret', '2026-01-01'), (1, 'Needle Active', NULL)", ()).await.unwrap();
+    let get = |query: &str| {
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/organizations/1/suppliers/archived?{query}"
+            ))
+            .header("Authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let app = create_router(state);
+    let (status, first) = read_json(app.clone().oneshot(get("offset=0")).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first.as_array().unwrap().len(), 101);
+    let (_, next) = read_json(app.clone().oneshot(get("offset=100")).await.unwrap()).await;
+    assert_eq!(next.as_array().unwrap().len(), 6);
+    let (_, search) = read_json(app.oneshot(get("q=Needle")).await.unwrap()).await;
+    assert_eq!(search.as_array().unwrap().len(), 1);
+    assert_eq!(search[0]["name"], "Needle Co");
+}

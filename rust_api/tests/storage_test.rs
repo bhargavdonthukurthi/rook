@@ -43,7 +43,7 @@ fn create_token(user_id: &str) -> String {
     encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()),
+        &EncodingKey::from_secret("test_jwt_secret_at_least_32_bytes_long".as_bytes()).unwrap(),
     )
     .unwrap()
 }
@@ -1029,6 +1029,39 @@ async fn test_letters_crud() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["has_body"], true);
     assert!(arr[0].get("body_html").is_none());
+
+    let created_id = created7["id"].as_i64().unwrap();
+    let archive = create_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/organizations/{org_id}/letters/{created_id}/archive"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(archive.status(), StatusCode::OK);
+    let response = create_router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/api/v1/organizations/{org_id}/letters?archived=true&q=Proceed"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, archived) = read_json(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived.as_array().unwrap().len(), 1);
+    assert_eq!(archived[0]["id"], created_id);
 }
 
 #[tokio::test]

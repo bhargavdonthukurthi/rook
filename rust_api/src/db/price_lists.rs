@@ -64,13 +64,16 @@ pub async fn list_price_lists(
     org_id: i64,
     q: Option<&str>,
     include_archived: bool,
+    archived_only: bool,
     limit: i64,
     offset: i64,
 ) -> Result<Value, AppError> {
     let mut where_clauses = vec!["pl.org_id = ?".to_string()];
     let mut params = vec![LibsqlValue::Integer(org_id)];
 
-    if !include_archived {
+    if archived_only {
+        where_clauses.push("pl.archived_at IS NOT NULL".to_string());
+    } else if !include_archived {
         where_clauses.push("pl.archived_at IS NULL".to_string());
     }
 

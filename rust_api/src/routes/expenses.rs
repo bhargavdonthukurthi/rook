@@ -10,8 +10,8 @@ use crate::{
     auth::OrgContext,
     db::expenses::{
         ExpensePayload, OperatingExpensePayload, create_operating_expense,
-        delete_expense as db_delete_expense, list_by_project, list_operating_expenses, save_expense,
-        void_operating_expense,
+        delete_expense as db_delete_expense, list_by_project, list_operating_expenses,
+        save_expense, void_operating_expense,
     },
     error::AppError,
     state::AppState,
@@ -119,8 +119,17 @@ pub async fn list_operating_expenses_handler(
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
-    ctx.require_modules(&conn, &["sales", "customer_accounts", "reports", "projects", "dashboard"])
-        .await?;
+    ctx.require_modules(
+        &conn,
+        &[
+            "sales",
+            "customer_accounts",
+            "reports",
+            "projects",
+            "dashboard",
+        ],
+    )
+    .await?;
     let list = list_operating_expenses(
         &conn,
         ctx.org_id,
@@ -139,8 +148,17 @@ pub async fn create_operating_expense_handler(
     Json(payload): Json<OperatingExpensePayload>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let conn = state.conn()?;
-    ctx.require_modules(&conn, &["sales", "customer_accounts", "reports", "projects", "dashboard"])
-        .await?;
+    ctx.require_modules(
+        &conn,
+        &[
+            "sales",
+            "customer_accounts",
+            "reports",
+            "projects",
+            "dashboard",
+        ],
+    )
+    .await?;
     if payload.source.trim() == "day_close" {
         ctx.require_counter()?;
     } else {
@@ -156,8 +174,17 @@ pub async fn delete_operating_expense_handler(
     Path((_org_id, expense_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
     let conn = state.conn()?;
-    ctx.require_modules(&conn, &["sales", "customer_accounts", "reports", "projects", "dashboard"])
-        .await?;
+    ctx.require_modules(
+        &conn,
+        &[
+            "sales",
+            "customer_accounts",
+            "reports",
+            "projects",
+            "dashboard",
+        ],
+    )
+    .await?;
     ctx.require_edit()?;
     void_operating_expense(&conn, ctx.org_id, expense_id, ctx.user_id).await?;
     Ok(StatusCode::NO_CONTENT)

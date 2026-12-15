@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Plus, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
   CurrencyAmount,
+  Combobox,
   DataTable,
   DateText,
   Dialog,
@@ -23,7 +25,10 @@ import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
 import { usePayRateRules, payrollApi, type PayRateRule } from "../../api/payroll";
-import { useProjects, useResourceAction } from "../../api/resource-hooks";
+import { useResourceAction } from "../../api/resource-hooks";
+import { useProjectSearch } from "../../api/record-search";
+import { projectsApi } from "../../api/projects";
+import { queryKey } from "../../auth/session";
 import { useEmployees } from "../employees/public";
 
 const RULE_TYPES = [
@@ -49,7 +54,6 @@ export function PayRateRulesDialog({
 
   const rulesQuery = usePayRateRules(open);
   const employeesQuery = useEmployees(open && modules.includes("employees"));
-  const projectsQuery = useProjects(open && modules.includes("projects"));
   const action = useResourceAction();
 
   const [ruleType, setRuleType] = useState<string>("WORKER_PROJECT");
@@ -62,13 +66,27 @@ export function PayRateRulesDialog({
   const [effectiveFrom, setEffectiveFrom] = useState("");
   const [notes, setNotes] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const projectsQuery = useProjectSearch(open && modules.includes("projects"), Number(projectId) || undefined);
+  const ruleProjectIds = [...new Set((rulesQuery.data ?? []).map((rule) => rule.project_id).filter((id): id is number => id != null))].sort((a, b) => a - b).join(",");
+  const ruleProjects = useQuery({
+    queryKey: queryKey(context, "projects", "pay-rule-labels", ruleProjectIds),
+    queryFn: async ({ signal }) => {
+      const ids = ruleProjectIds.split(",");
+      const pages = await Promise.all(Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
+        projectsApi.search(store.api, context, { ids: ids.slice(index * 100, (index + 1) * 100).join(","), include_archived: true, limit: 100 }, signal),
+      ));
+      return pages.flatMap((page) => page.data);
+    },
+    enabled: open && modules.includes("projects") && !!ruleProjectIds,
+    retry: false,
+  });
 
   const employees = employeesQuery.data ?? [];
-  const projects = projectsQuery.data ?? [];
+  const projects = projectsQuery.data;
   const rules = rulesQuery.data ?? [];
 
   const empNames = new Map(employees.map((e) => [e.id, e.name]));
-  const projNames = new Map(projects.map((p) => [p.id, p.name]));
+  const projNames = new Map([...(ruleProjects.data ?? []), ...projects].map((p) => [p.id, p.name]));
 
   const columns: ColumnDef<PayRateRule>[] = [
     tableTokenColumn({
@@ -242,17 +260,18 @@ export function PayRateRulesDialog({
               )}
               {modules.includes("projects") && (
                 <FormField label="Project (optional)">
-                  <Select
-                    value={projectId}
-                    onChange={(e) => setProjectId(e.target.value)}
-                  >
-                    <option value="">Any project</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <Combobox
+                    aria-label="Project (optional)"
+                    value={projectId || null}
+                    onValueChange={(value) => setProjectId(value ?? "")}
+                    options={projects.map((project) => ({ value: String(project.id), label: project.name }))}
+                    onQueryChange={projectsQuery.setQuery}
+                    filterOptions={false}
+                    loading={projectsQuery.isFetching}
+                    emptyText={projectsQuery.isError ? "Projects could not be loaded." : "No matching projects."}
+                    placeholder="Any project"
+                    clearable
+                  />
                 </FormField>
               )}
               <FormField label="Site / Location">
