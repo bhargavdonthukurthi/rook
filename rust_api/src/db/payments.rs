@@ -500,9 +500,15 @@ pub async fn release_retention(
     org_id: i64,
     user_id: i64,
     invoice_id: i64,
-    payload: DocumentPayload,
+    mut payload: DocumentPayload,
 ) -> Result<Value, AppError> {
-    if payload.kind != "invoice" || payload.retention_percent != 0.0 {
+    let meta_ret_pct = payload
+        .meta_json
+        .as_object()
+        .and_then(|m| m.get("retention_percent"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    if payload.kind != "invoice" || payload.retention_percent != 0.0 || meta_ret_pct != 0.0 {
         return Err(AppError::UnprocessableEntity(
             "Retention release must be a zero-retention invoice".to_string(),
         ));
@@ -516,6 +522,65 @@ pub async fn release_retention(
         Some(doc) => doc,
         None => return Err(AppError::ResourceNotFound),
     };
+
+    if payload.contract_id.is_none() {
+        payload.contract_id = original.get("contract_id").and_then(|v| v.as_i64());
+    }
+    if payload.project_id.is_none() {
+        payload.project_id = original.get("project_id").and_then(|v| v.as_i64());
+    }
+
+    let orig_tax_minor = original
+        .get("tax_amount_minor")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let orig_tax_pct = original
+        .get("tax_percent")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let line_has_tax = match &payload.items_json {
+        Value::Array(items) => items.iter().any(|item| {
+            item.get("taxRate")
+                .or_else(|| item.get("tax_rate"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                > 0.0
+        }),
+        Value::String(s) => serde_json::from_str::<Vec<Value>>(s)
+            .ok()
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.get("taxRate")
+                        .or_else(|| item.get("tax_rate"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                        > 0.0
+                })
+            }),
+        _ => false,
+    };
+    if (orig_tax_minor > 0 || orig_tax_pct > 0.0) && (payload.tax_percent > 0.0 || line_has_tax) {
+        return Err(AppError::UnprocessableEntity(
+            "Original invoice already charged VAT on the full certified value; retention release must have 0% VAT to avoid charging VAT twice."
+                .to_string(),
+        ));
+    }
+
+    // Strip stale retention settings from meta_json and mark explicitly as retention release
+    // so downstream saves never re-deduct retention via meta_json fallback.
+    let mut meta = match payload.meta_json {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    meta.remove("retention_percent");
+    meta.remove("retention_status");
+    meta.remove("retention_release_date");
+    meta.insert("is_retention_release".to_string(), json!(true));
+    meta.insert(
+        "retention_release_for_invoice_id".to_string(),
+        json!(invoice_id),
+    );
+    payload.meta_json = Value::Object(meta);
 
     let kind = original.get("kind").and_then(|v| v.as_str()).unwrap_or("");
     let retention_amt = original

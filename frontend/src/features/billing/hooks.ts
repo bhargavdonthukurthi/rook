@@ -31,15 +31,28 @@ export function useChangeOrders(id: number) {
     retry: false,
   });
 }
+export function useTradeRates(contractId: number, enabled = true) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "trade-rates", contractId),
+    queryFn: ({ signal }) => billingApi.tradeRates(store.api, context, contractId, signal),
+    enabled: enabled && contractId > 0,
+    retry: false,
+  });
+}
 export const billingResources = [
   "contracts",
   "contract-items",
   "change-orders",
+  "trade-rates",
+  "project-documents",
   "unbilled",
   "profitability",
   "portfolio",
   "projects",
   "project",
+  "project-budget",
   "milestones",
   "documents",
   "document",

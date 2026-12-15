@@ -17,6 +17,7 @@ import {
   formatDayHeading,
   formatShortDate,
   hasCapOverride,
+  hasSignatureWaived,
   isRestDay,
   sumHours,
   weeklyStatus,
@@ -235,10 +236,16 @@ export function DayView({
               cell: ({ row }) => {
                 const r = row.original;
                 const override = r.day.map((e) => hasCapOverride(e)).find(Boolean);
+                const waived = r.day.map((e) => hasSignatureWaived(e)).find(Boolean);
                 if (r.state === "logged")
                   return (
                     <span className="timesheets-state">
                       <StatusBadge domain="timesheet" value={weeklyStatus(r.day)} />
+                      {waived && (
+                        <Badge tone="info" title={waived.reason}>
+                          Signature waived
+                        </Badge>
+                      )}
                       {override && (
                         <Badge tone="warning" title={override.reason}>
                           Cap Override

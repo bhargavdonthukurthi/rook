@@ -946,3 +946,125 @@ test("claim dialog is a large dialog without nested page chrome", async () => {
     within(dialog).getByRole("button", { name: "Generate progress invoice" }),
   ).toBeEnabled();
 });
+
+test("contract and variation dialogs hide advanced fields by default and variation sends budget_delta_minor", async () => {
+  handlers();
+  let savedCo: Record<string, unknown> | undefined;
+  server.use(
+    http.post(`${base}/organizations/21/contracts/1/change-orders`, async ({ request }) => {
+      savedCo = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({
+        id: 77,
+        org_id: 21,
+        contract_id: 1,
+        ...savedCo,
+        status: "DRAFT",
+      });
+    }),
+  );
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts", "owner");
+  await user.click(await screen.findByRole("button", { name: /^Add contract/ }));
+  const cDlg = await screen.findByRole("dialog", { name: "Add contract" });
+  expect(within(cDlg).queryByLabelText("Payment terms")).toBeNull();
+  await user.click(within(cDlg).getByRole("button", { name: "Show advanced options" }));
+  expect(within(cDlg).getByLabelText("Payment terms")).toBeVisible();
+  await user.click(within(cDlg).getByRole("button", { name: "Cancel" }));
+
+  await user.click(await screen.findByRole("button", { name: /^Add change order/ }));
+  const coDlg = await screen.findByRole("dialog", { name: "Add change order" });
+  expect(within(coDlg).queryByLabelText("Time extension days")).toBeNull();
+  await user.type(within(coDlg).getByLabelText(/^Title/), "Extra Ducting");
+  await user.clear(within(coDlg).getByLabelText(/^Contract value change/));
+  await user.type(within(coDlg).getByLabelText(/^Contract value change/), "-10");
+  await user.clear(within(coDlg).getByLabelText(/^Budget cost impact/));
+  await user.type(within(coDlg).getByLabelText(/^Budget cost impact/), "-5");
+  await user.click(within(coDlg).getByRole("button", { name: "Show advanced details" }));
+  expect(within(coDlg).getByLabelText("Time extension days")).toBeVisible();
+  await user.click(within(coDlg).getByRole("button", { name: "Save change order" }));
+  await waitFor(() => expect(savedCo).toBeDefined());
+  expect(savedCo).toMatchObject({
+    title: "Extra Ducting",
+    amount_minor: -10000,
+    budget_delta_minor: -5000,
+    status: "DRAFT",
+  });
+});
+
+test("daily contract unblocks billing, exposes holiday toggles, and separates signed vs waived timesheets", async () => {
+  const dailyContract = {
+    ...contract,
+    id: 1,
+    billing_model: "DAILY",
+    status: "ACTIVE",
+    bill_unworked_public_holidays: true,
+    bill_worked_holiday_premium: true,
+  };
+  server.use(
+    http.get(`${base}/organizations/21/contracts`, () =>
+      HttpResponse.json([dailyContract]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/items`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/change-orders`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/21/contracts/1/unbilled-work`, () =>
+      HttpResponse.json({
+        contract: dailyContract,
+        unbilled_timesheets: [
+          {
+            id: 11,
+            work_date: "2026-04-06",
+            employee_name: "Tariq Mason",
+            trade: "Mason",
+            total_hours: 8,
+            regular_hours: 8,
+            overtime_hours: 0,
+            billable_amount_minor: 40000,
+            client_signed_at: "2026-04-07T09:00:00Z",
+            client_signed_by: "Site Eng",
+            signature_waived: false,
+            signature_waived_at: null,
+          },
+          {
+            id: 12,
+            work_date: "2026-04-07",
+            employee_name: "Ravi Electrician",
+            trade: "Electrician",
+            total_hours: 8,
+            regular_hours: 8,
+            overtime_hours: 0,
+            billable_amount_minor: 50000,
+            client_signed_at: null,
+            client_signed_by: null,
+            signature_waived: true,
+            signature_waived_at: "2026-04-08T09:00:00Z",
+          },
+        ],
+        unbilled_milestones: [],
+        unbilled_sov_items: [],
+      }),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/projects/5?tab=contracts", "owner");
+  const billBtn = await screen.findByRole("button", { name: "Bill unbilled work" });
+  expect(billBtn).toBeEnabled();
+  await user.click(billBtn);
+
+  const claimDlg = await screen.findByRole("dialog");
+  expect(await within(claimDlg).findByText("Client-signed & waived timesheets")).toBeVisible();
+  expect(within(claimDlg).getByText("Client signed")).toBeVisible();
+  expect(within(claimDlg).getByText("Signature waived")).toBeVisible();
+  await user.click(within(claimDlg).getByRole("button", { name: "Cancel" }));
+
+  await user.click(await screen.findByRole("button", { name: /^Add contract/ }));
+  const cDlg = await screen.findByRole("dialog", { name: "Add contract" });
+  await user.click(within(cDlg).getByRole("button", { name: "Show advanced options" }));
+  expect(
+    within(cDlg).getByRole("checkbox", { name: /Bill unworked public holidays/i }),
+  ).toBeChecked();
+  expect(
+    within(cDlg).getByRole("checkbox", { name: /Apply contract holiday rate premium/i }),
+  ).toBeChecked();
+});

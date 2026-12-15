@@ -7,17 +7,18 @@ import {
   FormField,
   Input,
   InlineAlert,
-  ConfirmDialog,
+  Select,
   buttonVariants,
 } from "../../design-system";
-import { ArrowRight, FolderPlus } from "lucide-react";
+import { ArrowRight, FolderPlus, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "../../auth/provider";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
-import { billingApi } from "../../api/billing";
+import { billingApi, type TradeRateInput } from "../../api/billing";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
+import { exponentForCurrency, toMinor } from "../../domain/money";
 import { useInvalidateDocuments } from "../documents/public";
 import {
   documentPayload,
@@ -82,6 +83,19 @@ function QuoteActions({
   const invalidate = useInvalidateDocuments();
   const [open, setOpen] = useState(false),
     [project, setProject] = useState(false),
+    [billingModel, setBillingModel] = useState<"HOURLY" | "DAILY" | "MONTHLY">("HOURLY"),
+    [lumpSumSource, setLumpSumSource] = useState<"MILESTONES" | "SOV">("MILESTONES"),
+    [estimatedValue, setEstimatedValue] = useState(""),
+    [lpoCap, setLpoCap] = useState(""),
+    [rates, setRates] = useState<
+      Array<{
+        trade: string;
+        normal: string;
+        overtime: string;
+        holiday: string;
+        minHours: string;
+      }>
+    >([{ trade: "General Technician", normal: "0", overtime: "0", holiday: "0", minHours: "0" }]),
     [reference, setReference] = useState(""),
     [pending, setPending] = useState(false),
     [error, setError] = useState(""),
@@ -148,9 +162,7 @@ function QuoteActions({
       )}
       {ratesOnly && (
         <InlineAlert tone="info">
-          Rates-only quote: automatic project creation is disabled because no
-          fixed contract budget exists. Review measured quantities to convert to
-          an invoice, or create a project manually with a budget.
+          Rates-only quote: choose a billing model (Hourly, Daily, or Monthly) and trade rate card when converting to a project, or review measured quantities to create an invoice.
         </InlineAlert>
       )}
       {invoiceEnabled && (
@@ -166,43 +178,31 @@ function QuoteActions({
           Convert to invoice
         </Button>
       )}
-      {projectEnabled && (
+      {projectEnabled && row.project_id ? (
+        <Link
+          className={buttonVariants({
+            variant: presentation === "detail" ? "secondary" : "ghost",
+          })}
+          to={`/org/${context.orgId}/projects/${row.project_id}`}
+        >
+          <FolderPlus aria-hidden="true" />
+          Open converted project
+        </Link>
+      ) : projectEnabled ? (
         <Button
           variant={presentation === "detail" ? "secondary" : undefined}
-          disabled={!approved || ratesOnly}
+          disabled={!approved}
           onClick={() => {
-            if (approved && !ratesOnly) setProject(true);
+            if (approved) {
+              setError("");
+              setProject(true);
+            }
           }}
         >
           {presentation === "detail" && <FolderPlus aria-hidden="true" />}
           Create project from quote
         </Button>
-      )}
-      {projectEnabled && approved && ratesOnly && (() => {
-        const search = new URLSearchParams({ new: "1" });
-        if (row.client_id) search.set("clientId", String(row.client_id));
-        if (row.recipient) search.set("clientName", row.recipient);
-        const suggestedName =
-          (row.project || "").trim() ||
-          (row.reference ? `${row.reference} Project` : "");
-        if (suggestedName) search.set("name", suggestedName);
-        search.set(
-          "tagline",
-          `Scope from Quote ${row.reference || row.id}${row.recipient ? ` · ${row.recipient}` : ""}`,
-        );
-        if (row.client_address) search.set("siteAddress", row.client_address);
-        return (
-          <Link
-            className={buttonVariants({
-              variant: presentation === "detail" ? "secondary" : "ghost",
-            })}
-            to={`/org/${context.orgId}/projects?${search.toString()}`}
-          >
-            {presentation === "detail" && <FolderPlus aria-hidden="true" />}
-            Create manual project
-          </Link>
-        );
-      })()}
+      ) : null}
       {open && (
         <Dialog
           open
@@ -292,49 +292,269 @@ function QuoteActions({
         </Dialog>
       )}
       {project && (
-        <ConfirmDialog
+        <Dialog
           open
+          size={ratesOnly ? "lg" : "md"}
           title="Create project from quote"
-          description={`Create a new project using the source quote total (${effectiveCurrency(row, orgCurrency)}), stored under the organization's ${orgCurrency} project currency. The backend performs no FX conversion. Repeating this action creates another project.`}
-          confirmLabel="Create project"
-          destructive={false}
+          description={
+            ratesOnly
+              ? `Convert this rates-only quote into a Pending contract project, DRAFT contract, rate card, and project budget (${effectiveCurrency(row, orgCurrency)}).`
+              : `Creates 1 Pending contract project, 1 DRAFT contract (ex-VAT value + Schedule of Values in ${effectiveCurrency(row, orgCurrency)}), and 1 budget. Safe to retry without creating duplicates.`
+          }
           onOpenChange={(value) => {
             if (!value && !pending) setProject(false);
           }}
-          onConfirm={async () => {
-            if (!approved || ratesOnly)
-              throw Error(
-                "Use an approved priced quote with an agreed budget before creating a project.",
-              );
-            if (busy.current || uncertain)
-              throw Error(
-                "Reconcile the previous outcome before creating another project.",
-              );
-            busy.current = true;
-            setPending(true);
-            try {
-              const result = await billingApi.quoteProject(
-                store.api,
-                context,
-                row.id,
-              );
-              await invalidate(context);
-              if (active())
-                void navigate(
-                  `/org/${context.orgId}/projects/${result.project.id}`,
-                );
-            } catch (e) {
-              if (active()) {
-                setUncertain(true);
-                setError(safeMessage(e));
-              }
-              throw e;
-            } finally {
-              busy.current = false;
-              if (active()) setPending(false);
-            }
-          }}
-        />
+        >
+          <div className="grid gap-4">
+            {ratesOnly ? (
+              <>
+                <FormField label="Billing type" required>
+                  <Select
+                    value={billingModel}
+                    onChange={(e) =>
+                      setBillingModel(e.target.value as "HOURLY" | "DAILY" | "MONTHLY")
+                    }
+                    disabled={pending}
+                  >
+                    <option value="HOURLY">Hourly</option>
+                    <option value="DAILY">Daily (Phase 3 billing)</option>
+                    <option value="MONTHLY">Monthly (Phase 3 billing)</option>
+                  </Select>
+                </FormField>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium">Trade rate card</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={pending}
+                      onClick={() =>
+                        setRates((prev) => [
+                          ...prev,
+                          { trade: "", normal: "0", overtime: "0", holiday: "0", minHours: "0" },
+                        ])
+                      }
+                    >
+                      <Plus aria-hidden="true" />
+                      Add trade
+                    </Button>
+                  </div>
+                  {rates.map((r, idx) => (
+                    <div key={idx} className="grid grid-cols-1 gap-2 border p-3 md:grid-cols-6">
+                      <FormField label="Trade" required>
+                        <Input
+                          value={r.trade}
+                          disabled={pending}
+                          onChange={(e) =>
+                            setRates((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, trade: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label="Normal rate" required>
+                        <Input
+                          type="number"
+                          min="0"
+                          value={r.normal}
+                          disabled={pending}
+                          onChange={(e) =>
+                            setRates((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, normal: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label="OT / hr">
+                        <Input
+                          type="number"
+                          min="0"
+                          value={r.overtime}
+                          disabled={pending}
+                          onChange={(e) =>
+                            setRates((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, overtime: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label="Holiday rate">
+                        <Input
+                          type="number"
+                          min="0"
+                          value={r.holiday}
+                          disabled={pending}
+                          onChange={(e) =>
+                            setRates((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, holiday: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                      <FormField label="Min hrs">
+                        <Input
+                          type="number"
+                          min="0"
+                          value={r.minHours}
+                          disabled={pending}
+                          onChange={(e) =>
+                            setRates((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, minHours: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </FormField>
+                      {rates.length > 1 && (
+                        <div className="flex items-end">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={pending}
+                            onClick={() =>
+                              setRates((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Trash2 aria-hidden="true" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <FormField label="Optional estimated value" hint="Planning only">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={estimatedValue}
+                      disabled={pending}
+                      onChange={(e) => setEstimatedValue(e.target.value)}
+                    />
+                  </FormField>
+                  <FormField label="Optional LPO cap" hint="Soft warning when nearing/over cap">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={lpoCap}
+                      disabled={pending}
+                      onChange={(e) => setLpoCap(e.target.value)}
+                    />
+                  </FormField>
+                </div>
+              </>
+            ) : (
+              <FormField
+                label="Lump-sum billing source"
+                hint="A lump-sum contract bills from either milestones OR Schedule of Values (one source only)."
+              >
+                <Select
+                  value={lumpSumSource}
+                  onChange={(e) =>
+                    setLumpSumSource(e.target.value as "MILESTONES" | "SOV")
+                  }
+                  disabled={pending}
+                >
+                  <option value="MILESTONES">Milestones</option>
+                  <option value="SOV">Schedule of Values (SOV)</option>
+                </Select>
+              </FormField>
+            )}
+            {error && <InlineAlert tone="error">{error}</InlineAlert>}
+            <div className="page-actions">
+              <Button
+                variant="secondary"
+                disabled={pending}
+                onClick={() => setProject(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                pending={pending}
+                disabled={uncertain || !approved}
+                onClick={() => {
+                  void (async () => {
+                    if (!approved) return;
+                    if (busy.current || uncertain) {
+                      setError("Reconcile the previous outcome before retrying.");
+                      return;
+                    }
+                    const cur = effectiveCurrency(row, orgCurrency);
+                    const exp = exponentForCurrency(cur);
+                    let tradeRatesPayload: TradeRateInput[] | undefined;
+                    if (ratesOnly) {
+                      const validRates = rates.filter((r) => r.trade.trim().length > 0);
+                      if (validRates.length === 0) {
+                        setError("Add at least one trade with a name.");
+                        return;
+                      }
+                      tradeRatesPayload = validRates.map((r) => ({
+                        trade: r.trade.trim(),
+                        billing_unit: billingModel,
+                        normal_rate_minor: toMinor(Number(r.normal || "0"), exp),
+                        overtime_rate_minor: toMinor(Number(r.overtime || "0"), exp),
+                        holiday_rate_minor: toMinor(Number(r.holiday || "0"), exp),
+                        minimum_hours_milli: Math.round(Number(r.minHours || "0") * 1000),
+                        currency: cur,
+                      }));
+                    }
+                    busy.current = true;
+                    setPending(true);
+                    setError("");
+                    try {
+                      const result = await billingApi.quoteProject(
+                        store.api,
+                        context,
+                        row.id,
+                        ratesOnly
+                          ? {
+                              billing_model: billingModel,
+                              estimated_value_minor: estimatedValue.trim()
+                                ? toMinor(Number(estimatedValue), exp)
+                                : null,
+                              lpo_cap_minor: lpoCap.trim()
+                                ? toMinor(Number(lpoCap), exp)
+                                : null,
+                              trade_rates: tradeRatesPayload,
+                            }
+                          : {
+                              billing_model: "LUMP_SUM",
+                              lump_sum_billing_source: lumpSumSource,
+                            },
+                      );
+                      await invalidate(context);
+                      if (active()) {
+                        setProject(false);
+                        void navigate(
+                          `/org/${context.orgId}/projects/${result.project.id}`,
+                        );
+                      }
+                    } catch (e) {
+                      if (active()) {
+                        setUncertain(true);
+                        setError(safeMessage(e));
+                      }
+                    } finally {
+                      busy.current = false;
+                      if (active()) setPending(false);
+                    }
+                  })();
+                }}
+              >
+                Create project
+              </Button>
+            </div>
+          </div>
+        </Dialog>
       )}
       {!open && error && <InlineAlert tone="error">{error}</InlineAlert>}
       {!open && uncertain && (

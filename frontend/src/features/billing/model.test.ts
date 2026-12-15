@@ -267,3 +267,40 @@ it("retention eligibility keeps the source paid held positive matured predicates
   ])
     expect(retentionEligible({ ...original, ...change }, now)).toBe(false);
 });
+
+it("retentionDraft strips retention settings and zeros VAT/retention so release never double-deducts or double-taxes", async () => {
+  const { retentionDraft } = await import("./model");
+  const draft = retentionDraft(
+    {
+      ...row,
+      id: 42,
+      kind: "invoice",
+      reference: "INV-0042",
+      status: "paid_retention",
+      contract_id: 9,
+      tax_percent: 5,
+      retention_percent: 10,
+      retention_amount: 200,
+      retention_amount_minor: 20_000,
+      retention_status: "held",
+      retention_release_date: "2026-10-01",
+      meta_json: {
+        retention_percent: 10,
+        retention_status: "held",
+        retention_release_date: "2026-10-01",
+        custom_note: "keep-me",
+      },
+    },
+    "AED",
+    "2026-10-10",
+  );
+  expect(draft.taxPercent).toBe(0);
+  expect(draft.retentionPercent).toBe(0);
+  expect(draft.retentionAmount).toBe(0);
+  expect(draft.contractId).toBe(9);
+  expect(draft.metaJson).toEqual({
+    custom_note: "keep-me",
+    is_retention_release: true,
+    retention_release_for_invoice_id: 42,
+  });
+});

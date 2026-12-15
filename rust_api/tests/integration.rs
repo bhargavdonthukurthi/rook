@@ -1715,6 +1715,8 @@ async fn test_cross_tenant_expenses_and_milestones_deletion_prevented() {
         description: Some("Site work".to_string()),
         amount: 250.0,
         date_logged: Some("2026-11-22".to_string()),
+        source_timesheet_id: None,
+        source_payroll_run_id: None,
         meta_json: serde_json::json!({}),
     };
     let exp = rust_api::db::expenses::save_expense(&conn, 1, 1, exp_payload, None, 1)

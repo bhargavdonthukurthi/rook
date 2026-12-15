@@ -972,9 +972,9 @@ pub async fn calculate_payroll_run(
         }
     }
 
-    // 3. Timesheets
+    // 3. Timesheets (active unarchived rows only)
     let ts_stmt = db
-        .prepare("SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL) AND work_date >= ? AND work_date <= ?")
+        .prepare("SELECT * FROM timesheets WHERE org_id = ? AND archived_at IS NULL AND work_date >= ? AND work_date <= ?")
         .await?;
     let mut ts_rows = ts_stmt
         .query([
@@ -1057,6 +1057,7 @@ pub async fn calculate_payroll_run(
     let mut tot_reimbursements: i64 = 0;
     let mut tot_net: i64 = 0;
     let mut exceptions: Vec<Value> = Vec::new();
+    let mut timesheet_fingerprints = serde_json::Map::new();
 
     let mut uow = UnitOfWork::new(db, org_id);
     uow.add(
@@ -1153,22 +1154,62 @@ pub async fn calculate_payroll_run(
         }
 
         let all_emp_ts = timesheets_by_emp.get(&emp_id).cloned().unwrap_or_default();
-        let payable_ts: Vec<Value> = all_emp_ts
-            .iter()
-            .filter(|t| {
-                let st = t.get("status").and_then(|v| v.as_str()).unwrap_or("");
-                let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-                st == "APPROVED" || st == "LOCKED" || override_ids.contains(&tid)
-            })
-            .cloned()
-            .collect();
+        let mut payable_ts: Vec<Value> = Vec::new();
+        for t in &all_emp_ts {
+            let st = t.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let is_approved = matches!(st, "APPROVED" | "CLIENT_SIGNED" | "LOCKED");
+            if is_approved {
+                payable_ts.push(t.clone());
+                continue;
+            }
+            if override_ids.contains(&tid) {
+                let has_reset = match t.get("meta_json") {
+                    Some(Value::Object(m)) => m.contains_key("approval_reset_at"),
+                    Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                        .ok()
+                        .and_then(|v| v.as_object().map(|m| m.contains_key("approval_reset_at")))
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                if has_reset {
+                    return Err(AppError::Conflict(format!(
+                        "Timesheet #{tid} was edited after approval or client sign-off and must be re-approved before payroll."
+                    )));
+                }
+                if org_policy.require_timesheet_approval_for_payroll {
+                    return Err(AppError::Conflict(
+                        "Workspace policy requires timesheet approval before payroll; unapproved entries cannot be overridden.".to_string(),
+                    ));
+                }
+                payable_ts.push(t.clone());
+            }
+        }
+        for t in &payable_ts {
+            let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            if tid > 0 {
+                timesheet_fingerprints.insert(
+                    tid.to_string(),
+                    json!({
+                        "status": t.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+                        "total_hours": t.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        "regular_hours": t.get("regular_hours").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        "overtime_hours": t.get("overtime_hours").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                        "updated_at": t.get("updated_at").and_then(|v| v.as_str()).unwrap_or(""),
+                    }),
+                );
+            }
+        }
 
         let unapproved_ts: Vec<Value> = all_emp_ts
             .iter()
             .filter(|t| {
                 let st = t.get("status").and_then(|v| v.as_str()).unwrap_or("");
                 let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-                st != "APPROVED" && st != "LOCKED" && !override_ids.contains(&tid)
+                st != "APPROVED"
+                    && st != "CLIENT_SIGNED"
+                    && st != "LOCKED"
+                    && !override_ids.contains(&tid)
             })
             .cloned()
             .collect();
@@ -1842,6 +1883,10 @@ pub async fn calculate_payroll_run(
         _ => serde_json::Map::new(),
     };
     run_meta.insert("exceptions".to_string(), json!(exceptions));
+    run_meta.insert(
+        "timesheet_fingerprints".to_string(),
+        Value::Object(timesheet_fingerprints),
+    );
     if !override_ids.is_empty() {
         let mut ov_list = run_meta
             .get("overrides")
@@ -1925,6 +1970,81 @@ pub async fn approve_payroll_run(
         .unwrap_or("");
     let period_end = run.get("period_end").and_then(|v| v.as_str()).unwrap_or("");
 
+    let run_meta_val = match run.get("meta_json") {
+        Some(Value::Object(m)) => Value::Object(m.clone()),
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(json!({})),
+        _ => json!({}),
+    };
+    let fingerprints = run_meta_val
+        .get("timesheet_fingerprints")
+        .and_then(|v| v.as_object())
+        .cloned();
+
+    let mut covered_ids: Vec<i64> = Vec::new();
+    if let Some(ref fps) = fingerprints {
+        for (tid_str, fp) in fps {
+            let tid = tid_str.parse::<i64>().unwrap_or(0);
+            if tid <= 0 {
+                continue;
+            }
+            covered_ids.push(tid);
+            let mut ts_rows = tx
+                .query(
+                    "SELECT status, archived_at, total_hours, regular_hours, overtime_hours, meta_json \
+                     FROM timesheets WHERE org_id = ? AND id = ?",
+                    [org_id, tid],
+                )
+                .await?;
+            let Some(ts_row) = ts_rows.next().await? else {
+                return Err(AppError::Conflict(
+                    "A timesheet in this payroll run was deleted. Recalculate before approving."
+                        .into(),
+                ));
+            };
+            let ts_status: String = ts_row.get(0)?;
+            let ts_archived: Option<String> = ts_row.get(1)?;
+            let ts_tot: f64 = ts_row.get(2)?;
+            let ts_reg: f64 = ts_row.get(3)?;
+            let ts_ot: f64 = ts_row.get(4)?;
+            let ts_meta_str: String = ts_row.get::<Option<String>>(5)?.unwrap_or_default();
+            drop(ts_rows);
+
+            let has_reset = serde_json::from_str::<Value>(&ts_meta_str)
+                .ok()
+                .and_then(|v| v.as_object().map(|m| m.contains_key("approval_reset_at")))
+                .unwrap_or(false);
+            let fp_status = fp.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let fp_tot = fp
+                .get("total_hours")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let fp_reg = fp
+                .get("regular_hours")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let fp_ot = fp
+                .get("overtime_hours")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let was_approved = matches!(fp_status, "APPROVED" | "CLIENT_SIGNED" | "LOCKED");
+            let still_approved =
+                matches!(ts_status.as_str(), "APPROVED" | "CLIENT_SIGNED" | "LOCKED");
+
+            if ts_archived.is_some()
+                || has_reset
+                || (was_approved && !still_approved)
+                || (ts_tot - fp_tot).abs() > 1e-6
+                || (ts_reg - fp_reg).abs() > 1e-6
+                || (ts_ot - fp_ot).abs() > 1e-6
+            {
+                return Err(AppError::Conflict(
+                    "Timesheets changed after payroll calculation. Recalculate this payroll run before approving."
+                        .into(),
+                ));
+            }
+        }
+    }
+
     let mut uow = UnitOfWork::new(&tx, org_id);
     uow.add(
         "UPDATE payroll_runs SET status = 'APPROVED', approved_by_user_id = ?, approved_date = datetime('now'), \
@@ -1939,10 +2059,21 @@ pub async fn approve_payroll_run(
         "UPDATE payslips SET status = 'APPROVED', updated_at = datetime('now') WHERE payroll_run_id = ? AND org_id = ?",
         vec![libsql::Value::Integer(run_id), libsql::Value::Integer(org_id)],
     );
-    if !period_start.is_empty() && !period_end.is_empty() {
+    if !covered_ids.is_empty() {
+        let placeholders = vec!["?"; covered_ids.len()].join(",");
+        let sql = format!(
+            "UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) \
+             WHERE org_id = ? AND status IN ('APPROVED', 'CLIENT_SIGNED') AND archived_at IS NULL AND id IN ({placeholders})"
+        );
+        let mut params = vec![libsql::Value::Integer(org_id)];
+        for tid in &covered_ids {
+            params.push(libsql::Value::Integer(*tid));
+        }
+        uow.add(sql, params);
+    } else if !period_start.is_empty() && !period_end.is_empty() {
         uow.add(
             "UPDATE timesheets SET status = 'LOCKED', updated_at = (datetime('now')) \
-             WHERE org_id = ? AND status = 'APPROVED' AND work_date >= ? AND work_date <= ? \
+             WHERE org_id = ? AND status IN ('APPROVED', 'CLIENT_SIGNED') AND archived_at IS NULL AND work_date >= ? AND work_date <= ? \
              AND employee_id IN (SELECT employee_id FROM payslips WHERE payroll_run_id = ? AND org_id = ?)",
             vec![
                 libsql::Value::Integer(org_id),

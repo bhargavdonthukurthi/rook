@@ -1336,6 +1336,13 @@ pub async fn convert_payment_application_to_invoice(
         ));
     }
 
+    if payload.contract_id.is_none() {
+        payload.contract_id = pay_app.get("contract_id").and_then(|v| v.as_i64());
+    }
+    if payload.project_id.is_none() {
+        payload.project_id = pay_app.get("project_id").and_then(|v| v.as_i64());
+    }
+
     let mut meta = match payload.meta_json {
         Value::Object(m) => m,
         _ => serde_json::Map::new(),

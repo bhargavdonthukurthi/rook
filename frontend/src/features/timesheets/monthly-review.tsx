@@ -12,7 +12,7 @@ import {
   type DataTableState,
 } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
-import { hasCapOverride } from "./model";
+import { hasCapOverride, hasSignatureWaived } from "./model";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 export type MonthlyReviewTableProps = {
   rows: MonthlyEmployeeRow[];
@@ -93,6 +93,7 @@ export function MonthlyReviewTable({
       meta: { mobileLabel: "Status" },
       cell: ({ row }) => {
         const hasOverride = row.original.entries.some((e) => hasCapOverride(e));
+        const hasWaived = row.original.entries.some((e) => hasSignatureWaived(e));
         return Object.keys(row.original.statusCounts).length ? (
           <>
             {Object.entries(row.original.statusCounts).map(([status, count]) => (
@@ -101,6 +102,11 @@ export function MonthlyReviewTable({
                 <span className="timesheets-state-count">{count}</span>
               </span>
             ))}
+            {hasWaived && (
+              <span className="timesheets-state">
+                <Badge tone="info">Signature waived</Badge>
+              </span>
+            )}
             {hasOverride && (
               <span className="timesheets-state">
                 <Badge tone="warning">Cap Override</Badge>

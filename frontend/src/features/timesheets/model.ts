@@ -28,6 +28,16 @@ export const timesheetSchema = z.object({
   cost_rate_minor: minor.nullish(),
   cost_overtime_rate_minor: minor.nullish(),
   status: z.string().default("DRAFT"),
+  trade: rowText,
+  assignment_id: z.number().int().nullish(),
+  is_holiday: flag.optional(),
+  day_status: z.string().nullish(),
+  client_signed_at: rowText.nullish(),
+  client_signed_by: rowText.nullish(),
+  client_signature_attachment_id: z.number().int().nullish(),
+  signature_waived_at: rowText.nullish(),
+  signature_waived_by_user_id: z.number().int().nullish(),
+  signature_waiver_reason: rowText.nullish(),
   notes: rowText,
   location: rowText,
   rejection_reason: rowText,
@@ -247,6 +257,16 @@ export function scheduleSummaryLabel(s: Standards): string {
   return [sched, `${s.daily}h/d std (${s.weekly}h/wk)`, caps, ot]
     .filter(Boolean)
     .join(" · ");
+}
+export function hasSignatureWaived(
+  entry: Pick<Timesheet, "signature_waived_at" | "signature_waiver_reason">,
+): { reason: string; waived_at?: string } | null {
+  const at = entry.signature_waived_at?.trim();
+  if (!at) return null;
+  return {
+    reason: entry.signature_waiver_reason?.trim() || "Signature waived by admin",
+    waived_at: at,
+  };
 }
 export function hasCapOverride(
   entry: Pick<Timesheet, "meta_json">,
@@ -527,7 +547,7 @@ export function weeklyStatus(entries: readonly { status: string }[]): string {
   if (!entries.length) return "DRAFT";
   for (const st of ["REJECTED", "DRAFT", "SUBMITTED"])
     if (entries.some((e) => e.status === st)) return st;
-  for (const st of ["APPROVED", "LOCKED"])
+  for (const st of ["APPROVED", "CLIENT_SIGNED", "LOCKED"])
     if (entries.every((e) => e.status === st)) return st;
   return entries[0]!.status;
 }

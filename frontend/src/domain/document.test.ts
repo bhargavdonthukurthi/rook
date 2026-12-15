@@ -288,3 +288,31 @@ it("carries a price-book item id only on lines that were picked from it", () => 
     undefined,
   ]);
 });
+
+it("computes retention pre-VAT for contract invoices and post-VAT for non-contract invoices", () => {
+  const base = {
+    orgId: 1,
+    kind: "invoice" as const,
+    issueDate: "2026-04-01",
+    currencyCode: "AED",
+    taxPercent: 5,
+    retentionPercent: 10,
+    items: [{ description: "Labour", quantity: 1, unitPrice: 10000, type: "standard" as const }],
+  };
+  const contractInvoice = documentDraft({ ...base, contractId: 12 });
+  const standaloneInvoice = documentDraft({ ...base, contractId: null });
+  expect(documentBreakdown(contractInvoice)).toMatchObject({
+    net: 1000000,
+    tax: 50000,
+    total: 1050000,
+    retention: 100000,
+    balance: 950000,
+  });
+  expect(documentBreakdown(standaloneInvoice)).toMatchObject({
+    net: 1000000,
+    tax: 50000,
+    total: 1050000,
+    retention: 105000,
+    balance: 945000,
+  });
+});

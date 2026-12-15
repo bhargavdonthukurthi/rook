@@ -1,13 +1,17 @@
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
+  Button,
+  Checkbox,
   FormDialog,
   FormErrorSummary,
   RHFField,
   RHFSelect,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
+import { canSeeCost } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { useResourceAction } from "../../api/resource-hooks";
 import { billingApi } from "../../api/billing";
@@ -25,6 +29,7 @@ import {
   type Contract,
   type ContractItem,
   type ChangeOrder,
+  type TradeRate,
 } from "./model";
 import { billingResources } from "./hooks";
 const numeric = z
@@ -49,6 +54,10 @@ const contractForm = z.object({
   title: required,
   contract_type: z.enum(["CLIENT", "SUBCONTRACTOR"]),
   billing_model: z.enum([
+    "LUMP_SUM",
+    "HOURLY",
+    "DAILY",
+    "MONTHLY",
     "FIXED_PRICE",
     "TIME_AND_MATERIALS",
     "UNIT_PRICE",
@@ -56,8 +65,11 @@ const contractForm = z.object({
     "PROGRESS_SOV",
     "HYBRID",
   ]),
+  lump_sum_billing_source: z.enum(["MILESTONES", "SOV"]),
   value: positive,
+  tax_percent: percent,
   retention: percent,
+  lpo_cap: z.string().refine((v) => !v.trim() || (Number.isFinite(Number(v)) && Number(v) >= 0), "Use a nonnegative amount."),
   status: z.enum(["DRAFT", "ACTIVE", "COMPLETED", "TERMINATED", "SUSPENDED"]),
   start_date: required.refine(
     (v) => dateOnlySchema.safeParse(v).success,
@@ -66,6 +78,8 @@ const contractForm = z.object({
   end_date: optionalDate,
   payment_terms: z.string(),
   billing_frequency: z.string(),
+  bill_unworked_public_holidays: z.boolean(),
+  bill_worked_holiday_premium: z.boolean(),
   notes: z.string(),
 });
 const contractLabels: Record<string, string> = {
@@ -73,8 +87,11 @@ const contractLabels: Record<string, string> = {
   title: "Title",
   contract_type: "Contract type",
   billing_model: "Billing model",
+  lump_sum_billing_source: "Lump-sum billing source",
   value: "Original value",
+  tax_percent: "VAT / tax percent",
   retention: "Retention percent",
+  lpo_cap: "LPO cap",
   status: "Status",
   start_date: "Start date",
   end_date: "End date",
@@ -93,6 +110,7 @@ export function ContractDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const currency = current?.currency ?? organization.currency;
   const form = useForm<z.infer<typeof contractForm>>({
     resolver: zodResolver(contractForm),
@@ -103,8 +121,10 @@ export function ContractDialog({
         (current?.contract_type as ContractPayload["contract_type"]) ??
         "CLIENT",
       billing_model:
-        (current?.billing_model as ContractPayload["billing_model"]) ??
-        "PROGRESS_SOV",
+        (current?.billing_model as z.infer<typeof contractForm>["billing_model"]) ??
+        "LUMP_SUM",
+      lump_sum_billing_source:
+        current?.lump_sum_billing_source === "SOV" ? "SOV" : "MILESTONES",
       value: current
         ? String(
             fromMinor(
@@ -113,16 +133,27 @@ export function ContractDialog({
             ),
           )
         : "100000",
+      tax_percent: String(current?.tax_percent ?? 0),
       retention: String(current?.retention_percent ?? 10),
+      lpo_cap:
+        current?.lpo_cap_minor != null
+          ? String(fromMinor(current.lpo_cap_minor, exponentForCurrency(currency)))
+          : "",
       status: (current?.status as ContractPayload["status"]) ?? "ACTIVE",
       start_date: current?.start_date.slice(0, 10) ?? calendarToday(),
       end_date: current?.end_date?.slice(0, 10) ?? "",
       payment_terms: current?.payment_terms ?? "Net 30",
       billing_frequency: current?.billing_frequency ?? "MONTHLY",
+      bill_unworked_public_holidays: current?.bill_unworked_public_holidays ?? true,
+      bill_worked_holiday_premium: current?.bill_worked_holiday_premium ?? true,
       notes: current?.notes ?? "",
     },
   });
   const action = useResourceAction();
+  const selectedModel = form.watch("billing_model");
+  const isLumpSum = ["LUMP_SUM", "FIXED_PRICE", "MILESTONE", "PROGRESS_SOV"].includes(
+    selectedModel,
+  );
   return (
     <FormDialog
       open
@@ -147,10 +178,17 @@ export function ContractDialog({
                 title: v.title,
                 contract_type: v.contract_type,
                 billing_model: v.billing_model,
+                lump_sum_billing_source: v.lump_sum_billing_source,
+                tax_percent: Number(v.tax_percent || "0"),
+                lpo_cap_minor: v.lpo_cap.trim()
+                  ? toMinor(Number(v.lpo_cap), exponentForCurrency(currency))
+                  : null,
                 status: v.status,
                 start_date: v.start_date,
                 payment_terms: v.payment_terms,
                 billing_frequency: v.billing_frequency,
+                bill_unworked_public_holidays: v.bill_unworked_public_holidays,
+                bill_worked_holiday_premium: v.bill_worked_holiday_premium,
                 notes: v.notes,
                 project_id: projectId,
                 client_id: current?.client_id,
@@ -186,18 +224,13 @@ export function ContractDialog({
       <RHFField control={form.control} name="title" label="Title" required />
       <RHFSelect
         control={form.control}
-        name="contract_type"
-        label="Contract type"
-        options={["CLIENT", "SUBCONTRACTOR"].map((value) => ({
-          value,
-          label: value,
-        }))}
-      />
-      <RHFSelect
-        control={form.control}
         name="billing_model"
         label="Billing model"
         options={[
+          "LUMP_SUM",
+          "HOURLY",
+          "DAILY",
+          "MONTHLY",
           "FIXED_PRICE",
           "TIME_AND_MATERIALS",
           "UNIT_PRICE",
@@ -206,6 +239,17 @@ export function ContractDialog({
           "HYBRID",
         ].map((value) => ({ value, label: value.replaceAll("_", " ") }))}
       />
+      {isLumpSum && (
+        <RHFSelect
+          control={form.control}
+          name="lump_sum_billing_source"
+          label="Lump-sum billing source"
+          options={[
+            { value: "MILESTONES", label: "Milestones (single source)" },
+            { value: "SOV", label: "Schedule of Values (single source)" },
+          ]}
+        />
+      )}
       <RHFField
         control={form.control}
         name="value"
@@ -215,7 +259,7 @@ export function ContractDialog({
       <RHFField
         control={form.control}
         name="retention"
-        label="Retention percent"
+        label="Retention percent (pre-VAT)"
         inputProps={{ inputMode: "decimal" }}
       />
       <RHFSelect
@@ -236,23 +280,77 @@ export function ContractDialog({
         label="Start date"
         inputProps={{ type: "date" }}
       />
-      <RHFField
-        control={form.control}
-        name="end_date"
-        label="End date"
-        inputProps={{ type: "date" }}
-      />
-      <RHFField
-        control={form.control}
-        name="payment_terms"
-        label="Payment terms"
-      />
-      <RHFField
-        control={form.control}
-        name="billing_frequency"
-        label="Billing frequency"
-      />
-      <RHFField control={form.control} name="notes" label="Notes" />
+      <div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced((v) => !v)}
+        >
+          {showAdvanced ? "Hide advanced options" : "Show advanced options"}
+        </Button>
+      </div>
+      {showAdvanced && (
+        <>
+          <RHFSelect
+            control={form.control}
+            name="contract_type"
+            label="Contract type"
+            options={["CLIENT", "SUBCONTRACTOR"].map((value) => ({
+              value,
+              label: value,
+            }))}
+          />
+          <RHFField
+            control={form.control}
+            name="tax_percent"
+            label="VAT / tax percent"
+            inputProps={{ inputMode: "decimal" }}
+          />
+          <RHFField
+            control={form.control}
+            name="lpo_cap"
+            label={`Optional LPO cap (${currency})`}
+            inputProps={{ inputMode: "decimal" }}
+          />
+          <RHFField
+            control={form.control}
+            name="end_date"
+            label="End date"
+            inputProps={{ type: "date" }}
+          />
+          <RHFField
+            control={form.control}
+            name="payment_terms"
+            label="Payment terms"
+          />
+          <RHFField
+            control={form.control}
+            name="billing_frequency"
+            label="Billing frequency"
+          />
+          <Checkbox
+            checked={form.watch("bill_unworked_public_holidays")}
+            onCheckedChange={(checked) =>
+              form.setValue("bill_unworked_public_holidays", checked === true, {
+                shouldDirty: true,
+              })
+            }
+            label="Bill unworked public holidays in monthly base (client billing only)"
+          />
+          <Checkbox
+            checked={form.watch("bill_worked_holiday_premium")}
+            onCheckedChange={(checked) =>
+              form.setValue("bill_worked_holiday_premium", checked === true, {
+                shouldDirty: true,
+              })
+            }
+            label="Apply contract holiday rate premium when client holiday work is logged"
+          />
+          <RHFField control={form.control} name="notes" label="Notes" />
+        </>
+      )}
     </FormDialog>
   );
 }
@@ -363,6 +461,7 @@ const changeForm = z.object({
   title: required,
   description: z.string(),
   amount: numeric,
+  budget_delta: numeric,
   days: positive.refine(
     (v) => Number.isSafeInteger(Number(v)),
     "Enter whole days.",
@@ -380,21 +479,21 @@ export function ChangeDialog({
   close: () => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, role } = useWorkspace();
+  const showCost = canSeeCost(role);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const exp = exponentForCurrency(contract.currency);
   const form = useForm<z.infer<typeof changeForm>>({
     resolver: zodResolver(changeForm),
     defaultValues: {
       change_order_number: current?.change_order_number ?? "CO-01",
       title: current?.title ?? "",
       description: current?.description ?? "",
-      amount: current
-        ? String(
-            fromMinor(
-              current.amount_minor,
-              exponentForCurrency(contract.currency),
-            ),
-          )
-        : "5000",
+      amount: current ? String(fromMinor(current.amount_minor, exp)) : "5000",
+      budget_delta:
+        current?.budget_delta_minor != null
+          ? String(fromMinor(current.budget_delta_minor, exp))
+          : "0",
       days: String(current?.time_extension_days ?? 0),
       requested_date: current?.requested_date?.slice(0, 10) ?? "",
       effective_date: current?.effective_date?.slice(0, 10) ?? "",
@@ -405,7 +504,7 @@ export function ChangeDialog({
     <FormDialog
       open
       title={current ? "Edit change order" : "Add change order"}
-      description={`Variation amount in ${contract.currency}. Negative amounts reduce the contract.`}
+      description={`Variation amount in ${contract.currency}. Negative amounts reduce value; only approved variations change contract and budget totals.`}
       dirty={form.formState.isDirty}
       pending={action.pending}
       error={action.error}
@@ -425,10 +524,10 @@ export function ChangeDialog({
                   change_order_number: v.change_order_number,
                   title: v.title,
                   description: v.description,
-                  amount_minor: toMinor(
-                    Number(v.amount),
-                    exponentForCurrency(contract.currency),
-                  ),
+                  amount_minor: toMinor(Number(v.amount), exp),
+                  budget_delta_minor: showCost
+                    ? toMinor(Number(v.budget_delta), exp)
+                    : 0,
                   time_extension_days: Number(v.days),
                   status:
                     (current?.status as ChangeOrderPayload["status"]) ??
@@ -454,30 +553,170 @@ export function ChangeDialog({
         required
       />
       <RHFField control={form.control} name="title" label="Title" required />
-      <RHFField control={form.control} name="description" label="Description" />
       <RHFField
         control={form.control}
         name="amount"
-        label={`Amount (${contract.currency})`}
+        label={`Contract value change (${contract.currency})`}
+        inputProps={{ inputMode: "decimal" }}
+      />
+      {showCost && (
+        <RHFField
+          control={form.control}
+          name="budget_delta"
+          label={`Budget cost impact (${contract.currency})`}
+          inputProps={{ inputMode: "decimal" }}
+        />
+      )}
+      <div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced((v) => !v)}
+        >
+          {showAdvanced ? "Hide advanced details" : "Show advanced details"}
+        </Button>
+      </div>
+      {showAdvanced && (
+        <>
+          <RHFField control={form.control} name="description" label="Description" />
+          <RHFField
+            control={form.control}
+            name="days"
+            label="Time extension days"
+            inputProps={{ inputMode: "numeric" }}
+          />
+          <RHFField
+            control={form.control}
+            name="requested_date"
+            label="Requested date"
+            inputProps={{ type: "date" }}
+          />
+          <RHFField
+            control={form.control}
+            name="effective_date"
+            label="Effective date"
+            inputProps={{ type: "date" }}
+          />
+        </>
+      )}
+    </FormDialog>
+  );
+}
+const tradeRateForm = z.object({
+  trade: required,
+  billing_unit: z.enum(["HOURLY", "DAILY", "MONTHLY"]),
+  normal_rate: positive,
+  overtime_rate: positive,
+  holiday_rate: positive,
+  extra_day_rate: positive,
+  minimum_hours: positive,
+});
+export function TradeRateDialog({
+  contract,
+  current,
+  close,
+}: {
+  contract: Contract;
+  current?: TradeRate;
+  close: () => void;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const exp = exponentForCurrency(contract.currency);
+  const form = useForm<z.infer<typeof tradeRateForm>>({
+    resolver: zodResolver(tradeRateForm),
+    defaultValues: {
+      trade: current?.trade ?? "",
+      billing_unit: current?.billing_unit ?? "HOURLY",
+      normal_rate: current ? String(fromMinor(current.normal_rate_minor, exp)) : "0",
+      overtime_rate: current ? String(fromMinor(current.overtime_rate_minor, exp)) : "0",
+      holiday_rate: current ? String(fromMinor(current.holiday_rate_minor, exp)) : "0",
+      extra_day_rate: current ? String(fromMinor(current.extra_day_rate_minor, exp)) : "0",
+      minimum_hours: current ? String((current.minimum_hours_milli ?? 0) / 1000) : "0",
+    },
+  });
+  const action = useResourceAction();
+  return (
+    <FormDialog
+      open
+      title={current ? "Edit trade rate" : "Add trade rate"}
+      description={`Configurable selling rates in ${contract.currency}.`}
+      dirty={form.formState.isDirty}
+      pending={action.pending}
+      error={action.error}
+      submitLabel="Save rate"
+      onOpenChange={(open) => {
+        if (!open && !action.pending) close();
+      }}
+      onSubmit={form.handleSubmit(async (v) => {
+        const ok = await action.run(
+          () =>
+            billingApi.saveTradeRate(
+              store.api,
+              context,
+              contract.id,
+              {
+                trade: v.trade.trim(),
+                billing_unit: v.billing_unit,
+                normal_rate_minor: toMinor(Number(v.normal_rate), exp),
+                overtime_rate_minor: toMinor(Number(v.overtime_rate), exp),
+                holiday_rate_minor: toMinor(Number(v.holiday_rate), exp),
+                extra_day_rate_minor: toMinor(Number(v.extra_day_rate), exp),
+                minimum_hours_milli: Math.round(Number(v.minimum_hours) * 1000),
+                currency: contract.currency,
+              },
+              current?.id,
+            ),
+          billingResources,
+        );
+        if (ok) {
+          form.reset(v);
+          close();
+        }
+      })}
+    >
+      <RHFField control={form.control} name="trade" label="Trade" required />
+      <RHFSelect
+        control={form.control}
+        name="billing_unit"
+        label="Rate basis"
+        options={[
+          { value: "HOURLY", label: "Hourly" },
+          { value: "DAILY", label: "Daily" },
+          { value: "MONTHLY", label: "Monthly" },
+        ]}
+      />
+      <RHFField
+        control={form.control}
+        name="normal_rate"
+        label={`Normal rate (${contract.currency})`}
         inputProps={{ inputMode: "decimal" }}
       />
       <RHFField
         control={form.control}
-        name="days"
-        label="Time extension days"
-        inputProps={{ inputMode: "numeric" }}
+        name="overtime_rate"
+        label={`Overtime rate / hr (${contract.currency})`}
+        inputProps={{ inputMode: "decimal" }}
       />
       <RHFField
         control={form.control}
-        name="requested_date"
-        label="Requested date"
-        inputProps={{ type: "date" }}
+        name="holiday_rate"
+        label={`Holiday rate (${contract.currency})`}
+        inputProps={{ inputMode: "decimal" }}
       />
       <RHFField
         control={form.control}
-        name="effective_date"
-        label="Effective date"
-        inputProps={{ type: "date" }}
+        name="extra_day_rate"
+        label={`Extra day rate (${contract.currency})`}
+        inputProps={{ inputMode: "decimal" }}
+      />
+      <RHFField
+        control={form.control}
+        name="minimum_hours"
+        label="Minimum hours per shift"
+        inputProps={{ inputMode: "decimal" }}
       />
     </FormDialog>
   );

@@ -30,6 +30,8 @@ pub struct DocumentPayload {
     pub client_id: Option<i64>,
     #[serde(default)]
     pub project_id: Option<i64>,
+    #[serde(default, alias = "contractId")]
+    pub contract_id: Option<i64>,
     #[serde(default)]
     pub reference: Option<String>,
     #[serde(default)]
@@ -90,6 +92,10 @@ pub struct DocumentPayload {
     pub prices_include_tax: bool,
     #[serde(default)]
     pub meta_json: Value,
+    #[serde(default)]
+    pub timesheet_ids: Vec<i64>,
+    #[serde(skip)]
+    pub skip_timesheet_source_sync: bool,
 }
 
 impl Default for DocumentPayload {
@@ -98,6 +104,7 @@ impl Default for DocumentPayload {
             kind: "invoice".to_string(),
             client_id: None,
             project_id: None,
+            contract_id: None,
             reference: None,
             recipient: None,
             client_email: String::new(),
@@ -128,8 +135,424 @@ impl Default for DocumentPayload {
             credited_document_id: None,
             prices_include_tax: false,
             meta_json: json!({}),
+            timesheet_ids: Vec::new(),
+            skip_timesheet_source_sync: false,
         }
     }
+}
+
+async fn has_db_table(db: &Connection, table_name: &str) -> Result<bool, AppError> {
+    let stmt = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .await?;
+    let mut rows = stmt
+        .query([LibsqlValue::Text(table_name.to_string())])
+        .await?;
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    Ok(exists)
+}
+
+fn collect_document_timesheet_ids(payload: &DocumentPayload) -> Vec<i64> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |id: i64| {
+        if id > 0 && seen.insert(id) {
+            ids.push(id);
+        }
+    };
+    for &id in &payload.timesheet_ids {
+        push(id);
+    }
+    if let Some(arr) = payload
+        .meta_json
+        .as_object()
+        .and_then(|m| m.get("timesheet_ids"))
+        .and_then(|v| v.as_array())
+    {
+        for v in arr {
+            if let Some(id) = v.as_i64() {
+                push(id);
+            }
+        }
+    }
+    if let Some(arr) = payload.items_json.as_array() {
+        for item in arr {
+            let st = item
+                .get("source_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if st == "timesheet"
+                && let Some(id) = item
+                    .get("source_id")
+                    .or_else(|| item.get("timesheet_id"))
+                    .and_then(|v| v.as_i64())
+            {
+                push(id);
+            } else if let Some(id) = item.get("timesheet_id").and_then(|v| v.as_i64()) {
+                push(id);
+            }
+            if let Some(sub) = item.get("source_timesheet_ids").and_then(|v| v.as_array()) {
+                for v in sub {
+                    if let Some(id) = v.as_i64() {
+                        push(id);
+                    }
+                }
+            }
+        }
+    }
+    ids
+}
+
+async fn validate_invoice_timesheets(
+    db: &Connection,
+    org_id: i64,
+    document_id: Option<i64>,
+    effective_contract_id: Option<i64>,
+    effective_project_id: Option<i64>,
+    billing_category: Option<&str>,
+    timesheet_ids: &[i64],
+) -> Result<(), AppError> {
+    if timesheet_ids.is_empty() || !has_db_table(db, "timesheets").await? {
+        return Ok(());
+    }
+    if billing_category == Some("LUMP_SUM") {
+        return Err(AppError::Conflict(
+            "Lump-sum contracts bill from milestones or SOV, not timesheets.".to_string(),
+        ));
+    }
+
+    let placeholders = timesheet_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(",");
+    if has_db_table(db, "invoice_line_sources").await? {
+        let sql = format!(
+            "SELECT source_id, invoice_id FROM invoice_line_sources
+             WHERE org_id = ? AND source_type = 'timesheet' AND source_id IN ({placeholders})"
+        );
+        let stmt = db.prepare(&sql).await?;
+        let mut args = vec![LibsqlValue::Integer(org_id)];
+        for id in timesheet_ids {
+            args.push(LibsqlValue::Integer(*id));
+        }
+        let mut rows = stmt.query(args).await?;
+        while let Some(r) = rows.next().await? {
+            let sid = r.get::<i64>(0).unwrap_or(0);
+            let inv_id = r.get::<i64>(1).unwrap_or(0);
+            if Some(inv_id) != document_id {
+                return Err(AppError::Conflict(format!(
+                    "Timesheet {sid} has already been invoiced."
+                )));
+            }
+        }
+        while rows.next().await?.is_some() {}
+    }
+
+    let ts_cols = crate::db::timesheets::timesheet_columns(db).await?;
+    let signed_select = if ts_cols.contains("signature_waived_at") {
+        "client_signed_at, signature_waived_at"
+    } else {
+        "NULL AS client_signed_at, NULL AS signature_waived_at"
+    };
+    let sql = format!(
+        "SELECT id, project_id, contract_id, status, is_billable, invoice_id, archived_at, {signed_select}
+         FROM timesheets WHERE org_id = ? AND id IN ({placeholders})"
+    );
+    let stmt = db.prepare(&sql).await?;
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+    for id in timesheet_ids {
+        args.push(LibsqlValue::Integer(*id));
+    }
+    let mut rows = stmt.query(args).await?;
+    let mut found = 0_usize;
+    while let Some(r) = rows.next().await? {
+        found += 1;
+        let tid = r.get::<i64>(0).unwrap_or(0);
+        let pid = r.get::<i64>(1).ok();
+        let cid = r.get::<i64>(2).ok();
+        let status = r.get::<String>(3).unwrap_or_default();
+        let is_billable = r.get::<i64>(4).unwrap_or(0) != 0;
+        let inv_id = r.get::<i64>(5).ok();
+        let archived = r.get::<String>(6).ok().is_some_and(|s| !s.is_empty());
+        let client_signed = r.get::<String>(7).ok().is_some_and(|s| !s.is_empty());
+        let waived = r.get::<String>(8).ok().is_some_and(|s| !s.is_empty());
+
+        if archived {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} is archived and cannot be invoiced."
+            )));
+        }
+        if !is_billable {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Timesheet {tid} is non-billable."
+            )));
+        }
+        if let Some(existing_inv) = inv_id
+            && Some(existing_inv) != document_id
+        {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} has already been invoiced."
+            )));
+        }
+        if let Some(ecid) = effective_contract_id
+            && let Some(tcid) = cid
+            && tcid != ecid
+        {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Timesheet {tid} belongs to a different contract."
+            )));
+        }
+        if let Some(epid) = effective_project_id
+            && let Some(tpid) = pid
+            && tpid != epid
+        {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Timesheet {tid} belongs to a different project."
+            )));
+        }
+        let eligible = status == "CLIENT_SIGNED"
+            || (matches!(status.as_str(), "APPROVED" | "LOCKED") && (client_signed || waived));
+        if !eligible {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} requires client sign-off or signature waiver before invoicing (current status: {status})."
+            )));
+        }
+    }
+    while rows.next().await?.is_some() {}
+    if found != timesheet_ids.len() {
+        return Err(AppError::ResourceNotFound);
+    }
+    Ok(())
+}
+
+async fn sync_manual_invoice_timesheets(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+    timesheet_ids: &[i64],
+) -> Result<(), AppError> {
+    if !has_db_table(db, "timesheets").await? {
+        return Ok(());
+    }
+    let ts_cols = crate::db::timesheets::timesheet_columns(db).await?;
+    let has_p3 = ts_cols.contains("client_signed_at");
+
+    // Unlock previously attached draft timesheets that were removed from this draft invoice.
+    let mut current_rows = db
+        .query(
+            "SELECT id FROM timesheets WHERE org_id = ? AND invoice_id = ?",
+            [org_id, invoice_id],
+        )
+        .await?;
+    let mut prev_ids = Vec::new();
+    while let Some(r) = current_rows.next().await? {
+        if let Ok(id) = r.get::<i64>(0) {
+            prev_ids.push(id);
+        }
+    }
+    for old_id in prev_ids {
+        if !timesheet_ids.contains(&old_id) {
+            if has_p3 {
+                db.execute(
+                    "UPDATE timesheets
+                     SET invoice_id = NULL, billed_at = NULL,
+                         status = CASE WHEN client_signed_at IS NOT NULL THEN 'CLIENT_SIGNED' WHEN approved_at IS NOT NULL THEN 'APPROVED' ELSE 'DRAFT' END,
+                         updated_at = datetime('now')
+                     WHERE org_id = ? AND id = ? AND invoice_id = ?",
+                    [org_id, old_id, invoice_id],
+                )
+                .await?;
+            } else {
+                db.execute(
+                    "UPDATE timesheets SET invoice_id = NULL, billed_at = NULL,
+                         status = CASE WHEN approved_at IS NOT NULL THEN 'APPROVED' ELSE 'DRAFT' END,
+                         updated_at = datetime('now')
+                     WHERE org_id = ? AND id = ? AND invoice_id = ?",
+                    [org_id, old_id, invoice_id],
+                )
+                .await?;
+            }
+            if has_db_table(db, "invoice_line_sources").await? {
+                db.execute(
+                    "DELETE FROM invoice_line_sources WHERE org_id = ? AND invoice_id = ? AND source_type = 'timesheet' AND source_id = ?",
+                    [org_id, invoice_id, old_id],
+                )
+                .await?;
+            }
+        }
+    }
+
+    if timesheet_ids.is_empty() {
+        return Ok(());
+    }
+    let has_ils = has_db_table(db, "invoice_line_sources").await?;
+    for (idx, &tid) in timesheet_ids.iter().enumerate() {
+        let affected = db
+            .execute(
+                "UPDATE timesheets
+                 SET status = 'LOCKED', invoice_id = ?, billed_at = COALESCE(billed_at, datetime('now')),
+                     updated_at = datetime('now')
+                 WHERE org_id = ? AND id = ? AND (invoice_id IS NULL OR invoice_id = ?) AND archived_at IS NULL",
+                [invoice_id, org_id, tid, invoice_id],
+            )
+            .await?;
+        if affected != 1 {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} was already invoiced concurrently."
+            )));
+        }
+        if has_ils {
+            let mut exists = false;
+            let ex_stmt = db
+                .prepare(
+                    "SELECT invoice_id FROM invoice_line_sources
+                     WHERE org_id = ? AND source_type = 'timesheet' AND source_id = ?",
+                )
+                .await?;
+            let mut ex_rows = ex_stmt.query([org_id, tid]).await?;
+            if let Some(r) = ex_rows.next().await? {
+                let owner_inv = r.get::<i64>(0).unwrap_or(0);
+                if owner_inv != invoice_id {
+                    return Err(AppError::Conflict(format!(
+                        "Timesheet {tid} was already invoiced concurrently."
+                    )));
+                }
+                exists = true;
+            }
+            while ex_rows.next().await?.is_some() {}
+            if !exists {
+                db.execute(
+                    "INSERT INTO invoice_line_sources (org_id, invoice_id, line_index, source_type, source_id, amount_minor)
+                     VALUES (?, ?, ?, 'timesheet', ?, 0)",
+                    [org_id, invoice_id, idx as i64, tid],
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Releases unbilled sources when an unpaid invoice is voided:
+/// unlocks timesheets, restores milestones, reverses SOV billed amounts, and removes `invoice_line_sources`.
+/// Approved credit notes deliberately do NOT call this so disputed/credited hours stay locked against accidental re-billing.
+pub async fn release_invoice_billing_sources(
+    db: &Connection,
+    org_id: i64,
+    invoice_id: i64,
+) -> Result<(), AppError> {
+    if has_db_table(db, "project_milestones").await? {
+        let _ = db
+            .execute(
+                "UPDATE project_milestones SET status='Pending', invoice_id=NULL WHERE invoice_id = ? \
+                 AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
+                [
+                    LibsqlValue::Integer(invoice_id),
+                    LibsqlValue::Integer(org_id),
+                ],
+            )
+            .await;
+    }
+
+    if has_db_table(db, "timesheets").await? {
+        let ts_cols = crate::db::timesheets::timesheet_columns(db).await?;
+        let mut ts_rows = db
+            .query(
+                "SELECT id, employee_id, work_date, approved_at FROM timesheets WHERE org_id = ? AND invoice_id = ?",
+                [org_id, invoice_id],
+            )
+            .await?;
+        let mut to_release = Vec::new();
+        while let Some(r) = ts_rows.next().await? {
+            to_release.push((
+                r.get::<i64>(0).unwrap_or(0),
+                r.get::<i64>(1).unwrap_or(0),
+                r.get::<String>(2).unwrap_or_default(),
+            ));
+        }
+        let has_client_signed = ts_cols.contains("client_signed_at");
+        for (tid, emp_id, work_date) in to_release {
+            let payroll_locked = !work_date.is_empty()
+                && crate::db::timesheets::is_period_locked_by_payroll(
+                    db, org_id, emp_id, &work_date,
+                )
+                .await
+                .unwrap_or(false);
+            if payroll_locked {
+                db.execute(
+                    "UPDATE timesheets SET invoice_id = NULL, billed_at = NULL, updated_at = datetime('now')
+                     WHERE org_id = ? AND id = ?",
+                    [org_id, tid],
+                )
+                .await?;
+            } else if has_client_signed {
+                db.execute(
+                    "UPDATE timesheets
+                     SET invoice_id = NULL, billed_at = NULL,
+                         status = CASE
+                             WHEN client_signed_at IS NOT NULL THEN 'CLIENT_SIGNED'
+                             WHEN approved_at IS NOT NULL THEN 'APPROVED'
+                             ELSE 'DRAFT'
+                         END,
+                         updated_at = datetime('now')
+                     WHERE org_id = ? AND id = ?",
+                    [org_id, tid],
+                )
+                .await?;
+            } else {
+                db.execute(
+                    "UPDATE timesheets
+                     SET invoice_id = NULL, billed_at = NULL,
+                         status = CASE WHEN approved_at IS NOT NULL THEN 'APPROVED' ELSE 'DRAFT' END,
+                         updated_at = datetime('now')
+                     WHERE org_id = ? AND id = ?",
+                    [org_id, tid],
+                )
+                .await?;
+            }
+        }
+    }
+
+    if has_db_table(db, "invoice_line_sources").await? {
+        if has_db_table(db, "contract_items").await? {
+            let mut sov_rows = db
+                .query(
+                    "SELECT source_id, COALESCE(SUM(amount_minor), 0)
+                     FROM invoice_line_sources
+                     WHERE org_id = ? AND invoice_id = ? AND source_type = 'sov_item'
+                     GROUP BY source_id",
+                    [org_id, invoice_id],
+                )
+                .await?;
+            let mut reversals = Vec::new();
+            while let Some(r) = sov_rows.next().await? {
+                reversals.push((r.get::<i64>(0).unwrap_or(0), r.get::<i64>(1).unwrap_or(0)));
+            }
+            for (ci_id, amt) in reversals {
+                db.execute(
+                    "UPDATE contract_items
+                     SET billed_amount_minor = MAX(0, billed_amount_minor - ?1),
+                         status = CASE
+                             WHEN MAX(0, billed_amount_minor - ?1) <= 0 THEN 'PENDING'
+                             WHEN MAX(0, billed_amount_minor - ?1) < total_amount_minor THEN 'IN_PROGRESS'
+                             ELSE 'BILLED'
+                         END
+                     WHERE org_id = ?2 AND id = ?3",
+                    [amt, org_id, ci_id],
+                )
+                .await?;
+            }
+        }
+        db.execute(
+            "DELETE FROM invoice_line_sources WHERE org_id = ? AND invoice_id = ?",
+            [org_id, invoice_id],
+        )
+        .await?;
+    }
+
+    Ok(())
 }
 
 pub const PRE_ISSUE_STATUSES: &[&str] = &["draft", "open", "pending_approval"];
@@ -382,6 +805,33 @@ pub fn compute_breakdown(
     round_off: f64,
     retention_percent: f64,
 ) -> Breakdown {
+    compute_breakdown_with_options(
+        subtotal_minor,
+        exponent,
+        discount_value,
+        discount_is_percent,
+        tax_percent,
+        shipping_charges,
+        adjustment,
+        round_off,
+        retention_percent,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_breakdown_with_options(
+    subtotal_minor: i64,
+    exponent: i32,
+    discount_value: f64,
+    discount_is_percent: bool,
+    tax_percent: f64,
+    shipping_charges: f64,
+    adjustment: f64,
+    round_off: f64,
+    retention_percent: f64,
+    pre_vat_retention: bool,
+) -> Breakdown {
     let discount = if discount_is_percent {
         percent_of(subtotal_minor, discount_value)
     } else {
@@ -393,7 +843,8 @@ pub fn compute_breakdown(
     let adjust = to_minor(adjustment, exponent);
     let rounding = to_minor(round_off, exponent);
     let total = net + tax + shipping + adjust + rounding;
-    let retention = percent_of(total, retention_percent);
+    let retention_base = if pre_vat_retention { net } else { total };
+    let retention = percent_of(retention_base, retention_percent);
     let balance = total - retention;
     Breakdown {
         subtotal: subtotal_minor,
@@ -431,6 +882,7 @@ fn compute_tax_aware_breakdown(
     adjustment: f64,
     round_off: f64,
     retention_percent: f64,
+    pre_vat_retention: bool,
 ) -> (Breakdown, Value) {
     let has_line_overrides = lines
         .map(|arr| {
@@ -440,7 +892,7 @@ fn compute_tax_aware_breakdown(
         .unwrap_or(false);
 
     if !has_line_overrides && !prices_include_tax {
-        let b = compute_breakdown(
+        let b = compute_breakdown_with_options(
             subtotal_minor,
             exponent,
             discount_value,
@@ -450,6 +902,7 @@ fn compute_tax_aware_breakdown(
             adjustment,
             round_off,
             retention_percent,
+            pre_vat_retention,
         );
         let categories = if b.net != 0 || b.tax != 0 {
             vec![json!({
@@ -551,7 +1004,8 @@ fn compute_tax_aware_breakdown(
         discount_minor
     };
     let total = net_total + tax_total + shipping + adjust + rounding;
-    let retention = percent_of(total, retention_percent);
+    let retention_base = if pre_vat_retention { net_total } else { total };
+    let retention = percent_of(retention_base, retention_percent);
     let balance = total - retention;
 
     let categories: Vec<Value> = buckets
@@ -810,6 +1264,12 @@ pub fn issued_invoice_changes(
     let prev_project_id = previous.get("project_id").and_then(|v| v.as_i64());
     if prev_project_id != payload.project_id {
         changed.push("project_id".to_string());
+    }
+
+    let prev_contract_id = previous.get("contract_id").and_then(|v| v.as_i64());
+    let next_contract_id = payload.contract_id.or(prev_contract_id);
+    if prev_contract_id != next_contract_id {
+        changed.push("contract_id".to_string());
     }
 
     let prev_ref = previous
@@ -1220,7 +1680,7 @@ pub async fn get_document_columns(db: &Connection) -> Result<HashSet<String>, Ap
     crate::db::table_columns(db, "documents").await
 }
 
-const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, kind, reference, \
+const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, contract_id, kind, reference, \
     recipient, client_email, status, issue_date, due_date, tax_percent, project, pdf_layout, \
     retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
@@ -1655,10 +2115,7 @@ pub async fn save_document_with_modules(
         return Err(AppError::ModuleNotEnabled("projects".to_string()));
     }
 
-    let next_pa_id = meta_obj
-        .and_then(|m| m.get("payment_application_id"))
-        .and_then(|v| v.as_i64());
-    let prev_pa_id = previous
+    let prev_meta_obj = previous
         .as_ref()
         .and_then(|p| p.get("meta_json"))
         .and_then(|v| match v {
@@ -1667,7 +2124,37 @@ pub async fn save_document_with_modules(
                 .ok()
                 .and_then(|x| x.as_object().cloned()),
             _ => None,
-        })
+        });
+    let is_retention_release = payload.kind == "invoice"
+        && ([meta_obj, prev_meta_obj.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|m| {
+                m.get("is_retention_release")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || m.get("retention_release_for_invoice_id")
+                        .and_then(|v| v.as_i64())
+                        .is_some()
+            }));
+
+    let prev_contract_id = previous
+        .as_ref()
+        .and_then(|p| p.get("contract_id"))
+        .and_then(|v| v.as_i64());
+    let effective_contract_id = payload.contract_id.or(prev_contract_id);
+    if let Some(cid) = effective_contract_id
+        && Some(cid) != prev_contract_id
+        && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await?
+    {
+        return Err(AppError::ModuleNotEnabled("projects".to_string()));
+    }
+
+    let next_pa_id = meta_obj
+        .and_then(|m| m.get("payment_application_id"))
+        .and_then(|v| v.as_i64());
+    let prev_pa_id = prev_meta_obj
+        .as_ref()
         .and_then(|m| m.get("payment_application_id").and_then(|v| v.as_i64()));
     if next_pa_id.is_some() && next_pa_id != prev_pa_id {
         for m in ["payment_applications", "projects", "invoices"] {
@@ -1724,6 +2211,30 @@ pub async fn save_document_with_modules(
             "'{}' is not a valid {} status",
             payload.status, payload.kind
         )));
+    }
+
+    let mut validated_contract_info: Option<(Value, &'static str)> = None;
+    if let Some(cid) = effective_contract_id {
+        let contract_row = crate::db::verify_child(db, org_id, "contracts", cid).await?;
+        let contract_proj_id = contract_row.get("project_id").and_then(|v| v.as_i64());
+        if let Some(pid) = payload.project_id
+            && contract_proj_id != Some(pid)
+        {
+            return Err(AppError::UnprocessableEntity(
+                "Selected contract does not belong to this project.".to_string(),
+            ));
+        }
+        if payload.kind == "invoice" && status != "void" {
+            let (contract, _project, billing_category) =
+                crate::db::contracts::validate_contract_for_invoice(
+                    db,
+                    org_id,
+                    cid,
+                    is_retention_release,
+                )
+                .await?;
+            validated_contract_info = Some((contract, billing_category));
+        }
     }
 
     let currency = payload
@@ -1915,6 +2426,7 @@ pub async fn save_document_with_modules(
         ));
     }
 
+    let pre_vat_retention = payload.kind == "invoice" && effective_contract_id.is_some();
     let (b, tax_summary_val) = compute_tax_aware_breakdown(
         parsed_lines.as_deref(),
         subtotal_minor,
@@ -1927,12 +2439,134 @@ pub async fn save_document_with_modules(
         adjustment,
         round_off,
         retention_percent,
+        pre_vat_retention,
     );
 
     if b.total.abs() > MAX_MINOR || b.subtotal.abs() > MAX_MINOR {
         return Err(AppError::UnprocessableEntity(
             "Document total exceeds the maximum allowed limit".to_string(),
         ));
+    }
+
+    let referenced_timesheet_ids =
+        if !payload.skip_timesheet_source_sync && payload.kind == "invoice" && status != "void" {
+            let ids = collect_document_timesheet_ids(&payload);
+            let eff_proj = payload.project_id.or_else(|| {
+                validated_contract_info
+                    .as_ref()
+                    .and_then(|(c, _)| c.get("project_id").and_then(|v| v.as_i64()))
+            });
+            validate_invoice_timesheets(
+                db,
+                org_id,
+                document_id,
+                effective_contract_id,
+                eff_proj,
+                validated_contract_info.as_ref().map(|(_, cat)| *cat),
+                &ids,
+            )
+            .await?;
+            ids
+        } else {
+            Vec::new()
+        };
+
+    if is_retention_release && status != "void" {
+        if retention_percent != 0.0 || b.retention != 0 {
+            return Err(AppError::UnprocessableEntity(
+                "Retention release invoice must have 0% retention.".to_string(),
+            ));
+        }
+        let source_invoice_id = meta_obj
+            .and_then(|m| m.get("retention_release_for_invoice_id"))
+            .and_then(|v| v.as_i64())
+            .or_else(|| {
+                prev_meta_obj
+                    .as_ref()
+                    .and_then(|m| m.get("retention_release_for_invoice_id"))
+                    .and_then(|v| v.as_i64())
+            });
+        if let Some(orig_id) = source_invoice_id
+            && let Some(orig_doc) = find_by_id(db, org_id, orig_id).await?
+        {
+            let orig_tax_minor = orig_doc
+                .get("tax_amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let orig_tax_pct = orig_doc
+                .get("tax_percent")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            if (orig_tax_minor > 0 || orig_tax_pct > 0.0)
+                && (b.tax > 0 || payload.tax_percent > 0.0)
+            {
+                return Err(AppError::UnprocessableEntity(
+                    "Original invoice already charged VAT on the full certified value; retention release must have 0% VAT to avoid charging VAT twice."
+                        .to_string(),
+                ));
+            }
+        }
+    }
+
+    if payload.kind == "invoice"
+        && status != "void"
+        && !is_retention_release
+        && let (Some(cid), Some((contract, billing_category))) =
+            (effective_contract_id, validated_contract_info.as_ref())
+        && *billing_category == "LUMP_SUM"
+    {
+        let revised_minor = contract
+            .get("revised_value_minor")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if revised_minor > 0 {
+            let billed_other = crate::db::contracts::contract_billed_ex_vat_minor_excluding(
+                db,
+                org_id,
+                cid,
+                document_id,
+            )
+            .await?;
+            let this_net_minor = b.subtotal - b.discount;
+            let prev_net_minor = previous
+                .as_ref()
+                .map(|p| {
+                    let sub = p
+                        .get("subtotal_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    let disc = p
+                        .get("discount_amount_minor")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(0);
+                    sub - disc
+                })
+                .unwrap_or(0);
+            let increasing_or_new = previous.is_none()
+                || Some(cid) != prev_contract_id
+                || this_net_minor > prev_net_minor;
+            if increasing_or_new {
+                if billed_other >= revised_minor {
+                    return Err(AppError::Conflict(
+                        "Contract has already been fully billed against its revised lump-sum value."
+                            .to_string(),
+                    ));
+                }
+                if billed_other.saturating_add(this_net_minor) > revised_minor {
+                    return Err(AppError::Conflict(format!(
+                        "Billed amount ex-VAT ({} {:.2} already billed + {} {:.2} this invoice = {} {:.2}) exceeds revised contract value ({} {:.2}).",
+                        currency,
+                        from_minor(billed_other, exponent),
+                        currency,
+                        from_minor(this_net_minor, exponent),
+                        currency,
+                        from_minor(billed_other.saturating_add(this_net_minor), exponent),
+                        currency,
+                        from_minor(revised_minor, exponent),
+                    )));
+                }
+            }
+        }
     }
 
     if payload.kind == "credit_note" {
@@ -2050,7 +2684,9 @@ pub async fn save_document_with_modules(
         if !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "projects").await? {
             return Err(AppError::ModuleNotEnabled("projects".to_string()));
         }
-        if !crate::capabilities::org_has_feature(db, org_id, "milestone_billing").await? {
+        if effective_contract_id.is_none()
+            && !crate::capabilities::org_has_feature(db, org_id, "milestone_billing").await?
+        {
             return Err(AppError::ModuleNotEnabled("milestone_billing".to_string()));
         }
     }
@@ -2390,6 +3026,14 @@ pub async fn save_document_with_modules(
             set_clauses.push("tax_summary_json=?".to_string());
             args.push(LibsqlValue::Text(tax_summary_str.clone()));
         }
+        if existing_columns.contains("contract_id") {
+            set_clauses.push("contract_id=?".to_string());
+            args.push(
+                effective_contract_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
 
         let mut where_clause = "org_id=? AND id=?".to_string();
         args.push(LibsqlValue::Integer(org_id));
@@ -2596,6 +3240,14 @@ pub async fn save_document_with_modules(
             cols.push("tax_summary_json".to_string());
             args.push(LibsqlValue::Text(tax_summary_str.clone()));
         }
+        if existing_columns.contains("contract_id") {
+            cols.push("contract_id".to_string());
+            args.push(
+                effective_contract_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            );
+        }
 
         let placeholders = vec!["?"; cols.len()].join(", ");
         let sql = format!(
@@ -2648,6 +3300,14 @@ pub async fn save_document_with_modules(
                 Some(user_id),
             )
             .await?;
+        }
+    }
+
+    if payload.kind == "invoice" {
+        if final_status == "void" {
+            release_invoice_billing_sources(db, org_id, final_id).await?;
+        } else if !payload.skip_timesheet_source_sync {
+            sync_manual_invoice_timesheets(db, org_id, final_id, &referenced_timesheet_ids).await?;
         }
     }
 
@@ -3005,16 +3665,7 @@ pub async fn set_document_status(
         )
         .await?;
 
-        let _ = db
-            .execute(
-                "UPDATE project_milestones SET status='Pending', invoice_id=NULL WHERE invoice_id = ? \
-                 AND project_id IN (SELECT id FROM projects WHERE org_id = ?)",
-                [
-                    LibsqlValue::Integer(document_id),
-                    LibsqlValue::Integer(org_id),
-                ],
-            )
-            .await;
+        release_invoice_billing_sources(db, org_id, document_id).await?;
     } else {
         let current_bank = document
             .get("bank_details")
@@ -3142,7 +3793,7 @@ pub async fn convert_quote_to_invoice(
     org_id: i64,
     user_id: i64,
     quote_id: i64,
-    payload: DocumentPayload,
+    mut payload: DocumentPayload,
 ) -> Result<Value, AppError> {
     if payload.kind != "invoice" {
         return Err(AppError::UnprocessableEntity(
@@ -3189,6 +3840,36 @@ pub async fn convert_quote_to_invoice(
         return Err(AppError::UnprocessableEntity(
             "Rates-only quotes require reviewing billed quantities and amounts in the invoice editor".to_string(),
         ));
+    }
+
+    if payload.contract_id.is_none() {
+        let mut has_source_quote_col = false;
+        let p_stmt = db.prepare("PRAGMA table_info(contracts)").await?;
+        let mut p_rows = p_stmt.query(()).await?;
+        while let Some(row) = p_rows.next().await? {
+            if row.get::<String>(1).ok().as_deref() == Some("source_quote_id") {
+                has_source_quote_col = true;
+            }
+        }
+        if has_source_quote_col {
+            let c_stmt = db
+                .prepare(
+                    "SELECT id, project_id FROM contracts WHERE org_id = ? AND source_quote_id = ? AND archived_at IS NULL ORDER BY id ASC LIMIT 1",
+                )
+                .await?;
+            let mut c_rows = c_stmt.query([org_id, quote_id]).await?;
+            if let Some(row) = c_rows.next().await? {
+                let cid = row.get::<i64>(0).ok();
+                let pid = row.get::<i64>(1).ok();
+                if cid.is_some() {
+                    payload.contract_id = cid;
+                    if payload.project_id.is_none() {
+                        payload.project_id = pid;
+                    }
+                }
+            }
+            while c_rows.next().await?.is_some() {}
+        }
     }
 
     let invoice = save_document_with_opts(db, org_id, payload, None, user_id, true).await?;

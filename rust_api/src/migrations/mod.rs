@@ -3347,5 +3347,601 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 77: Phase 1 labour-only conversion, trade rate card, LPO/LOA authorization,
+    // simple project budget header, and project documents.
+    if !versions.contains(&77) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "projects").await? {
+            for stmt in [
+                "ALTER TABLE projects ADD COLUMN source_quote_id INTEGER",
+                "ALTER TABLE projects ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE projects ADD COLUMN scope_text TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE projects ADD COLUMN lpo_reference TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE projects ADD COLUMN authorized_at TEXT",
+                "ALTER TABLE projects ADD COLUMN authorized_by_user_id INTEGER",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+
+            if table_exists(&tx, "orgs").await? {
+                tx.execute(
+                    "UPDATE projects SET currency = COALESCE(
+                        (SELECT NULLIF(TRIM(o.currency), '') FROM orgs o WHERE o.id = projects.org_id),
+                        'AED'
+                    ) WHERE TRIM(COALESCE(currency, '')) = ''",
+                    (),
+                )
+                .await?;
+            }
+
+            // Backfill source_quote_id only for the earliest project per (org_id, quote_id)
+            // so pre-existing duplicate conversions never violate the partial unique index.
+            tx.execute(
+                r#"UPDATE projects
+                SET source_quote_id = CAST(json_extract(meta_json, '$.source.quote_id') AS INTEGER)
+                WHERE source_quote_id IS NULL
+                  AND json_valid(meta_json)
+                  AND json_type(meta_json, '$.source.quote_id') IN ('integer', 'real')
+                  AND CAST(json_extract(meta_json, '$.source.quote_id') AS INTEGER) > 0
+                  AND id = (
+                      SELECT MIN(p2.id)
+                      FROM projects p2
+                      WHERE p2.org_id = projects.org_id
+                        AND json_valid(p2.meta_json)
+                        AND CAST(json_extract(p2.meta_json, '$.source.quote_id') AS INTEGER)
+                            = CAST(json_extract(projects.meta_json, '$.source.quote_id') AS INTEGER)
+                  )"#,
+                (),
+            )
+            .await?;
+
+            tx.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_org_source_quote
+                 ON projects(org_id, source_quote_id)
+                 WHERE source_quote_id IS NOT NULL",
+                (),
+            )
+            .await?;
+        }
+
+        if table_exists(&tx, "contracts").await? {
+            for stmt in [
+                "ALTER TABLE contracts ADD COLUMN source_quote_id INTEGER",
+                "ALTER TABLE contracts ADD COLUMN tax_percent_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE contracts ADD COLUMN retention_percent_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE contracts ADD COLUMN estimated_value_minor INTEGER",
+                "ALTER TABLE contracts ADD COLUMN lpo_cap_minor INTEGER",
+                "ALTER TABLE contracts ADD COLUMN authorization_method TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE contracts ADD COLUMN authorization_ref TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE contracts ADD COLUMN authorized_at TEXT",
+                "ALTER TABLE contracts ADD COLUMN authorized_by_user_id INTEGER",
+                "ALTER TABLE contracts ADD COLUMN signed_at TEXT",
+                "ALTER TABLE contracts ADD COLUMN signed_by_user_id INTEGER",
+                "ALTER TABLE contracts ADD COLUMN signed_attachment_id INTEGER",
+                "ALTER TABLE contracts ADD COLUMN lump_sum_billing_source TEXT NOT NULL DEFAULT 'MILESTONES'",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            tx.execute(
+                "UPDATE contracts
+                 SET retention_percent_milli = CAST(ROUND(COALESCE(retention_percent, 0) * 1000.0) AS INTEGER)
+                 WHERE retention_percent_milli = 0 AND COALESCE(retention_percent, 0) > 0",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS contract_trade_rates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                contract_id INTEGER NOT NULL,
+                trade TEXT NOT NULL,
+                billing_unit TEXT NOT NULL DEFAULT 'HOURLY' CHECK(billing_unit IN ('HOURLY', 'DAILY', 'MONTHLY')),
+                normal_rate_minor INTEGER NOT NULL DEFAULT 0,
+                overtime_rate_minor INTEGER NOT NULL DEFAULT 0,
+                holiday_rate_minor INTEGER NOT NULL DEFAULT 0,
+                holiday_ot_rate_minor INTEGER NOT NULL DEFAULT 0,
+                extra_day_rate_minor INTEGER NOT NULL DEFAULT 0,
+                minimum_hours_milli INTEGER NOT NULL DEFAULT 0,
+                standard_hours_per_day_milli INTEGER NOT NULL DEFAULT 8000,
+                part_day_rule TEXT NOT NULL DEFAULT 'PRO_RATA_HOURS' CHECK(part_day_rule IN ('PRO_RATA_HOURS', 'HALF_OR_FULL_DAY', 'FULL_DAY_MINIMUM')),
+                half_day_threshold_milli INTEGER NOT NULL DEFAULT 4000,
+                currency TEXT NOT NULL DEFAULT 'AED',
+                archived_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_contract_trade_rates_lookup ON contract_trade_rates(org_id, contract_id, archived_at)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_budgets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                project_id INTEGER NOT NULL,
+                source_quote_id INTEGER,
+                currency TEXT NOT NULL DEFAULT 'AED',
+                original_cost_minor INTEGER NOT NULL DEFAULT 0,
+                revised_cost_minor INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_budgets_org_proj ON project_budgets(org_id, project_id)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                project_id INTEGER NOT NULL,
+                contract_id INTEGER,
+                doc_type TEXT NOT NULL DEFAULT 'OTHER' CHECK(doc_type IN ('LPO', 'LOA', 'SIGNED_CONTRACT', 'SIGNED_TIMESHEET', 'OTHER')),
+                title TEXT NOT NULL,
+                reference TEXT NOT NULL DEFAULT '',
+                attachment_id INTEGER,
+                notes TEXT NOT NULL DEFAULT '',
+                uploaded_by_user_id INTEGER,
+                archived_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_documents_lookup ON project_documents(org_id, project_id, archived_at)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (77)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 78: Phase 2 simple project budget lines and variation budget delta / single-apply tracking.
+    if !versions.contains(&78) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_budget_lines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                budget_id INTEGER NOT NULL,
+                project_id INTEGER NOT NULL,
+                line_type TEXT NOT NULL DEFAULT 'LABOUR' CHECK(line_type IN ('LABOUR', 'SITE_COST')),
+                trade TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                headcount INTEGER NOT NULL DEFAULT 1,
+                planned_hours_milli INTEGER NOT NULL DEFAULT 0,
+                cost_rate_minor INTEGER NOT NULL DEFAULT 0,
+                original_amount_minor INTEGER NOT NULL DEFAULT 0,
+                revised_amount_minor INTEGER NOT NULL DEFAULT 0,
+                provided_by TEXT NOT NULL DEFAULT 'OUR_COMPANY' CHECK(provided_by IN ('OUR_COMPANY', 'CLIENT')),
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                archived_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_budget_lines_lookup ON project_budget_lines(org_id, project_id, archived_at)",
+            (),
+        )
+        .await?;
+
+        if table_exists(&tx, "contract_change_orders").await? {
+            for stmt in [
+                "ALTER TABLE contract_change_orders ADD COLUMN budget_delta_minor INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE contract_change_orders ADD COLUMN applied_to_totals INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE contract_change_orders ADD COLUMN applied_at TEXT",
+                "ALTER TABLE contract_change_orders ADD COLUMN reversed_at TEXT",
+                "ALTER TABLE contract_change_orders ADD COLUMN reversed_by_user_id INTEGER",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+
+            tx.execute(
+                "UPDATE contract_change_orders
+                 SET applied_to_totals = 1,
+                     applied_at = COALESCE(applied_at, approved_date, updated_at, datetime('now'))
+                 WHERE status = 'APPROVED' AND COALESCE(applied_to_totals, 0) = 0",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (78)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 79: Phase 3 project crew assignments, contract holiday billing settings,
+    // integer timesheet precision, client sign-off / legacy waiver, and rate snapshots.
+    if !versions.contains(&79) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS project_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                project_id INTEGER NOT NULL,
+                employee_id INTEGER NOT NULL,
+                trade TEXT NOT NULL DEFAULT '',
+                start_date TEXT NOT NULL,
+                end_date TEXT,
+                contract_trade_rate_id INTEGER,
+                cost_rate_override_minor INTEGER,
+                billing_rate_override_minor INTEGER,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                notes TEXT NOT NULL DEFAULT '',
+                archived_at TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        for idx in [
+            "CREATE INDEX IF NOT EXISTS idx_proj_assign_org_proj ON project_assignments(org_id, project_id)",
+            "CREATE INDEX IF NOT EXISTS idx_proj_assign_org_emp ON project_assignments(org_id, employee_id)",
+        ] {
+            tx.execute(idx, ()).await?;
+        }
+
+        if table_exists(&tx, "contracts").await? {
+            for stmt in [
+                "ALTER TABLE contracts ADD COLUMN bill_unworked_public_holidays INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE contracts ADD COLUMN bill_worked_holiday_premium INTEGER NOT NULL DEFAULT 1",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+        }
+
+        if table_exists(&tx, "timesheets").await? {
+            for stmt in [
+                "ALTER TABLE timesheets ADD COLUMN trade TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE timesheets ADD COLUMN assignment_id INTEGER",
+                "ALTER TABLE timesheets ADD COLUMN is_holiday INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN day_status TEXT NOT NULL DEFAULT 'WORKED'",
+                "ALTER TABLE timesheets ADD COLUMN total_hours_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN regular_hours_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN overtime_hours_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN minimum_hours_applied_milli INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN billing_holiday_rate_minor INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN cost_holiday_rate_minor INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE timesheets ADD COLUMN client_signed_at TEXT",
+                "ALTER TABLE timesheets ADD COLUMN client_signed_by TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE timesheets ADD COLUMN client_signed_recorded_by_user_id INTEGER",
+                "ALTER TABLE timesheets ADD COLUMN client_signature_attachment_id INTEGER",
+                "ALTER TABLE timesheets ADD COLUMN signature_waived_at TEXT",
+                "ALTER TABLE timesheets ADD COLUMN signature_waived_by_user_id INTEGER",
+                "ALTER TABLE timesheets ADD COLUMN signature_waiver_reason TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE timesheets ADD COLUMN rate_snapshot_json TEXT NOT NULL DEFAULT '{}'",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+
+            tx.execute(
+                "UPDATE timesheets
+                 SET total_hours_milli = CAST(ROUND(COALESCE(total_hours, 0.0) * 1000.0) AS INTEGER),
+                     regular_hours_milli = CAST(ROUND(COALESCE(regular_hours, 0.0) * 1000.0) AS INTEGER),
+                     overtime_hours_milli = CAST(ROUND(COALESCE(overtime_hours, 0.0) * 1000.0) AS INTEGER)
+                 WHERE total_hours_milli = 0
+                   AND (COALESCE(total_hours, 0.0) != 0.0
+                     OR COALESCE(regular_hours, 0.0) != 0.0
+                     OR COALESCE(overtime_hours, 0.0) != 0.0)",
+                (),
+            )
+            .await?;
+
+            // Preserve legacy APPROVED unbilled timesheets as APPROVED (unwaived, unsigned) with an initial rate snapshot.
+            tx.execute(
+                "UPDATE timesheets
+                 SET rate_snapshot_json = json_object(
+                     'version', 1,
+                     'backfilled', 1,
+                     'billing_rate_minor', COALESCE(billing_rate_minor, 0),
+                     'billing_overtime_rate_minor', COALESCE(billing_overtime_rate_minor, 0),
+                     'cost_rate_minor', COALESCE(cost_rate_minor, 0),
+                     'cost_overtime_rate_minor', COALESCE(cost_overtime_rate_minor, 0),
+                     'billable_amount_minor', COALESCE(billable_amount_minor, 0),
+                     'cost_amount_minor', COALESCE(cost_amount_minor, 0)
+                 )
+                 WHERE status IN ('APPROVED', 'LOCKED')
+                   AND COALESCE(NULLIF(TRIM(rate_snapshot_json), ''), '{}') = '{}'",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (79)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 80: Phase 4 expense linkage columns & profitability/timesheet lookup indexes (schema/index only).
+    if !versions.contains(&80) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "project_expenses").await? {
+            for stmt in [
+                "ALTER TABLE project_expenses ADD COLUMN source_timesheet_id INTEGER",
+                "ALTER TABLE project_expenses ADD COLUMN source_payroll_run_id INTEGER",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            for idx in [
+                "CREATE INDEX IF NOT EXISTS idx_project_expenses_proj_arch ON project_expenses(project_id, archived_at)",
+                "CREATE INDEX IF NOT EXISTS idx_project_expenses_source_ts ON project_expenses(source_timesheet_id)",
+                "CREATE INDEX IF NOT EXISTS idx_project_expenses_source_pr ON project_expenses(source_payroll_run_id)",
+            ] {
+                tx.execute(idx, ()).await?;
+            }
+        }
+
+        if table_exists(&tx, "expenses").await? {
+            for stmt in [
+                "ALTER TABLE expenses ADD COLUMN source_timesheet_id INTEGER",
+                "ALTER TABLE expenses ADD COLUMN source_payroll_run_id INTEGER",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            for idx in [
+                "CREATE INDEX IF NOT EXISTS idx_expenses_org_proj_status ON expenses(org_id, project_id, status)",
+                "CREATE INDEX IF NOT EXISTS idx_expenses_source_ts ON expenses(org_id, source_timesheet_id)",
+                "CREATE INDEX IF NOT EXISTS idx_expenses_source_pr ON expenses(org_id, source_payroll_run_id)",
+            ] {
+                tx.execute(idx, ()).await?;
+            }
+        }
+
+        if table_exists(&tx, "timesheets").await? {
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_timesheets_org_proj_status ON timesheets(org_id, project_id, status)",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (80)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    Ok(())
+}
+
+fn is_missing_column_or_table(err: &libsql::Error) -> bool {
+    let msg = err.to_string().to_lowercase();
+    msg.contains("no such column") || msg.contains("no such table")
+}
+
+async fn execute_ignore_missing(conn: &Connection, sql: &str) -> Result<(), AppError> {
+    if let Err(err) = conn.execute(sql, ()).await
+        && !is_missing_column_or_table(&err)
+    {
+        return Err(AppError::Database(err));
+    }
+    Ok(())
+}
+
+/// Reverses Migration 77 while preserving all pre-existing project and contract rows.
+pub async fn migrate_down_77(conn: &Connection) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    for sql in [
+        "DROP INDEX IF EXISTS idx_project_documents_lookup",
+        "DROP TABLE IF EXISTS project_documents",
+        "DROP INDEX IF EXISTS idx_project_budgets_org_proj",
+        "DROP TABLE IF EXISTS project_budgets",
+        "DROP INDEX IF EXISTS idx_contract_trade_rates_lookup",
+        "DROP TABLE IF EXISTS contract_trade_rates",
+        "DROP INDEX IF EXISTS idx_projects_org_source_quote",
+    ] {
+        tx.execute(sql, ()).await?;
+    }
+
+    if table_exists(&tx, "contracts").await? {
+        for col in [
+            "source_quote_id",
+            "tax_percent_milli",
+            "retention_percent_milli",
+            "estimated_value_minor",
+            "lpo_cap_minor",
+            "authorization_method",
+            "authorization_ref",
+            "authorized_at",
+            "authorized_by_user_id",
+            "signed_at",
+            "signed_by_user_id",
+            "signed_attachment_id",
+            "lump_sum_billing_source",
+        ] {
+            execute_ignore_missing(&tx, &format!("ALTER TABLE contracts DROP COLUMN {col}"))
+                .await?;
+        }
+    }
+
+    if table_exists(&tx, "projects").await? {
+        for col in [
+            "source_quote_id",
+            "currency",
+            "scope_text",
+            "lpo_reference",
+            "authorized_at",
+            "authorized_by_user_id",
+        ] {
+            execute_ignore_missing(&tx, &format!("ALTER TABLE projects DROP COLUMN {col}")).await?;
+        }
+    }
+
+    tx.execute("DELETE FROM schema_migrations WHERE version = 77", ())
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Reverses Migration 78 while preserving all pre-existing contracts, change orders, and budgets.
+pub async fn migrate_down_78(conn: &Connection) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    for sql in [
+        "DROP INDEX IF EXISTS idx_project_budget_lines_lookup",
+        "DROP TABLE IF EXISTS project_budget_lines",
+    ] {
+        tx.execute(sql, ()).await?;
+    }
+
+    if table_exists(&tx, "contract_change_orders").await? {
+        for col in [
+            "budget_delta_minor",
+            "applied_to_totals",
+            "applied_at",
+            "reversed_at",
+            "reversed_by_user_id",
+        ] {
+            execute_ignore_missing(
+                &tx,
+                &format!("ALTER TABLE contract_change_orders DROP COLUMN {col}"),
+            )
+            .await?;
+        }
+    }
+
+    tx.execute("DELETE FROM schema_migrations WHERE version = 78", ())
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Reverses Migration 79 while preserving pre-existing projects, contracts, and timesheets.
+pub async fn migrate_down_79(conn: &Connection) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    for sql in [
+        "DROP INDEX IF EXISTS idx_proj_assign_org_proj",
+        "DROP INDEX IF EXISTS idx_proj_assign_org_emp",
+        "DROP TABLE IF EXISTS project_assignments",
+    ] {
+        tx.execute(sql, ()).await?;
+    }
+
+    if table_exists(&tx, "contracts").await? {
+        for col in [
+            "bill_unworked_public_holidays",
+            "bill_worked_holiday_premium",
+        ] {
+            execute_ignore_missing(&tx, &format!("ALTER TABLE contracts DROP COLUMN {col}"))
+                .await?;
+        }
+    }
+
+    if table_exists(&tx, "timesheets").await? {
+        for col in [
+            "trade",
+            "assignment_id",
+            "is_holiday",
+            "day_status",
+            "total_hours_milli",
+            "regular_hours_milli",
+            "overtime_hours_milli",
+            "minimum_hours_applied_milli",
+            "billing_holiday_rate_minor",
+            "cost_holiday_rate_minor",
+            "client_signed_at",
+            "client_signed_by",
+            "client_signed_recorded_by_user_id",
+            "client_signature_attachment_id",
+            "signature_waived_at",
+            "signature_waived_by_user_id",
+            "signature_waiver_reason",
+            "rate_snapshot_json",
+        ] {
+            execute_ignore_missing(&tx, &format!("ALTER TABLE timesheets DROP COLUMN {col}"))
+                .await?;
+        }
+    }
+
+    tx.execute("DELETE FROM schema_migrations WHERE version = 79", ())
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Reverses Migration 80 while preserving all pre-existing project, expense, and timesheet rows.
+pub async fn migrate_down_80(conn: &Connection) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    for sql in [
+        "DROP INDEX IF EXISTS idx_project_expenses_proj_arch",
+        "DROP INDEX IF EXISTS idx_project_expenses_source_ts",
+        "DROP INDEX IF EXISTS idx_project_expenses_source_pr",
+        "DROP INDEX IF EXISTS idx_expenses_org_proj_status",
+        "DROP INDEX IF EXISTS idx_expenses_source_ts",
+        "DROP INDEX IF EXISTS idx_expenses_source_pr",
+        "DROP INDEX IF EXISTS idx_timesheets_org_proj_status",
+    ] {
+        tx.execute(sql, ()).await?;
+    }
+
+    for tbl in ["project_expenses", "expenses"] {
+        if table_exists(&tx, tbl).await? {
+            for col in ["source_timesheet_id", "source_payroll_run_id"] {
+                execute_ignore_missing(&tx, &format!("ALTER TABLE {tbl} DROP COLUMN {col}"))
+                    .await?;
+            }
+        }
+    }
+
+    tx.execute("DELETE FROM schema_migrations WHERE version = 80", ())
+        .await?;
+    tx.commit().await?;
     Ok(())
 }

@@ -122,4 +122,42 @@ export const timesheetsApi = {
       }),
       refresh: false,
     }),
+  clientSign: (
+    a: ApiClient,
+    c: RequestContext,
+    body: {
+      timesheet_ids: number[];
+      client_signed_by: string;
+      attachment_id?: number | null;
+      notes?: string;
+    },
+  ) =>
+    a.request(`${path(c)}/client-sign`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: z.object({
+        updated: z.number().int().nonnegative(),
+        status: z.string(),
+        attachment_id: z.number().int().nullish(),
+      }),
+      refresh: false,
+    }),
+  waiveSignature: (
+    a: ApiClient,
+    c: RequestContext,
+    body: { timesheet_ids: number[]; reason: string },
+  ) =>
+    a.request(`${path(c)}/waive-signature`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: z.object({
+        updated: z.number().int().nonnegative(),
+        waived: z.boolean(),
+      }),
+      refresh: false,
+    }),
 };

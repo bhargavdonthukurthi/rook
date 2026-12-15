@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
+  Badge,
   Button,
   Dialog,
   FormDialog,
@@ -167,7 +168,7 @@ function ClaimForm({
       onOpenChange={onOpenChange}
       pending={action.pending}
       submitLabel="Generate progress invoice"
-      submitDisabled={uncertain}
+      submitDisabled={uncertain || Boolean(data.billing_blocked_reason)}
       onSubmit={async () => {
         if (busy.current || uncertain) return;
         setError("");
@@ -205,6 +206,16 @@ function ClaimForm({
         }
       }}
     >
+      {data.billing_blocked_reason && (
+        <InlineAlert tone="warning">{data.billing_blocked_reason}</InlineAlert>
+      )}
+      {data.lpo_cap_minor != null && data.lpo_cap_minor > 0 && subtotal !== null && (data.billed_to_date_minor ?? 0) + subtotal >= Math.floor((data.lpo_cap_minor * 80) / 100) && (
+        <InlineAlert tone="warning">
+          Billed total including this invoice will be{" "}
+          <MoneyText currency={contract.currency} minor={(data.billed_to_date_minor ?? 0) + subtotal} />{" "}
+          against LPO cap <MoneyText currency={contract.currency} minor={data.lpo_cap_minor} />.
+        </InlineAlert>
+      )}
       {mismatch && (
         <InlineAlert tone="warning">
           Source work and contract currencies differ. This backend bills source
@@ -213,7 +224,7 @@ function ClaimForm({
           generating.
         </InlineAlert>
       )}
-      <FormSection title="Approved timesheets">
+      <FormSection title="Client-signed & waived timesheets">
         <Button
           variant="ghost"
           onClick={() =>
@@ -234,7 +245,7 @@ function ClaimForm({
         {data.unbilled_timesheets.map((r) => (
           <div key={r.id}>
             <FormField
-              label={`${r.employee_name} · ${r.description || r.notes}`}
+              label={`${r.employee_name}${r.trade ? ` (${r.trade})` : ""} · ${r.description || r.notes}`}
             >
               <Input
                 type="checkbox"
@@ -242,17 +253,18 @@ function ClaimForm({
                 onChange={(e) => toggle("timesheets", r.id, e.target.checked)}
               />
             </FormField>
-            <p>
-              <DateText value={r.work_date} /> · {r.total_hours} hours · Rate:{" "}
-              <MoneyText
-                currency={r.currency || contract.currency}
-                minor={r.billing_rate_minor ?? 0}
-              />{" "}
-              / hour · Billable:{" "}
+            <p className="flex flex-wrap items-center gap-2">
+              <DateText value={r.work_date} /> · {r.total_hours} hours · Billable:{" "}
               <MoneyText
                 currency={r.currency || contract.currency}
                 minor={r.billable_amount_minor}
               />
+              {r.signature_waived ? (
+                <Badge tone="warning">Signature waived</Badge>
+              ) : (
+                <Badge tone="success">Client signed</Badge>
+              )}
+              {r.is_holiday ? <Badge tone="info">Public holiday</Badge> : null}
             </p>
             {!r.currency && (
               <p>
@@ -263,7 +275,7 @@ function ClaimForm({
           </div>
         ))}
         {data.unbilled_timesheets.length === 0 && (
-          <p>No unbilled approved timesheets.</p>
+          <p>No unbilled client-signed or waived timesheets.</p>
         )}
       </FormSection>
       <FormSection title="Unbilled milestones">
@@ -355,29 +367,30 @@ function ClaimForm({
         ))}
         {data.unbilled_sov_items.length === 0 && <p>No earned SOV progress.</p>}
       </FormSection>
-      <FormField label={`Apply retention (${contract.retention_percent}%)`}>
+      <FormField label={`Apply retention (${contract.retention_percent}% on pre-VAT net)`}>
         <Input
           type="checkbox"
           checked={v.retention}
           onChange={(e) => setV((p) => ({ ...p, retention: e.target.checked }))}
         />
       </FormField>
-      {!mismatch && subtotal !== null && (
-        <p>
-          Preview subtotal:{" "}
-          <MoneyText currency={contract.currency} minor={subtotal} /> ·
-          Retention:{" "}
-          <MoneyText
-            currency={contract.currency}
-            minor={safeMinor(
-              Math.round(
-                (subtotal * (v.retention ? contract.retention_percent : 0)) /
-                  100,
-              ),
-            )}
-          />
-        </p>
-      )}
+      {!mismatch && subtotal !== null && (() => {
+        const taxPct = contract.tax_percent ?? 0;
+        const taxMinor = safeMinor(Math.round((subtotal * taxPct) / 100));
+        const totalMinor = sumMinor([subtotal, taxMinor]);
+        const retentionMinor = safeMinor(
+          Math.round((subtotal * (v.retention ? contract.retention_percent : 0)) / 100),
+        );
+        return (
+          <p>
+            Net ex-VAT: <MoneyText currency={contract.currency} minor={subtotal} /> ·{" "}
+            VAT ({taxPct}%): <MoneyText currency={contract.currency} minor={taxMinor} /> ·{" "}
+            Total: <MoneyText currency={contract.currency} minor={totalMinor} /> ·{" "}
+            Pre-VAT retention: <MoneyText currency={contract.currency} minor={retentionMinor} /> ·{" "}
+            Payable now: <MoneyText currency={contract.currency} minor={sumMinor([totalMinor, -retentionMinor])} />
+          </p>
+        );
+      })()}
       <p>
         Saved invoice totals and billing linkage are calculated by the server.
       </p>

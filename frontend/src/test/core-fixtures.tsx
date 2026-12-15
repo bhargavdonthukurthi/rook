@@ -157,6 +157,36 @@ export async function coreSetup(
     http.get(`${base}/organizations/:id/projects/5/expenses`, () =>
       HttpResponse.json([coreExpense]),
     ),
+    http.get(`${base}/organizations/:id/projects/5/documents`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:id/contracts/:contractId/trade-rates`, () =>
+      HttpResponse.json([]),
+    ),
+    http.get(`${base}/organizations/:id/projects/5/budget`, () =>
+      HttpResponse.json({
+        budget: {
+          id: 1,
+          org_id: 21,
+          project_id: 5,
+          currency: "AED",
+          original_cost_minor: 0,
+          revised_cost_minor: 0,
+          notes: "",
+        },
+        lines: [],
+        summary: {
+          currency: "AED",
+          labour_cost_minor: 0,
+          site_cost_minor: 0,
+          client_supplied_count: 0,
+          approved_variation_delta_minor: 0,
+          original_cost_minor: 0,
+          revised_cost_minor: 0,
+          has_budget: false,
+        },
+      }),
+    ),
     http.get(`${base}/organizations/:id/documents`, ({ request }) =>
       HttpResponse.json(
         new URL(request.url).searchParams.get("kind") === "invoice"

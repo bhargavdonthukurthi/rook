@@ -14,7 +14,7 @@ import {
 } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
 import type { MonthlyEmployeeRow } from "./monthly-model";
-import { hasCapOverride, type Timesheet } from "./model";
+import { hasCapOverride, hasSignatureWaived, type Timesheet } from "./model";
 
 export function MonthlyDetail({ row, expectedHours, close, onEditWeek }: {
   row: MonthlyEmployeeRow;
@@ -33,9 +33,15 @@ export function MonthlyDetail({ row, expectedHours, close, onEditWeek }: {
       header: "Status",
       cell: ({ row }) => {
         const override = hasCapOverride(row.original);
+        const waived = hasSignatureWaived(row.original);
         return (
           <span className="timesheets-state">
             <StatusBadge domain="timesheet" value={row.original.status} />
+            {waived && (
+              <Badge tone="info" title={waived.reason}>
+                Signature waived
+              </Badge>
+            )}
             {override && (
               <Badge tone="warning" title={override.reason}>
                 Cap Override

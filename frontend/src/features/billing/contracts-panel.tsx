@@ -20,7 +20,7 @@ import {
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canManage, canSeeCost } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { billingApi } from "../../api/billing";
 import { safeMessage } from "../../api/errors";
@@ -30,6 +30,7 @@ import {
   useContracts,
   useContractItems,
   useChangeOrders,
+  useTradeRates,
   billingResources,
 } from "./hooks";
 import {
@@ -38,8 +39,14 @@ import {
   type Contract,
   type ContractItem,
   type ChangeOrder,
+  type TradeRate,
 } from "./model";
-import { ContractDialog, ItemDialog, ChangeDialog } from "./contract-dialogs";
+import {
+  ContractDialog,
+  ItemDialog,
+  ChangeDialog,
+  TradeRateDialog,
+} from "./contract-dialogs";
 import { ClaimDialog } from "./claim-dialog";
 import "../projects/public";
 export function ContractsPanel({ projectId }: { projectId: number }) {
@@ -137,13 +144,16 @@ function ContractSection({
   const { store } = useAuth();
   const { context, role, modules, organization } = useWorkspace();
   const items = useContractItems(c.id),
-    changes = useChangeOrders(c.id);
+    changes = useChangeOrders(c.id),
+    tradeRates = useTradeRates(c.id);
   const action = useResourceAction();
   const [item, setItem] = useState<ContractItem | "new" | null>(null),
     [change, setChange] = useState<ChangeOrder | "new" | null>(null),
+    [tradeRate, setTradeRate] = useState<TradeRate | "new" | null>(null),
     [claim, setClaim] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const editable = role !== "viewer";
+  const showCost = canSeeCost(role);
   const itemColumns: ColumnDef<ContractItem>[] = [
     tableTokenColumn({ accessorKey: "item_number", header: "Item" }, "reference"),
     tableTextColumn({ accessorKey: "description", header: "Description" }),
@@ -243,6 +253,23 @@ function ContractSection({
         <CurrencyAmount currency={c.currency} minor={row.original.amount_minor} />
       ),
     }),
+    ...(showCost
+      ? [
+          tableAmountColumn<ChangeOrder>({
+            accessorKey: "budget_delta_minor",
+            header: "Budget impact",
+            cell: ({ row }) =>
+              row.original.budget_delta_minor != null ? (
+                <CurrencyAmount
+                  currency={c.currency}
+                  minor={row.original.budget_delta_minor}
+                />
+              ) : (
+                "—"
+              ),
+          }),
+        ]
+      : []),
     tableAmountColumn({
       accessorKey: "time_extension_days",
       header: "Extension days",
@@ -273,12 +300,18 @@ function ContractSection({
         const order = row.original;
         const transitions: RowActionItem[] = canManage(role)
           ? changeOrderTransitions(order.status).map((status) => ({
-              label: changeOrderVerb[status] ?? "Reopen",
+              label:
+                order.status === "APPROVED" && status === "CANCELLED"
+                  ? "Cancel & reverse"
+                  : (changeOrderVerb[status] ?? "Reopen"),
               disabled: action.pending,
               onSelect: () =>
                 setConfirm({
                   title: `Set change order ${status}`,
-                  description: `Set ${order.change_order_number} to ${status}? Approved variations affect revised contract totals.`,
+                  description:
+                    order.status === "APPROVED" && status === "CANCELLED"
+                      ? `Cancel and reverse ${order.change_order_number}? This will subtract its contract and budget impact.`
+                      : `Set ${order.change_order_number} to ${status}? Only APPROVED variations change contract and budget totals.`,
                   perform: () =>
                     billingApi.changeStatus(
                       store.api,
@@ -331,7 +364,10 @@ function ContractSection({
           <StatusBadge domain="contract" value={c.status} />
           <span>
             {c.billing_model.replaceAll("_", " ")} · {c.contract_type} ·{" "}
-            {c.retention_percent}% retention
+            {c.retention_percent}% pre-VAT retention
+            {c.billing_category === "LUMP_SUM"
+              ? ` · Bills from ${c.lump_sum_billing_source}`
+              : ""}
           </span>
           <div className="contract-summary-actions">
             {editable && (
@@ -340,7 +376,12 @@ function ContractSection({
               </Button>
             )}
             {editable && modules.includes("invoices") && (
-              <Button onClick={() => setClaim(true)}>Bill unbilled work</Button>
+              <Button
+                disabled={c.status === "DRAFT"}
+                onClick={() => setClaim(true)}
+              >
+                Bill unbilled work
+              </Button>
             )}
             {canManage(role) && (
               <RowActions
@@ -414,11 +455,46 @@ function ContractSection({
             },
             { label: "Start date", value: <DateText value={c.start_date} /> },
             { label: "End date", value: <DateText value={c.end_date} /> },
+            { label: "VAT %", value: `${c.tax_percent ?? 0}%` },
+            ...(c.billing_category !== "LUMP_SUM"
+              ? [
+                  {
+                    label: "Public holiday billing",
+                    value: `${c.bill_unworked_public_holidays ? "Paid holidays included in monthly base" : "Worked days only"} · ${c.bill_worked_holiday_premium ? "Holiday premium rate enabled" : "Standard rate on holidays"}`,
+                  },
+                ]
+              : []),
+            ...(c.lpo_cap_minor != null
+              ? [
+                  {
+                    label: "LPO cap",
+                    value: <MoneyText currency={c.currency} minor={c.lpo_cap_minor} />,
+                  },
+                ]
+              : []),
+            ...(c.authorization_method
+              ? [
+                  {
+                    label: "Authorization",
+                    value: `${c.authorization_method}${c.authorization_ref ? ` · ${c.authorization_ref}` : ""}`,
+                  },
+                ]
+              : []),
             { label: "Payment terms", value: c.payment_terms },
             { label: "Billing frequency", value: c.billing_frequency },
             { label: "Notes", value: c.notes },
           ]}
         />
+        {c.status === "DRAFT" && (
+          <InlineAlert tone="warning">
+            Contract is DRAFT until signed or an LPO/LOA authorization is recorded on this project.
+          </InlineAlert>
+        )}
+        {(c.billing_category === "DAILY" || c.billing_category === "MONTHLY") && (
+          <InlineAlert tone="info">
+            {c.billing_category} invoicing is disabled until Phase 3 rate calculations are released. You can still configure your trade rate card below.
+          </InlineAlert>
+        )}
         {c.currency !== organization.currency && (
           <InlineAlert tone="warning">
             This contract is stored in {c.currency}; project source work is in{" "}
@@ -490,6 +566,13 @@ function ContractSection({
             emptyDescription="Variations to the contract value and time appear here."
           />
         </div>
+        {c.approved_change_orders_minor !== 0 && c.billing_category === "LUMP_SUM" && (
+          <InlineAlert tone="info">
+            {c.lump_sum_billing_source === "SOV"
+              ? "To bill approved variations under SOV, add or adjust a Schedule of Values line above up to the revised contract value."
+              : "To bill approved variations under Milestones, add or adjust a milestone under the Milestones tab up to the revised contract value."}
+          </InlineAlert>
+        )}
       </RelatedList>
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {item && (
@@ -504,6 +587,116 @@ function ContractSection({
           contract={c}
           current={change === "new" ? undefined : change}
           close={() => setChange(null)}
+        />
+      )}
+      <RelatedList
+        title={`${c.contract_number} · Trade rate card`}
+        count={tradeRates.data?.length}
+        flush
+        onNew={editable ? () => setTradeRate("new") : undefined}
+        newLabel="Add trade rate"
+      >
+        {(tradeRates.data?.length ?? 0) > 0 || c.billing_category !== "LUMP_SUM" ? (
+          <DataTable<TradeRate>
+            mode="client"
+            variant="embedded"
+            pageSize={10}
+            label={`Trade rates ${c.contract_number}`}
+            itemLabel={["trade rate", "trade rates"]}
+            data={tradeRates.data ?? []}
+            columns={[
+              tableTextColumn({ accessorKey: "trade", header: "Trade" }),
+              tableTokenColumn({ accessorKey: "billing_unit", header: "Unit" }),
+              tableAmountColumn<TradeRate>({
+                accessorKey: "normal_rate_minor",
+                header: "Normal",
+                cell: ({ row }) => (
+                  <CurrencyAmount
+                    currency={row.original.currency}
+                    minor={row.original.normal_rate_minor}
+                  />
+                ),
+              }),
+              tableAmountColumn<TradeRate>({
+                accessorKey: "overtime_rate_minor",
+                header: "Overtime / hr",
+                cell: ({ row }) => (
+                  <CurrencyAmount
+                    currency={row.original.currency}
+                    minor={row.original.overtime_rate_minor}
+                  />
+                ),
+              }),
+              tableAmountColumn<TradeRate>({
+                accessorKey: "holiday_rate_minor",
+                header: "Holiday",
+                cell: ({ row }) => (
+                  <CurrencyAmount
+                    currency={row.original.currency}
+                    minor={row.original.holiday_rate_minor}
+                  />
+                ),
+              }),
+              tableTokenColumn<TradeRate>(
+                {
+                  id: "actions",
+                  header: "Actions",
+                  enableSorting: false,
+                  cell: ({ row }) => (
+                    <RowActions
+                      subject={row.original.trade}
+                      primary={
+                        editable
+                          ? { label: "Edit", onSelect: () => setTradeRate(row.original) }
+                          : undefined
+                      }
+                      items={
+                        canManage(role)
+                          ? [
+                              {
+                                label: "Archive rate",
+                                icon: <Trash2 />,
+                                destructive: true,
+                                onSelect: () =>
+                                  setConfirm({
+                                    title: "Archive trade rate",
+                                    description: `Archive rate card for ${row.original.trade}?`,
+                                    perform: () =>
+                                      billingApi.deleteTradeRate(
+                                        store.api,
+                                        context,
+                                        c.id,
+                                        row.original.id,
+                                      ),
+                                  }),
+                              },
+                            ]
+                          : []
+                      }
+                    />
+                  ),
+                },
+                "actions",
+              ),
+            ]}
+            getRowId={(r) => String(r.id)}
+            loading={tradeRates.isPending}
+            error={tradeRates.isError ? safeMessage(tradeRates.error) : undefined}
+            onRetry={() => void tradeRates.refetch()}
+            emptyTitle="No trade rates configured"
+            emptyDescription="Add normal, overtime, and holiday selling rates per trade."
+          />
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Optional for lump-sum contracts; add trade rates only if variation work uses rate cards.
+          </p>
+        )}
+      </RelatedList>
+      {tradeRate && (
+        <TradeRateDialog
+          contract={c}
+          current={tradeRate === "new" ? undefined : tradeRate}
+          close={() => setTradeRate(null)}
         />
       )}
       {claim && <ClaimDialog contract={c} close={() => setClaim(false)} />}

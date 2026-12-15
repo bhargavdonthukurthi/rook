@@ -235,6 +235,40 @@ async fn setup_domain3_test_db() -> AppState {
         .await
         .unwrap();
     }
+    // Mirror Phase 1 columns/tables from migrations 17 & 76.
+    for stmt in [
+        "ALTER TABLE projects ADD COLUMN contract_value_minor INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE projects ADD COLUMN source_quote_id INTEGER",
+        "ALTER TABLE projects ADD COLUMN currency TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE projects ADD COLUMN scope_text TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE projects ADD COLUMN lpo_reference TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE projects ADD COLUMN authorized_at TEXT",
+        "ALTER TABLE projects ADD COLUMN authorized_by_user_id INTEGER",
+        "ALTER TABLE contracts ADD COLUMN source_quote_id INTEGER",
+        "ALTER TABLE contracts ADD COLUMN tax_percent_milli INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE contracts ADD COLUMN retention_percent_milli INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE contracts ADD COLUMN estimated_value_minor INTEGER",
+        "ALTER TABLE contracts ADD COLUMN lpo_cap_minor INTEGER",
+        "ALTER TABLE contracts ADD COLUMN authorization_method TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE contracts ADD COLUMN authorization_ref TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE contracts ADD COLUMN authorized_at TEXT",
+        "ALTER TABLE contracts ADD COLUMN authorized_by_user_id INTEGER",
+        "ALTER TABLE contracts ADD COLUMN signed_at TEXT",
+        "ALTER TABLE contracts ADD COLUMN signed_by_user_id INTEGER",
+        "ALTER TABLE contracts ADD COLUMN signed_attachment_id INTEGER",
+        "ALTER TABLE contracts ADD COLUMN lump_sum_billing_source TEXT NOT NULL DEFAULT 'MILESTONES'",
+        "ALTER TABLE contract_change_orders ADD COLUMN budget_delta_minor INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE contract_change_orders ADD COLUMN applied_to_totals INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE contract_change_orders ADD COLUMN applied_at TEXT",
+        "ALTER TABLE contract_change_orders ADD COLUMN reversed_at TEXT",
+        "ALTER TABLE contract_change_orders ADD COLUMN reversed_by_user_id INTEGER",
+    ] {
+        conn.execute(stmt, ()).await.unwrap();
+    }
+    conn.execute("CREATE TABLE contract_trade_rates (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, contract_id INTEGER NOT NULL, trade TEXT NOT NULL, billing_unit TEXT NOT NULL DEFAULT 'HOURLY', normal_rate_minor INTEGER NOT NULL DEFAULT 0, overtime_rate_minor INTEGER NOT NULL DEFAULT 0, holiday_rate_minor INTEGER NOT NULL DEFAULT 0, holiday_ot_rate_minor INTEGER NOT NULL DEFAULT 0, extra_day_rate_minor INTEGER NOT NULL DEFAULT 0, minimum_hours_milli INTEGER NOT NULL DEFAULT 0, standard_hours_per_day_milli INTEGER NOT NULL DEFAULT 8000, part_day_rule TEXT NOT NULL DEFAULT 'PRO_RATA_HOURS', half_day_threshold_milli INTEGER NOT NULL DEFAULT 4000, currency TEXT NOT NULL DEFAULT 'AED', archived_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await.unwrap();
+    conn.execute("CREATE TABLE project_budgets (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER NOT NULL, source_quote_id INTEGER, currency TEXT NOT NULL DEFAULT 'AED', original_cost_minor INTEGER NOT NULL DEFAULT 0, revised_cost_minor INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '', created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await.unwrap();
+    conn.execute("CREATE TABLE project_budget_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, budget_id INTEGER NOT NULL, project_id INTEGER NOT NULL, line_type TEXT NOT NULL DEFAULT 'LABOUR', trade TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', headcount INTEGER NOT NULL DEFAULT 1, planned_hours_milli INTEGER NOT NULL DEFAULT 0, cost_rate_minor INTEGER NOT NULL DEFAULT 0, original_amount_minor INTEGER NOT NULL DEFAULT 0, revised_amount_minor INTEGER NOT NULL DEFAULT 0, provided_by TEXT NOT NULL DEFAULT 'OUR_COMPANY', sort_order INTEGER NOT NULL DEFAULT 0, archived_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await.unwrap();
+    conn.execute("CREATE TABLE project_documents (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER NOT NULL, contract_id INTEGER, doc_type TEXT NOT NULL DEFAULT 'OTHER', title TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '', attachment_id INTEGER, notes TEXT NOT NULL DEFAULT '', uploaded_by_user_id INTEGER, archived_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await.unwrap();
     conn.execute("CREATE TABLE invoice_line_sources (org_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, line_index INTEGER NOT NULL DEFAULT 0, source_type TEXT NOT NULL, source_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL DEFAULT 0)", ()).await.unwrap();
     conn.execute("CREATE TABLE payment_allocations (id INTEGER PRIMARY KEY, org_id INTEGER, payment_id INTEGER, invoice_id INTEGER, amount_minor INTEGER)", ()).await.unwrap();
     conn.execute("CREATE TABLE payment_reversals (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, payment_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL, currency TEXT NOT NULL, payment_json TEXT NOT NULL, allocations_json TEXT NOT NULL, reversed_by_user_id INTEGER, reversed_at TEXT DEFAULT (datetime('now')), UNIQUE(org_id, payment_id))", ()).await.unwrap();
@@ -1171,7 +1205,34 @@ async fn test_quote_to_project_and_milestone_invoice_workflows() {
             .unwrap();
     assert_eq!(conv_p_body["project"]["name"], "Alpha Tower Modernization");
     assert_eq!(conv_p_body["project"]["contract_value"], 75000.0);
+    assert_eq!(conv_p_body["project"]["status"], "Pending contract");
+    assert_eq!(conv_p_body["contract"]["status"], "DRAFT");
     let new_project_id = conv_p_body["project"]["id"].as_i64().unwrap();
+
+    // Authorize project & contract via LPO before billing
+    let auth_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/v1/organizations/1/projects/{}/authorize",
+                    new_project_id
+                ))
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", token))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    json!({ "method": "LPO", "reference": "LPO-ALPHA-01" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auth_res.status(), StatusCode::OK);
+    let auth_body: Value =
+        serde_json::from_slice(&auth_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(auth_body["project"]["status"], "Active");
+    assert_eq!(auth_body["contract"]["status"], "ACTIVE");
 
     // 3. Create milestone under new project
     state.execute(

@@ -58,7 +58,15 @@ test("rates-only detail suppresses total, retains rates and requires invoice rev
   expect(screen.queryByRole("columnheader", { name: "Amount" })).toBeNull();
   expect(
     screen.getByRole("button", { name: "Create project from quote" }),
-  ).toBeDisabled();
+  ).toBeEnabled();
+  await user.click(
+    screen.getByRole("button", { name: "Create project from quote" }),
+  );
+  const projectDialog = screen.getByRole("dialog", {
+    name: "Create project from quote",
+  });
+  expect(within(projectDialog).getByText("Trade rate card")).toBeVisible();
+  await user.click(within(projectDialog).getByRole("button", { name: "Cancel" }));
   await user.click(screen.getByRole("button", { name: "Convert to invoice" }));
   const dialog = screen.getByRole("dialog", {
     name: "Convert quote to invoice",

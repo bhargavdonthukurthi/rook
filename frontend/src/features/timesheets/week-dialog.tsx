@@ -346,10 +346,19 @@ function WeekEditor({
       .filter(
         (e) =>
           e.status === "LOCKED" ||
-          (!["owner", "admin"].includes(role) && e.status === "APPROVED"),
+          Boolean(e.invoice_id) ||
+          (!["owner", "admin"].includes(role) &&
+            (e.status === "APPROVED" || e.status === "CLIENT_SIGNED")),
       )
       .map((e) => e.id),
   );
+  const adminResetWarning =
+    ["owner", "admin"].includes(role) &&
+    persisted.some(
+      (e) =>
+        (e.status === "APPROVED" || e.status === "CLIENT_SIGNED") &&
+        !e.invoice_id,
+    );
 
   const restrictedCell = (r: number, d: number) => {
     const existing = rows[r]?.existing[d];
@@ -554,8 +563,14 @@ function WeekEditor({
 
       {restrictedIds.size > 0 && (
         <InlineAlert>
-          Locked entries and approved entries restricted to administrators remain
-          unchanged. Other hours can be edited.
+          Locked, billed, and approved or client-signed entries restricted to
+          administrators remain unchanged. Other hours can be edited.
+        </InlineAlert>
+      )}
+      {adminResetWarning && (
+        <InlineAlert tone="warning">
+          Editing unbilled approved or client-signed entries resets them to
+          Draft and clears approval and client signature on save.
         </InlineAlert>
       )}
 

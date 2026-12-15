@@ -11,9 +11,12 @@ import {
   DataTable,
   DateText,
   ConfirmDialog,
+  Dialog,
   FilterField,
   InlineAlert,
+  Input,
   ListHeader,
+  MoneyText,
   RowActions,
   Select,
   StatusBadge,
@@ -55,6 +58,45 @@ export default function ProjectsPage() {
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [lifecycle, setLifecycle] = useState<{ project: Project; kind: "archive" | "restore" } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [repairOpen, setRepairOpen] = useState(false);
+  const [repairData, setRepairData] = useState<
+    Awaited<ReturnType<typeof projectsApi.previewRepairConverted>> | null
+  >(null);
+  const [repairSelected, setRepairSelected] = useState<number[]>([]);
+  const [confirmOverwrite, setConfirmOverwrite] = useState<number[]>([]);
+  const [repairLoading, setRepairLoading] = useState(false);
+  const [repairError, setRepairError] = useState("");
+  const [affectedOpen, setAffectedOpen] = useState(false);
+  const [affectedData, setAffectedData] = useState<
+    Awaited<ReturnType<typeof projectsApi.affectedContractInvoices>> | null
+  >(null);
+  const [affectedError, setAffectedError] = useState("");
+  const openRepairPreview = () => {
+    setRepairOpen(true);
+    setRepairLoading(true);
+    setRepairError("");
+    void projectsApi
+      .previewRepairConverted(store.api, context)
+      .then((res) => {
+        setRepairData(res);
+        setRepairSelected(
+          res.candidates
+            .filter((c) => c.needs_repair && !c.blocked_reason)
+            .map((c) => c.project_id),
+        );
+        setConfirmOverwrite([]);
+      })
+      .catch((e) => setRepairError(safeMessage(e)))
+      .finally(() => setRepairLoading(false));
+  };
+  const openAffectedReport = () => {
+    setAffectedOpen(true);
+    setAffectedError("");
+    void projectsApi
+      .affectedContractInvoices(store.api, context)
+      .then((res) => setAffectedData(res))
+      .catch((e) => setAffectedError(safeMessage(e)));
+  };
   const prefill = useMemo(
     () => ({
       name: params.get("name") ?? "",
@@ -282,9 +324,21 @@ export default function ProjectsPage() {
           objectLabel="Contracts and sites"
           title="All projects"
           actions={
-            <ExportButton
-              spec={{ route: "projects/export", name: "projects" }}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {canManage(role) && (
+                <Button variant="secondary" size="sm" onClick={openRepairPreview}>
+                  Repair converted quotes
+                </Button>
+              )}
+              {modules.includes("invoices") && (
+                <Button variant="ghost" size="sm" onClick={openAffectedReport}>
+                  Affected contract invoices
+                </Button>
+              )}
+              <ExportButton
+                spec={{ route: "projects/export", name: "projects" }}
+              />
+            </div>
           }
           primaryAction={newProject}
           chips={chips}
@@ -395,6 +449,182 @@ export default function ProjectsPage() {
             if (!open) setDeleting(null);
           }}
         />
+      )}
+      {repairOpen && (
+        <Dialog
+          open
+          size="lg"
+          title="Repair converted projects (preview)"
+          description="Review projects created from quotes. Existing non-zero manual values require explicit overwrite confirmation; invoiced projects are never overwritten."
+          onOpenChange={(open) => {
+            if (!open && !action.pending) setRepairOpen(false);
+          }}
+        >
+          <div className="grid gap-3">
+            {repairError && <InlineAlert tone="error">{repairError}</InlineAlert>}
+            {repairLoading ? (
+              <p className="text-sm text-muted-foreground">Scanning converted projects...</p>
+            ) : repairData ? (
+              <>
+                <p className="text-sm">
+                  Converted projects scanned: {repairData.total_converted_projects} · Repairable:{" "}
+                  {repairData.repairable_count}
+                </p>
+                {repairData.candidates.filter((c) => c.needs_repair).length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    All converted projects match their source quotes, contracts, and budgets.
+                  </p>
+                ) : (
+                  <div className="grid gap-2">
+                    {repairData.candidates
+                      .filter((c) => c.needs_repair)
+                      .map((c) => {
+                        const selected = repairSelected.includes(c.project_id);
+                        const confirmed = confirmOverwrite.includes(c.project_id);
+                        return (
+                          <div key={c.project_id} className="border p-3 text-sm">
+                            <div className="flex items-center justify-between gap-2">
+                              <strong>
+                                {c.project_name} ({c.quote_reference || `#${c.quote_id}`})
+                              </strong>
+                              <Input
+                                type="checkbox"
+                                checked={selected}
+                                disabled={Boolean(c.blocked_reason) || action.pending}
+                                onChange={(e) =>
+                                  setRepairSelected((prev) =>
+                                    e.target.checked
+                                      ? [...prev, c.project_id]
+                                      : prev.filter((id) => id !== c.project_id),
+                                  )
+                                }
+                              />
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Current:{" "}
+                              <MoneyText
+                                currency={c.currency}
+                                minor={c.current_contract_value_minor}
+                              />{" "}
+                              → Expected:{" "}
+                              <MoneyText
+                                currency={c.currency}
+                                minor={c.expected_contract_value_minor}
+                              />{" "}
+                              · Actions: {c.actions.join(", ")}
+                            </p>
+                            {c.blocked_reason && (
+                              <InlineAlert tone="warning">{c.blocked_reason}</InlineAlert>
+                            )}
+                            {c.requires_overwrite_confirmation && !c.blocked_reason && (
+                              <div className="mt-2 flex items-center gap-2">
+                                <Input
+                                  type="checkbox"
+                                  checked={confirmed}
+                                  disabled={action.pending}
+                                  onChange={(e) =>
+                                    setConfirmOverwrite((prev) =>
+                                      e.target.checked
+                                        ? [...prev, c.project_id]
+                                        : prev.filter((id) => id !== c.project_id),
+                                    )
+                                  }
+                                />
+                                <span className="text-xs">
+                                  Confirm overwriting non-zero manual value
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+                <div className="page-actions">
+                  <Button
+                    variant="secondary"
+                    disabled={action.pending}
+                    onClick={() => setRepairOpen(false)}
+                  >
+                    Close
+                  </Button>
+                  {repairData.repairable_count > 0 && (
+                    <Button
+                      pending={action.pending}
+                      disabled={repairSelected.length === 0}
+                      onClick={() => {
+                        void action.run(
+                          async () => {
+                            await projectsApi.applyRepairConverted(store.api, context, {
+                              project_ids: repairSelected,
+                              confirm_overwrite_ids: confirmOverwrite,
+                            });
+                            setRepairOpen(false);
+                          },
+                          ["projects", "contracts"],
+                          "Selected converted projects repaired.",
+                        );
+                      }}
+                    >
+                      Apply selected repairs
+                    </Button>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        </Dialog>
+      )}
+      {affectedOpen && (
+        <Dialog
+          open
+          size="lg"
+          title="Affected historical contract invoices (read-only)"
+          description="Historical invoices on contracts with missing VAT or post-VAT retention are listed here for accountant review and are never altered automatically."
+          onOpenChange={(open) => {
+            if (!open) setAffectedOpen(false);
+          }}
+        >
+          <div className="grid gap-3">
+            {affectedError && <InlineAlert tone="error">{affectedError}</InlineAlert>}
+            {affectedData ? (
+              <>
+                <p className="text-sm">
+                  Scanned {affectedData.total_contract_invoices} contract invoices · Flagged:{" "}
+                  {affectedData.affected_count}
+                </p>
+                {affectedData.affected_invoices.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No affected historical contract invoices detected.
+                  </p>
+                ) : (
+                  <div className="grid gap-2">
+                    {affectedData.affected_invoices.map((inv) => (
+                      <div key={inv.invoice_id} className="border p-3 text-sm">
+                        <div className="flex items-center justify-between">
+                          <strong>
+                            {inv.reference || `Invoice #${inv.invoice_id}`} · {inv.project_name || ""}
+                          </strong>
+                          <span>{inv.issues.join(", ")}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Stored VAT: <MoneyText currency={inv.currency} minor={inv.stored_tax_amount_minor} /> · Expected VAT ({inv.expected_tax_percent}%): <MoneyText currency={inv.currency} minor={inv.expected_tax_amount_minor} /> · Stored retention: <MoneyText currency={inv.currency} minor={inv.stored_retention_amount_minor} /> · Expected pre-VAT retention: <MoneyText currency={inv.currency} minor={inv.expected_pre_vat_retention_minor} />
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              !affectedError && <p className="text-sm text-muted-foreground">Loading report...</p>
+            )}
+            <div className="page-actions">
+              <Button variant="secondary" onClick={() => setAffectedOpen(false)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </Dialog>
       )}
     </ListPage>
   );

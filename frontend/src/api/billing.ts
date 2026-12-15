@@ -16,22 +16,70 @@ import {
   itemSchema,
   changeOrderSchema,
   unbilledSchema,
+  tradeRateSchema,
 } from "../features/billing/model";
+export type ContractSaveInput = Omit<ContractPayload, "billing_model" | "status"> & {
+  billing_model: string;
+  status: string;
+  lump_sum_billing_source?: string;
+  tax_percent?: number;
+  estimated_value_minor?: number | null;
+  lpo_cap_minor?: number | null;
+  bill_unworked_public_holidays?: boolean;
+  bill_worked_holiday_premium?: boolean;
+};
+export type TradeRateInput = {
+  trade: string;
+  billing_unit: "HOURLY" | "DAILY" | "MONTHLY";
+  normal_rate_minor: number;
+  overtime_rate_minor: number;
+  holiday_rate_minor: number;
+  holiday_ot_rate_minor?: number;
+  extra_day_rate_minor?: number;
+  minimum_hours_milli?: number;
+  standard_hours_per_day_milli?: number;
+  part_day_rule?: "PRO_RATA_HOURS" | "HALF_OR_FULL_DAY" | "FULL_DAY_MINIMUM";
+  half_day_threshold_milli?: number;
+  currency?: string;
+};
+export type QuoteToProjectInput = {
+  billing_model?: string;
+  lump_sum_billing_source?: "MILESTONES" | "SOV";
+  estimated_value_minor?: number | null;
+  lpo_cap_minor?: number | null;
+  trade_rates?: TradeRateInput[];
+  contract_title?: string;
+  budget_notes?: string;
+};
 const money = z.number().int().safe();
+const optionalMoney = money.nullish();
 export const profitabilitySchema = z.object({
   project_id: z.number().int().safe(),
+  project_name: z.string().optional(),
   currency: z.string(),
+  pricing_mode: z.enum(['RATE_ONLY', 'LUMP_SUM', 'MIXED']).nullish(),
+  has_budget: z.boolean().nullish(),
+  budget_cost_minor: optionalMoney,
+  forecast_available: z.boolean().nullish(),
+  forecast_unavailable_reason: z.string().nullish(),
+  cost_visible: z.boolean().nullish(),
   revenue_minor: money,
-  cost_minor: money,
-  profit_minor: money,
-  contract_value_minor: money.optional(),
-  revised_contract_value_minor: money.optional(),
-  cash_collected_minor: money.optional(),
-  outstanding_receivable_minor: money.optional(),
-  retention_held_minor: money.optional(),
-  unbilled_work_minor: money.optional(),
-  subcontractor_commitments_minor: money.optional(),
-  projected_profit_minor: money.optional(),
+  gross_invoiced_minor: optionalMoney,
+  credit_notes_minor: optionalMoney,
+  cost_minor: optionalMoney,
+  profit_minor: optionalMoney,
+  contract_value_minor: optionalMoney,
+  revised_contract_value_minor: optionalMoney,
+  estimated_value_minor: optionalMoney,
+  lpo_cap_minor: optionalMoney,
+  cash_collected_minor: optionalMoney,
+  outstanding_receivable_minor: optionalMoney,
+  unpaid_balance_minor: optionalMoney,
+  retention_held_minor: optionalMoney,
+  unbilled_work_minor: optionalMoney,
+  subcontractor_commitments_minor: optionalMoney,
+  forecast_profit_minor: optionalMoney,
+  projected_profit_minor: optionalMoney,
   cost_breakdown: z
     .record(z.string(), z.number().finite())
     .refine(
@@ -42,22 +90,25 @@ export const profitabilitySchema = z.object({
         ),
       "Cost minor amounts must be safe integers",
     )
-    .optional(),
-  labor_hours: z.record(z.string(), z.number().finite()).optional(),
-  gross_margin_percent: z.number().finite().optional(),
-  projected_margin_percent: z.number().finite().optional(),
-  cost_burn_rate_percent: z.number().finite().optional(),
-  invoiced_progress_percent: z.number().finite().optional(),
-  cash_realization_percent: z.number().finite().optional(),
-  is_over_budget: z.boolean().optional(),
-  is_at_risk: z.boolean().optional(),
-  invoices_count: z.number().int().safe().optional(),
-  expenses_count: z.number().int().safe().optional(),
-  timesheets_count: z.number().int().safe().optional(),
-  reimbursements_count: z.number().int().safe().optional(),
+    .nullish(),
+  labor_hours: z.record(z.string(), z.number().finite()).nullish(),
+  gross_margin_percent: z.number().finite().nullish(),
+  forecast_margin_percent: z.number().finite().nullish(),
+  projected_margin_percent: z.number().finite().nullish(),
+  cost_burn_rate_percent: z.number().finite().nullish(),
+  invoiced_progress_percent: z.number().finite().nullish(),
+  cash_realization_percent: z.number().finite().nullish(),
+  is_over_budget: z.boolean().nullish(),
+  is_at_risk: z.boolean().nullish(),
+  invoices_count: z.number().int().safe().nullish(),
+  expenses_count: z.number().int().safe().nullish(),
+  linked_expenses_count: z.number().int().safe().nullish(),
+  timesheets_count: z.number().int().safe().nullish(),
+  reimbursements_count: z.number().int().safe().nullish(),
 });
 export const portfolioSchema = z.object({
   currency: z.string(),
+  cost_visible: z.boolean().nullish(),
   total_projects: money,
   active_projects: money,
   at_risk_projects_count: money,
@@ -65,11 +116,11 @@ export const portfolioSchema = z.object({
   portfolio_contract_value_minor: money,
   portfolio_revised_contract_value_minor: money,
   portfolio_revenue_minor: money,
-  portfolio_cost_minor: money,
-  portfolio_profit_minor: money,
+  portfolio_cost_minor: optionalMoney,
+  portfolio_profit_minor: optionalMoney,
   portfolio_cash_collected_minor: money,
-  portfolio_margin_percent: z.number().finite(),
-  portfolio_burn_rate_percent: z.number().finite(),
+  portfolio_margin_percent: z.number().finite().nullish(),
+  portfolio_burn_rate_percent: z.number().finite().nullish(),
   projects: z.array(
     profitabilitySchema
       .omit({ project_id: true })
@@ -98,7 +149,7 @@ export const billingApi = {
   saveContract: (
     api: ApiClient,
     context: RequestContext,
-    body: ContractPayload,
+    body: ContractSaveInput,
     id?: number,
   ) =>
     api.request(
@@ -175,7 +226,7 @@ export const billingApi = {
     api: ApiClient,
     context: RequestContext,
     contractId: number,
-    body: ChangeOrderPayload,
+    body: ChangeOrderPayload & { budget_delta_minor?: number },
     id?: number,
   ) =>
     api.request(
@@ -234,14 +285,64 @@ export const billingApi = {
     api: ApiClient,
     context: RequestContext,
     id: number,
-    body: GenerateContractInvoicePayload,
+    body: GenerateContractInvoicePayload & { tax_percent?: number },
   ) =>
     api.request(`${contractPath(context, id)}/generate-invoice`, {
       context,
       method: "POST",
       idempotencyKey: crypto.randomUUID(),
       body,
-      schema: documentRowSchema,
+      schema: documentRowSchema.extend({
+        cap_warning: z
+          .object({
+            lpo_cap_minor: money,
+            billed_to_date_minor: money,
+            exceeded: z.boolean(),
+            message: z.string(),
+          })
+          .nullish(),
+      }),
+      refresh: false,
+    }),
+  tradeRates: (
+    api: ApiClient,
+    context: RequestContext,
+    contractId: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${contractPath(context, contractId)}/trade-rates`, {
+      context,
+      signal,
+      schema: z.array(tradeRateSchema),
+    }),
+  saveTradeRate: (
+    api: ApiClient,
+    context: RequestContext,
+    contractId: number,
+    body: TradeRateInput,
+    rateId?: number,
+  ) =>
+    api.request(
+      `${contractPath(context, contractId)}/trade-rates${rateId === undefined ? "" : `/${rateId}`}`,
+      {
+        context,
+        method: rateId === undefined ? "POST" : "PUT",
+        idempotencyKey: rateId === undefined ? crypto.randomUUID() : undefined,
+        body,
+        schema: tradeRateSchema,
+        refresh: false,
+      },
+    ),
+  deleteTradeRate: (
+    api: ApiClient,
+    context: RequestContext,
+    contractId: number,
+    rateId: number,
+  ) =>
+    api.request(`${contractPath(context, contractId)}/trade-rates/${rateId}`, {
+      context,
+      method: "DELETE",
+      response: "void",
       refresh: false,
     }),
   profitability: (
@@ -278,12 +379,27 @@ export const billingApi = {
       }),
       refresh: false,
     }),
-  quoteProject: (api: ApiClient, context: RequestContext, id: number) =>
+  quoteProject: (
+    api: ApiClient,
+    context: RequestContext,
+    id: number,
+    body?: QuoteToProjectInput,
+  ) =>
     api.request(`${orgPath(context)}/quotes/${id}/create-project`, {
       context,
       method: "POST",
       idempotencyKey: crypto.randomUUID(),
-      schema: z.object({ project: projectSchema, quote: documentRowSchema }),
+      body: body ?? {},
+      schema: z
+        .object({
+          already_converted: z.boolean().optional(),
+          project: projectSchema,
+          contract: contractSchema.nullish(),
+          budget: z.record(z.string(), z.unknown()).nullish(),
+          trade_rates: z.array(tradeRateSchema).optional(),
+          quote: documentRowSchema,
+        })
+        .passthrough(),
       refresh: false,
     }),
 };

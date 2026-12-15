@@ -1,6 +1,8 @@
 pub mod analytics;
 pub mod apikeys;
+pub mod assignments;
 pub mod automation;
+pub mod budgets;
 pub mod clients;
 pub mod contract_archives;
 pub mod contracts;
@@ -28,6 +30,7 @@ pub mod pii;
 pub mod portal;
 pub mod price_lists;
 pub mod project_archives;
+pub mod project_repair;
 pub mod projects;
 pub mod record_search;
 pub mod recurring;
@@ -74,6 +77,11 @@ pub async fn verify_child(
         "contracts",
         "contract_items",
         "contract_change_orders",
+        "contract_trade_rates",
+        "project_budgets",
+        "project_assignments",
+        "project_budget_lines",
+        "project_documents",
         "employee_advances",
         "employee_loans",
         "employee_reimbursements",
@@ -147,11 +155,31 @@ fn schema_column_cache() -> &'static RwLock<HashMap<&'static str, HashSet<String
     SCHEMA_COLUMN_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+pub async fn table_exists(db: &libsql::Connection, table: &str) -> Result<bool, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+            [libsql::Value::Text(table.to_string())],
+        )
+        .await?;
+    let exists = rows.next().await?.is_some();
+    while rows.next().await?.is_some() {}
+    Ok(exists)
+}
+
 pub async fn table_columns(
     db: &libsql::Connection,
     table: &'static str,
 ) -> Result<HashSet<String>, AppError> {
-    const ALLOWED: &[&str] = &["documents", "invoice_payments", "purchase_entries"];
+    const ALLOWED: &[&str] = &[
+        "documents",
+        "invoice_payments",
+        "purchase_entries",
+        "project_expenses",
+        "expenses",
+        "timesheets",
+        "contracts",
+    ];
     if !ALLOWED.contains(&table) {
         return Err(AppError::Internal("Invalid table".to_string()));
     }

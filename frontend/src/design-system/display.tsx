@@ -73,6 +73,7 @@ export const statusRegistry: Readonly<
     released: status("Released", "success", CircleCheck),
   },
   project: {
+    "Pending contract": status("Pending contract", "warning", Clock),
     Active: status("Active", "info", Info),
     Completed: status("Completed", "success", CircleCheck),
     Paused: status("Paused", "warning", Clock),
@@ -125,6 +126,7 @@ export const statusRegistry: Readonly<
     DRAFT: status("Draft", "neutral", Clock),
     SUBMITTED: status("Submitted", "warning", Clock),
     APPROVED: status("Approved", "success", CircleCheck),
+    CLIENT_SIGNED: status("Client signed", "success", CircleCheck),
     RETURNED: status("Returned", "warning", Clock),
     LOCKED: status("Locked", "neutral", Clock),
     REJECTED: status("Rejected", "danger", TriangleAlert),

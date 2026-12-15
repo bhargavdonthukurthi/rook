@@ -23,6 +23,7 @@ export const documentRowSchema = z.object({
   org_id: idSchema,
   client_id: idSchema.nullish(),
   project_id: idSchema.nullish(),
+  contract_id: idSchema.nullish(),
   kind: z.enum(["quote", "invoice"]),
   credited_document_id: idSchema.nullish(),
   prices_include_tax: z
@@ -224,6 +225,7 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
     orgId: row.org_id,
     clientId: row.client_id ?? null,
     projectId: row.project_id ?? null,
+    contractId: row.contract_id ?? null,
     kind: row.kind === "quote" ? "quote" : "invoice",
     creditedDocumentId: row.credited_document_id ?? null,
     pricesIncludeTax: Boolean(row.prices_include_tax),

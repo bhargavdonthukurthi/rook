@@ -6,6 +6,7 @@ export const TIMESHEET_STATUSES = [
   "DRAFT",
   "SUBMITTED",
   "APPROVED",
+  "CLIENT_SIGNED",
   "REJECTED",
   "LOCKED",
 ] as const;

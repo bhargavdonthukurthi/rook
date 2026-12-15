@@ -838,3 +838,56 @@ test("week dialog worker and project pickers are searchable for long lists", asy
   expect(projectSearch).toBe("harb");
   expect((await dialog.findAllByLabelText(/^Harbour Tower.*Mon hours$/)).length).toBeGreaterThan(0);
 });
+
+test("client sign-off with attachment and admin signature waiver show separate badges", async () => {
+  setup();
+  let signBody: Record<string, unknown> | undefined;
+  let waiveBody: Record<string, unknown> | undefined;
+  rows = [
+    {
+      ...entry,
+      id: 21,
+      status: "APPROVED",
+    },
+  ];
+  server.use(
+    http.post(`${base}/organizations/:org/timesheets/client-sign`, async ({ request }) => {
+      signBody = (await request.json()) as Record<string, unknown>;
+      rows = [{ ...rows[0]!, status: "CLIENT_SIGNED" }];
+      return HttpResponse.json({ updated: 1, status: "CLIENT_SIGNED", attachment_id: null });
+    }),
+    http.post(`${base}/organizations/:org/timesheets/waive-signature`, async ({ request }) => {
+      waiveBody = (await request.json()) as Record<string, unknown>;
+      rows = [
+        {
+          ...rows[0]!,
+          status: "APPROVED",
+          signature_waived_at: "2026-10-15T12:00:00Z",
+          signature_waiver_reason: String(waiveBody.reason ?? ""),
+        } as typeof entry,
+      ];
+      return HttpResponse.json({ updated: 1, waived: true });
+    }),
+  );
+
+  const { user } = await openWeek();
+  // 1. Admin waives client signature -> status stays Approved, separate Signature waived badge shows
+  await user.click(await screen.findByRole("button", { name: "Actions for Ada Worker" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Waive client signature" }));
+  const waiveDlg = await screen.findByRole("dialog", { name: "Waive client signature" });
+  await user.type(within(waiveDlg).getByLabelText("Waiver reason (required)"), "Legacy approved hours");
+  await user.click(within(waiveDlg).getByRole("button", { name: "Waive signature" }));
+  await waitFor(() => expect(waiveBody).toEqual({ timesheet_ids: [21], reason: "Legacy approved hours" }));
+  await waitFor(() => expect(screen.getByText("Signature waived")).toBeVisible());
+  expect(screen.getByText("Approved")).toBeVisible();
+
+  // 2. Client sign-off updates status to CLIENT_SIGNED
+  await user.click(await screen.findByRole("button", { name: /Client Sign/ }));
+  const signDlg = await screen.findByRole("dialog", { name: "Record client sign-off" });
+  await user.type(within(signDlg).getByLabelText(/Signed by \(client representative\)/), "Site Eng Khalid");
+  await user.click(within(signDlg).getByRole("button", { name: "Confirm client sign-off" }));
+  await waitFor(() =>
+    expect(signBody).toMatchObject({ timesheet_ids: [21], client_signed_by: "Site Eng Khalid" }),
+  );
+  await waitFor(() => expect(screen.getByText("Client signed")).toBeVisible());
+});

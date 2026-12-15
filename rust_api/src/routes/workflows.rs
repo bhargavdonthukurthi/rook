@@ -8,7 +8,7 @@ use crate::{
     auth::OrgContext,
     db::documents::DocumentPayload,
     db::workflows::{
-        create_milestone_invoice as db_create_milestone_invoice,
+        QuoteToProjectPayload, create_milestone_invoice as db_create_milestone_invoice,
         create_project_from_quote as db_create_project_from_quote,
     },
     error::AppError,
@@ -19,12 +19,15 @@ pub async fn quote_to_project(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<QuoteToProjectPayload>>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "quotes").await?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
-    let res = db_create_project_from_quote(&conn, ctx.org_id, ctx.user_id, quote_id).await?;
+    let payload = body.map(|Json(p)| p).unwrap_or_default();
+    let res =
+        db_create_project_from_quote(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
     Ok(Json(res))
 }
 

@@ -128,6 +128,7 @@ export type BreakdownOptions = {
   adjustment: number;
   roundOff: number;
   retentionPercent: number;
+  preVatRetention?: boolean;
 };
 export type MoneyBreakdown = {
   subtotal: number;
@@ -157,7 +158,10 @@ export function computeBreakdown(
     adjustment = toMinor(options.adjustment, exponent),
     roundOff = toMinor(options.roundOff, exponent);
   const total = sumMinor([net, tax, shipping, adjustment, roundOff]),
-    retention = percentOf(total, options.retentionPercent);
+    retention = percentOf(
+      options.preVatRetention ? net : total,
+      options.retentionPercent,
+    );
   return {
     subtotal,
     discount,

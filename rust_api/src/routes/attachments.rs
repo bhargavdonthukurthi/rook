@@ -260,6 +260,65 @@ pub async fn upload_supplier_attachment(
     Ok(Json(row_to_json(&row)?))
 }
 
+pub async fn list_project_attachments(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<JsonValue>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "projects").await?;
+    verify_child(&conn, ctx.org_id, "projects", project_id).await?;
+    let mut rows = conn
+        .query(
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at
+             FROM attachments
+             WHERE org_id = ? AND owner_type = 'project' AND owner_id = ?
+               AND archived_at IS NULL AND deletion_started_at IS NULL
+             ORDER BY created_at DESC, id DESC",
+            [
+                LibsqlValue::Integer(ctx.org_id),
+                LibsqlValue::Integer(project_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        out.push(row_to_json(&r)?);
+    }
+    Ok(Json(out))
+}
+
+pub async fn upload_project_attachment(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, project_id)): Path<(i64, i64)>,
+    multipart: Multipart,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_edit()?;
+    verify_child(&conn, ctx.org_id, "projects", project_id).await?;
+
+    let (filename, mime_type, content) = read_upload_multipart(multipart).await?;
+    let (att_id, _) = store_attachment_row(
+        &state, &conn, &ctx, "project", project_id, "proj", filename, mime_type, content,
+    )
+    .await?;
+
+    let mut get_rows = conn
+        .query(
+            "SELECT id, owner_type, owner_id, filename, mime_type, size_bytes, created_at FROM attachments WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(att_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+    let row = get_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    Ok(Json(row_to_json(&row)?))
+}
+
 fn sanitize_attachment_filename(raw: &str) -> String {
     let normalized = raw.replace('\\', "/");
     let base = normalized.rsplit('/').next().unwrap_or("attachment");
@@ -285,7 +344,10 @@ async fn require_attachment_module_any(
     conn: &libsql::Connection,
     ctx: &OrgContext,
 ) -> Result<(), AppError> {
-    if ctx.has_module(conn, "employees").await || ctx.has_module(conn, "suppliers").await {
+    if ctx.has_module(conn, "employees").await
+        || ctx.has_module(conn, "suppliers").await
+        || ctx.has_module(conn, "projects").await
+    {
         Ok(())
     } else {
         ctx.require_module(conn, "employees").await
@@ -302,10 +364,10 @@ async fn require_attachment_owner_module(
         .or_else(|| row.get("entity_type"))
         .and_then(|v| v.as_str())
         .unwrap_or("employee");
-    let module = if owner_type == "supplier" {
-        "suppliers"
-    } else {
-        "employees"
+    let module = match owner_type {
+        "supplier" => "suppliers",
+        "project" => "projects",
+        _ => "employees",
     };
     ctx.require_module(conn, module).await
 }
@@ -395,7 +457,10 @@ pub async fn delete_attachment(
     ctx.require_manage()?;
     let row = verify_child(&conn, ctx.org_id, "attachments", attachment_id).await?;
     require_attachment_owner_module(&conn, &ctx, &row).await?;
-    if row.get("owner_type").and_then(|v| v.as_str()) == Some("supplier") {
+    if matches!(
+        row.get("owner_type").and_then(|v| v.as_str()),
+        Some("supplier" | "project")
+    ) {
         let storage_key = row.get("storage_key").and_then(|v| v.as_str());
         if let Some(key) = storage_key {
             if state.storage.configured() {

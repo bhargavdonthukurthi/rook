@@ -9,13 +9,15 @@ use crate::{
     auth::OrgContext,
     db::contracts::{
         ChangeOrderPayload, ChangeOrderStatusPayload, ContractItemPayload, ContractPayload,
-        GenerateContractInvoicePayload, delete_change_order as db_delete_change_order,
-        delete_contract as db_delete_contract, delete_contract_item as db_delete_contract_item,
+        GenerateContractInvoicePayload, TradeRatePayload,
+        delete_change_order as db_delete_change_order, delete_contract as db_delete_contract,
+        delete_contract_item as db_delete_contract_item, delete_trade_rate as db_delete_trade_rate,
         generate_contract_invoice as db_generate_contract_invoice, get_contract as db_get_contract,
         get_unbilled_work as db_get_unbilled_work, list_change_orders as db_list_change_orders,
         list_contract_items as db_list_contract_items, list_contracts as db_list_contracts,
-        save_change_order as db_save_change_order, save_contract as db_save_contract,
-        save_contract_item as db_save_contract_item,
+        list_trade_rates as db_list_trade_rates, save_change_order as db_save_change_order,
+        save_contract as db_save_contract, save_contract_item as db_save_contract_item,
+        save_trade_rate as db_save_trade_rate,
         update_change_order_status as db_update_change_order_status,
     },
     error::AppError,
@@ -177,7 +179,7 @@ pub async fn list_change_orders(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "projects").await?;
-    let orders = db_list_change_orders(&conn, ctx.org_id, contract_id).await?;
+    let orders = db_list_change_orders(&conn, ctx.org_id, contract_id, ctx.can_see_cost()).await?;
     Ok(Json(orders))
 }
 
@@ -190,11 +192,22 @@ pub async fn create_change_order(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    if !ctx.can_see_cost() && payload.budget_delta_minor != 0 {
+        return Err(AppError::Forbidden);
+    }
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let order =
-        db_save_change_order(&tx, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+    let order = db_save_change_order(
+        &tx,
+        ctx.org_id,
+        ctx.user_id,
+        contract_id,
+        payload,
+        None,
+        ctx.can_see_cost(),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(order))
 }
@@ -208,6 +221,9 @@ pub async fn update_change_order(
     let conn = state.conn()?;
     ctx.require_module(&conn, "projects").await?;
     ctx.require_edit()?;
+    if !ctx.can_see_cost() && payload.budget_delta_minor != 0 {
+        return Err(AppError::Forbidden);
+    }
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -218,6 +234,7 @@ pub async fn update_change_order(
         contract_id,
         payload,
         Some(change_order_id),
+        ctx.can_see_cost(),
     )
     .await?;
     tx.commit().await?;
@@ -242,6 +259,7 @@ pub async fn update_change_order_status(
         ctx.user_id,
         change_order_id,
         &payload.status,
+        ctx.can_see_cost(),
     )
     .await?;
     tx.commit().await?;
@@ -285,4 +303,63 @@ pub async fn generate_contract_invoice(
     payload.contract_id = Some(contract_id);
     let invoice = db_generate_contract_invoice(&conn, ctx.org_id, ctx.user_id, payload).await?;
     Ok(Json(invoice))
+}
+
+pub async fn list_trade_rates(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "projects").await?;
+    let rates = db_list_trade_rates(&conn, ctx.org_id, contract_id).await?;
+    Ok(Json(rates))
+}
+
+pub async fn create_trade_rate(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id)): Path<(i64, i64)>,
+    Json(payload): Json<TradeRatePayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_edit()?;
+    let rate =
+        db_save_trade_rate(&conn, ctx.org_id, ctx.user_id, contract_id, payload, None).await?;
+    Ok(Json(rate))
+}
+
+pub async fn update_trade_rate(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id, rate_id)): Path<(i64, i64, i64)>,
+    Json(payload): Json<TradeRatePayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_edit()?;
+    let rate = db_save_trade_rate(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        contract_id,
+        payload,
+        Some(rate_id),
+    )
+    .await?;
+    Ok(Json(rate))
+}
+
+pub async fn delete_trade_rate(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, contract_id, rate_id)): Path<(i64, i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "projects").await?;
+    ctx.require_manage()?;
+    db_delete_trade_rate(&conn, ctx.org_id, ctx.user_id, contract_id, rate_id).await?;
+    Ok(Json(json!({ "status": "ok" })))
 }

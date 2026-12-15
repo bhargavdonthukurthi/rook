@@ -12,6 +12,10 @@ pub struct ExpensePayload {
     pub amount: f64,
     pub date_logged: Option<String>,
     #[serde(default)]
+    pub source_timesheet_id: Option<i64>,
+    #[serde(default)]
+    pub source_payroll_run_id: Option<i64>,
+    #[serde(default)]
     pub meta_json: Value,
 }
 
@@ -85,6 +89,16 @@ pub async fn save_expense(
     let description = payload.description.unwrap_or_default();
     let date_logged = payload.date_logged.unwrap_or_default();
 
+    if let Some(tid) = payload.source_timesheet_id {
+        crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+    }
+    if let Some(prid) = payload.source_payroll_run_id {
+        crate::db::verify_child(db, org_id, "payroll_runs", prid).await?;
+    }
+    let pe_cols = crate::db::table_columns(db, "project_expenses").await?;
+    let has_source_cols =
+        pe_cols.contains("source_timesheet_id") && pe_cols.contains("source_payroll_run_id");
+
     let final_id;
 
     if let Some(id) = expense_id {
@@ -100,36 +114,86 @@ pub async fn save_expense(
             ));
         }
 
-        db.execute(
-            "UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, \
-             date_logged=?, meta_json=? WHERE id=? AND project_id=?",
-            [
-                LibsqlValue::Text(expense_type.clone()),
-                LibsqlValue::Text(description.clone()),
-                LibsqlValue::Real(payload.amount),
-                LibsqlValue::Integer(amount_minor),
-                LibsqlValue::Text(date_logged),
-                LibsqlValue::Text(meta_json_str),
-                LibsqlValue::Integer(id),
-                LibsqlValue::Integer(project_id),
-            ],
-        )
-        .await?;
+        if has_source_cols {
+            db.execute(
+                "UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, \
+                 date_logged=?, source_timesheet_id=?, source_payroll_run_id=?, meta_json=? WHERE id=? AND project_id=?",
+                [
+                    LibsqlValue::Text(expense_type.clone()),
+                    LibsqlValue::Text(description.clone()),
+                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Integer(amount_minor),
+                    LibsqlValue::Text(date_logged),
+                    payload
+                        .source_timesheet_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    payload
+                        .source_payroll_run_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(meta_json_str),
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Integer(project_id),
+                ],
+            )
+            .await?;
+        } else {
+            db.execute(
+                "UPDATE project_expenses SET type=?, description=?, amount=?, amount_minor=?, \
+                 date_logged=?, meta_json=? WHERE id=? AND project_id=?",
+                [
+                    LibsqlValue::Text(expense_type.clone()),
+                    LibsqlValue::Text(description.clone()),
+                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Integer(amount_minor),
+                    LibsqlValue::Text(date_logged),
+                    LibsqlValue::Text(meta_json_str),
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Integer(project_id),
+                ],
+            )
+            .await?;
+        }
         final_id = id;
     } else {
-        db.execute(
-            "INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, meta_json) \
-             VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
-            [
-                LibsqlValue::Integer(project_id),
-                LibsqlValue::Text(expense_type.clone()),
-                LibsqlValue::Text(description.clone()),
-                LibsqlValue::Real(payload.amount),
-                LibsqlValue::Integer(amount_minor),
-                LibsqlValue::Text(meta_json_str),
-            ],
-        )
-        .await?;
+        if has_source_cols {
+            db.execute(
+                "INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, source_timesheet_id, source_payroll_run_id, meta_json) \
+                 VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(project_id),
+                    LibsqlValue::Text(expense_type.clone()),
+                    LibsqlValue::Text(description.clone()),
+                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Integer(amount_minor),
+                    payload
+                        .source_timesheet_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    payload
+                        .source_payroll_run_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(meta_json_str),
+                ],
+            )
+            .await?;
+        } else {
+            db.execute(
+                "INSERT INTO project_expenses (project_id, type, description, amount, amount_minor, date_logged, meta_json) \
+                 VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
+                [
+                    LibsqlValue::Integer(project_id),
+                    LibsqlValue::Text(expense_type.clone()),
+                    LibsqlValue::Text(description.clone()),
+                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Integer(amount_minor),
+                    LibsqlValue::Text(meta_json_str),
+                ],
+            )
+            .await?;
+        }
         final_id = db.last_insert_rowid();
     }
 
@@ -197,6 +261,10 @@ pub struct OperatingExpensePayload {
     pub staff: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub source_timesheet_id: Option<i64>,
+    #[serde(default)]
+    pub source_payroll_run_id: Option<i64>,
     #[serde(default)]
     pub meta_json: Value,
 }
@@ -275,6 +343,12 @@ pub async fn create_operating_expense(
     if let Some(sid) = payload.supplier_id {
         crate::db::verify_child(db, org_id, "suppliers", sid).await?;
     }
+    if let Some(tid) = payload.source_timesheet_id {
+        crate::db::verify_child(db, org_id, "timesheets", tid).await?;
+    }
+    if let Some(prid) = payload.source_payroll_run_id {
+        crate::db::verify_child(db, org_id, "payroll_runs", prid).await?;
+    }
 
     let mut org_rows = db
         .query(
@@ -297,37 +371,82 @@ pub async fn create_operating_expense(
         "{}".to_string()
     };
 
-    db.execute(
-        r#"INSERT INTO expenses (
-            org_id, source, category, amount_minor, currency, expense_date,
-            payment_method, project_id, supplier_id, tax_minor, vehicle, staff,
-            note, meta_json, created_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        [
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(source.clone()),
-            LibsqlValue::Text(payload.category.trim().to_string()),
-            LibsqlValue::Integer(payload.amount_minor),
-            LibsqlValue::Text(currency),
-            LibsqlValue::Text(expense_date.clone()),
-            LibsqlValue::Text(payload.payment_method.trim().to_string()),
-            payload
-                .project_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .supplier_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(payload.tax_minor.max(0)),
-            LibsqlValue::Text(payload.vehicle.trim().to_string()),
-            LibsqlValue::Text(payload.staff.trim().to_string()),
-            LibsqlValue::Text(payload.note.trim().to_string()),
-            LibsqlValue::Text(meta_str),
-            LibsqlValue::Integer(user_id),
-        ],
-    )
-    .await?;
+    let exp_cols = crate::db::table_columns(db, "expenses").await?;
+    let has_source_cols =
+        exp_cols.contains("source_timesheet_id") && exp_cols.contains("source_payroll_run_id");
+    if has_source_cols {
+        db.execute(
+            r#"INSERT INTO expenses (
+                org_id, source, category, amount_minor, currency, expense_date,
+                payment_method, project_id, supplier_id, tax_minor, vehicle, staff,
+                note, source_timesheet_id, source_payroll_run_id, meta_json, created_by_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(source.clone()),
+                LibsqlValue::Text(payload.category.trim().to_string()),
+                LibsqlValue::Integer(payload.amount_minor),
+                LibsqlValue::Text(currency),
+                LibsqlValue::Text(expense_date.clone()),
+                LibsqlValue::Text(payload.payment_method.trim().to_string()),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .supplier_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(payload.tax_minor.max(0)),
+                LibsqlValue::Text(payload.vehicle.trim().to_string()),
+                LibsqlValue::Text(payload.staff.trim().to_string()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                payload
+                    .source_timesheet_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .source_payroll_run_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(meta_str),
+                LibsqlValue::Integer(user_id),
+            ],
+        )
+        .await?;
+    } else {
+        db.execute(
+            r#"INSERT INTO expenses (
+                org_id, source, category, amount_minor, currency, expense_date,
+                payment_method, project_id, supplier_id, tax_minor, vehicle, staff,
+                note, meta_json, created_by_user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(source.clone()),
+                LibsqlValue::Text(payload.category.trim().to_string()),
+                LibsqlValue::Integer(payload.amount_minor),
+                LibsqlValue::Text(currency),
+                LibsqlValue::Text(expense_date.clone()),
+                LibsqlValue::Text(payload.payment_method.trim().to_string()),
+                payload
+                    .project_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .supplier_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(payload.tax_minor.max(0)),
+                LibsqlValue::Text(payload.vehicle.trim().to_string()),
+                LibsqlValue::Text(payload.staff.trim().to_string()),
+                LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(meta_str),
+                LibsqlValue::Integer(user_id),
+            ],
+        )
+        .await?;
+    }
     let new_id = db.last_insert_rowid();
 
     emit_event(

@@ -455,7 +455,7 @@ async fn test_unbilled_work_and_contract_invoice_generation() {
     let (state, _, _, token) = setup_contracts_test_app().await;
     let app = create_router(state);
 
-    // 1. Get unbilled work
+    // 1. Get unbilled work (default FIXED_PRICE contract uses MILESTONES single source)
     let req = Request::builder()
         .method("GET")
         .uri("/api/v1/organizations/1/contracts/1/unbilled-work")
@@ -467,16 +467,43 @@ async fn test_unbilled_work_and_contract_invoice_generation() {
     let (status, body) = read_json(resp).await;
     assert_eq!(status, StatusCode::OK);
 
-    assert_eq!(body["unbilled_timesheets"].as_array().unwrap().len(), 1);
+    assert_eq!(body["unbilled_timesheets"].as_array().unwrap().len(), 0);
     assert_eq!(body["unbilled_milestones"].as_array().unwrap().len(), 1);
-    assert_eq!(body["unbilled_sov_items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["unbilled_sov_items"].as_array().unwrap().len(), 0);
 
-    // 2. Generate contract invoice
-    let gen_payload = json!({
-        "timesheet_ids": [1],
+    // Mixing milestones and SOV items in a lump-sum contract is blocked
+    let mixed_payload = json!({
         "milestone_ids": [1],
         "contract_item_ids": [1],
         "item_progress_percentages": { "1": 50.0 },
+        "apply_retention": true,
+    });
+    let mix_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/contracts/1/generate-invoice")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&mixed_payload).unwrap()))
+        .unwrap();
+    let mix_resp = app.clone().oneshot(mix_req).await.unwrap();
+    assert_eq!(mix_resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Billing timesheets on a lump-sum contract is blocked
+    let lump_ts_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/contracts/1/generate-invoice")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "timesheet_ids": [1], "apply_retention": true })).unwrap(),
+        ))
+        .unwrap();
+    let lump_ts_resp = app.clone().oneshot(lump_ts_req).await.unwrap();
+    assert_eq!(lump_ts_resp.status(), StatusCode::CONFLICT);
+
+    // 2. Generate contract invoice from MILESTONES (single source)
+    let gen_payload = json!({
+        "milestone_ids": [1],
         "apply_retention": true,
         "notes": "First progress billing"
     });
@@ -497,6 +524,27 @@ async fn test_unbilled_work_and_contract_invoice_generation() {
     assert!(body["total_minor"].as_i64().unwrap() > 0);
     assert_eq!(body["retention_percent"], 10.0);
     assert!(body["retention_amount_minor"].as_i64().unwrap() > 0);
+
+    // Switching lump-sum billing source to SOV after milestone billing is rejected
+    let switch_payload = json!({
+        "project_id": 1,
+        "contract_number": "CON-2026-001",
+        "title": "Main Construction Agreement",
+        "billing_model": "FIXED_PRICE",
+        "lump_sum_billing_source": "SOV",
+        "original_value_minor": 10000000,
+        "retention_percent": 10.0,
+        "start_date": "2026-01-01"
+    });
+    let switch_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/contracts/1")
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Content-Type", "application/json")
+        .body(Body::from(serde_json::to_vec(&switch_payload).unwrap()))
+        .unwrap();
+    let switch_resp = app.clone().oneshot(switch_req).await.unwrap();
+    assert_eq!(switch_resp.status(), StatusCode::CONFLICT);
 
     // 3. Attempt duplicate billing -> 409 Conflict
     let req = Request::builder()

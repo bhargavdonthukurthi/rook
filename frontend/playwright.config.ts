@@ -19,13 +19,14 @@ export default defineConfig({
   ),
   webServer: [
     {
-      command: "pnpm preview --bypass-lock --host 127.0.0.1 --port 4173",
+      command:
+        "VITE_API_BASE_URL= pnpm exec vite build --outDir dist-foundation && pnpm exec vite preview --bypass-lock --outDir dist-foundation --host 127.0.0.1 --port 4173",
       url: "http://127.0.0.1:4173",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
     },
     {
       command:
-        "pnpm exec vite preview --bypass-lock --outDir storybook-static --host 127.0.0.1 --port 6006",
+        "sh -c '[ -d storybook-static ] || pnpm build-storybook' && pnpm exec vite preview --bypass-lock --outDir storybook-static --host 127.0.0.1 --port 6006",
       url: "http://127.0.0.1:6006",
       reuseExistingServer: !process.env.CI,
     },

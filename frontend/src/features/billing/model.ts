@@ -36,16 +36,30 @@ export const contractSchema = z.object({
   org_id: idSchema,
   project_id: idSchema,
   client_id: idSchema.nullish(),
+  source_quote_id: idSchema.nullish(),
   contract_number: z.string(),
   title: z.string(),
   contract_type: z.string().default("CLIENT"),
   billing_model: z.string().default("PROGRESS_SOV"),
+  billing_category: z.string().optional(),
+  lump_sum_billing_source: z.string().default("MILESTONES"),
   currency: z.string(),
   original_value_minor: minor,
   revised_value_minor: minor,
   approved_change_orders_minor: minor.default(0),
+  estimated_value_minor: minor.nullish(),
+  lpo_cap_minor: minor.nullish(),
+  tax_percent_milli: z.number().int().safe().default(0),
+  tax_percent: rowNumber.optional(),
   retention_percent: rowNumber,
+  retention_percent_milli: z.number().int().safe().optional(),
+  bill_unworked_public_holidays: z.boolean().default(true),
+  bill_worked_holiday_premium: z.boolean().default(true),
   status: z.string().default("ACTIVE"),
+  authorization_method: rowText.optional(),
+  authorization_ref: rowText.optional(),
+  authorized_at: z.string().nullish(),
+  signed_at: z.string().nullish(),
   start_date: z.string(),
   end_date: z.string().nullish(),
   payment_terms: rowText,
@@ -56,6 +70,24 @@ export const contractSchema = z.object({
   remaining_minor: minor.optional(),
 });
 export type Contract = z.infer<typeof contractSchema>;
+export const tradeRateSchema = z.object({
+  id: idSchema,
+  org_id: idSchema,
+  contract_id: idSchema,
+  trade: z.string(),
+  billing_unit: z.enum(["HOURLY", "DAILY", "MONTHLY"]).catch("HOURLY"),
+  normal_rate_minor: minor,
+  overtime_rate_minor: minor,
+  holiday_rate_minor: minor,
+  holiday_ot_rate_minor: minor.default(0),
+  extra_day_rate_minor: minor.default(0),
+  minimum_hours_milli: z.number().int().safe().default(0),
+  standard_hours_per_day_milli: z.number().int().safe().default(8000),
+  part_day_rule: z.string().default("PRO_RATA_HOURS"),
+  half_day_threshold_milli: z.number().int().safe().default(4000),
+  currency: z.string().default("AED"),
+});
+export type TradeRate = z.infer<typeof tradeRateSchema>;
 export const itemSchema = z.object({
   id: idSchema,
   org_id: idSchema,
@@ -83,6 +115,11 @@ export const changeOrderSchema = z.object({
   title: z.string(),
   description: rowText,
   amount_minor: minor,
+  budget_delta_minor: minor.nullish(),
+  budget_delta: rowNumber.nullish(),
+  applied_to_totals: z.boolean().optional(),
+  applied_at: z.string().nullish(),
+  reversed_at: z.string().nullish(),
   time_extension_days: z.number().int().safe().default(0),
   status: z.string(),
   requested_date: z.string().nullish(),
@@ -93,6 +130,14 @@ export const changeOrderSchema = z.object({
 export type ChangeOrder = z.infer<typeof changeOrderSchema>;
 export const unbilledSchema = z.object({
   contract: contractSchema,
+  billing_category: z.string().optional(),
+  lump_sum_billing_source: z.string().optional(),
+  billing_blocked_reason: z.string().nullish(),
+  revised_value_minor: minor.optional(),
+  remaining_billable_minor: minor.optional(),
+  billed_to_date_minor: minor.optional(),
+  lpo_cap_minor: minor.nullish(),
+  lpo_cap_exceeded: z.boolean().optional(),
   unbilled_timesheets: z.array(
     z.object({
       id: idSchema,
@@ -100,6 +145,14 @@ export const unbilledSchema = z.object({
       work_date: rowText,
       description: rowText,
       notes: rowText,
+      trade: rowText.optional(),
+      day_status: rowText.optional(),
+      is_holiday: z
+        .union([z.boolean(), z.literal(0), z.literal(1)])
+        .optional()
+        .transform((v) => v === true || v === 1),
+      client_signed_at: z.string().nullish(),
+      signature_waived: z.boolean().optional(),
       total_hours: rowNumber,
       billing_rate_minor: minor.optional(),
       billable_amount_minor: minor,
@@ -367,16 +420,27 @@ export function retentionDraft(
       savedMinor(row.retention_amount_minor, row.retention_amount, currency),
       exponentForCurrency(currency),
     );
+  const clonedMeta = structuredClone(row.meta_json);
+  const metaJson: Record<string, unknown> =
+    clonedMeta && typeof clonedMeta === "object" && !Array.isArray(clonedMeta)
+      ? { ...(clonedMeta as Record<string, unknown>) }
+      : {};
+  delete metaJson.retention_percent;
+  delete metaJson.retention_status;
+  delete metaJson.retention_release_date;
+  metaJson.is_retention_release = true;
+  metaJson.retention_release_for_invoice_id = row.id;
   return documentDraft({
     orgId: row.org_id,
     clientId: row.client_id ?? null,
     projectId: row.project_id ?? null,
+    contractId: row.contract_id ?? null,
     kind: "invoice",
     reference: `RET-${row.reference}`,
     clientName: row.recipient,
     clientEmail: row.client_email,
     clientAddress: row.client_address,
-    metaJson: structuredClone(row.meta_json),
+    metaJson,
     project: row.project,
     notes: `Claim for release of retention money withheld under Invoice #${row.reference}`,
     items: [
@@ -386,6 +450,7 @@ export function retentionDraft(
         unitPrice: amount,
       },
     ],
+    taxPercent: 0,
     retentionPercent: 0,
     retentionAmount: 0,
     status: "draft",

@@ -1,12 +1,705 @@
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use std::collections::{HashMap, HashSet};
 
-use libsql::{Connection, TransactionBehavior};
+use libsql::{Connection, TransactionBehavior, Value as LibsqlValue};
 use serde_json::{Value, json};
 
 use crate::db::row::{row_to_json, row_to_json_map};
 use crate::db::uow::UnitOfWork;
 use crate::error::AppError;
+
+/// Integer division rounding ties (`2 * remainder >= denominator`) half away from zero.
+pub fn round_div_half_away(num: i128, den: i128) -> i64 {
+    if den == 0 {
+        return 0;
+    }
+    let (n, d) = if den < 0 { (-num, -den) } else { (num, den) };
+    let sign: i128 = if n < 0 { -1 } else { 1 };
+    let abs_n = n.abs();
+    let q = abs_n / d;
+    let r = abs_n % d;
+    let rounded = if r * 2 >= d { q + 1 } else { q };
+    (sign * rounded) as i64
+}
+
+pub fn working_days_in_month(year: i32, month: u32, work_days_of_week: &[u32]) -> i64 {
+    let mut count = 0_i64;
+    for day in 1..=31 {
+        let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
+            break;
+        };
+        let wd = date.weekday().num_days_from_monday();
+        if work_days_of_week.contains(&wd) {
+            count += 1;
+        }
+    }
+    count.max(1)
+}
+
+pub async fn timesheet_columns(db: &Connection) -> Result<HashSet<String>, AppError> {
+    let stmt = db.prepare("PRAGMA table_info(timesheets)").await?;
+    let mut rows = stmt.query(()).await?;
+    let mut cols = HashSet::new();
+    while let Some(r) = rows.next().await? {
+        if let Ok(name) = r.get::<String>(1) {
+            cols.insert(name);
+        }
+    }
+    Ok(cols)
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingTimeEntry {
+    pub employee_id: i64,
+    pub work_date: String,
+    pub project_id: Option<i64>,
+    pub window: Option<(i64, i64)>,
+}
+
+fn parse_hhmm(raw: &str) -> Result<i64, AppError> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split(':');
+    let h_str = parts.next().unwrap_or("");
+    let m_str = parts.next().unwrap_or("");
+    if parts.next().is_some() || h_str.is_empty() || m_str.is_empty() {
+        return Err(AppError::BadRequest(format!(
+            "Invalid time format '{raw}'; expected HH:MM"
+        )));
+    }
+    let h: i64 = h_str
+        .parse()
+        .map_err(|_| AppError::BadRequest(format!("Invalid time hour in '{raw}'")))?;
+    let m: i64 = m_str
+        .parse()
+        .map_err(|_| AppError::BadRequest(format!("Invalid time minute in '{raw}'")))?;
+    if !(0..=23).contains(&h) || !(0..=59).contains(&m) {
+        return Err(AppError::BadRequest(format!(
+            "Time '{raw}' out of range (00:00-23:59)"
+        )));
+    }
+    Ok(h * 60 + m)
+}
+
+fn parse_time_window(
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+) -> Result<Option<(i64, i64)>, AppError> {
+    let st = start_time.map(str::trim).filter(|s| !s.is_empty());
+    let et = end_time.map(str::trim).filter(|s| !s.is_empty());
+    match (st, et) {
+        (None, None) => Ok(None),
+        (Some(_), None) | (None, Some(_)) => Err(AppError::BadRequest(
+            "Both start_time and end_time must be provided together".to_string(),
+        )),
+        (Some(s), Some(e)) => {
+            let s_min = parse_hhmm(s)?;
+            let mut e_min = parse_hhmm(e)?;
+            if e_min <= s_min {
+                e_min += 24 * 60;
+            }
+            Ok(Some((s_min, e_min)))
+        }
+    }
+}
+
+async fn check_overlap_and_duplicate(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    project_id: Option<i64>,
+    new_window: Option<(i64, i64)>,
+    batch: &BatchContext,
+    exclude_ids: &HashSet<i64>,
+) -> Result<(), AppError> {
+    let check_pair = |ex_pid: Option<i64>, ex_win: Option<(i64, i64)>| -> Result<(), AppError> {
+        match (ex_win, new_window) {
+            (Some((s1, e1)), Some((s2, e2))) => {
+                if s1 < e2 && s2 < e1 {
+                    return Err(AppError::Conflict(format!(
+                        "Overlapping time entry for worker on {work_date}."
+                    )));
+                }
+            }
+            _ => {
+                if project_id.is_some() || ex_pid.is_some() {
+                    if project_id == ex_pid {
+                        return Err(AppError::Conflict(format!(
+                            "Duplicate time entry for worker on {work_date} for the same project."
+                        )));
+                    }
+                    return Err(AppError::Conflict(format!(
+                        "Worker already has a time entry on {work_date} for another project; provide non-overlapping start_time and end_time to split a day across projects."
+                    )));
+                }
+            }
+        }
+        Ok(())
+    };
+
+    let stmt = db
+        .prepare(
+            "SELECT id, project_id, start_time, end_time
+             FROM timesheets
+             WHERE org_id = ?1 AND employee_id = ?2 AND work_date = ?3 AND archived_at IS NULL",
+        )
+        .await?;
+    let mut rows = stmt
+        .query([
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(work_date.to_string()),
+        ])
+        .await?;
+    while let Some(r) = rows.next().await? {
+        let id = r.get::<i64>(0).unwrap_or(0);
+        if exclude_ids.contains(&id) {
+            continue;
+        }
+        let ex_pid = r.get::<i64>(1).ok();
+        let ex_st = r.get::<String>(2).ok();
+        let ex_et = r.get::<String>(3).ok();
+        let ex_win = parse_time_window(ex_st.as_deref(), ex_et.as_deref()).unwrap_or(None);
+        check_pair(ex_pid, ex_win)?;
+    }
+    while rows.next().await?.is_some() {}
+
+    for pending in &batch.pending_entries {
+        if pending.employee_id == employee_id && pending.work_date == work_date {
+            check_pair(pending.project_id, pending.window)?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+struct ComputedContractBilling {
+    trade: String,
+    assignment_id: Option<i64>,
+    billing_rate_minor: i64,
+    billing_overtime_rate_minor: i64,
+    billing_holiday_rate_minor: i64,
+    minimum_hours_applied_milli: i64,
+    billable_amount_minor: i64,
+    rate_snapshot_json: Value,
+    assignment_cost_override_minor: Option<i64>,
+}
+
+async fn resolve_contract_billing_for_timesheet(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    project_id: Option<i64>,
+    contract_id: Option<i64>,
+    work_date: &str,
+    parsed_date: NaiveDate,
+    trade_hint: Option<&str>,
+    assignment_id_hint: Option<i64>,
+    is_holiday: bool,
+    day_status: &str,
+    is_billable: bool,
+    reg_milli: i64,
+    ot_milli: i64,
+    policy: &OrgWorkforcePolicy,
+) -> Result<Option<ComputedContractBilling>, AppError> {
+    let has_contracts_tbl = {
+        let stmt = db
+            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contracts'")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        exists
+    };
+    if !has_contracts_tbl {
+        return Ok(None);
+    }
+
+    let resolved_contract_id = match contract_id {
+        Some(cid) => Some(cid),
+        None => {
+            if let Some(pid) = project_id {
+                let stmt = db
+                    .prepare(
+                        "SELECT id FROM contracts
+                         WHERE org_id = ? AND project_id = ? AND contract_type = 'CLIENT' AND archived_at IS NULL
+                         ORDER BY id ASC LIMIT 1",
+                    )
+                    .await?;
+                let mut rows = stmt.query([org_id, pid]).await?;
+                let found = rows.next().await?.and_then(|r| r.get::<i64>(0).ok());
+                while rows.next().await?.is_some() {}
+                found
+            } else {
+                None
+            }
+        }
+    };
+
+    let Some(cid) = resolved_contract_id else {
+        return Ok(None);
+    };
+    let contract = crate::db::verify_child(db, org_id, "contracts", cid).await?;
+    let c_project_id = contract
+        .get("project_id")
+        .and_then(Value::as_i64)
+        .or(project_id)
+        .unwrap_or(0);
+    let billing_model = contract
+        .get("billing_model")
+        .and_then(Value::as_str)
+        .unwrap_or("FIXED_PRICE");
+    let billing_category = crate::db::contracts::canonical_billing_category(billing_model);
+
+    let assignment = if c_project_id > 0 {
+        crate::db::assignments::find_active_assignment_for_worker(
+            db,
+            org_id,
+            c_project_id,
+            employee_id,
+            work_date,
+            assignment_id_hint,
+        )
+        .await?
+    } else {
+        None
+    };
+
+    let assignment_id = assignment
+        .as_ref()
+        .and_then(|a| a.get("id"))
+        .and_then(Value::as_i64)
+        .or(assignment_id_hint);
+    let assignment_trade = assignment
+        .as_ref()
+        .and_then(|a| a.get("trade"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let trade = trade_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(assignment_trade)
+        .unwrap_or("")
+        .to_string();
+    let assign_bill_override = assignment
+        .as_ref()
+        .and_then(|a| a.get("billing_rate_override_minor"))
+        .and_then(Value::as_i64);
+    let assign_cost_override = assignment
+        .as_ref()
+        .and_then(|a| a.get("cost_rate_override_minor"))
+        .and_then(Value::as_i64);
+    let assign_rate_id = assignment
+        .as_ref()
+        .and_then(|a| a.get("contract_trade_rate_id"))
+        .and_then(Value::as_i64);
+
+    if billing_category == "LUMP_SUM" {
+        return Ok(Some(ComputedContractBilling {
+            trade,
+            assignment_id,
+            billing_rate_minor: 0,
+            billing_overtime_rate_minor: 0,
+            billing_holiday_rate_minor: 0,
+            minimum_hours_applied_milli: 0,
+            billable_amount_minor: 0,
+            rate_snapshot_json: json!({
+                "version": 1,
+                "contract_id": cid,
+                "billing_category": billing_category,
+                "assignment_id": assignment_id,
+                "trade": assignment_trade.unwrap_or(""),
+                "lump_sum_cost_only": true,
+            }),
+            assignment_cost_override_minor: assign_cost_override,
+        }));
+    }
+
+    // Resolve trade rate row from contract_trade_rates
+    let has_rates_tbl = {
+        let stmt = db
+            .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'contract_trade_rates'")
+            .await?;
+        let mut rows = stmt.query(()).await?;
+        let exists = rows.next().await?.is_some();
+        while rows.next().await?.is_some() {}
+        exists
+    };
+    let rate_row = if has_rates_tbl {
+        if let Some(rid) = assign_rate_id {
+            let r = crate::db::verify_child(db, org_id, "contract_trade_rates", rid).await?;
+            if r.get("contract_id").and_then(Value::as_i64) == Some(cid)
+                && r.get("archived_at").is_none_or(Value::is_null)
+            {
+                Some(r)
+            } else {
+                None
+            }
+        } else if !trade.is_empty() {
+            let stmt = db
+                .prepare(
+                    "SELECT * FROM contract_trade_rates
+                     WHERE org_id = ?1 AND contract_id = ?2 AND LOWER(TRIM(trade)) = LOWER(TRIM(?3))
+                       AND archived_at IS NULL
+                     ORDER BY id ASC LIMIT 1",
+                )
+                .await?;
+            let mut rows = stmt
+                .query([
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(cid),
+                    LibsqlValue::Text(trade.clone()),
+                ])
+                .await?;
+            let r = match rows.next().await? {
+                Some(row) => Some(row_to_json(&row)?),
+                None => None,
+            };
+            while rows.next().await?.is_some() {}
+            r
+        } else {
+            let stmt = db
+                .prepare(
+                    "SELECT * FROM contract_trade_rates
+                     WHERE org_id = ?1 AND contract_id = ?2 AND archived_at IS NULL
+                     ORDER BY id ASC LIMIT 2",
+                )
+                .await?;
+            let mut rows = stmt.query([org_id, cid]).await?;
+            let first = rows.next().await?.map(|r| row_to_json(&r)).transpose()?;
+            let second = rows.next().await?;
+            while rows.next().await?.is_some() {}
+            if second.is_none() { first } else { None }
+        }
+    } else {
+        None
+    };
+
+    let normal_rate_minor = assign_bill_override.unwrap_or_else(|| {
+        rate_row
+            .as_ref()
+            .and_then(|r| r.get("normal_rate_minor"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    });
+    let ot_mult_milli = (policy.ot_multiplier * 1000.0).round() as i64;
+    let overtime_rate_minor = rate_row
+        .as_ref()
+        .and_then(|r| r.get("overtime_rate_minor"))
+        .and_then(Value::as_i64)
+        .filter(|&v| v > 0)
+        .unwrap_or_else(|| {
+            if billing_category == "HOURLY" {
+                round_div_half_away(normal_rate_minor as i128 * ot_mult_milli as i128, 1000)
+            } else {
+                0
+            }
+        });
+    let holiday_rate_minor = rate_row
+        .as_ref()
+        .and_then(|r| r.get("holiday_rate_minor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let holiday_ot_rate_minor = rate_row
+        .as_ref()
+        .and_then(|r| r.get("holiday_ot_rate_minor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let extra_day_rate_minor = rate_row
+        .as_ref()
+        .and_then(|r| r.get("extra_day_rate_minor"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let minimum_hours_milli = rate_row
+        .as_ref()
+        .and_then(|r| r.get("minimum_hours_milli"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let std_daily_milli = rate_row
+        .as_ref()
+        .and_then(|r| r.get("standard_hours_per_day_milli"))
+        .and_then(Value::as_i64)
+        .filter(|&v| v > 0)
+        .unwrap_or_else(|| (policy.std_daily * 1000.0).round().max(1000.0) as i64);
+    let part_day_rule = rate_row
+        .as_ref()
+        .and_then(|r| r.get("part_day_rule"))
+        .and_then(Value::as_str)
+        .unwrap_or("PRO_RATA_HOURS")
+        .to_ascii_uppercase();
+    let half_day_threshold_milli = rate_row
+        .as_ref()
+        .and_then(|r| r.get("half_day_threshold_milli"))
+        .and_then(Value::as_i64)
+        .filter(|&v| v > 0)
+        .unwrap_or(std_daily_milli / 2);
+
+    let bill_unworked_public_holidays = contract
+        .get("bill_unworked_public_holidays")
+        .and_then(Value::as_i64)
+        .map(|v| v != 0)
+        .unwrap_or(true);
+    let bill_worked_holiday_premium = contract
+        .get("bill_worked_holiday_premium")
+        .and_then(Value::as_i64)
+        .map(|v| v != 0)
+        .unwrap_or(true);
+
+    let scheduled_work_day = !policy.is_rest_day(parsed_date);
+    let month_working_days = working_days_in_month(
+        parsed_date.year(),
+        parsed_date.month(),
+        &policy.work_days_of_week,
+    );
+    let effective_trade = if trade.is_empty() {
+        rate_row
+            .as_ref()
+            .and_then(|r| r.get("trade"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    } else {
+        trade
+    };
+    let rate_id = rate_row
+        .as_ref()
+        .and_then(|r| r.get("id"))
+        .and_then(Value::as_i64);
+    let currency = contract
+        .get("currency")
+        .and_then(Value::as_str)
+        .unwrap_or("AED")
+        .to_string();
+
+    if !is_billable {
+        return Ok(Some(ComputedContractBilling {
+            trade: effective_trade.clone(),
+            assignment_id,
+            billing_rate_minor: 0,
+            billing_overtime_rate_minor: 0,
+            billing_holiday_rate_minor: 0,
+            minimum_hours_applied_milli: 0,
+            billable_amount_minor: 0,
+            rate_snapshot_json: json!({
+                "version": 1,
+                "contract_id": cid,
+                "billing_category": billing_category,
+                "currency": currency,
+                "trade": effective_trade,
+                "trade_rate_id": rate_id,
+                "assignment_id": assignment_id,
+                "day_status": day_status,
+                "is_holiday": is_holiday,
+                "is_billable": false,
+                "billable_amount_minor": 0,
+            }),
+            assignment_cost_override_minor: assign_cost_override,
+        }));
+    }
+
+    let mut min_applied_milli = 0_i64;
+    let mut billable_reg_milli = reg_milli;
+    let mut eff_reg_rate = normal_rate_minor;
+    let mut eff_ot_rate = overtime_rate_minor;
+    let mut eff_hol_rate = if bill_worked_holiday_premium {
+        holiday_rate_minor
+    } else {
+        0
+    };
+    let mut monthly_day_credit_milli = 0_i64;
+    let mut supplement_minor = 0_i64;
+    let billable_amount_minor: i64;
+
+    match billing_category {
+        "HOURLY" => {
+            if day_status == "WORKED" && (reg_milli > 0 || ot_milli > 0) {
+                if minimum_hours_milli > 0 && reg_milli > 0 && reg_milli < minimum_hours_milli {
+                    billable_reg_milli = minimum_hours_milli;
+                    min_applied_milli = minimum_hours_milli - reg_milli;
+                }
+                if is_holiday && bill_worked_holiday_premium {
+                    if holiday_rate_minor > 0 {
+                        eff_reg_rate = holiday_rate_minor;
+                    }
+                    if holiday_ot_rate_minor > 0 {
+                        eff_ot_rate = holiday_ot_rate_minor;
+                    }
+                }
+                let reg_amt =
+                    round_div_half_away(billable_reg_milli as i128 * eff_reg_rate as i128, 1000);
+                let ot_amt = round_div_half_away(ot_milli as i128 * eff_ot_rate as i128, 1000);
+                billable_amount_minor = reg_amt + ot_amt;
+            } else {
+                billable_reg_milli = 0;
+                billable_amount_minor = 0;
+            }
+        }
+        "DAILY" => {
+            if day_status == "WORKED" && (reg_milli > 0 || ot_milli > 0) {
+                let day_rate =
+                    if is_holiday && bill_worked_holiday_premium && holiday_rate_minor > 0 {
+                        holiday_rate_minor
+                    } else {
+                        normal_rate_minor
+                    };
+                eff_reg_rate = day_rate;
+                if is_holiday && bill_worked_holiday_premium && holiday_ot_rate_minor > 0 {
+                    eff_ot_rate = holiday_ot_rate_minor;
+                }
+                let base_amt = if reg_milli == 0 {
+                    0
+                } else if reg_milli >= std_daily_milli {
+                    day_rate
+                } else {
+                    match part_day_rule.as_str() {
+                        "FULL_DAY_MINIMUM" => day_rate,
+                        "HALF_OR_FULL_DAY" => {
+                            if reg_milli <= half_day_threshold_milli {
+                                round_div_half_away(day_rate as i128, 2)
+                            } else {
+                                day_rate
+                            }
+                        }
+                        _ => round_div_half_away(
+                            reg_milli as i128 * day_rate as i128,
+                            std_daily_milli as i128,
+                        ),
+                    }
+                };
+                let ot_amt = round_div_half_away(ot_milli as i128 * eff_ot_rate as i128, 1000);
+                billable_amount_minor = base_amt + ot_amt;
+            } else {
+                billable_reg_milli = 0;
+                billable_amount_minor = 0;
+            }
+        }
+        "MONTHLY" => {
+            let extra_day = if extra_day_rate_minor > 0 {
+                extra_day_rate_minor
+            } else {
+                round_div_half_away(normal_rate_minor as i128, month_working_days as i128)
+            };
+            if is_holiday && bill_worked_holiday_premium && holiday_ot_rate_minor > 0 {
+                eff_ot_rate = holiday_ot_rate_minor;
+            }
+            if scheduled_work_day {
+                match day_status {
+                    "PAID_HOLIDAY_OFF" => {
+                        monthly_day_credit_milli = if bill_unworked_public_holidays {
+                            1000
+                        } else {
+                            0
+                        };
+                    }
+                    "ABSENT" => {
+                        monthly_day_credit_milli = 0;
+                    }
+                    _ => {
+                        if reg_milli > 0 || ot_milli > 0 {
+                            let day_frac_milli = std::cmp::min(
+                                1000,
+                                round_div_half_away(
+                                    reg_milli as i128 * 1000,
+                                    std_daily_milli as i128,
+                                ),
+                            );
+                            monthly_day_credit_milli = day_frac_milli;
+                            let hol_supp = if is_holiday
+                                && bill_worked_holiday_premium
+                                && holiday_rate_minor > 0
+                                && reg_milli > 0
+                            {
+                                round_div_half_away(
+                                    day_frac_milli as i128 * holiday_rate_minor as i128,
+                                    1000,
+                                )
+                            } else {
+                                0
+                            };
+                            let ot_amt =
+                                round_div_half_away(ot_milli as i128 * eff_ot_rate as i128, 1000);
+                            supplement_minor = hol_supp + ot_amt;
+                        }
+                    }
+                }
+            } else if day_status == "WORKED" && (reg_milli > 0 || ot_milli > 0) {
+                let day_frac_milli = std::cmp::min(
+                    1000,
+                    round_div_half_away(reg_milli as i128 * 1000, std_daily_milli as i128),
+                );
+                let rest_rate =
+                    if is_holiday && bill_worked_holiday_premium && holiday_rate_minor > 0 {
+                        holiday_rate_minor
+                    } else {
+                        extra_day
+                    };
+                let rest_amt =
+                    round_div_half_away(day_frac_milli as i128 * rest_rate as i128, 1000);
+                let ot_amt = round_div_half_away(ot_milli as i128 * eff_ot_rate as i128, 1000);
+                supplement_minor = rest_amt + ot_amt;
+            }
+            let base_preview = round_div_half_away(
+                normal_rate_minor as i128 * monthly_day_credit_milli as i128,
+                (month_working_days * 1000) as i128,
+            );
+            billable_amount_minor = base_preview + supplement_minor;
+            eff_reg_rate = normal_rate_minor;
+            if !bill_worked_holiday_premium {
+                eff_hol_rate = 0;
+            }
+        }
+        _ => return Ok(None),
+    }
+
+    let snapshot = json!({
+        "version": 1,
+        "contract_id": cid,
+        "billing_category": billing_category,
+        "currency": currency,
+        "trade": effective_trade,
+        "trade_rate_id": rate_id,
+        "assignment_id": assignment_id,
+        "normal_rate_minor": normal_rate_minor,
+        "overtime_rate_minor": overtime_rate_minor,
+        "holiday_rate_minor": holiday_rate_minor,
+        "holiday_ot_rate_minor": holiday_ot_rate_minor,
+        "extra_day_rate_minor": extra_day_rate_minor,
+        "minimum_hours_milli": minimum_hours_milli,
+        "standard_hours_per_day_milli": std_daily_milli,
+        "part_day_rule": part_day_rule,
+        "half_day_threshold_milli": half_day_threshold_milli,
+        "bill_unworked_public_holidays": bill_unworked_public_holidays,
+        "bill_worked_holiday_premium": bill_worked_holiday_premium,
+        "scheduled_work_day": scheduled_work_day,
+        "month_working_days": month_working_days,
+        "work_year_month": &work_date[..7],
+        "day_status": day_status,
+        "is_holiday": is_holiday,
+        "regular_hours_milli": reg_milli,
+        "overtime_hours_milli": ot_milli,
+        "billable_regular_hours_milli": billable_reg_milli,
+        "minimum_hours_applied_milli": min_applied_milli,
+        "monthly_day_credit_milli": monthly_day_credit_milli,
+        "supplement_minor": supplement_minor,
+        "billing_rate_minor": eff_reg_rate,
+        "billing_overtime_rate_minor": eff_ot_rate,
+        "billing_holiday_rate_minor": eff_hol_rate,
+        "billable_amount_minor": billable_amount_minor,
+    });
+
+    Ok(Some(ComputedContractBilling {
+        trade: effective_trade,
+        assignment_id,
+        billing_rate_minor: eff_reg_rate,
+        billing_overtime_rate_minor: eff_ot_rate,
+        billing_holiday_rate_minor: eff_hol_rate,
+        minimum_hours_applied_milli: min_applied_milli,
+        billable_amount_minor,
+        rate_snapshot_json: snapshot,
+        assignment_cost_override_minor: assign_cost_override,
+    }))
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OrgWorkforcePolicy {
@@ -761,6 +1454,11 @@ pub fn shape_timesheet(row: Value, is_admin: bool) -> Value {
         map.insert("meta_json".to_string(), parsed);
     }
 
+    if let Some(Value::String(s)) = map.get("rate_snapshot_json") {
+        let parsed: Value = serde_json::from_str(s).unwrap_or(json!({}));
+        map.insert("rate_snapshot_json".to_string(), parsed);
+    }
+
     let cost_rate_m = map
         .get("cost_rate_minor")
         .and_then(|v| v.as_i64())
@@ -816,6 +1514,12 @@ pub fn shape_timesheet(row: Value, is_admin: bool) -> Value {
         map.insert("cost_amount".to_string(), Value::Null);
         map.insert("cost_amount_minor".to_string(), Value::Null);
         map.insert("cost_pay_type".to_string(), Value::Null);
+        map.insert("cost_holiday_rate_minor".to_string(), Value::Null);
+        if let Some(Value::Object(snap)) = map.get_mut("rate_snapshot_json") {
+            snap.remove("cost_rate_minor");
+            snap.remove("cost_overtime_rate_minor");
+            snap.remove("cost_amount_minor");
+        }
     }
 
     Value::Object(map)
@@ -949,6 +1653,7 @@ pub struct BatchContext {
     pub pending_hours: HashMap<(i64, String), f64>,
     pub pending_week_hours: HashMap<(i64, String), f64>,
     pub pending_week_regular: HashMap<(i64, String), f64>,
+    pub pending_entries: Vec<PendingTimeEntry>,
     pub override_reason: Option<String>,
     pub entry_index: Option<usize>,
     pub row_index: Option<usize>,
@@ -961,6 +1666,7 @@ pub struct PreparedSave {
     params: Vec<libsql::Value>,
     event_payload: Value,
     cap_override_event: Option<Value>,
+    approval_reset_event: Option<Value>,
 }
 
 impl PreparedSave {
@@ -974,6 +1680,9 @@ impl PreparedSave {
             Some(tid) => {
                 uow.add(self.sql, self.params);
                 uow.event("timesheet.updated", "timesheets", tid, payload);
+                if let Some(reset_ev) = self.approval_reset_event {
+                    uow.event("timesheet.approval_reset", "timesheets", tid, reset_ev);
+                }
                 if let Some(ov) = self.cap_override_event {
                     uow.event("timesheet.cap_overridden", "timesheets", tid, ov);
                 }
@@ -1007,7 +1716,7 @@ async fn logged_hours_excluding(
     let stmt = db
         .prepare(
             "SELECT id, total_hours FROM timesheets \
-             WHERE org_id = ? AND employee_id = ? AND work_date = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL)",
+             WHERE org_id = ? AND employee_id = ? AND work_date = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
         )
         .await?;
     let mut rows = stmt
@@ -1122,14 +1831,20 @@ pub async fn prepare_timesheet_save_with_policy(
             ));
         }
         let ex_status = ex.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        if ex.get("invoice_id").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::CustomForbidden(
+                "Billed timesheets are locked and cannot be modified".to_string(),
+            ));
+        }
         if ex_status == "LOCKED" {
             return Err(AppError::CustomForbidden(
                 "Period locked: locked timesheets cannot be modified".to_string(),
             ));
         }
-        if ex_status == "APPROVED" && !is_admin {
+        if (ex_status == "APPROVED" || ex_status == "CLIENT_SIGNED") && !is_admin {
             return Err(AppError::CustomForbidden(
-                "Approved timesheets can only be edited by administrators".to_string(),
+                "Approved or client-signed timesheets can only be edited by administrators"
+                    .to_string(),
             ));
         }
         Some(ex)
@@ -1171,7 +1886,13 @@ pub async fn prepare_timesheet_save_with_policy(
     let mut tot_hours = payload
         .get("total_hours")
         .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
+        .unwrap_or_else(|| {
+            payload
+                .get("total_hours_milli")
+                .and_then(|v| v.as_i64())
+                .map(|m| (m as f64) / 1000.0)
+                .unwrap_or(0.0)
+        });
     if tot_hours < 0.0 {
         return Err(AppError::BadRequest(format!(
             "total_hours must be between 0 and {MAX_HOURS_PER_DAY}"
@@ -1205,6 +1926,50 @@ pub async fn prepare_timesheet_save_with_policy(
         }
     }
 
+    let day_status = payload
+        .get("day_status")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|row| row.get("day_status"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_uppercase())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "WORKED".to_string());
+    if !matches!(
+        day_status.as_str(),
+        "WORKED" | "PAID_HOLIDAY_OFF" | "ABSENT"
+    ) {
+        return Err(AppError::UnprocessableEntity(
+            "day_status must be WORKED, PAID_HOLIDAY_OFF, or ABSENT".to_string(),
+        ));
+    }
+    if day_status != "WORKED" && tot_hours > 0.0 {
+        return Err(AppError::UnprocessableEntity(
+            "total_hours must be 0 when day_status is PAID_HOLIDAY_OFF or ABSENT".to_string(),
+        ));
+    }
+
+    let is_holiday = payload
+        .get("is_holiday")
+        .and_then(|v| match v {
+            Value::Bool(b) => Some(*b),
+            Value::Number(n) => Some(n.as_i64().unwrap_or(0) != 0),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|row| row.get("is_holiday"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0)
+                != 0
+        });
+
     let work_date = payload
         .get("work_date")
         .and_then(|v| v.as_str())
@@ -1214,6 +1979,10 @@ pub async fn prepare_timesheet_save_with_policy(
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
     validate_entry_fields(work_date, tot_hours, break_minutes)?;
+
+    let start_time_raw = payload.get("start_time").and_then(|v| v.as_str());
+    let end_time_raw = payload.get("end_time").and_then(|v| v.as_str());
+    let parsed_window = parse_time_window(start_time_raw, end_time_raw)?;
 
     if is_period_locked_by_payroll(db, org_id, employee_id, work_date).await? {
         return Err(AppError::CustomForbidden(
@@ -1237,6 +2006,20 @@ pub async fn prepare_timesheet_save_with_policy(
     if let Some(tid) = timesheet_id {
         exclude_ids.insert(tid);
     }
+    let project_id = payload.get("project_id").and_then(|v| v.as_i64());
+    let contract_id = payload.get("contract_id").and_then(|v| v.as_i64());
+    check_overlap_and_duplicate(
+        db,
+        org_id,
+        employee_id,
+        work_date,
+        project_id,
+        parsed_window,
+        batch,
+        &exclude_ids,
+    )
+    .await?;
+
     let day_key = (employee_id, work_date.to_string());
     let already_logged = logged_hours_excluding(db, org_id, employee_id, work_date, &exclude_ids)
         .await?
@@ -1381,6 +2164,12 @@ pub async fn prepare_timesheet_save_with_policy(
         }
     }
 
+    batch.pending_entries.push(PendingTimeEntry {
+        employee_id,
+        work_date: work_date.to_string(),
+        project_id,
+        window: parsed_window,
+    });
     *batch.pending_hours.entry(day_key).or_insert(0.0) += tot_hours;
     if policy.max_weekly > 0.0 || policy.overtime_mode != "daily" {
         *batch
@@ -1393,8 +2182,6 @@ pub async fn prepare_timesheet_save_with_policy(
         .get("is_billable")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let project_id = payload.get("project_id").and_then(|v| v.as_i64());
-    let contract_id = payload.get("contract_id").and_then(|v| v.as_i64());
     let location = payload
         .get("location")
         .and_then(|v| v.as_str())
@@ -1404,8 +2191,8 @@ pub async fn prepare_timesheet_save_with_policy(
         .get("billing_category")
         .and_then(|v| v.as_str())
         .unwrap_or("standard");
-    let start_time = payload.get("start_time").and_then(|v| v.as_str());
-    let end_time = payload.get("end_time").and_then(|v| v.as_str());
+    let start_time = start_time_raw;
+    let end_time = end_time_raw;
 
     let existing_meta = existing
         .as_ref()
@@ -1428,8 +2215,24 @@ pub async fn prepare_timesheet_save_with_policy(
         .and_then(|m| meta_f64(m, "std_weekly"))
         .unwrap_or(policy.std_weekly);
 
-    let req_reg = payload.get("regular_hours").and_then(|v| v.as_f64());
-    let req_ot = payload.get("overtime_hours").and_then(|v| v.as_f64());
+    let req_reg = payload
+        .get("regular_hours")
+        .and_then(|v| v.as_f64())
+        .or_else(|| {
+            payload
+                .get("regular_hours_milli")
+                .and_then(|v| v.as_i64())
+                .map(|m| (m as f64) / 1000.0)
+        });
+    let req_ot = payload
+        .get("overtime_hours")
+        .and_then(|v| v.as_f64())
+        .or_else(|| {
+            payload
+                .get("overtime_hours_milli")
+                .and_then(|v| v.as_i64())
+                .map(|m| (m as f64) / 1000.0)
+        });
     let (computed_reg, computed_ot) = if req_reg.is_some() && req_ot.is_some() {
         (req_reg, req_ot)
     } else if active_ot_mode == "weekly" {
@@ -1467,14 +2270,83 @@ pub async fn prepare_timesheet_save_with_policy(
 
     *batch.pending_week_regular.entry(week_key).or_insert(0.0) += rates.regular_hours;
 
-    let mut cost_rate_m = rates.cost_rate_minor;
-    let mut cost_ot_m = rates.cost_overtime_rate_minor;
-    let mut cost_amount_m = rates.cost_amount_minor;
+    let total_hours_milli = payload
+        .get("total_hours_milli")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| (tot_hours * 1000.0).round() as i64);
+    let regular_hours_milli = payload
+        .get("regular_hours_milli")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| (rates.regular_hours * 1000.0).round() as i64);
+    let overtime_hours_milli = payload
+        .get("overtime_hours_milli")
+        .and_then(|v| v.as_i64())
+        .unwrap_or_else(|| (rates.overtime_hours * 1000.0).round() as i64);
+
+    let trade_hint = payload.get("trade").and_then(|v| v.as_str()).or_else(|| {
+        existing
+            .as_ref()
+            .and_then(|e| e.get("trade"))
+            .and_then(|v| v.as_str())
+    });
+    let assignment_hint = payload
+        .get("assignment_id")
+        .and_then(|v| v.as_i64())
+        .or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|e| e.get("assignment_id"))
+                .and_then(|v| v.as_i64())
+        });
+
+    let contract_billing = resolve_contract_billing_for_timesheet(
+        db,
+        org_id,
+        employee_id,
+        project_id,
+        contract_id,
+        work_date,
+        parsed_date,
+        trade_hint,
+        assignment_hint,
+        is_holiday,
+        &day_status,
+        is_billable,
+        regular_hours_milli,
+        overtime_hours_milli,
+        policy,
+    )
+    .await?;
+
     let active_ot_mult = existing_snapshot
         .as_ref()
         .and_then(|v| v.as_object())
         .and_then(|m| meta_f64(m, "ot_multiplier"))
         .unwrap_or(policy.ot_multiplier);
+    let active_ot_mult_milli = (active_ot_mult * 1000.0).round() as i64;
+
+    let mut cost_rate_m = rates.cost_rate_minor;
+    let mut cost_ot_m = rates.cost_overtime_rate_minor;
+    let mut cost_amount_m =
+        round_div_half_away(regular_hours_milli as i128 * cost_rate_m as i128, 1000)
+            + round_div_half_away(overtime_hours_milli as i128 * cost_ot_m as i128, 1000);
+    if day_status != "WORKED" {
+        cost_amount_m = 0;
+    }
+
+    if let Some(ov_cost) = contract_billing
+        .as_ref()
+        .and_then(|cb| cb.assignment_cost_override_minor)
+    {
+        cost_rate_m = ov_cost;
+        cost_ot_m = round_div_half_away(cost_rate_m as i128 * active_ot_mult_milli as i128, 1000);
+        cost_amount_m = if day_status == "WORKED" {
+            round_div_half_away(regular_hours_milli as i128 * cost_rate_m as i128, 1000)
+                + round_div_half_away(overtime_hours_milli as i128 * cost_ot_m as i128, 1000)
+        } else {
+            0
+        };
+    }
 
     if is_admin {
         if let Some(cr) = payload.get("cost_rate_minor").and_then(|v| v.as_i64()) {
@@ -1482,12 +2354,65 @@ pub async fn prepare_timesheet_save_with_policy(
             cost_ot_m = payload
                 .get("cost_overtime_rate_minor")
                 .and_then(|v| v.as_i64())
-                .unwrap_or_else(|| ((cost_rate_m as f64) * active_ot_mult).round() as i64);
-            cost_amount_m = (rates.regular_hours * (cost_rate_m as f64)
-                + rates.overtime_hours * (cost_ot_m as f64))
-                .round() as i64;
+                .unwrap_or_else(|| {
+                    round_div_half_away(cost_rate_m as i128 * active_ot_mult_milli as i128, 1000)
+                });
+            cost_amount_m = if day_status == "WORKED" {
+                round_div_half_away(regular_hours_milli as i128 * cost_rate_m as i128, 1000)
+                    + round_div_half_away(overtime_hours_milli as i128 * cost_ot_m as i128, 1000)
+            } else {
+                0
+            };
         }
     }
+
+    // Client billing keeps contract public holiday settings separate from worker pay.
+    let (
+        eff_bill_rate_m,
+        eff_bill_ot_m,
+        eff_bill_hol_m,
+        eff_bill_amt_m,
+        min_hours_applied_milli,
+        resolved_trade,
+        resolved_assignment_id,
+        rate_snapshot_val,
+    ) = if let Some(ref cb) = contract_billing {
+        let mut snap = cb.rate_snapshot_json.clone();
+        if let Some(obj) = snap.as_object_mut() {
+            obj.insert("cost_rate_minor".to_string(), json!(cost_rate_m));
+            obj.insert("cost_overtime_rate_minor".to_string(), json!(cost_ot_m));
+            obj.insert("cost_amount_minor".to_string(), json!(cost_amount_m));
+        }
+        (
+            cb.billing_rate_minor,
+            cb.billing_overtime_rate_minor,
+            cb.billing_holiday_rate_minor,
+            cb.billable_amount_minor,
+            cb.minimum_hours_applied_milli,
+            cb.trade.clone(),
+            cb.assignment_id,
+            snap,
+        )
+    } else {
+        (
+            rates.billing_rate_minor,
+            rates.billing_overtime_rate_minor,
+            0,
+            rates.billable_amount_minor,
+            0,
+            trade_hint.unwrap_or("").trim().to_string(),
+            assignment_hint,
+            json!({
+                "version": 1,
+                "billing_rate_minor": rates.billing_rate_minor,
+                "billing_overtime_rate_minor": rates.billing_overtime_rate_minor,
+                "cost_rate_minor": cost_rate_m,
+                "cost_overtime_rate_minor": cost_ot_m,
+                "billable_amount_minor": rates.billable_amount_minor,
+                "cost_amount_minor": cost_amount_m,
+            }),
+        )
+    };
 
     let mut meta_map = if payload.get("meta_json").is_some() {
         parse_meta_object(payload.get("meta_json"))
@@ -1503,6 +2428,22 @@ pub async fn prepare_timesheet_save_with_policy(
     } else if !daily_exceeded && !weekly_exceeded {
         meta_map.remove("cap_override");
     }
+    let was_approved_or_signed = existing.as_ref().is_some_and(|ex| {
+        matches!(
+            ex.get("status").and_then(|v| v.as_str()).unwrap_or(""),
+            "APPROVED" | "CLIENT_SIGNED"
+        )
+    });
+    if was_approved_or_signed {
+        meta_map.insert(
+            "approval_reset_at".to_string(),
+            json!(Utc::now().to_rfc3339()),
+        );
+    } else if let Some(prev_reset) = existing_meta.get("approval_reset_at") {
+        meta_map
+            .entry("approval_reset_at".to_string())
+            .or_insert_with(|| prev_reset.clone());
+    }
     let meta_str = Value::Object(meta_map).to_string();
 
     let opt_i64 = |v: Option<i64>| v.map(libsql::Value::Integer).unwrap_or(libsql::Value::Null);
@@ -1510,6 +2451,9 @@ pub async fn prepare_timesheet_save_with_policy(
         v.map(|s| libsql::Value::Text(s.to_string()))
             .unwrap_or(libsql::Value::Null)
     };
+    let ts_cols = timesheet_columns(db).await?;
+    let has_p3_cols = ts_cols.contains("rate_snapshot_json");
+
     let mut params = vec![
         libsql::Value::Integer(employee_id),
         opt_i64(project_id),
@@ -1526,14 +2470,34 @@ pub async fn prepare_timesheet_save_with_policy(
         libsql::Value::Integer(cost_rate_m),
         libsql::Value::Text(rates.cost_pay_type),
         libsql::Value::Integer(cost_ot_m),
-        libsql::Value::Integer(rates.billing_rate_minor),
-        libsql::Value::Integer(rates.billing_overtime_rate_minor),
+        libsql::Value::Integer(eff_bill_rate_m),
+        libsql::Value::Integer(eff_bill_ot_m),
         libsql::Value::Integer(cost_amount_m),
-        libsql::Value::Integer(rates.billable_amount_minor),
+        libsql::Value::Integer(eff_bill_amt_m),
         libsql::Value::Text(notes.to_string()),
         libsql::Value::Text(location.to_string()),
         libsql::Value::Text(meta_str),
     ];
+
+    let rate_snap_str = rate_snapshot_val.to_string();
+    let mut p3_cols_sql = String::new();
+    if has_p3_cols {
+        params.push(libsql::Value::Text(resolved_trade.clone()));
+        params.push(opt_i64(resolved_assignment_id));
+        params.push(libsql::Value::Integer(if is_holiday { 1 } else { 0 }));
+        params.push(libsql::Value::Text(day_status.clone()));
+        params.push(libsql::Value::Integer(total_hours_milli));
+        params.push(libsql::Value::Integer(regular_hours_milli));
+        params.push(libsql::Value::Integer(overtime_hours_milli));
+        params.push(libsql::Value::Integer(min_hours_applied_milli));
+        params.push(libsql::Value::Integer(eff_bill_hol_m));
+        params.push(libsql::Value::Integer(0));
+        p3_cols_sql = ", trade = ?, assignment_id = ?, is_holiday = ?, day_status = ?, \
+             total_hours_milli = ?, regular_hours_milli = ?, overtime_hours_milli = ?, \
+             minimum_hours_applied_milli = ?, billing_holiday_rate_minor = ?, cost_holiday_rate_minor = ?"
+            .to_string();
+    }
+
     let event_payload = json!({
         "employee_id": employee_id,
         "project_id": project_id,
@@ -1542,17 +2506,51 @@ pub async fn prepare_timesheet_save_with_policy(
         "total_hours": tot_hours
     });
 
-    // Owners and admins are the approvers, so what they record is approved on save.
     if let Some(ex) = existing {
         let tid = ex.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
         let ex_status = ex.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let approve_clause = if is_admin && ex_status != "APPROVED" {
-            params.push(libsql::Value::Integer(user_id));
-            ", status = 'APPROVED', approved_at = (datetime('now')), approved_by_user_id = ?, \
-             rejection_reason = ''"
+        let was_approved_or_signed = ex_status == "APPROVED" || ex_status == "CLIENT_SIGNED";
+
+        let approval_reset_event = if was_approved_or_signed {
+            Some(json!({
+                "prev_status": ex_status,
+                "had_client_signature": ex.get("client_signed_at").is_some_and(|v| !v.is_null()),
+                "had_signature_waiver": ex.get("signature_waived_at").is_some_and(|v| !v.is_null()),
+                "prev_total_hours": ex.get("total_hours"),
+                "new_total_hours": tot_hours,
+                "reset_by": user_id,
+            }))
+        } else {
+            None
+        };
+
+        let status_clause = if was_approved_or_signed {
+            if has_p3_cols {
+                params.push(libsql::Value::Text("{}".to_string()));
+                ", status = 'DRAFT', approved_at = NULL, approved_by_user_id = NULL, \
+                 client_signed_at = NULL, client_signed_by = '', client_signed_recorded_by_user_id = NULL, \
+                 client_signature_attachment_id = NULL, signature_waived_at = NULL, \
+                 signature_waived_by_user_id = NULL, signature_waiver_reason = '', rate_snapshot_json = ?, \
+                 rejection_reason = ''"
+            } else {
+                ", status = 'DRAFT', approved_at = NULL, approved_by_user_id = NULL, rejection_reason = ''"
+            }
+        } else if is_admin {
+            if has_p3_cols {
+                params.push(libsql::Value::Text(rate_snap_str));
+                params.push(libsql::Value::Integer(user_id));
+                ", rate_snapshot_json = ?, status = 'APPROVED', approved_at = (datetime('now')), approved_by_user_id = ?, rejection_reason = ''"
+            } else {
+                params.push(libsql::Value::Integer(user_id));
+                ", status = 'APPROVED', approved_at = (datetime('now')), approved_by_user_id = ?, rejection_reason = ''"
+            }
+        } else if has_p3_cols {
+            params.push(libsql::Value::Text(rate_snap_str));
+            ", rate_snapshot_json = ?"
         } else {
             ""
         };
+
         params.push(libsql::Value::Integer(org_id));
         params.push(libsql::Value::Integer(tid));
         let sql = format!(
@@ -1563,7 +2561,7 @@ pub async fn prepare_timesheet_save_with_policy(
                 cost_rate_minor = ?, cost_pay_type = ?, cost_overtime_rate_minor = ?, \
                 billing_rate_minor = ?, billing_overtime_rate_minor = ?, \
                 cost_amount_minor = ?, billable_amount_minor = ?, notes = ?, location = ?, \
-                meta_json = ?, updated_at = (datetime('now')){approve_clause} \
+                meta_json = ?{p3_cols_sql}, updated_at = (datetime('now')){status_clause} \
              WHERE org_id = ? AND id = ?"
         );
         Ok(PreparedSave {
@@ -1572,11 +2570,24 @@ pub async fn prepare_timesheet_save_with_policy(
             params,
             event_payload,
             cap_override_event,
+            approval_reset_event,
         })
     } else {
-        // `meta_json` is last in the shared params, so the status columns follow it.
         let mut insert_params = vec![libsql::Value::Integer(org_id)];
         insert_params.extend(params);
+        let p3_col_names = if has_p3_cols {
+            insert_params.push(libsql::Value::Text(rate_snap_str));
+            ", trade, assignment_id, is_holiday, day_status, total_hours_milli, \
+             regular_hours_milli, overtime_hours_milli, minimum_hours_applied_milli, \
+             billing_holiday_rate_minor, cost_holiday_rate_minor, rate_snapshot_json"
+        } else {
+            ""
+        };
+        let p3_placeholders = if has_p3_cols {
+            ", ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+        } else {
+            ""
+        };
         let status_sql = if is_admin {
             insert_params.push(libsql::Value::Integer(user_id));
             "'APPROVED', (datetime('now')), ?"
@@ -1589,9 +2600,9 @@ pub async fn prepare_timesheet_save_with_policy(
                 break_minutes, total_hours, regular_hours, overtime_hours, \
                 is_billable, billing_category, cost_rate_minor, cost_pay_type, \
                 cost_overtime_rate_minor, billing_rate_minor, billing_overtime_rate_minor, \
-                cost_amount_minor, billable_amount_minor, notes, location, meta_json, \
+                cost_amount_minor, billable_amount_minor, notes, location, meta_json{p3_col_names}, \
                 status, approved_at, approved_by_user_id \
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {status_sql})"
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{p3_placeholders}, {status_sql})"
         );
         Ok(PreparedSave {
             id: None,
@@ -1599,6 +2610,7 @@ pub async fn prepare_timesheet_save_with_policy(
             params: insert_params,
             event_payload,
             cap_override_event,
+            approval_reset_event: None,
         })
     }
 }
@@ -1919,7 +2931,11 @@ pub async fn import_timesheets(
                 item.work_date.clone(),
             );
             if let Some((tid, st)) = existing_map.get(&key).cloned() {
-                if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
+                if duplicates == "skip"
+                    || st == "LOCKED"
+                    || st == "APPROVED"
+                    || st == "CLIENT_SIGNED"
+                {
                     skipped += 1;
                     results
                         .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
@@ -1979,7 +2995,11 @@ pub async fn import_timesheets(
                 item.work_date,
             );
             if let Some((tid, st)) = existing_map.get(&key) {
-                if duplicates == "skip" || st == "LOCKED" || st == "APPROVED" {
+                if duplicates == "skip"
+                    || st == "LOCKED"
+                    || st == "APPROVED"
+                    || st == "CLIENT_SIGNED"
+                {
                     skipped += 1;
                     results
                         .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
@@ -2112,10 +3132,11 @@ pub async fn save_timesheet_week(
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "LOCKED"
             || status == "APPROVED"
+            || status == "CLIENT_SIGNED"
             || row.get("invoice_id").is_some_and(|value| !value.is_null())
         {
             return Err(AppError::CustomForbidden(
-                "Cannot delete approved or locked timesheets".to_string(),
+                "Cannot delete approved, signed, or locked timesheets".to_string(),
             ));
         }
         if is_period_locked_by_payroll(&tx, org_id, employee_id, date).await? {
@@ -2270,6 +3291,8 @@ pub async fn approve_timesheets(
 ) -> Result<i64, AppError> {
     let policy = load_org_workforce_policy(db, org_id).await?;
     let snapshot = policy.snapshot_json();
+    let ts_cols = timesheet_columns(db).await?;
+    let has_p3_cols = ts_cols.contains("rate_snapshot_json");
     let mut count = 0;
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
@@ -2282,20 +3305,168 @@ pub async fn approve_timesheets(
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "SUBMITTED" {
             let mut meta = parse_meta_object(row.get("meta_json"));
+            meta.remove("approval_reset_at");
             meta.entry("policy_snapshot".to_string())
                 .or_insert_with(|| snapshot.clone());
             let meta_str = Value::Object(meta).to_string();
-            uow.add(
-                "UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')), \
-                 approved_by_user_id = ?, meta_json = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
-                vec![
-                    libsql::Value::Integer(user_id),
-                    libsql::Value::Text(meta_str),
-                    libsql::Value::Integer(org_id),
-                    libsql::Value::Integer(tid),
-                ],
+
+            if has_p3_cols {
+                let emp_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+                let proj_id = row.get("project_id").and_then(Value::as_i64);
+                let con_id = row.get("contract_id").and_then(Value::as_i64);
+                let wd = row.get("work_date").and_then(Value::as_str).unwrap_or("");
+                let trade_hint = row.get("trade").and_then(Value::as_str);
+                let assign_hint = row.get("assignment_id").and_then(Value::as_i64);
+                let is_hol = row.get("is_holiday").and_then(Value::as_i64).unwrap_or(0) != 0;
+                let day_st = row
+                    .get("day_status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("WORKED");
+                let is_bill = row.get("is_billable").and_then(Value::as_i64).unwrap_or(1) != 0;
+                let reg_milli = row
+                    .get("regular_hours_milli")
+                    .and_then(Value::as_i64)
+                    .filter(|&v| {
+                        v > 0
+                            || row
+                                .get("regular_hours")
+                                .and_then(Value::as_f64)
+                                .unwrap_or(0.0)
+                                == 0.0
+                    })
+                    .unwrap_or_else(|| {
+                        (row.get("regular_hours")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0)
+                            * 1000.0)
+                            .round() as i64
+                    });
+                let ot_milli = row
+                    .get("overtime_hours_milli")
+                    .and_then(Value::as_i64)
+                    .filter(|&v| {
+                        v > 0
+                            || row
+                                .get("overtime_hours")
+                                .and_then(Value::as_f64)
+                                .unwrap_or(0.0)
+                                == 0.0
+                    })
+                    .unwrap_or_else(|| {
+                        (row.get("overtime_hours")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0)
+                            * 1000.0)
+                            .round() as i64
+                    });
+
+                let parsed_d = NaiveDate::parse_from_str(wd, "%Y-%m-%d").ok();
+                let computed = if let Some(pd) = parsed_d {
+                    resolve_contract_billing_for_timesheet(
+                        db,
+                        org_id,
+                        emp_id,
+                        proj_id,
+                        con_id,
+                        wd,
+                        pd,
+                        trade_hint,
+                        assign_hint,
+                        is_hol,
+                        day_st,
+                        is_bill,
+                        reg_milli,
+                        ot_milli,
+                        &policy,
+                    )
+                    .await?
+                } else {
+                    None
+                };
+
+                if let Some(cb) = computed {
+                    let mut snap = cb.rate_snapshot_json.clone();
+                    let cost_rate_m = row
+                        .get("cost_rate_minor")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let cost_ot_m = row
+                        .get("cost_overtime_rate_minor")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let cost_amt_m = row
+                        .get("cost_amount_minor")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    if let Some(obj) = snap.as_object_mut() {
+                        obj.insert("cost_rate_minor".to_string(), json!(cost_rate_m));
+                        obj.insert("cost_overtime_rate_minor".to_string(), json!(cost_ot_m));
+                        obj.insert("cost_amount_minor".to_string(), json!(cost_amt_m));
+                    }
+                    uow.add(
+                        "UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')), \
+                         approved_by_user_id = ?, meta_json = ?, trade = ?, assignment_id = ?, \
+                         billing_rate_minor = ?, billing_overtime_rate_minor = ?, billing_holiday_rate_minor = ?, \
+                         minimum_hours_applied_milli = ?, billable_amount_minor = ?, rate_snapshot_json = ?, \
+                         updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+                        vec![
+                            libsql::Value::Integer(user_id),
+                            libsql::Value::Text(meta_str),
+                            libsql::Value::Text(cb.trade),
+                            cb.assignment_id
+                                .map(libsql::Value::Integer)
+                                .unwrap_or(libsql::Value::Null),
+                            libsql::Value::Integer(cb.billing_rate_minor),
+                            libsql::Value::Integer(cb.billing_overtime_rate_minor),
+                            libsql::Value::Integer(cb.billing_holiday_rate_minor),
+                            libsql::Value::Integer(cb.minimum_hours_applied_milli),
+                            libsql::Value::Integer(cb.billable_amount_minor),
+                            libsql::Value::Text(snap.to_string()),
+                            libsql::Value::Integer(org_id),
+                            libsql::Value::Integer(tid),
+                        ],
+                    );
+                } else {
+                    let fallback_snap = json!({
+                        "version": 1,
+                        "billing_rate_minor": row.get("billing_rate_minor").and_then(Value::as_i64).unwrap_or(0),
+                        "billing_overtime_rate_minor": row.get("billing_overtime_rate_minor").and_then(Value::as_i64).unwrap_or(0),
+                        "cost_rate_minor": row.get("cost_rate_minor").and_then(Value::as_i64).unwrap_or(0),
+                        "cost_overtime_rate_minor": row.get("cost_overtime_rate_minor").and_then(Value::as_i64).unwrap_or(0),
+                        "billable_amount_minor": row.get("billable_amount_minor").and_then(Value::as_i64).unwrap_or(0),
+                        "cost_amount_minor": row.get("cost_amount_minor").and_then(Value::as_i64).unwrap_or(0),
+                    });
+                    uow.add(
+                        "UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')), \
+                         approved_by_user_id = ?, meta_json = ?, rate_snapshot_json = ?, \
+                         updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+                        vec![
+                            libsql::Value::Integer(user_id),
+                            libsql::Value::Text(meta_str),
+                            libsql::Value::Text(fallback_snap.to_string()),
+                            libsql::Value::Integer(org_id),
+                            libsql::Value::Integer(tid),
+                        ],
+                    );
+                }
+            } else {
+                uow.add(
+                    "UPDATE timesheets SET status = 'APPROVED', approved_at = (datetime('now')), \
+                     approved_by_user_id = ?, meta_json = ?, updated_at = (datetime('now')) WHERE org_id = ? AND id = ?",
+                    vec![
+                        libsql::Value::Integer(user_id),
+                        libsql::Value::Text(meta_str),
+                        libsql::Value::Integer(org_id),
+                        libsql::Value::Integer(tid),
+                    ],
+                );
+            }
+            uow.event(
+                "timesheet.approved",
+                "timesheets",
+                tid,
+                json!({ "approved_by": user_id }),
             );
-            uow.event("timesheet.approved", "timesheets", tid, json!({}));
             count += 1;
         }
     }
@@ -2303,6 +3474,257 @@ pub async fn approve_timesheets(
         uow.commit().await?;
     }
     Ok(count)
+}
+
+pub async fn client_sign_timesheets(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    timesheet_ids: &[i64],
+    client_signed_by: &str,
+    attachment_id: Option<i64>,
+    notes: Option<&str>,
+) -> Result<Value, AppError> {
+    if timesheet_ids.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Select at least one approved timesheet to mark client signed.".to_string(),
+        ));
+    }
+    let signer = client_signed_by.trim();
+    if signer.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "client_signed_by is required".to_string(),
+        ));
+    }
+
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+
+    let mut attached_project_id: Option<i64> = None;
+    if let Some(aid) = attachment_id {
+        let att = crate::db::verify_child(&tx, org_id, "attachments", aid).await?;
+        if att.get("archived_at").is_some_and(|v| !v.is_null())
+            || att.get("deletion_started_at").is_some_and(|v| !v.is_null())
+        {
+            return Err(AppError::Conflict(
+                "Restore the attachment before linking a signed timesheet sheet.".to_string(),
+            ));
+        }
+        let owner_type = att.get("owner_type").and_then(Value::as_str).unwrap_or("");
+        if !matches!(owner_type, "project" | "timesheet" | "document") {
+            return Err(AppError::UnprocessableEntity(
+                "Signed sheet attachment must belong to a project, timesheet, or document."
+                    .to_string(),
+            ));
+        }
+        if owner_type == "project" {
+            attached_project_id = att.get("owner_id").and_then(Value::as_i64);
+        }
+    }
+
+    let mut shared_project_id: Option<i64> = None;
+    let mut rows_to_sign = Vec::with_capacity(timesheet_ids.len());
+    for &tid in timesheet_ids {
+        let row = crate::db::verify_child(&tx, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before recording client signature.".to_string(),
+            ));
+        }
+        if row.get("invoice_id").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "Already billed timesheets cannot be re-signed.".to_string(),
+            ));
+        }
+        let st = row.get("status").and_then(Value::as_str).unwrap_or("");
+        if st != "APPROVED" {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} must be APPROVED before client sign-off (current status: {st})."
+            )));
+        }
+        let pid = row.get("project_id").and_then(Value::as_i64);
+        if let Some(att_pid) = attached_project_id
+            && pid != Some(att_pid)
+        {
+            return Err(AppError::UnprocessableEntity(
+                "Signed sheet attachment belongs to a different project.".to_string(),
+            ));
+        }
+        if shared_project_id.is_none() {
+            shared_project_id = pid;
+        }
+        rows_to_sign.push(tid);
+    }
+
+    let mut uow = UnitOfWork::new(&tx, org_id);
+    for &tid in &rows_to_sign {
+        uow.add(
+            "UPDATE timesheets
+             SET status = 'CLIENT_SIGNED',
+                 client_signed_at = (datetime('now')),
+                 client_signed_by = ?,
+                 client_signed_recorded_by_user_id = ?,
+                 client_signature_attachment_id = ?,
+                 signature_waived_at = NULL,
+                 signature_waived_by_user_id = NULL,
+                 signature_waiver_reason = '',
+                 updated_at = (datetime('now'))
+             WHERE org_id = ? AND id = ? AND status = 'APPROVED' AND invoice_id IS NULL",
+            vec![
+                LibsqlValue::Text(signer.to_string()),
+                LibsqlValue::Integer(user_id),
+                attachment_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(tid),
+            ],
+        );
+        uow.event(
+            "timesheet.client_signed",
+            "timesheets",
+            tid,
+            json!({
+                "client_signed_by": signer,
+                "attachment_id": attachment_id,
+                "notes": notes.unwrap_or("").trim(),
+            }),
+        );
+    }
+    uow.commit_in_transaction().await?;
+
+    if let (Some(aid), Some(pid)) = (attachment_id, shared_project_id.or(attached_project_id)) {
+        let mut has_pd = false;
+        let check_stmt = tx
+            .prepare(
+                "SELECT 1 FROM project_documents
+                 WHERE org_id = ? AND project_id = ? AND doc_type = 'SIGNED_TIMESHEET'
+                   AND attachment_id = ? AND archived_at IS NULL LIMIT 1",
+            )
+            .await?;
+        let mut check_rows = check_stmt.query([org_id, pid, aid]).await?;
+        if check_rows.next().await?.is_some() {
+            has_pd = true;
+        }
+        while check_rows.next().await?.is_some() {}
+        if !has_pd {
+            let doc_title = format!("Signed timesheet ({signer})");
+            tx.execute(
+                "INSERT INTO project_documents (
+                    org_id, project_id, doc_type, title, reference, attachment_id, notes, uploaded_by_user_id
+                 ) VALUES (?, ?, 'SIGNED_TIMESHEET', ?, ?, ?, ?, ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(pid),
+                    LibsqlValue::Text(doc_title),
+                    LibsqlValue::Text(signer.to_string()),
+                    LibsqlValue::Integer(aid),
+                    LibsqlValue::Text(notes.unwrap_or("").trim().to_string()),
+                    LibsqlValue::Integer(user_id),
+                ],
+            )
+            .await?;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(json!({
+        "updated": rows_to_sign.len(),
+        "status": "CLIENT_SIGNED",
+        "timesheet_ids": rows_to_sign,
+        "client_signed_by": signer,
+        "attachment_id": attachment_id,
+    }))
+}
+
+pub async fn waive_timesheet_signatures(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    timesheet_ids: &[i64],
+    reason: &str,
+) -> Result<Value, AppError> {
+    if timesheet_ids.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Select at least one approved timesheet to waive signature.".to_string(),
+        ));
+    }
+    let clean_reason = reason.trim();
+    if clean_reason.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Waiver reason is required".to_string(),
+        ));
+    }
+
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+
+    let mut waived_ids = Vec::with_capacity(timesheet_ids.len());
+    for &tid in timesheet_ids {
+        let row = crate::db::verify_child(&tx, org_id, "timesheets", tid).await?;
+        if row.get("archived_at").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this timesheet before recording a signature waiver.".to_string(),
+            ));
+        }
+        if row.get("invoice_id").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "Already billed timesheets cannot be waived.".to_string(),
+            ));
+        }
+        let st = row.get("status").and_then(Value::as_str).unwrap_or("");
+        if st == "CLIENT_SIGNED" || row.get("client_signed_at").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} already has a client signature."
+            )));
+        }
+        if !matches!(st, "APPROVED" | "LOCKED") {
+            return Err(AppError::Conflict(format!(
+                "Timesheet {tid} must be APPROVED before waiving signature (current status: {st})."
+            )));
+        }
+        waived_ids.push(tid);
+    }
+
+    let mut uow = UnitOfWork::new(&tx, org_id);
+    for &tid in &waived_ids {
+        // Never mark a waived timesheet CLIENT_SIGNED; keep existing APPROVED (or payroll LOCKED) status.
+        uow.add(
+            "UPDATE timesheets
+             SET signature_waived_at = (datetime('now')),
+                 signature_waived_by_user_id = ?,
+                 signature_waiver_reason = ?,
+                 updated_at = (datetime('now'))
+             WHERE org_id = ? AND id = ? AND status IN ('APPROVED', 'LOCKED')
+               AND invoice_id IS NULL AND client_signed_at IS NULL",
+            vec![
+                LibsqlValue::Integer(user_id),
+                LibsqlValue::Text(clean_reason.to_string()),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(tid),
+            ],
+        );
+        uow.event(
+            "timesheet.signature_waived",
+            "timesheets",
+            tid,
+            json!({
+                "reason": clean_reason,
+                "waived_by_user_id": user_id,
+            }),
+        );
+    }
+    uow.commit_in_transaction().await?;
+    tx.commit().await?;
+
+    Ok(json!({
+        "updated": waived_ids.len(),
+        "signature_waived": true,
+        "timesheet_ids": waived_ids,
+        "reason": clean_reason,
+    }))
 }
 
 pub async fn reject_timesheets(
@@ -2406,6 +3828,7 @@ pub async fn delete_timesheet(
     let emp_id = row.get("employee_id").and_then(|v| v.as_i64()).unwrap_or(0);
     let work_date = row.get("work_date").and_then(|v| v.as_str()).unwrap_or("");
     if status == "APPROVED"
+        || status == "CLIENT_SIGNED"
         || status == "LOCKED"
         || row.get("invoice_id").is_some_and(|value| !value.is_null())
     {
@@ -2456,11 +3879,25 @@ pub async fn set_timesheet_archived(
         ));
     }
     let status = row.get("status").and_then(Value::as_str).unwrap_or("");
-    let processed = status == "APPROVED"
-        || status == "LOCKED"
-        || row.get("invoice_id").is_some_and(|value| !value.is_null());
-    if archived && processed && !is_admin {
-        return Err(AppError::Forbidden);
+    let is_billed = row.get("invoice_id").is_some_and(|value| !value.is_null());
+    let processed =
+        status == "APPROVED" || status == "CLIENT_SIGNED" || status == "LOCKED" || is_billed;
+    if archived {
+        if status == "LOCKED" || is_billed {
+            return Err(AppError::CustomForbidden(
+                "Locked or billed timesheets cannot be archived.".into(),
+            ));
+        }
+        let emp_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+        let wd = row.get("work_date").and_then(Value::as_str).unwrap_or("");
+        if !wd.is_empty() && is_period_locked_by_payroll(&tx, org_id, emp_id, wd).await? {
+            return Err(AppError::CustomForbidden(
+                "Period locked by approved payroll run".into(),
+            ));
+        }
+        if processed && !is_admin {
+            return Err(AppError::Forbidden);
+        }
     }
     if !archived && !processed {
         let employee_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
@@ -2528,7 +3965,7 @@ pub async fn get_timesheets_summary(
     is_admin: bool,
 ) -> Result<Value, AppError> {
     let mut sql = String::from(
-        "SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'LOCKED') OR invoice_id IS NOT NULL)",
+        "SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
     );
     let mut params = vec![libsql::Value::Integer(org_id)];
 

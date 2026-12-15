@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 use crate::{
     auth::OrgContext,
     db::timesheets::{
-        approve_timesheets, delete_timesheet, get_timesheet, get_timesheets_summary,
-        import_timesheets, list_timesheets_paginated, lock_timesheets, reject_timesheets,
-        save_timesheet, save_timesheet_week, submit_timesheets,
+        approve_timesheets, client_sign_timesheets, delete_timesheet, get_timesheet,
+        get_timesheets_summary, import_timesheets, list_timesheets_paginated, lock_timesheets,
+        reject_timesheets, save_timesheet, save_timesheet_week, submit_timesheets,
+        waive_timesheet_signatures,
     },
     error::AppError,
     state::AppState,
@@ -305,5 +306,61 @@ pub async fn import_timesheets_handler(
     ctx.require_timesheets(&conn).await?;
     let is_admin = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = import_timesheets(&conn, ctx.org_id, ctx.user_id, &payload, is_admin).await?;
+    Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClientSignTimesheetsPayload {
+    pub timesheet_ids: Vec<i64>,
+    pub client_signed_by: String,
+    #[serde(default)]
+    pub attachment_id: Option<i64>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WaiveSignaturePayload {
+    pub timesheet_ids: Vec<i64>,
+    pub reason: String,
+}
+
+pub async fn client_sign_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<ClientSignTimesheetsPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_edit()?;
+    ctx.require_timesheets(&conn).await?;
+    let res = client_sign_timesheets(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &payload.timesheet_ids,
+        &payload.client_signed_by,
+        payload.attachment_id,
+        payload.notes.as_deref(),
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn waive_timesheet_signatures_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<WaiveSignaturePayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_timesheets(&conn).await?;
+    let res = waive_timesheet_signatures(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &payload.timesheet_ids,
+        &payload.reason,
+    )
+    .await?;
     Ok(Json(res))
 }

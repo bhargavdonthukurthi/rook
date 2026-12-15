@@ -56,6 +56,7 @@ export const documentDraftSchema = z
     orgId: z.number().int().positive().safe(),
     clientId: id,
     projectId: id,
+    contractId: id.optional().default(null),
     kind: z.enum(["invoice", "quote"]),
     creditedDocumentId: id.optional(),
     pricesIncludeTax: z.boolean().default(false),
@@ -162,8 +163,9 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
         }));
   const subtotal = sumMinor(lines.map((line) => line.amount));
   const hasLineOverrides = hasDocumentLineTaxOverrides(d);
+  const preVatRetention = d.kind === "invoice" && Boolean(d.contractId);
   if (!d.pricesIncludeTax && !hasLineOverrides)
-    return computeBreakdown(subtotal, exponent, d);
+    return computeBreakdown(subtotal, exponent, { ...d, preVatRetention });
 
   const discount = d.discountIsPercent
     ? percentOf(subtotal, d.discountValue)
@@ -225,7 +227,10 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
   const adjustment = toMinor(d.adjustment, exponent);
   const roundOff = toMinor(d.roundOff, exponent);
   const total = sumMinor([net, tax, shipping, adjustment, roundOff]);
-  const retention = percentOf(total, d.retentionPercent);
+  const retention = percentOf(
+    preVatRetention ? net : total,
+    d.retentionPercent,
+  );
   return {
     subtotal: exTaxSubtotal,
     discount: actualDiscount,
@@ -263,6 +268,7 @@ const fields = {
   orgId: "org_id",
   clientId: "client_id",
   projectId: "project_id",
+  contractId: "contract_id",
   kind: "kind",
   reference: "reference",
   clientName: "client_name",

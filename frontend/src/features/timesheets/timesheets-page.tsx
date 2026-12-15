@@ -15,6 +15,7 @@ import {
   FilterBar,
   FilterField,
   FormDialog,
+  FormField,
   InlineAlert,
   Input,
   ListHeader,
@@ -51,6 +52,8 @@ import {
   Trash2,
   Lock,
   Upload,
+  FileSignature,
+  ShieldCheck,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
 import { ExportButton } from "../exports/public";
@@ -70,6 +73,7 @@ import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
 import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
+import { projectsApi } from "../../api/projects";
 import { safeMessage } from "../../api/errors";
 import { useOwnedAction } from "../../api/owned-action";
 import {
@@ -85,6 +89,7 @@ import {
   formatDayHeading,
   dayNamesFor,
   hasCapOverride,
+  hasSignatureWaived,
   isRestDay,
   scheduleSummaryLabel,
   standards,
@@ -286,7 +291,14 @@ function Timesheets({
     ),
     [selected, setSelected] = useState<{
       entries: Timesheet[];
-      kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
+      kind:
+        | "delete"
+        | "SUBMITTED"
+        | "APPROVED"
+        | "REJECTED"
+        | "LOCKED"
+        | "CLIENT_SIGNED"
+        | "WAIVE_SIGNATURE";
     }>();
 
   useEffect(() => {
@@ -407,7 +419,13 @@ function Timesheets({
   const activeDay = dayIndex ?? Math.max(0, dates.indexOf(today));
 
   const openStatus = (
-    kind: "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
+    kind:
+      | "SUBMITTED"
+      | "APPROVED"
+      | "REJECTED"
+      | "LOCKED"
+      | "CLIENT_SIGNED"
+      | "WAIVE_SIGNATURE",
     items = entries,
   ) => setSelected({ kind, entries: items });
 
@@ -727,6 +745,16 @@ function Timesheets({
                     Log week for {missingWorkers[0]!.name}
                   </Button>
                 )}
+                {approvedEntries.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openStatus("CLIENT_SIGNED", approvedEntries)}
+                  >
+                    <FileSignature aria-hidden="true" />
+                    Client Sign ({approvedEntries.length})
+                  </Button>
+                )}
                 {canManage(role) && approvedEntries.length > 0 && (
                   <Button
                     variant="secondary"
@@ -1018,6 +1046,9 @@ function Timesheets({
                 const override = row.original.entries
                   .map((e) => hasCapOverride(e))
                   .find(Boolean);
+                const waived = row.original.entries
+                  .map((e) => hasSignatureWaived(e))
+                  .find(Boolean);
                 return row.original.entries.length === 0 ? (
                   <span className="field-hint">No hours</span>
                 ) : (
@@ -1026,6 +1057,11 @@ function Timesheets({
                       domain="timesheet"
                       value={weeklyStatus(row.original.entries)}
                     />
+                    {waived && (
+                      <Badge tone="info" title={waived.reason}>
+                        Signature waived
+                      </Badge>
+                    )}
                     {override && (
                       <Badge tone="warning" title={override.reason}>
                         Cap Override
@@ -1063,7 +1099,27 @@ function Timesheets({
                       onSelect: () => openStatus("REJECTED", r.entries),
                     },
                   );
-                if (canManage(role) && st === "APPROVED")
+                const rowApproved = r.entries.filter((e) => e.status === "APPROVED");
+                const rowUnwaivedApproved = rowApproved.filter(
+                  (e) => !e.signature_waived_at,
+                );
+                if (role !== "viewer" && rowApproved.length > 0)
+                  items.push({
+                    label: "Client sign-off",
+                    icon: <FileSignature />,
+                    onSelect: () => openStatus("CLIENT_SIGNED", rowApproved),
+                  });
+                if (canManage(role) && rowUnwaivedApproved.length > 0)
+                  items.push({
+                    label: "Waive client signature",
+                    icon: <ShieldCheck />,
+                    onSelect: () =>
+                      openStatus("WAIVE_SIGNATURE", rowUnwaivedApproved),
+                  });
+                if (
+                  canManage(role) &&
+                  (st === "APPROVED" || st === "CLIENT_SIGNED")
+                )
                   items.push({
                     label: "Lock week",
                     onSelect: () => openStatus("LOCKED", r.entries),
@@ -1247,8 +1303,8 @@ function Timesheets({
             reload={async () => {
               await query.refetch({ throwOnError: true });
             }}
-            onUpdated={(count, nextStatus) =>
-              setNotice(updatedNotice(count, nextStatus))
+            onUpdated={(count, nextStatus, noticeOverride) =>
+              setNotice(noticeOverride ?? updatedNotice(count, nextStatus))
             }
             close={() => setSelected(undefined)}
           />
@@ -1262,7 +1318,14 @@ const reasonSchema = z.object({ reason: z.string() });
 
 type SelectedWeek = {
   entries: Timesheet[];
-  kind: "delete" | "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED";
+  kind:
+    | "delete"
+    | "SUBMITTED"
+    | "APPROVED"
+    | "REJECTED"
+    | "LOCKED"
+    | "CLIENT_SIGNED"
+    | "WAIVE_SIGNATURE";
 };
 
 const verbOf = (kind: SelectedWeek["kind"]) =>
@@ -1274,22 +1337,193 @@ const verbOf = (kind: SelectedWeek["kind"]) =>
         ? "lock"
         : kind === "APPROVED"
           ? "approve"
-          : "submit";
+          : kind === "CLIENT_SIGNED"
+            ? "record client sign-off for"
+            : kind === "WAIVE_SIGNATURE"
+              ? "waive signature for"
+              : "submit";
 const capitalize = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
 function WeekAction(props: {
   selected: SelectedWeek;
   close: () => void;
   reload: () => Promise<void>;
-  onUpdated: (count: number, status: string) => void;
+  onUpdated: (count: number, status: string, noticeOverride?: string) => void;
   onReceipts: (receipts: WeekReceipt[]) => void;
 }) {
+  if (props.selected.kind === "CLIENT_SIGNED") {
+    return <ClientSignDialog {...props} />;
+  }
+  if (props.selected.kind === "WAIVE_SIGNATURE") {
+    return <WaiveSignatureDialog {...props} />;
+  }
   // Submit, approve and lock need no input: a plain confirmation that states the scope.
   return props.selected.kind === "delete" ||
     props.selected.kind === "REJECTED" ? (
     <WeekFormAction {...props} />
   ) : (
     <WeekConfirm {...props} />
+  );
+}
+
+const clientSignSchema = z.object({
+  client_signed_by: z.string().trim().min(1, "Client representative name is required."),
+  notes: z.string().optional(),
+});
+
+function ClientSignDialog({
+  selected,
+  close,
+  onUpdated,
+}: {
+  selected: SelectedWeek;
+  close: () => void;
+  onUpdated: (count: number, status: string) => void;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const action = useOwnedAction(
+    `CLIENT_SIGNED:${selected.entries.map((e) => e.id)}`,
+    timesheetResources,
+  );
+  const [sheetFile, setSheetFile] = useState<File | null>(null);
+  const form = useForm<z.infer<typeof clientSignSchema>>({
+    resolver: zodResolver(clientSignSchema),
+    defaultValues: { client_signed_by: "", notes: "" },
+  });
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
+  const projectId = selected.entries.find((e) => e.project_id)?.project_id ?? null;
+
+  return (
+    <FormDialog
+      open
+      title="Record client sign-off"
+      description={`Mark ${entriesText(selected.entries.length, hours)} as client signed so they can be invoiced.`}
+      submitLabel="Confirm client sign-off"
+      cancelLabel="Cancel"
+      pending={action.pending}
+      error={action.error}
+      dirty={form.formState.isDirty || Boolean(sheetFile)}
+      onOpenChange={(open) => {
+        if (!open && !action.pending) close();
+      }}
+      onSubmit={form.handleSubmit(async (v) => {
+        await action.run(
+          async () => {
+            let attachmentId: number | null = null;
+            if (sheetFile && projectId) {
+              const uploaded = await projectsApi.uploadAttachment(
+                store.api,
+                context,
+                projectId,
+                sheetFile,
+              );
+              attachmentId = uploaded.id;
+            }
+            return timesheetsApi.clientSign(store.api, context, {
+              timesheet_ids: selected.entries.map((e) => e.id),
+              client_signed_by: v.client_signed_by.trim(),
+              ...(attachmentId ? { attachment_id: attachmentId } : {}),
+              ...(v.notes?.trim() ? { notes: v.notes.trim() } : {}),
+            });
+          },
+          (result) => {
+            onUpdated(result.updated, result.status);
+            close();
+          },
+        );
+      })}
+    >
+      <FormField label="Signed by (client representative)" required>
+        <Input
+          placeholder="e.g. Site Engineer Ahmed"
+          {...form.register("client_signed_by")}
+        />
+      </FormField>
+      {projectId ? (
+        <FormField label="Signed timesheet sheet (optional, max 5 MB)">
+          <Input
+            type="file"
+            disabled={action.pending}
+            onChange={(e) => setSheetFile(e.target.files?.[0] ?? null)}
+          />
+        </FormField>
+      ) : (
+        <p className="field-hint">
+          Entries without a project cannot attach a project document; add a project or attach on the project Documents tab.
+        </p>
+      )}
+      <RHFTextarea
+        control={form.control}
+        name="notes"
+        label="Notes (optional)"
+      />
+    </FormDialog>
+  );
+}
+
+function WaiveSignatureDialog({
+  selected,
+  close,
+  onUpdated,
+}: {
+  selected: SelectedWeek;
+  close: () => void;
+  onUpdated: (count: number, status: string, noticeOverride?: string) => void;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const action = useOwnedAction(
+    `WAIVE_SIGNATURE:${selected.entries.map((e) => e.id)}`,
+    timesheetResources,
+  );
+  const form = useForm({
+    resolver: zodResolver(reasonSchema),
+    defaultValues: { reason: "" },
+  });
+  const hours = sumHours(selected.entries.map((e) => e.total_hours));
+
+  return (
+    <FormDialog
+      open
+      title="Waive client signature"
+      description={`Allow ${entriesText(selected.entries.length, hours)} to be billed without a client signature? Waived entries keep Approved status (never marked Client Signed) and leave an audit trail.`}
+      submitLabel="Waive signature"
+      cancelLabel="Cancel"
+      pending={action.pending}
+      error={action.error}
+      dirty={form.formState.isDirty}
+      onOpenChange={(open) => {
+        if (!open && !action.pending) close();
+      }}
+      onSubmit={form.handleSubmit(async (v) => {
+        if (!v.reason.trim()) {
+          form.setError("reason", { message: "Waiver reason is required." });
+          return;
+        }
+        await action.run(
+          () =>
+            timesheetsApi.waiveSignature(store.api, context, {
+              timesheet_ids: selected.entries.map((e) => e.id),
+              reason: v.reason.trim(),
+            }),
+          (result) => {
+            onUpdated(
+              result.updated,
+              "APPROVED",
+              `Signature waived on ${result.updated} ${result.updated === 1 ? "entry" : "entries"} (remains Approved and is now billable).`,
+            );
+            close();
+          },
+        );
+      })}
+    >
+      <RHFTextarea
+        control={form.control}
+        name="reason"
+        label="Waiver reason (required)"
+      />
+    </FormDialog>
   );
 }
 
@@ -1327,7 +1561,7 @@ function WeekConfirm({
             try {
               return await timesheetsApi.status(store.api, context, {
                 timesheet_ids: selected.entries.map((e) => e.id),
-                status: selected.kind as Exclude<SelectedWeek["kind"], "delete">,
+                status: selected.kind as "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
                 rejection_reason: "",
               });
             } catch (error) {
@@ -1425,7 +1659,7 @@ function WeekFormAction({
             } else {
               const result = await timesheetsApi.status(store.api, context, {
                 timesheet_ids: selected.entries.map((e) => e.id),
-                status: selected.kind,
+                status: selected.kind as "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",
                 rejection_reason: v.reason.trim(),
               });
               if (action.current()) {

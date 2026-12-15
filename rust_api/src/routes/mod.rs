@@ -1,7 +1,9 @@
 pub mod analytics;
+pub mod assignments;
 pub mod attachments;
 pub mod auth;
 pub mod branding;
+pub mod budgets;
 pub mod clients;
 pub mod communications;
 pub mod compensation_archives;
@@ -206,6 +208,14 @@ pub fn create_router(state: AppState) -> Router {
             get(projects::get_portfolio_profitability_summary),
         )
         .route(
+            "/api/v1/organizations/{org_id}/projects/repair-converted",
+            get(projects::preview_repair_converted).post(projects::apply_repair_converted),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/affected-contract-invoices",
+            get(projects::get_affected_contract_invoices),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}",
             get(projects::get_project)
                 .put(projects::update_project)
@@ -214,6 +224,43 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/projects/{project_id}/profitability",
             get(projects::get_project_profitability),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/budget",
+            get(budgets::get_project_budget).put(budgets::update_project_budget),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/budget/lines",
+            post(budgets::create_project_budget_line),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/budget/lines/{line_id}",
+            put(budgets::update_project_budget_line).delete(budgets::delete_project_budget_line),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/authorize",
+            post(projects::authorize_project),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/documents",
+            get(projects::list_project_documents).post(projects::create_project_document),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/documents/{doc_id}",
+            delete(projects::delete_project_document),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/attachments",
+            get(attachments::list_project_attachments).post(attachments::upload_project_attachment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/assignments",
+            get(assignments::list_project_assignments).post(assignments::create_project_assignment),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/projects/{project_id}/assignments/{assignment_id}",
+            put(assignments::update_project_assignment)
+                .delete(assignments::delete_project_assignment),
         )
         .route("/api/v1/organizations/{org_id}/projects/{project_id}/archive", post(projects::archive_project))
         .route("/api/v1/organizations/{org_id}/projects/{project_id}/restore", post(projects::restore_project))
@@ -294,6 +341,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/contracts/{contract_id}/generate-invoice",
             post(contracts::generate_contract_invoice),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/trade-rates",
+            get(contracts::list_trade_rates).post(contracts::create_trade_rate),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/contracts/{contract_id}/trade-rates/{rate_id}",
+            put(contracts::update_trade_rate).delete(contracts::delete_trade_rate),
         )
         .route(
             "/api/v1/organizations/{org_id}/contracts/{contract_id}/payment-applications/next-baseline",
@@ -622,6 +677,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/timesheets/week",
             post(timesheets::save_timesheet_week_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/client-sign",
+            post(timesheets::client_sign_timesheets_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/timesheets/waive-signature",
+            post(timesheets::waive_timesheet_signatures_handler),
         )
         // Worker self-service
         .route(
