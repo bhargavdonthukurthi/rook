@@ -28,6 +28,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Free disk space on runner
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+
       - name: Test deployment selection
         run: python3 -m unittest discover -s scripts -p test_deployment_changes.py
 
@@ -41,10 +44,14 @@ jobs:
 
       - name: Run cargo check
         working-directory: rust_api
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: cargo check --all-targets
 
       - name: Run cargo test
         working-directory: rust_api
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: cargo test --all-targets
 
   # Advisory for now: the existing code has not been run through fmt/clippy in CI.
