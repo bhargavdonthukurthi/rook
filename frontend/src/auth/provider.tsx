@@ -6,14 +6,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  AUTH_STORAGE_KEY,
-  STORAGE_WARNING,
+  AUTH_CHANNEL_NAME,
   SessionStore,
+  type AuthChannel,
   type SessionState,
   type StorageAdapter,
 } from "./session";
+
 export type AuthContextValue = { store: SessionStore; session: SessionState };
 const AuthContext = createContext<AuthContextValue | null>(null);
+
 export function AuthProvider({
   children,
   store,
@@ -30,11 +32,16 @@ export function AuthProvider({
   );
   useEffect(() => {
     if (bootstrap) void store.bootstrap();
-    const changed = (event: StorageEvent) => {
-      if (event.key === AUTH_STORAGE_KEY) store.syncStorage();
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+    const onMessage = (event: MessageEvent) => {
+      store.handleBroadcast(event.data);
     };
-    window.addEventListener("storage", changed);
-    return () => window.removeEventListener("storage", changed);
+    channel.addEventListener("message", onMessage);
+    return () => {
+      channel.removeEventListener("message", onMessage);
+      channel.close();
+    };
   }, [store, bootstrap]);
   return (
     <AuthContext.Provider value={{ store, session }}>
@@ -42,24 +49,26 @@ export function AuthProvider({
     </AuthContext.Provider>
   );
 }
+
 export function useAuth(): AuthContextValue {
   const value = useContext(AuthContext);
   if (!value) throw new Error("AuthProvider is required");
   return value;
 }
-// Web Locks serialize rotating refresh sessions across tabs. Unsupported browsers use tab-local persistence.
+
+// Web Locks serialize cookie-mutating auth operations across tabs. Unsupported browsers retain in-tab single-flight.
 export function browserPersistence(): {
   storage: StorageAdapter;
-  storageWarning?: string;
   lock?: <T>(work: () => Promise<T>) => Promise<T>;
+  channel?: AuthChannel;
 } {
   const fallback = new Map<string, string>();
   let storage: StorageAdapter;
-  let storageWarning: string | undefined;
   try {
     storage = navigator.locks ? localStorage : sessionStorage;
+    // Probe access to detect blocked storage getters/setters gracefully.
+    void storage.getItem("solohq.org.v1");
   } catch {
-    storageWarning = STORAGE_WARNING;
     storage = {
       getItem: (key) => fallback.get(key) ?? null,
       setItem: (key, value) => {
@@ -70,12 +79,22 @@ export function browserPersistence(): {
       },
     };
   }
+  const channel: AuthChannel | undefined =
+    typeof BroadcastChannel !== "undefined"
+      ? (() => {
+          const bc = new BroadcastChannel(AUTH_CHANNEL_NAME);
+          return {
+            postMessage: (msg) => bc.postMessage(msg),
+          };
+        })()
+      : undefined;
   return {
     storage,
-    storageWarning,
-    lock: navigator.locks
-      ? async <T,>(work: () => Promise<T>): Promise<T> =>
-          await navigator.locks.request("solohq-refresh-v1", work)
-      : undefined,
+    lock:
+      typeof navigator !== "undefined" && navigator.locks
+        ? async <T,>(work: () => Promise<T>): Promise<T> =>
+            await navigator.locks.request("solohq-refresh-v1", work)
+        : undefined,
+    channel,
   };
 }

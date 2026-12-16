@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { AuthProvider } from "../auth/provider";
-import { AUTH_STORAGE_KEY, SessionStore } from "../auth/session";
+import { SessionStore } from "../auth/session";
 import { base, gate, identity, memoryStorage, server, tokens } from "../test/identity-fixtures";
 import { createAppRoutes } from "./router";
 
@@ -15,11 +15,12 @@ afterAll(() => server.close());
 test("reload keeps the requested location and hides account data until the session is verified", async () => {
   const pending = gate<void>();
   const storage = memoryStorage();
-  storage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ sessionKey: "test", session_id: tokens.session_id, refresh_token: tokens.refresh_token }));
-  server.use(http.post(`${base}/auth/refresh`, async () => {
-    await pending.promise;
-    return HttpResponse.json({ tokens, ...identity });
-  }));
+  server.use(
+    http.post(`${base}/auth/refresh`, async () => {
+      await pending.promise;
+      return HttpResponse.json({ tokens, ...identity });
+    }),
+  );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const store = new SessionStore({ baseUrl: "http://api.test", storage, queryClient });
   const router = createMemoryRouter(createAppRoutes(), { initialEntries: ["/organizations?from=reload"] });
@@ -36,7 +37,6 @@ test("reload keeps the requested location and hides account data until the sessi
 
 test("an expired session still redirects to sign in with the original destination", async () => {
   const storage = memoryStorage();
-  storage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ sessionKey: "test", session_id: tokens.session_id, refresh_token: tokens.refresh_token }));
   server.use(http.post(`${base}/auth/refresh`, () => HttpResponse.json({ detail: "Session expired" }, { status: 401 })));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const store = new SessionStore({ baseUrl: "http://api.test", storage, queryClient });

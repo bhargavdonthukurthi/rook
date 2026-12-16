@@ -10,12 +10,11 @@ const cors = {
   "Access-Control-Allow-Credentials": "true",
   "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
   "Access-Control-Allow-Headers":
-    "Authorization,Content-Type,X-Org-Id,Idempotency-Key",
+    "Authorization,Content-Type,X-Org-Id,Idempotency-Key,X-Requested-With",
 };
 
 const tokens = {
   access_token: "subcontract-access",
-  refresh_token: "subcontract-refresh",
   session_id: "subcontract-session",
   token_type: "bearer",
   expires_in: 900,
@@ -367,13 +366,27 @@ const server = createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
   if (path === "/api/v1/auth/login" && req.method === "POST") {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=subcontract-session.secret; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+    );
     return send(res, 200, { ...identity, tokens });
   }
   if (path === "/api/v1/auth/refresh" && req.method === "POST") {
+    const cookie = req.headers.cookie ?? "";
+    if (!cookie.includes("solohq_refresh=subcontract-session.secret")) {
+      return send(res, 401, { detail: "Invalid refresh token" });
+    }
     return send(res, 200, { tokens });
   }
   if (path === "/api/v1/auth/me") return send(res, 200, identity);
-  if (path === "/api/v1/auth/logout") return send(res, 204, null);
+  if (path === "/api/v1/auth/logout") {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    );
+    return send(res, 204, null);
+  }
   if (path === "/api/v1/deleted-organizations") return send(res, 200, []);
 
   if (path === "/api/v1/organizations/21") return send(res, 200, organization);

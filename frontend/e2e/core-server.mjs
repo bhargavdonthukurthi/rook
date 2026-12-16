@@ -8,7 +8,6 @@ import { recordSearchFixture } from "./record-search-fixture.mjs";
 const base = "http://127.0.0.1:4181/api/v1";
 const tokens = {
   access_token: "browser-access",
-  refresh_token: "browser-refresh",
   session_id: "browser-session",
   token_type: "bearer",
   expires_in: 900,
@@ -172,13 +171,34 @@ const handlers = [
     HttpResponse.json({ status: "ok" }),
   ),
   http.post(`${base}/auth/login`, () =>
-    HttpResponse.json({ ...identity, tokens }),
+    HttpResponse.json(
+      { ...identity, tokens },
+      {
+        headers: {
+          "Set-Cookie":
+            "solohq_refresh=browser-session.browser-secret; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+        },
+      },
+    ),
   ),
-  http.post(`${base}/auth/refresh`, () => HttpResponse.json({ tokens })),
+  http.post(`${base}/auth/refresh`, ({ request }) => {
+    const cookie = request.headers.get("cookie") ?? "";
+    if (!cookie.includes("solohq_refresh=browser-session.browser-secret")) {
+      return HttpResponse.json({ detail: "Invalid refresh token" }, { status: 401 });
+    }
+    return HttpResponse.json({ ...identity, tokens });
+  }),
   http.get(`${base}/auth/me`, () => HttpResponse.json(identity)),
   http.post(
     `${base}/auth/logout`,
-    () => new HttpResponse(null, { status: 204 }),
+    () =>
+      new HttpResponse(null, {
+        status: 204,
+        headers: {
+          "Set-Cookie":
+            "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+        },
+      }),
   ),
   http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
   http.get(`${base}/organizations/:id`, ({ params }) =>
@@ -222,7 +242,9 @@ const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "http://127.0.0.1:4174",
-      "Access-Control-Allow-Headers": "Authorization,Content-Type,Idempotency-Key",
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Headers":
+        "Authorization,Content-Type,Idempotency-Key,X-Requested-With",
       "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
     });
     res.end();
@@ -242,6 +264,7 @@ const server = createServer(async (req, res) => {
   res.statusCode = response.status;
   for (const [name, value] of response.headers) res.setHeader(name, value);
   res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1:4174");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
   res.end(Buffer.from(await response.arrayBuffer()));
 });
 server.listen(4181, "127.0.0.1");

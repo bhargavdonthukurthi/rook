@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { chooseOrganization } from "./fixtures/org-switcher";
-test("blocked storage getter announces temporary persistence and still permits login/logout", async ({
+test("blocked storage getter still permits login and logout without session warnings", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -12,17 +12,15 @@ test("blocked storage getter announces temporary persistence and still permits l
     });
   });
   await page.goto("/login");
-  const warning = page
-    .getByRole("status")
-    .filter({ hasText: "could not save this session" });
-  await expect(warning).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "could not save this session" }),
+  ).toHaveCount(0);
   await page.getByLabel("Email or username").fill("owner");
   await page.getByLabel(/^Password/).fill("password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Choose an organization" }),
   ).toBeVisible();
-  await expect(warning).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(
     page.getByRole("heading", { name: "Sign in to SoloHQ" }),

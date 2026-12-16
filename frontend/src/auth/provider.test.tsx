@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { AuthProvider, browserPersistence } from "./provider";
-import { AUTH_STORAGE_KEY, SessionStore } from "./session";
+import { ORG_STORAGE_KEY, SessionStore } from "./session";
 import { createAppRoutes } from "../app/router";
 import { base, server } from "../test/identity-fixtures";
 
@@ -17,7 +17,7 @@ afterEach(() => {
 afterAll(() => server.close());
 
 test.each(["getter", "setItem"] as const)(
-  "blocked localStorage %s announces lost persistence while login remains usable",
+  "blocked localStorage %s is handled gracefully without writing auth tokens or breaking login",
   async (blocked) => {
     server.use(
       http.get(`${base}/deleted-organizations`, () => HttpResponse.json([])),
@@ -56,14 +56,14 @@ test.each(["getter", "setItem"] as const)(
       </QueryClientProvider>,
     );
     expect(
-      (await screen.findByText(/could not save this session/)).closest(
-        '[role="status"]',
-      ),
+      await screen.findByRole("heading", { name: "Choose an organization" }),
     ).toBeVisible();
+    expect(
+      screen.queryByText(/could not save this session/),
+    ).not.toBeInTheDocument();
     expect(store.getSnapshot().status).toBe("authenticated");
     expect(store.capture().userId).toBe(7);
-    if (blocked === "getter") {
-      expect(persistence.storage.getItem(AUTH_STORAGE_KEY)).not.toBeNull();
-    }
+    expect(persistence.storage.getItem("solohq.auth.v1")).toBeNull();
+    expect(persistence.storage.getItem(ORG_STORAGE_KEY)).toBeNull();
   },
 );

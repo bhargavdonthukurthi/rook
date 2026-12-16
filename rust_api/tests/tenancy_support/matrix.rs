@@ -530,8 +530,8 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
     (
         "POST",
         "/api/v1/auth/logout",
-        Auth::Bearer,
-        "revokes the caller's own session; no org data",
+        Auth::Public,
+        "cookie-authenticated session revocation; CSRF-protected, no org data",
     ),
     (
         "GET",

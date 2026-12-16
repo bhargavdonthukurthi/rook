@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{FromRef, FromRequestParts, MatchedPath, Path},
-    http::{StatusCode, request::Parts},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use jsonwebtoken::{
@@ -14,6 +14,7 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 use tokio::sync::RwLock;
 
 use crate::{db::row_to_json, error::AppError, state::AppState};
@@ -332,10 +333,252 @@ pub struct Claims {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TokenResponse {
     pub access_token: String,
-    pub refresh_token: String,
     pub token_type: String,
     pub expires_in: i64,
     pub session_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct IssuedSession {
+    pub tokens: TokenResponse,
+    pub refresh_cookie_value: String,
+    pub refresh_cookie_max_age: i64,
+}
+
+const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
+    "https://nikithtechservice.com",
+    "https://www.nikithtechservice.com",
+];
+
+fn is_valid_https_origin_host(host_with_port: &str) -> Option<&str> {
+    if host_with_port.is_empty()
+        || host_with_port.contains('/')
+        || host_with_port.contains('?')
+        || host_with_port.contains('#')
+        || host_with_port.contains('@')
+        || host_with_port.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let (host, port) = match host_with_port.split_once(':') {
+        Some((h, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (h, Some(p))
+        }
+        None => (host_with_port, None),
+    };
+    let _ = port;
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return None;
+    }
+    Some(host)
+}
+
+fn is_valid_local_http_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
+        return false;
+    }
+    let (host, port) = match rest.split_once(':') {
+        Some((h, p)) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            (h, Some(p))
+        }
+        None => (rest, None),
+    };
+    let _ = port;
+    host == "localhost" || host == "127.0.0.1"
+}
+
+pub fn is_allowed_origin(origin: &str, configured: &[String], is_dev_or_test: bool) -> bool {
+    let trimmed = origin.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("null")
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+
+    if configured
+        .iter()
+        .any(|o| o != "*" && o.eq_ignore_ascii_case(trimmed))
+        || DEFAULT_ALLOWED_ORIGINS
+            .iter()
+            .any(|o| o.eq_ignore_ascii_case(trimmed))
+    {
+        return true;
+    }
+
+    if let Some(host_with_port) = trimmed.strip_prefix("https://")
+        && let Some(host) = is_valid_https_origin_host(host_with_port)
+    {
+        let lower = host.to_ascii_lowercase();
+        if lower == "nikithtechservice.com" || lower.ends_with(".nikithtechservice.com") {
+            return true;
+        }
+    }
+
+    is_dev_or_test && is_valid_local_http_origin(trimmed)
+}
+
+pub fn verify_cookie_csrf(
+    headers: &HeaderMap,
+    config: &crate::config::Config,
+) -> Result<(), AppError> {
+    let requested_with = headers
+        .get("x-requested-with")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim);
+    if requested_with != Some("solohq") {
+        return Err(AppError::CustomForbidden(
+            "Missing or invalid CSRF header".to_string(),
+        ));
+    }
+
+    if let Some(fetch_site) = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        && fetch_site.eq_ignore_ascii_case("cross-site")
+    {
+        return Err(AppError::CustomForbidden(
+            "Cross-site cookie request rejected".to_string(),
+        ));
+    }
+
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::CustomForbidden("Missing request origin".to_string()))?;
+
+    if !is_allowed_origin(origin, &config.cors_origins(), config.is_dev_or_test_env()) {
+        return Err(AppError::CustomForbidden(
+            "Untrusted request origin".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn is_urlsafe_b64_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub fn parse_refresh_token_parts(raw: &str) -> Option<(&str, &str)> {
+    let (session_id, secret) = raw.split_once('.')?;
+    if secret.contains('.') {
+        return None;
+    }
+    if !(16..=64).contains(&session_id.len()) || !(32..=128).contains(&secret.len()) {
+        return None;
+    }
+    if !is_urlsafe_b64_token(session_id) || !is_urlsafe_b64_token(secret) {
+        return None;
+    }
+    Some((session_id, secret))
+}
+
+pub fn build_refresh_cookie(
+    config: &crate::config::Config,
+    token: &str,
+    max_age_secs: i64,
+) -> Result<HeaderValue, AppError> {
+    let name = config.auth_cookie_name();
+    let max_age = max_age_secs.max(0);
+    let samesite = config.auth_cookie_samesite().as_str();
+    let secure_flag = if config.auth_cookie_secure() {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{name}={token}; Path=/api/v1/auth; HttpOnly; Max-Age={max_age}; SameSite={samesite}{secure_flag}"
+    );
+    HeaderValue::from_str(&cookie)
+        .map_err(|_| AppError::Internal("Failed to serialize refresh cookie".to_string()))
+}
+
+pub fn clear_refresh_cookie(config: &crate::config::Config) -> HeaderValue {
+    let name = config.auth_cookie_name();
+    let samesite = config.auth_cookie_samesite().as_str();
+    let secure_flag = if config.auth_cookie_secure() {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{name}=; Path=/api/v1/auth; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite={samesite}{secure_flag}"
+    );
+    HeaderValue::from_str(&cookie).unwrap_or_else(|_| {
+        HeaderValue::from_static(
+            "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+        )
+    })
+}
+
+pub fn extract_refresh_cookie(
+    headers: &HeaderMap,
+    config: &crate::config::Config,
+) -> Result<Option<String>, AppError> {
+    let target_name = config.auth_cookie_name();
+    let mut found: Option<String> = None;
+    let mut count: usize = 0;
+
+    for header_val in headers.get_all(header::COOKIE) {
+        let Ok(raw_header) = header_val.to_str() else {
+            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        };
+        for pair in raw_header.split(';') {
+            let trimmed = pair.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some((name, val)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if name.trim() == target_name {
+                count += 1;
+                if count > 1 {
+                    return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+                }
+                let unquoted = val
+                    .trim()
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+                    .unwrap_or(val.trim());
+                found = Some(unquoted.to_string());
+            }
+        }
+    }
+
+    match found {
+        None => Ok(None),
+        Some(token) => {
+            if parse_refresh_token_parts(&token).is_none() {
+                return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+            }
+            Ok(Some(token))
+        }
+    }
+}
+
+pub fn constant_time_hash_eq(expected: &str, actual: &str) -> bool {
+    expected.as_bytes().ct_eq(actual.as_bytes()).into()
 }
 
 pub fn hash_refresh_token(token: &str) -> String {
@@ -458,41 +701,70 @@ async fn current_token_version(db: &Connection, user_id: i64) -> Result<i64, App
     Ok(token_version)
 }
 
-async fn issue_tokens_for_version(
+fn parse_session_timestamp(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if raw.is_empty() {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").map(|ndt| ndt.and_utc())
+        })
+        .ok()
+}
+
+fn is_retryable_db_conflict(err: &libsql::Error) -> bool {
+    let msg = err.to_string().to_ascii_lowercase();
+    msg.contains("database is locked")
+        || msg.contains("sqlite_busy")
+        || msg.contains("database table is locked")
+        || msg.contains("busy")
+}
+
+async fn issue_tokens_with_family(
     config: &crate::config::Config,
     db: &Connection,
     user_id: i64,
     token_version: i64,
-) -> Result<TokenResponse, AppError> {
+    family_id: String,
+    family_expires_at: chrono::DateTime<chrono::Utc>,
+) -> Result<IssuedSession, AppError> {
     let session_id = generate_token_urlsafe(18);
-    let refresh_token = make_token(
-        config,
-        user_id,
-        "refresh",
-        config.refresh_token_days() * 24 * 60 * 60,
-        token_version,
-    )?;
+    let secret = generate_token_urlsafe(32);
+    let refresh_cookie_value = format!("{session_id}.{secret}");
     let access_token = make_access_token(config, user_id, token_version)?;
-    let expires = chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
+
+    let now = chrono::Utc::now();
+    let window_expires = now + chrono::Duration::days(config.refresh_token_days());
+    let expires = window_expires.min(family_expires_at);
+    let max_age_secs = (expires - now).num_seconds().max(0);
     let expires_iso = expires.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let family_expires_iso = family_expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
     db.execute(
-        "INSERT INTO auth_sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO auth_sessions \
+         (id, user_id, token_hash, expires_at, family_id, family_expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
         [
             LibsqlValue::Text(session_id.clone()),
             LibsqlValue::Integer(user_id),
-            LibsqlValue::Text(hash_refresh_token(&refresh_token)),
+            LibsqlValue::Text(hash_refresh_token(&refresh_cookie_value)),
             LibsqlValue::Text(expires_iso),
+            LibsqlValue::Text(family_id),
+            LibsqlValue::Text(family_expires_iso),
         ],
     )
     .await?;
 
-    Ok(TokenResponse {
-        access_token,
-        refresh_token,
-        token_type: "bearer".to_string(),
-        expires_in: config.access_token_minutes() * 60,
-        session_id,
+    Ok(IssuedSession {
+        tokens: TokenResponse {
+            access_token,
+            token_type: "bearer".to_string(),
+            expires_in: config.access_token_minutes() * 60,
+            session_id,
+        },
+        refresh_cookie_value,
+        refresh_cookie_max_age: max_age_secs,
     })
 }
 
@@ -500,9 +772,20 @@ pub async fn issue_tokens(
     config: &crate::config::Config,
     db: &Connection,
     user_id: i64,
-) -> Result<TokenResponse, AppError> {
+) -> Result<IssuedSession, AppError> {
     let token_version = current_token_version(db, user_id).await?;
-    issue_tokens_for_version(config, db, user_id, token_version).await
+    let family_id = generate_token_urlsafe(18);
+    let family_expires_at =
+        chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
+    issue_tokens_with_family(
+        config,
+        db,
+        user_id,
+        token_version,
+        family_id,
+        family_expires_at,
+    )
+    .await
 }
 
 const DUMMY_PASSWORD: &str = "rook-dummy-password";
@@ -575,120 +858,316 @@ pub async fn authenticate_password(
     Ok(Some(user))
 }
 
-pub async fn rotate_refresh_token(
+enum RotateOutcome {
+    Success(IssuedSession, i64),
+    ReuseRevoked { user_id: i64 },
+    Rejected(AppError),
+}
+
+async fn attempt_rotate_refresh_token(
     config: &crate::config::Config,
     db: &Connection,
     session_id: &str,
-    refresh_token: &str,
-) -> Result<(TokenResponse, i64), AppError> {
-    let claims = decode_token(config, refresh_token, "refresh")
-        .map_err(|_| AppError::Unauthorized("Invalid refresh token".to_string()))?;
-    let user_id = claims
-        .sub
-        .parse::<i64>()
-        .map_err(|_| AppError::Unauthorized("Invalid refresh token".to_string()))?;
+    raw_refresh_token: &str,
+) -> Result<RotateOutcome, libsql::Error> {
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+
+    let session = {
+        let mut rows = tx
+            .query(
+                "SELECT * FROM auth_sessions WHERE id = ? LIMIT 1",
+                [LibsqlValue::Text(session_id.to_string())],
+            )
+            .await?;
+        match rows.next().await? {
+            Some(row) => match row_to_json(&row) {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = tx.rollback().await;
+                    return Ok(RotateOutcome::Rejected(err));
+                }
+            },
+            None => {
+                let _ = tx.rollback().await;
+                return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+                    "Invalid refresh token".to_string(),
+                )));
+            }
+        }
+    };
+
+    // 1. Always verify possession of the refresh token secret via constant-time hash
+    //    comparison BEFORE performing any reuse-detection or session mutation.
+    let stored_hash = session
+        .get("token_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let provided_hash = hash_refresh_token(raw_refresh_token);
+    if !constant_time_hash_eq(stored_hash, &provided_hash) {
+        let _ = tx.rollback().await;
+        return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+            "Invalid refresh token".to_string(),
+        )));
+    }
+
+    let user_id = session.get("user_id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let family_id = session
+        .get("family_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(session_id)
+        .to_string();
+
+    // 2. Now that secret possession is verified, check revocation state.
+    let is_revoked = session
+        .get("revoked_at")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.is_empty());
+    if is_revoked {
+        let is_rotated = session
+            .get("replaced_by")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty());
+        if is_rotated {
+            tx.execute(
+                "UPDATE auth_sessions \
+                 SET revoked_at = COALESCE(revoked_at, datetime('now')), \
+                     revocation_reason = COALESCE(revocation_reason, 'reuse_detected') \
+                 WHERE family_id = ?1 OR id = ?2",
+                [
+                    LibsqlValue::Text(family_id),
+                    LibsqlValue::Text(session_id.to_string()),
+                ],
+            )
+            .await?;
+            // Commit confirmed reuse revocation BEFORE returning Unauthorized.
+            tx.commit().await?;
+            return Ok(RotateOutcome::ReuseRevoked { user_id });
+        }
+        let _ = tx.rollback().await;
+        return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+            "Invalid refresh token".to_string(),
+        )));
+    }
+
+    // 3. Enforce sliding and absolute family expiration.
+    let now = chrono::Utc::now();
+    let expires_at = session
+        .get("expires_at")
+        .and_then(|v| v.as_str())
+        .and_then(parse_session_timestamp);
+    let family_expires_at = session
+        .get("family_expires_at")
+        .and_then(|v| v.as_str())
+        .and_then(parse_session_timestamp)
+        .or(expires_at);
+
+    match (expires_at, family_expires_at) {
+        (Some(exp), Some(fam_exp)) if exp > now && fam_exp > now => {}
+        (Some(_), Some(_)) => {
+            let _ = tx.rollback().await;
+            return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+                "Refresh token expired".to_string(),
+            )));
+        }
+        _ => {
+            let _ = tx.rollback().await;
+            return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+                "Invalid refresh token".to_string(),
+            )));
+        }
+    }
+    let family_expires_at = family_expires_at.expect("checked above");
+
+    // 4. Verify user account is active and load live token_version.
+    let live_version = match current_token_version(&tx, user_id).await {
+        Ok(v) => v,
+        Err(AppError::Unauthorized(_)) => {
+            let _ = tx.rollback().await;
+            return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+                "Invalid refresh token".to_string(),
+            )));
+        }
+        Err(AppError::Database(db_err)) => {
+            let _ = tx.rollback().await;
+            return Err(db_err);
+        }
+        Err(other) => {
+            let _ = tx.rollback().await;
+            return Ok(RotateOutcome::Rejected(other));
+        }
+    };
+
+    // 5. Mint replacement session inheriting family_id & family_expires_at, and mark current rotated.
+    let issued = match issue_tokens_with_family(
+        config,
+        &tx,
+        user_id,
+        live_version,
+        family_id,
+        family_expires_at,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(AppError::Database(db_err)) => {
+            let _ = tx.rollback().await;
+            return Err(db_err);
+        }
+        Err(other) => {
+            let _ = tx.rollback().await;
+            return Ok(RotateOutcome::Rejected(other));
+        }
+    };
+
+    let revoked = tx
+        .execute(
+            "UPDATE auth_sessions \
+             SET revoked_at = datetime('now'), \
+                 replaced_by = ?1, \
+                 last_used_at = datetime('now'), \
+                 revocation_reason = 'rotated' \
+             WHERE id = ?2 AND user_id = ?3 AND token_hash = ?4 AND revoked_at IS NULL",
+            [
+                LibsqlValue::Text(issued.tokens.session_id.clone()),
+                LibsqlValue::Text(session_id.to_string()),
+                LibsqlValue::Integer(user_id),
+                LibsqlValue::Text(provided_hash),
+            ],
+        )
+        .await?;
+    if revoked != 1 {
+        let _ = tx.rollback().await;
+        return Ok(RotateOutcome::Rejected(AppError::Unauthorized(
+            "Invalid refresh token".to_string(),
+        )));
+    }
+
+    // Do NOT retry ambiguous commit failures; commit errors propagate directly.
+    tx.commit().await?;
+    Ok(RotateOutcome::Success(issued, user_id))
+}
+
+pub async fn rotate_refresh_token(
+    config: &crate::config::Config,
+    db: &Connection,
+    raw_refresh_token: &str,
+) -> Result<(IssuedSession, i64, bool), AppError> {
+    let Some((session_id, _secret)) = parse_refresh_token_parts(raw_refresh_token) else {
+        return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+    };
+
+    const MAX_ATTEMPTS: usize = 3;
+    let mut attempt = 0usize;
+    loop {
+        attempt += 1;
+        match attempt_rotate_refresh_token(config, db, session_id, raw_refresh_token).await {
+            Ok(RotateOutcome::Success(issued, user_id)) => {
+                return Ok((issued, user_id, false));
+            }
+            Ok(RotateOutcome::ReuseRevoked { user_id }) => {
+                return Ok((
+                    IssuedSession {
+                        tokens: TokenResponse {
+                            access_token: String::new(),
+                            token_type: "bearer".to_string(),
+                            expires_in: 0,
+                            session_id: String::new(),
+                        },
+                        refresh_cookie_value: String::new(),
+                        refresh_cookie_max_age: 0,
+                    },
+                    user_id,
+                    true,
+                ));
+            }
+            Ok(RotateOutcome::Rejected(err)) => return Err(err),
+            Err(db_err) if attempt < MAX_ATTEMPTS && is_retryable_db_conflict(&db_err) => {
+                let jitter_ms = 10 + (attempt as u64 * 10);
+                tokio::time::sleep(Duration::from_millis(jitter_ms)).await;
+            }
+            Err(db_err) => return Err(AppError::Database(db_err)),
+        }
+    }
+}
+
+/// Revokes the session family identified by a verified refresh cookie.
+/// Returns `Ok(Some(user_id))` when a matching session existed and was verified, or `Ok(None)` otherwise.
+pub async fn revoke_refresh_cookie_session(
+    db: &Connection,
+    raw_refresh_token: &str,
+) -> Result<Option<i64>, AppError> {
+    let Some((session_id, _secret)) = parse_refresh_token_parts(raw_refresh_token) else {
+        return Ok(None);
+    };
 
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
-    let result: Result<(TokenResponse, i64), AppError> = async {
-        let session = {
-            let mut rows = tx
-                .query(
-                    "SELECT * FROM auth_sessions WHERE id = ? AND user_id = ?",
-                    [
-                        LibsqlValue::Text(session_id.to_string()),
-                        LibsqlValue::Integer(user_id),
-                    ],
-                )
-                .await?;
-            match rows.next().await? {
-                Some(row) => row_to_json(&row)?,
-                None => {
-                    return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-                }
-            }
-        };
 
-        if let Some(revoked) = session.get("revoked_at")
-            && !revoked.is_null()
-            && revoked.as_str().map(|s| !s.is_empty()).unwrap_or(false)
-        {
-            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-        }
-
-        let token_hash = session
-            .get("token_hash")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let provided_hash = hash_refresh_token(refresh_token);
-        if token_hash != provided_hash {
-            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-        }
-
-        let expires_at_str = session
-            .get("expires_at")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at_str)
-            .map(|dt| dt.with_timezone(&chrono::Utc))
-            .or_else(|_| {
-                chrono::NaiveDateTime::parse_from_str(expires_at_str, "%Y-%m-%d %H:%M:%S")
-                    .map(|ndt| ndt.and_utc())
-            });
-
-        match expiry {
-            Ok(exp) if exp <= chrono::Utc::now() => {
-                return Err(AppError::Unauthorized("Refresh token expired".to_string()));
-            }
-            Err(_) => {
-                return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-            }
-            _ => {}
-        }
-
-        let live_version = current_token_version(&tx, user_id)
-            .await
-            .map_err(|err| match err {
-                AppError::Unauthorized(_) => {
-                    AppError::Unauthorized("Invalid refresh token".to_string())
-                }
-                other => other,
-            })?;
-        if claims.token_version != live_version {
-            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
-        }
-
-        let revoked = tx
-            .execute(
-                "UPDATE auth_sessions SET revoked_at = datetime('now') \
-                 WHERE id = ? AND user_id = ? AND token_hash = ? AND revoked_at IS NULL",
-                [
-                    LibsqlValue::Text(session_id.to_string()),
-                    LibsqlValue::Integer(user_id),
-                    LibsqlValue::Text(provided_hash),
-                ],
+    let session = {
+        let mut rows = tx
+            .query(
+                "SELECT id, user_id, token_hash, family_id FROM auth_sessions WHERE id = ? LIMIT 1",
+                [LibsqlValue::Text(session_id.to_string())],
             )
             .await?;
-        if revoked != 1 {
-            return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
+        match rows.next().await? {
+            Some(row) => row_to_json(&row)?,
+            None => {
+                let _ = tx.rollback().await;
+                return Ok(None);
+            }
         }
+    };
 
-        let tokens = issue_tokens_for_version(config, &tx, user_id, live_version).await?;
-        Ok((tokens, user_id))
+    let stored_hash = session
+        .get("token_hash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let provided_hash = hash_refresh_token(raw_refresh_token);
+    if !constant_time_hash_eq(stored_hash, &provided_hash) {
+        let _ = tx.rollback().await;
+        return Ok(None);
     }
-    .await;
 
-    match result {
-        Ok(tokens) => {
-            tx.commit().await?;
-            Ok(tokens)
-        }
-        Err(err) => {
-            tx.rollback().await?;
-            Err(err)
-        }
-    }
+    let user_id = session.get("user_id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let family_id = session
+        .get("family_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(session_id)
+        .to_string();
+
+    tx.execute(
+        "UPDATE auth_sessions \
+         SET revoked_at = COALESCE(revoked_at, datetime('now')), \
+             revocation_reason = COALESCE(revocation_reason, 'logout') \
+         WHERE family_id = ?1 OR id = ?2",
+        [
+            LibsqlValue::Text(family_id),
+            LibsqlValue::Text(session_id.to_string()),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Some(user_id))
+}
+
+/// Removes expired sessions only after their entire family's absolute lifetime has elapsed,
+/// preserving rotated-token evidence for reuse detection while any descendant may still be active.
+pub async fn cleanup_expired_auth_sessions(db: &Connection) -> Result<u64, AppError> {
+    let now_iso = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let deleted = db
+        .execute(
+            "DELETE FROM auth_sessions WHERE COALESCE(family_expires_at, expires_at) <= ?",
+            [LibsqlValue::Text(now_iso)],
+        )
+        .await?;
+    Ok(deleted)
 }
 
 pub async fn revoke_session(
@@ -697,7 +1176,10 @@ pub async fn revoke_session(
     session_id: &str,
 ) -> Result<(), AppError> {
     db.execute(
-        "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE id = ? AND user_id = ?",
+        "UPDATE auth_sessions \
+         SET revoked_at = COALESCE(revoked_at, datetime('now')), \
+             revocation_reason = COALESCE(revocation_reason, 'admin_revoked') \
+         WHERE id = ? AND user_id = ?",
         [
             LibsqlValue::Text(session_id.to_string()),
             LibsqlValue::Integer(user_id),

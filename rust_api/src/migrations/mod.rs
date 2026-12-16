@@ -3747,6 +3747,39 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 81: Auth session family tracking, rotation linkage, and absolute lifetime.
+    if !versions.contains(&81) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "auth_sessions").await? {
+            for stmt in [
+                "ALTER TABLE auth_sessions ADD COLUMN family_id TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN replaced_by TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN family_expires_at TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN last_used_at TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN revocation_reason TEXT",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            for idx in [
+                "CREATE INDEX IF NOT EXISTS idx_auth_sessions_family ON auth_sessions(family_id)",
+                "CREATE INDEX IF NOT EXISTS idx_auth_sessions_token_hash ON auth_sessions(token_hash)",
+                "CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at)",
+            ] {
+                tx.execute(idx, ()).await?;
+            }
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (81)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 
@@ -3941,6 +3974,39 @@ pub async fn migrate_down_80(conn: &Connection) -> Result<(), AppError> {
     }
 
     tx.execute("DELETE FROM schema_migrations WHERE version = 80", ())
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Reverses Migration 81 while preserving all pre-existing auth_sessions rows.
+pub async fn migrate_down_81(conn: &Connection) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+
+    for sql in [
+        "DROP INDEX IF EXISTS idx_auth_sessions_family",
+        "DROP INDEX IF EXISTS idx_auth_sessions_token_hash",
+        "DROP INDEX IF EXISTS idx_auth_sessions_expires",
+    ] {
+        tx.execute(sql, ()).await?;
+    }
+
+    if table_exists(&tx, "auth_sessions").await? {
+        for col in [
+            "family_id",
+            "replaced_by",
+            "family_expires_at",
+            "last_used_at",
+            "revocation_reason",
+        ] {
+            execute_ignore_missing(&tx, &format!("ALTER TABLE auth_sessions DROP COLUMN {col}"))
+                .await?;
+        }
+    }
+
+    tx.execute("DELETE FROM schema_migrations WHERE version = 81", ())
         .await?;
     tx.commit().await?;
     Ok(())

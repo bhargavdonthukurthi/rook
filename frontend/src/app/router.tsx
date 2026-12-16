@@ -80,14 +80,26 @@ function SessionBoundary() {
   if (session.status === "error")
     return (
       <main id="main-content">
-        <DashboardPage title="Unable to restore session">
+        <DashboardPage
+          title={
+            session.logoutPending
+              ? "Unable to complete sign out"
+              : "Unable to restore session"
+          }
+        >
           <ErrorState
             description={session.error}
-            onRetry={() => void store.bootstrap()}
+            onRetry={
+              session.logoutPending
+                ? () => void store.logout()
+                : () => void store.bootstrap()
+            }
             action={
-              <Button variant="secondary" onClick={() => void store.logout()}>
-                Sign out
-              </Button>
+              session.logoutPending ? undefined : (
+                <Button variant="secondary" onClick={() => void store.logout()}>
+                  Sign out
+                </Button>
+              )
             }
           />
         </DashboardPage>
@@ -96,11 +108,6 @@ function SessionBoundary() {
   return (
     <>
       <ToastTenantGuard />
-      {session.storageWarning && (
-        <p role="status" className="storage-note">
-          {session.storageWarning}
-        </p>
-      )}
       <Outlet />
     </>
   );

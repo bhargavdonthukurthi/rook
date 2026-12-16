@@ -17,6 +17,11 @@ afterEach(() => {
 afterAll(() => server.close());
 
 async function setup(google: () => Promise<string | null> = async () => null) {
+  server.use(
+    http.post(`${base}/auth/refresh`, () =>
+      HttpResponse.json({ detail: "Invalid refresh token" }, { status: 401 }),
+    ),
+  );
   const store = new SessionStore({
     baseUrl: "http://api.test",
     queryClient: new QueryClient(),

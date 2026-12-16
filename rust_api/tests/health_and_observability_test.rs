@@ -225,6 +225,8 @@ async fn test_firebase_exchange() {
     }));
     let req = Request::post("/api/v1/auth/firebase/exchange")
         .header("content-type", "application/json")
+        .header("origin", "https://nikithtechservice.com")
+        .header("x-requested-with", "solohq")
         .body(Body::from(json!({ "id_token": valid_token }).to_string()))
         .unwrap();
 
@@ -246,6 +248,8 @@ async fn test_firebase_exchange() {
     }));
     let req = Request::post("/api/v1/auth/firebase/exchange")
         .header("content-type", "application/json")
+        .header("origin", "https://nikithtechservice.com")
+        .header("x-requested-with", "solohq")
         .body(Body::from(json!({ "id_token": unknown_token }).to_string()))
         .unwrap();
 
@@ -264,6 +268,8 @@ async fn test_firebase_exchange() {
     }));
     let req = Request::post("/api/v1/auth/firebase/exchange")
         .header("content-type", "application/json")
+        .header("origin", "https://nikithtechservice.com")
+        .header("x-requested-with", "solohq")
         .body(Body::from(
             json!({ "id_token": suspended_token }).to_string(),
         ))
@@ -326,6 +332,8 @@ async fn test_firebase_exchange() {
     ] {
         let req = Request::post("/api/v1/auth/firebase/exchange")
             .header("content-type", "application/json")
+            .header("origin", "https://nikithtechservice.com")
+            .header("x-requested-with", "solohq")
             .body(Body::from(json!({ "id_token": bad_token }).to_string()))
             .unwrap();
         let resp = router.clone().oneshot(req).await.unwrap();

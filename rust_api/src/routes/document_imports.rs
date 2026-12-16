@@ -256,6 +256,9 @@ pub async fn stream_import_events(
     let (tx, mpsc_rx) = mpsc::channel::<Result<Event, Infallible>>(64);
     let org_id = ctx.org_id;
     let bg_state = state.clone();
+    // Bound SSE authorization lifetime to the access token window so clients re-authenticate on reconnect.
+    let max_stream_ttl =
+        Duration::from_secs((state.config.access_token_minutes().max(1) as u64) * 60);
 
     tokio::spawn(async move {
         if tx
@@ -273,9 +276,16 @@ pub async fn stream_import_events(
             return;
         }
 
+        let auth_deadline = tokio::time::sleep(max_stream_ttl);
+        tokio::pin!(auth_deadline);
+
         loop {
             tokio::select! {
                 _ = tx.closed() => break,
+                _ = &mut auth_deadline => {
+                    let _ = tx.send(Ok(Event::default().event("resync").data("{}"))).await;
+                    break;
+                }
                 msg = rx.recv() => {
                     match msg {
                         Ok(ev) => {

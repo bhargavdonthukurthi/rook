@@ -37,23 +37,6 @@ use tower_http::{
 };
 use tracing::{Level, info};
 
-const DEFAULT_ALLOWED_ORIGINS: &[&str] = &[
-    "https://nikithtechservice.com",
-    "https://www.nikithtechservice.com",
-    "https://rook-web.pages.dev",
-];
-
-fn is_rook_pages_preview_host(host: &str) -> bool {
-    let Some(label) = host.strip_suffix(".rook-web.pages.dev") else {
-        return false;
-    };
-    !label.is_empty()
-        && !label.contains('.')
-        && label
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
-
 fn sanitize_trace_path(path: &str) -> Cow<'_, str> {
     if let Some(rest) = path.strip_prefix("/api/v1/public/portal/") {
         if let Some(slash) = rest.find('/') {
@@ -68,38 +51,6 @@ fn sanitize_trace_path(path: &str) -> Cow<'_, str> {
         return Cow::Borrowed("/api/v1/auth/invites/{token}");
     }
     Cow::Borrowed(path)
-}
-
-fn is_allowed_origin(origin: &str, configured: &[String], is_dev_or_test: bool) -> bool {
-    if configured.iter().any(|o| o.eq_ignore_ascii_case(origin))
-        || DEFAULT_ALLOWED_ORIGINS
-            .iter()
-            .any(|o| o.eq_ignore_ascii_case(origin))
-    {
-        return true;
-    }
-
-    // Match subdomains like https://app.nikithtechservice.com or https://<branch>.rook-web.pages.dev
-    if let Some(host_with_port) = origin.strip_prefix("https://") {
-        let host = host_with_port
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if host == "nikithtechservice.com"
-            || host.ends_with(".nikithtechservice.com")
-            || host == "rook-web.pages.dev"
-            || is_rook_pages_preview_host(&host)
-        {
-            return true;
-        }
-    }
-
-    is_dev_or_test
-        && (origin == "http://localhost"
-            || origin.starts_with("http://localhost:")
-            || origin == "http://127.0.0.1"
-            || origin.starts_with("http://127.0.0.1:"))
 }
 
 fn build_cors_layer(config: &config::Config) -> CorsLayer {
@@ -120,6 +71,7 @@ fn build_cors_layer(config: &config::Config) -> CorsLayer {
         header::ORIGIN,
         HeaderName::from_static("idempotency-key"),
         HeaderName::from_static("x-request-id"),
+        HeaderName::from_static("x-requested-with"),
     ];
     let expose_headers = [HeaderName::from_static("x-request-id")];
 
@@ -139,7 +91,7 @@ fn build_cors_layer(config: &config::Config) -> CorsLayer {
             move |origin: &HeaderValue, _parts: &RequestParts| {
                 origin
                     .to_str()
-                    .map(|s| is_allowed_origin(s, &configured, is_dev_or_test))
+                    .map(|s| auth::is_allowed_origin(s, &configured, is_dev_or_test))
                     .unwrap_or(false)
             },
         ))
@@ -275,20 +227,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cors_allows_only_rook_pages_previews_not_arbitrary_pages_dev() {
-        assert!(is_allowed_origin("https://rook-web.pages.dev", &[], false));
-        assert!(is_allowed_origin(
+    fn cors_rejects_arbitrary_pages_dev_and_allows_custom_same_site_domains() {
+        assert!(auth::is_allowed_origin(
+            "https://nikithtechservice.com",
+            &[],
+            false
+        ));
+        assert!(auth::is_allowed_origin(
+            "https://app.nikithtechservice.com",
+            &[],
+            false
+        ));
+        assert!(!auth::is_allowed_origin(
+            "https://rook-web.pages.dev",
+            &[],
+            false
+        ));
+        assert!(!auth::is_allowed_origin(
             "https://feat-123.rook-web.pages.dev",
             &[],
             false
         ));
-        assert!(!is_allowed_origin("https://evil.pages.dev", &[], false));
-        assert!(!is_allowed_origin("https://pages.dev", &[], false));
-        assert!(!is_allowed_origin(
-            "https://a.b.rook-web.pages.dev",
+        assert!(!auth::is_allowed_origin(
+            "https://evil.pages.dev",
             &[],
             false
         ));
+        assert!(!auth::is_allowed_origin("null", &[], true));
     }
 
     #[test]

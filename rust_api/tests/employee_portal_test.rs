@@ -142,18 +142,20 @@ async fn an_invite_works_once_and_a_new_one_replaces_the_old() {
     assert_eq!(again.status, StatusCode::NOT_FOUND);
 
     // The worker can now sign in with the password they chose.
-    let login = h
-        .call(
-            "POST",
-            "/api/v1/auth/login",
-            None,
-            Some(
-                &json!({ "email": "ivy@example.com", "password": "a-long-enough-password" })
-                    .to_string(),
-            ),
-        )
-        .await;
-    assert_eq!(login.status, StatusCode::OK, "{}", login.text);
+    let login_req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header("Content-Type", "application/json")
+        .header("Origin", "https://nikithtechservice.com")
+        .header("X-Requested-With", "solohq")
+        .body(axum::body::Body::from(
+            json!({ "email": "ivy@example.com", "password": "a-long-enough-password" }).to_string(),
+        ))
+        .unwrap();
+    let login_resp = tower::ServiceExt::oneshot(h.app.clone(), login_req)
+        .await
+        .unwrap();
+    assert_eq!(login_resp.status(), StatusCode::OK);
 
     let status = h
         .call(

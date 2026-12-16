@@ -9,7 +9,7 @@ const origin = "http://127.0.0.1:4183",
   base = `${origin}/api/v1`;
 const tokens = {
   access_token: "fixture-docs",
-  refresh_token: "fixture-refresh",
+  refresh_token: undefined,
   session_id: "fixture-session",
   token_type: "bearer",
   expires_in: 900,
@@ -117,10 +117,24 @@ export const handlers = [
     payments = [];
     const email = (await request.json()).email;
     role = ["member", "viewer"].includes(email) ? email : "owner";
-    return HttpResponse.json({ ...identity(), tokens });
+    return HttpResponse.json(
+      { ...identity(), tokens },
+      {
+        headers: {
+          "Set-Cookie":
+            "solohq_refresh=fixture-session.fixture-secret; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+        },
+      },
+    );
   }),
   http.get(`${base}/auth/me`, () => HttpResponse.json(identity())),
-  http.post(`${base}/auth/refresh`, () => HttpResponse.json({ tokens })),
+  http.post(`${base}/auth/refresh`, ({ request }) => {
+    const cookie = request.headers.get("cookie") ?? "";
+    if (!cookie.includes("solohq_refresh=fixture-session.fixture-secret")) {
+      return HttpResponse.json({ detail: "Invalid refresh token" }, { status: 401 });
+    }
+    return HttpResponse.json({ tokens });
+  }),
   http.get(`${base}/organizations/:id/modules`, ({ params }) =>
     HttpResponse.json(
       Number(params.id) === 21
@@ -343,7 +357,8 @@ createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     res.writeHead(204, {
       "Access-Control-Allow-Origin": "http://127.0.0.1:4176",
-      "Access-Control-Allow-Headers": "Authorization,Content-Type,Idempotency-Key",
+      "Access-Control-Allow-Credentials": "true",
+      "Access-Control-Allow-Headers": "Authorization,Content-Type,Idempotency-Key,X-Requested-With",
       "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     });
     res.end();
@@ -363,5 +378,6 @@ createServer(async (req, res) => {
   res.statusCode = response.status;
   for (const [k, v] of response.headers) res.setHeader(k, v);
   res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1:4176");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
   res.end(Buffer.from(await response.arrayBuffer()));
 }).listen(4183, "127.0.0.1");

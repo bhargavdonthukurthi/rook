@@ -1,12 +1,19 @@
-use axum::{Json, extract::State, http::StatusCode, response::IntoResponse};
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
 use libsql::Value as LibsqlValue;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     auth::{
-        CurrentUser, authenticate_password, issue_tokens, organizations_for_user, revoke_session,
-        rotate_refresh_token, serialize_user, verify_firebase_id_token,
+        CurrentUser, authenticate_password, build_refresh_cookie, clear_refresh_cookie,
+        extract_refresh_cookie, issue_tokens, organizations_for_user,
+        revoke_refresh_cookie_session, rotate_refresh_token, serialize_user, verify_cookie_csrf,
+        verify_firebase_id_token,
     },
     db::{events::emit_event_full, row_to_json},
     error::AppError,
@@ -19,21 +26,12 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct RefreshRequest {
-    pub session_id: String,
-    pub refresh_token: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LogoutRequest {
-    pub session_id: String,
-}
-
 pub async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    verify_cookie_csrf(&headers, &state.config)?;
     let conn = state.conn()?;
     let t0 = std::time::Instant::now();
     let user = match authenticate_password(&conn, &payload.email, &payload.password).await? {
@@ -81,7 +79,7 @@ pub async fn login(
     .await;
     let t2 = std::time::Instant::now();
 
-    let tokens = issue_tokens(&state.config, &conn, user_id).await?;
+    let issued = issue_tokens(&state.config, &conn, user_id).await?;
     let t3 = std::time::Instant::now();
     let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
     let t4 = std::time::Instant::now();
@@ -95,11 +93,22 @@ pub async fn login(
         t4 - t0
     );
 
-    Ok(Json(json!({
-        "tokens": tokens,
-        "user": serialize_user(&user),
-        "organizations": organizations
-    })))
+    let cookie = build_refresh_cookie(
+        &state.config,
+        &issued.refresh_cookie_value,
+        issued.refresh_cookie_max_age,
+    )?;
+
+    Ok((
+        StatusCode::OK,
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({
+            "tokens": issued.tokens,
+            "user": serialize_user(&user),
+            "organizations": organizations
+        })),
+    )
+        .into_response())
 }
 
 async fn load_active_identity(
@@ -146,18 +155,58 @@ async fn load_active_identity(
     Ok((serialize_user(&user_row), Value::Array(organizations)))
 }
 
+fn unauthorized_clearing_cookie(config: &crate::config::Config, detail: &str) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::SET_COOKIE, clear_refresh_cookie(config))],
+        Json(json!({ "detail": detail })),
+    )
+        .into_response()
+}
+
 pub async fn refresh(
     State(state): State<AppState>,
-    Json(payload): Json<RefreshRequest>,
-) -> Result<Json<Value>, AppError> {
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    verify_cookie_csrf(&headers, &state.config)?;
+
+    let refresh_cookie = match extract_refresh_cookie(&headers, &state.config) {
+        Ok(Some(token)) => token,
+        Ok(None) | Err(_) => {
+            return Ok(unauthorized_clearing_cookie(
+                &state.config,
+                "Invalid refresh token",
+            ));
+        }
+    };
+
     let conn = state.conn()?;
-    let (tokens, user_id) = rotate_refresh_token(
-        &state.config,
-        &conn,
-        &payload.session_id,
-        &payload.refresh_token,
-    )
-    .await?;
+    let (issued, user_id, reuse_detected) =
+        match rotate_refresh_token(&state.config, &conn, &refresh_cookie).await {
+            Ok(v) => v,
+            Err(AppError::Unauthorized(msg)) => {
+                return Ok(unauthorized_clearing_cookie(&state.config, &msg));
+            }
+            Err(other) => return Err(other),
+        };
+
+    if reuse_detected {
+        crate::auth::invalidate_org_context_for_user(user_id);
+        let _ = emit_event_full(
+            &conn,
+            None,
+            "auth.refresh_reuse_detected",
+            None,
+            None,
+            None,
+            Some(user_id),
+        )
+        .await;
+        return Ok(unauthorized_clearing_cookie(
+            &state.config,
+            "Invalid refresh token",
+        ));
+    }
 
     let (identity_res, _) = tokio::join!(
         load_active_identity(&conn, user_id, None),
@@ -171,35 +220,51 @@ pub async fn refresh(
             Some(user_id),
         ),
     );
-    let (user_json, organizations) = identity_res?;
+    let (user_json, organizations) = match identity_res {
+        Ok(v) => v,
+        Err(AppError::Unauthorized(msg)) => {
+            return Ok(unauthorized_clearing_cookie(&state.config, &msg));
+        }
+        Err(other) => return Err(other),
+    };
 
-    Ok(Json(json!({
-        "tokens": tokens,
-        "user": user_json,
-        "organizations": organizations
-    })))
+    let cookie = build_refresh_cookie(
+        &state.config,
+        &issued.refresh_cookie_value,
+        issued.refresh_cookie_max_age,
+    )?;
+
+    Ok((
+        StatusCode::OK,
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({
+            "tokens": issued.tokens,
+            "user": user_json,
+            "organizations": organizations
+        })),
+    )
+        .into_response())
 }
 
 pub async fn logout(
     State(state): State<AppState>,
-    user: CurrentUser,
-    Json(payload): Json<LogoutRequest>,
-) -> Result<impl IntoResponse, AppError> {
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    verify_cookie_csrf(&headers, &state.config)?;
     let conn = state.conn()?;
-    revoke_session(&conn, user.user_id, &payload.session_id).await?;
-    crate::auth::invalidate_org_context_for_user(user.user_id);
-    let _ = emit_event_full(
-        &conn,
-        None,
-        "auth.logout",
-        None,
-        None,
-        None,
-        Some(user.user_id),
-    )
-    .await;
 
-    Ok(StatusCode::NO_CONTENT)
+    if let Ok(Some(refresh_cookie)) = extract_refresh_cookie(&headers, &state.config)
+        && let Some(user_id) = revoke_refresh_cookie_session(&conn, &refresh_cookie).await?
+    {
+        crate::auth::invalidate_org_context_for_user(user_id);
+        let _ = emit_event_full(&conn, None, "auth.logout", None, None, None, Some(user_id)).await;
+    }
+
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(header::SET_COOKIE, clear_refresh_cookie(&state.config))],
+    )
+        .into_response())
 }
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> Result<Json<Value>, AppError> {
@@ -220,8 +285,10 @@ pub struct FirebaseExchangeRequest {
 
 pub async fn firebase_exchange(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<FirebaseExchangeRequest>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    verify_cookie_csrf(&headers, &state.config)?;
     let conn = state.conn()?;
     let token = payload.id_token.trim();
     if token.is_empty() {
@@ -278,12 +345,23 @@ pub async fn firebase_exchange(
     )
     .await;
 
-    let tokens = issue_tokens(&state.config, &conn, user_id).await?;
+    let issued = issue_tokens(&state.config, &conn, user_id).await?;
     let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
 
-    Ok(Json(json!({
-        "tokens": tokens,
-        "user": serialize_user(&user_row),
-        "organizations": organizations,
-    })))
+    let cookie = build_refresh_cookie(
+        &state.config,
+        &issued.refresh_cookie_value,
+        issued.refresh_cookie_max_age,
+    )?;
+
+    Ok((
+        StatusCode::OK,
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({
+            "tokens": issued.tokens,
+            "user": serialize_user(&user_row),
+            "organizations": organizations,
+        })),
+    )
+        .into_response())
 }

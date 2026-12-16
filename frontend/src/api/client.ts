@@ -53,11 +53,24 @@ function parseSseBlock(block: string): SseFrame | null {
   if (dataLines.length === 0) return null;
   return { event, data: dataLines.join("\n") };
 }
+const CREDENTIALED_AUTH_PATHS = new Set([
+  "/auth/login",
+  "/auth/firebase/exchange",
+  "/auth/refresh",
+  "/auth/logout",
+]);
+
 function responseRequestId(response: Response): string | undefined {
   const value = response.headers.get("x-request-id")?.trim();
   return value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
     ? value
     : undefined;
+}
+function responseRetryAfter(response: Response): number | undefined {
+  const raw = response.headers.get("retry-after")?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const secs = Number(raw);
+  return Number.isFinite(secs) && secs > 0 ? Math.min(secs, 300) : undefined;
 }
 export function apiBase(base: string): string {
   const parsed = new URL(base);
@@ -277,6 +290,7 @@ export class ApiClient {
       options.query,
       options.signal,
     );
+    const isCredentialedAuth = CREDENTIALED_AUTH_PATHS.has(path);
     const send = async (token: string | null | undefined) => {
       assertActive();
       const headers = new Headers({
@@ -285,6 +299,7 @@ export class ApiClient {
       if (token) headers.set("Authorization", `Bearer ${token}`);
       if (options.idempotencyKey)
         headers.set("Idempotency-Key", options.idempotencyKey);
+      if (isCredentialedAuth) headers.set("X-Requested-With", "solohq");
       if (options.body !== undefined && !multipart)
         headers.set("Content-Type", "application/json");
       return fetch(url, {
@@ -292,7 +307,7 @@ export class ApiClient {
         headers,
         body,
         signal: controller.signal,
-        credentials: "omit",
+        credentials: isCredentialedAuth ? "include" : "omit",
         cache: "no-store",
         redirect: "error",
       });
@@ -307,6 +322,7 @@ export class ApiClient {
       );
       if (!response.ok) {
         const requestId = responseRequestId(response);
+        const retryAfter = responseRetryAfter(response);
         let payload: unknown;
         try {
           payload = await response.json();
@@ -314,7 +330,7 @@ export class ApiClient {
           payload = undefined;
         }
         assertActive();
-        throw ApiError.from(response.status, payload, requestId);
+        throw ApiError.from(response.status, payload, requestId, retryAfter);
       }
       if (options.response === "void" || response.status === 204)
         return undefined;

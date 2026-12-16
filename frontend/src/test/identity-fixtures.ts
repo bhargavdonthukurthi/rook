@@ -3,7 +3,6 @@ import { setupServer } from "msw/node";
 export const base = "http://api.test/api/v1";
 export const tokens = {
   access_token: "access-first",
-  refresh_token: "refresh-first",
   session_id: "session-first",
   token_type: "bearer",
   expires_in: 900,
@@ -11,7 +10,6 @@ export const tokens = {
 export const rotated = {
   ...tokens,
   access_token: "access-second",
-  refresh_token: "refresh-second",
   session_id: "session-second",
 };
 export const identity = {

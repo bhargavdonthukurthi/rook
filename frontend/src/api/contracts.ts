@@ -43,7 +43,6 @@ export const identitySchema = z.object({
 });
 export const tokenSchema = z.object({
   access_token: z.string().min(1),
-  refresh_token: z.string().min(1),
   session_id: z.string().min(1),
   token_type: z.literal("bearer"),
   expires_in: z.number().positive(),

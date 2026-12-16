@@ -103,14 +103,14 @@ const identity = (role) => ({
 });
 const tokens = (role) => ({
   access_token: `browser-${role}`,
-  refresh_token: `browser-refresh-${role}`,
   session_id: "browser-session",
   token_type: "bearer",
   expires_in: 900,
 });
 createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", origin);
-  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Requested-With");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -148,16 +148,28 @@ createServer(async (req, res) => {
     result = { ok: true };
   } else if (p.endsWith("/auth/login")) {
     const role = data.email ?? "owner";
+    res.setHeader(
+      "Set-Cookie",
+      `solohq_refresh=browser-session.${role}; Path=/api/v1/auth; HttpOnly; SameSite=Lax`,
+    );
     result = { ...identity(role), tokens: tokens(role) };
   } else if (p.endsWith("/auth/me"))
     result = identity(req.headers.authorization?.slice(15) || "owner");
-  else if (p.endsWith("/auth/refresh"))
-    result = {
-      tokens: tokens(
-        String(data.refresh_token).replace("browser-refresh-", ""),
-      ),
-    };
-  else if (p.endsWith("/auth/logout")) status = 204;
+  else if (p.endsWith("/auth/refresh")) {
+    const m = (req.headers.cookie ?? "").match(/solohq_refresh=browser-session\.([^;\s]+)/);
+    if (!m) {
+      status = 401;
+      result = { detail: "Invalid refresh token" };
+    } else {
+      result = { tokens: tokens(m[1]) };
+    }
+  } else if (p.endsWith("/auth/logout")) {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    );
+    status = 204;
+  }
   else if (p.endsWith("/deleted-organizations")) result = [];
   else if (p.includes("/organizations/")) {
     const role =

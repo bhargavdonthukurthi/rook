@@ -6,20 +6,14 @@ meta {
 
 post {
   url: {{baseUrl}}/api/v1/auth/refresh
-  body: json
+  body: none
   auth: none
 }
 
 headers {
   Accept: application/json
-  Content-Type: application/json
-}
-
-body:json {
-{
-  "session_id": "sess_123456",
-  "refresh_token": "refr_123456"
-}
+  Origin: http://localhost:3000
+  X-Requested-With: solohq
 }
 
 script:post-response {
@@ -40,7 +34,7 @@ script:post-response {
 docs {
 ### Refresh
 
-**Summary**: Refresh
+**Summary**: Refresh (cookie-authenticated via HttpOnly refresh cookie; Bruno's cookie jar sends the cookie from Login)
 
 - **Method**: `POST`
 - **Endpoint**: `/api/v1/auth/refresh`

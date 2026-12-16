@@ -100,3 +100,49 @@ test("server request IDs accompany sanitized errors only when they are UUIDs", a
   expect(invalid).toBeInstanceOf(ApiError);
   expect(invalid).toMatchObject({ status: 500, requestId: undefined });
 });
+
+test("credentials and CSRF header are restricted to the explicit auth endpoint allowlist", async () => {
+  const api = new ApiClient("http://api.test");
+  const seen: { url: string; credentials: RequestCredentials; csrf: string | null }[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url,
+      credentials: init?.credentials ?? "same-origin",
+      csrf: headers.get("x-requested-with"),
+    });
+    if (url.endsWith("/events")) {
+      return new Response("event: connected\ndata: {}\n\n", {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    await api.request("/auth/login", { method: "POST", body: {} });
+    await api.request("/auth/refresh", { method: "POST" });
+    await api.request("/auth/logout", { method: "POST", response: "void" });
+    await api.request("/deleted-organizations", { bearer: "tok" });
+    await api.streamEvents("/events", {
+      bearer: "tok",
+      onEvent: () => {},
+    });
+
+    expect(seen).toEqual([
+      { url: `${base}/auth/login`, credentials: "include", csrf: "solohq" },
+      { url: `${base}/auth/refresh`, credentials: "include", csrf: "solohq" },
+      { url: `${base}/auth/logout`, credentials: "include", csrf: "solohq" },
+      { url: `${base}/deleted-organizations`, credentials: "omit", csrf: null },
+      { url: `${base}/events`, credentials: "omit", csrf: null },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

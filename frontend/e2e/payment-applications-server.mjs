@@ -208,10 +208,30 @@ async function readJson(req) {
 
 const routes = [
   ["GET", "/health", () => ({ status: 200, body: { status: "ok" } })],
-  ["POST", `${base}/auth/login`, () => ({ status: 200, body: { ...identity, tokens } })],
-  ["POST", `${base}/auth/refresh`, () => ({ status: 200, body: { tokens } })],
+  ["POST", `${base}/auth/login`, () => ({
+    status: 200,
+    headers: {
+      "Set-Cookie":
+        "solohq_refresh=browser-session.browser-secret; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+    },
+    body: { ...identity, tokens },
+  })],
+  ["POST", `${base}/auth/refresh`, (req) => {
+    const cookie = req.headers.cookie ?? "";
+    if (!cookie.includes("solohq_refresh=browser-session.browser-secret")) {
+      return { status: 401, body: { detail: "Invalid refresh token" } };
+    }
+    return { status: 200, body: { tokens } };
+  }],
   ["GET", `${base}/auth/me`, () => ({ status: 200, body: identity })],
-  ["POST", `${base}/auth/logout`, () => ({ status: 204, body: null })],
+  ["POST", `${base}/auth/logout`, () => ({
+    status: 204,
+    headers: {
+      "Set-Cookie":
+        "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    },
+    body: null,
+  })],
   ["GET", `${base}/deleted-organizations`, () => ({ status: 200, body: [] })],
   ["GET", `${base}/organizations/21`, () => ({ status: 200, body: org })],
   [
@@ -283,7 +303,8 @@ const server = createServer(async (req, res) => {
       ? reqOrigin
       : ORIGIN,
   );
-  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Requested-With");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -304,8 +325,8 @@ const server = createServer(async (req, res) => {
     res.end(`Unhandled test request: ${req.method} ${url.pathname}`);
     return;
   }
-  const { status, body } = await route[2](req);
-  res.writeHead(status, { "Content-Type": "application/json" });
+  const { status, body, headers } = await route[2](req);
+  res.writeHead(status, { "Content-Type": "application/json", ...(headers ?? {}) });
   res.end(body === null ? undefined : JSON.stringify(body));
 });
 server.listen(API_PORT, "127.0.0.1", () =>

@@ -93,6 +93,7 @@ pub fn create_router(state: AppState) -> Router {
     let auth_limited = Router::new()
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/refresh", post(auth::refresh))
+        .route("/api/v1/auth/logout", post(auth::logout))
         .route(
             "/api/v1/auth/firebase/exchange",
             post(auth::firebase_exchange),
@@ -130,7 +131,6 @@ pub fn create_router(state: AppState) -> Router {
         .route("/health", get(health::health_check))
         .route("/healthz", get(health::health_check))
         .route("/ready", get(health::readiness_check))
-        .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))
         .route(
             "/api/v1/observability/test-event",

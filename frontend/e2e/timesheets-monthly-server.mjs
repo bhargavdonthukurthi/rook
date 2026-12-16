@@ -90,16 +90,16 @@ const identity = (role) => ({
 });
 const tokens = (role) => ({
   access_token: `monthly-${role}`,
-  refresh_token: `refresh-${role}`,
   session_id: "monthly-session",
   token_type: "bearer",
   expires_in: 900,
 });
 createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1:4190");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Authorization,Content-Type,Idempotency-Key",
+    "Authorization,Content-Type,Idempotency-Key,X-Requested-With",
   );
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
@@ -121,11 +121,28 @@ createServer(async (req, res) => {
     reset(data);
     result = { ok: true };
   } else if (path === "/testing/state") result = { entries, runs, writes };
-  else if (path.endsWith("/auth/login"))
+  else if (path.endsWith("/auth/login")) {
+    res.setHeader(
+      "Set-Cookie",
+      `solohq_refresh=monthly-session.${data.email}; Path=/api/v1/auth; HttpOnly; SameSite=Lax`,
+    );
     result = { ...identity(data.email), tokens: tokens(data.email) };
-  else if (path.endsWith("/auth/me")) result = identity(role);
-  else if (path.endsWith("/auth/refresh")) result = { tokens: tokens("owner") };
-  else if (path.endsWith("/auth/logout")) status = 204;
+  } else if (path.endsWith("/auth/me")) result = identity(role);
+  else if (path.endsWith("/auth/refresh")) {
+    const m = (req.headers.cookie ?? "").match(/solohq_refresh=monthly-session\.([^;\s]+)/);
+    if (!m) {
+      status = 401;
+      result = { detail: "Invalid refresh token" };
+    } else {
+      result = { tokens: tokens(m[1]) };
+    }
+  } else if (path.endsWith("/auth/logout")) {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    );
+    status = 204;
+  }
   else if (path.endsWith("/deleted-organizations")) result = [];
   else if (path.includes("/organizations/")) {
     const orgId = Number(path.split("/")[4]);

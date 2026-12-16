@@ -113,6 +113,9 @@ async function setup(
 test("password login submits the backend contract and opens validated picker; no identity is fabricated", async () => {
   let body: unknown;
   server.use(
+    http.post(`${base}/auth/refresh`, () =>
+      HttpResponse.json({ detail: "Invalid refresh token" }, { status: 401 }),
+    ),
     http.post(`${base}/auth/login`, async ({ request }) => {
       body = await request.json();
       return HttpResponse.json({ ...identity, tokens });

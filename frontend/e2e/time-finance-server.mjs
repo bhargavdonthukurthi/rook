@@ -156,14 +156,14 @@ const identity = (role) => ({
 });
 const tokens = (role) => ({
   access_token: `browser-${role}`,
-  refresh_token: `browser-refresh-${role}`,
   session_id: "task8-session",
   token_type: "bearer",
   expires_in: 900,
 });
 createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", origin);
-  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Requested-With");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -211,16 +211,28 @@ createServer(async (req, res) => {
       result = { detail: "email required" };
     } else {
       const who = body.email;
+      res.setHeader(
+        "Set-Cookie",
+        `solohq_refresh=task8-session.${who}; Path=/api/v1/auth; HttpOnly; SameSite=Lax`,
+      );
       result = { ...identity(who), tokens: tokens(who) };
     }
-  } else if (p.endsWith("/auth/refresh"))
-    result = {
-      tokens: tokens(
-        String(body.refresh_token).replace("browser-refresh-", ""),
-      ),
-    };
-  else if (p.endsWith("/auth/me")) result = identity(role);
-  else if (p.endsWith("/auth/logout")) status = 204;
+  } else if (p.endsWith("/auth/refresh")) {
+    const m = (req.headers.cookie ?? "").match(/solohq_refresh=task8-session\.([^;\s]+)/);
+    if (!m) {
+      status = 401;
+      result = { detail: "Invalid refresh token" };
+    } else {
+      result = { tokens: tokens(m[1]) };
+    }
+  } else if (p.endsWith("/auth/me")) result = identity(role);
+  else if (p.endsWith("/auth/logout")) {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    );
+    status = 204;
+  }
   else if (p.endsWith("/deleted-organizations")) result = [];
   else if (p.includes("/organizations/")) {
     requests.push({ method, path: p, query: url.search, role });

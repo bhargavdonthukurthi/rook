@@ -1,8 +1,16 @@
-import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import { http, HttpResponse } from "msw";
 import { QueryClient } from "@tanstack/react-query";
+import { createElement, StrictMode } from "react";
+import { render, waitFor } from "@testing-library/react";
 import { z } from "zod";
-import { SessionStore } from "./session";
+import {
+  LOGOUT_PENDING_STORAGE_KEY,
+  SessionStore,
+  type AuthBroadcastMessage,
+  type AuthChannel,
+} from "./session";
+import { AuthProvider } from "./provider";
 import { ApiError } from "../api/errors";
 import {
   base,
@@ -13,10 +21,30 @@ import {
   server,
   tokens,
 } from "../test/identity-fixtures";
+
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
+
 const schema = z.object({ value: z.string() });
+
+function createTestBus() {
+  const listeners = new Set<(msg: AuthBroadcastMessage) => void>();
+  const channel: AuthChannel = {
+    postMessage: (msg) => {
+      for (const listener of listeners) listener(msg);
+    },
+  };
+  return {
+    channel,
+    attach(store: SessionStore) {
+      const fn = (msg: AuthBroadcastMessage) => store.handleBroadcast(msg);
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
 async function signedIn() {
   const storage = memoryStorage();
   const queryClient = new QueryClient();
@@ -30,17 +58,16 @@ async function signedIn() {
   store.switchOrg(21);
   return { store, storage, queryClient };
 }
-test("two 401s refresh once, preserve tenant, and atomically persist the NEW rotating pair", async () => {
+
+test("two 401s refresh once, preserve tenant, send CSRF header without storage persistence", async () => {
   const { store, storage } = await signedIn();
   let refreshes = 0;
   const paths: string[] = [];
   server.use(
     http.post(`${base}/auth/refresh`, async ({ request }) => {
       refreshes++;
-      expect(await request.json()).toEqual({
-        session_id: tokens.session_id,
-        refresh_token: tokens.refresh_token,
-      });
+      expect(request.headers.get("x-requested-with")).toBe("solohq");
+      expect(await request.text()).toBe("");
       return HttpResponse.json({ tokens: rotated });
     }),
     http.get(`${base}/organizations/:id/data`, ({ request, params }) => {
@@ -59,11 +86,23 @@ test("two 401s refresh once, preserve tenant, and atomically persist the NEW rot
   expect(results).toEqual([{ value: "ok" }, { value: "ok" }]);
   expect(refreshes).toBe(1);
   expect(paths).toEqual(["21", "21", "21", "21"]);
-  const saved = JSON.parse(storage.getItem("solohq.auth.v1")!);
-  expect(saved.refresh_token).toBe(rotated.refresh_token);
-  expect(saved.session_id).toBe(rotated.session_id);
-  expect(saved.access_token).toBeUndefined();
+  expect(storage.getItem("solohq.auth.v1")).toBeNull();
 });
+
+test("hard cutover removes legacy solohq.auth.v1 from storage on initialization", () => {
+  const storage = memoryStorage();
+  storage.setItem(
+    "solohq.auth.v1",
+    JSON.stringify({ sessionKey: "old", session_id: "s1", refresh_token: "r1" }),
+  );
+  new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  expect(storage.getItem("solohq.auth.v1")).toBeNull();
+});
+
 test("401 after one refresh ends the session without an infinite retry", async () => {
   const { store } = await signedIn();
   let calls = 0;
@@ -82,6 +121,49 @@ test("401 after one refresh ends the session without an infinite retry", async (
   expect(calls).toBe(2);
   expect(store.getSnapshot().status).toBe("anonymous");
 });
+
+test("403 security failure on refresh surfaces error without looping", async () => {
+  const storage = memoryStorage();
+  let calls = 0;
+  server.use(
+    http.post(`${base}/auth/refresh`, () => {
+      calls++;
+      return HttpResponse.json({ detail: "Untrusted request origin" }, { status: 403 });
+    }),
+  );
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  await store.bootstrap();
+  expect(calls).toBe(1);
+  expect(store.getSnapshot().status).toBe("error");
+});
+
+test("429 respects Retry-After and avoids hammering refresh", async () => {
+  const storage = memoryStorage();
+  let calls = 0;
+  server.use(
+    http.post(`${base}/auth/refresh`, () => {
+      calls++;
+      return new HttpResponse(JSON.stringify({ detail: "Too many requests" }), {
+        status: 429,
+        headers: { "Retry-After": "15", "Content-Type": "application/json" },
+      });
+    }),
+  );
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  await store.bootstrap();
+  expect(store.getSnapshot().status).toBe("error");
+  await store.bootstrap();
+  expect(calls).toBe(1);
+});
+
 test("foreign saved organization is discarded on bootstrap; masked identity remains null", async () => {
   const { storage } = await signedIn();
   storage.setItem("solohq.org.v1", "999");
@@ -96,6 +178,7 @@ test("foreign saved organization is discarded on bootstrap; masked identity rema
   expect(() => store.switchOrg(999)).toThrow();
   expect(() => store.capture(999)).toThrow();
 });
+
 test("tenant switch aborts/discards late PII and isolates query identity", async () => {
   const { store, queryClient } = await signedIn();
   const entered = gate<void>();
@@ -126,8 +209,9 @@ test("tenant switch aborts/discards late PII and isolates query identity", async
     store.api.request("/organizations/22/data", { context: previous, schema }),
   ).rejects.toThrow();
 });
-test("logout cleans identity/cache/storage immediately and a late refresh cannot sign back in", async () => {
-  const { store, storage, queryClient } = await signedIn();
+
+test("logout cleans identity/cache immediately and a late refresh cannot sign back in", async () => {
+  const { store, queryClient } = await signedIn();
   const entered = gate<void>();
   const release = gate<void>();
   server.use(
@@ -152,13 +236,59 @@ test("logout cleans identity/cache/storage immediately and a late refresh cannot
   await entered.promise;
   const logout = store.logout();
   expect(store.getSnapshot().user).toBeNull();
-  expect(storage.getItem("solohq.auth.v1")).toBeNull();
   expect(queryClient.getQueryData(["secret"])).toBeUndefined();
   release.resolve();
   await Promise.all([rejected, logout]);
   expect(store.getSnapshot().status).toBe("anonymous");
-  expect(storage.getItem("solohq.auth.v1")).toBeNull();
 });
+
+test("logout network failure surfaces error and prevents auto-restore on reload until retry succeeds", async () => {
+  const storage = memoryStorage();
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  await store.login("owner", "pass");
+
+  let refreshCalls = 0;
+  let logoutCalls = 0;
+  server.use(
+    http.post(`${base}/auth/logout`, () => {
+      logoutCalls++;
+      return HttpResponse.error();
+    }),
+    http.post(`${base}/auth/refresh`, () => {
+      refreshCalls++;
+      return HttpResponse.json({ ...identity, tokens: rotated });
+    }),
+  );
+
+  await store.logout();
+  expect(store.getSnapshot().status).toBe("error");
+  expect(store.getSnapshot().logoutPending).toBe(true);
+  expect(storage.getItem(LOGOUT_PENDING_STORAGE_KEY)).not.toBeNull();
+
+  // Simulate page reload while logout is still pending.
+  const reloaded = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+  });
+  await reloaded.bootstrap();
+  expect(refreshCalls).toBe(0);
+  expect(logoutCalls).toBe(2);
+  expect(reloaded.getSnapshot().status).toBe("error");
+  expect(reloaded.getSnapshot().logoutPending).toBe(true);
+
+  // Now server recovers and retry succeeds.
+  server.resetHandlers();
+  await reloaded.logout();
+  expect(reloaded.getSnapshot().status).toBe("anonymous");
+  expect(reloaded.getSnapshot().logoutPending).toBe(false);
+  expect(storage.getItem(LOGOUT_PENDING_STORAGE_KEY)).toBeNull();
+});
+
 test("Google popup cancellation is silent and never exchanges or creates a backend identity", async () => {
   let exchanges = 0;
   server.use(
@@ -177,6 +307,7 @@ test("Google popup cancellation is silent and never exchanges or creates a backe
   expect(exchanges).toBe(0);
   expect(store.getSnapshot().status).toBe("anonymous");
 });
+
 test("422 fields are safe, omit echoed password/trace details; other statuses stay distinct", async () => {
   const { store } = await signedIn();
   server.use(
@@ -235,6 +366,7 @@ test("422 fields are safe, omit echoed password/trace details; other statuses st
     ).rejects.toMatchObject({ status });
   }
 });
+
 test("logout also discards a login response already in flight", async () => {
   const entered = gate<void>();
   const release = gate<void>();
@@ -257,8 +389,9 @@ test("logout also discards a login response already in flight", async () => {
   await store.logout();
   release.resolve();
   await rejected;
-  expect(storage.getItem("solohq.auth.v1")).toBeNull();
+  expect(store.getSnapshot().status).toBe("anonymous");
 });
+
 test("a delayed old-token 401 reuses an already rotated access token", async () => {
   const { store } = await signedIn();
   let refreshes = 0;
@@ -293,157 +426,157 @@ test("a delayed old-token 401 reuses an already rotated access token", async () 
   await slow;
   expect(refreshes).toBe(1);
 });
-test("bootstrap provider/network failure is retryable and retains the stored refresh session", async () => {
-  const { storage } = await signedIn();
+
+test("lost refresh response on bootstrap enters retryable error state without blind auto-retry", async () => {
+  const storage = memoryStorage();
+  let calls = 0;
   const store = new SessionStore({
     baseUrl: "http://api.test",
     storage,
     queryClient: new QueryClient(),
   });
   server.use(
-    http.post(
-      `${base}/auth/refresh`,
-      () => new HttpResponse(null, { status: 503 }),
-    ),
+    http.post(`${base}/auth/refresh`, () => {
+      calls++;
+      return HttpResponse.error();
+    }),
   );
   await store.bootstrap();
+  expect(calls).toBe(1);
   expect(store.getSnapshot().status).toBe("error");
-  expect(storage.getItem("solohq.auth.v1")).not.toBeNull();
   server.resetHandlers();
   await store.bootstrap();
   expect(store.getSnapshot().status).toBe("authenticated");
 });
-test("a new stored session during bootstrap authenticates the replacement identity", async () => {
+
+test("two browser stores serialize cookie rotations under the cross-tab lock and share fresh access token", async () => {
   const storage = memoryStorage();
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({ sessionKey: "first", ...tokens }),
-  );
-  const store = new SessionStore({
-    baseUrl: "http://api.test",
-    storage,
-    queryClient: new QueryClient(),
-  });
-  const entered = gate<void>();
-  const release = gate<void>();
-  const sessions: string[] = [];
+  const bus = createTestBus();
+  let tail: Promise<unknown> = Promise.resolve();
+  const lock = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = tail.then(work);
+    tail = result.catch(() => undefined);
+    return result;
+  };
+  let refreshes = 0;
   server.use(
-    http.post(`${base}/auth/refresh`, async ({ request }) => {
-      const body = (await request.json()) as { session_id: string };
-      sessions.push(body.session_id);
-      if (body.session_id === "session-first") {
-        entered.resolve();
-        await release.promise;
-        return HttpResponse.json({ tokens: rotated });
-      }
+    http.post(`${base}/auth/refresh`, async () => {
+      refreshes++;
+      if (refreshes === 1)
+        await new Promise((resolve) => setTimeout(resolve, 40));
       return HttpResponse.json({
+        ...identity,
         tokens: {
           ...rotated,
-          access_token: "replacement-access",
-          session_id: "replacement-rotated",
-          refresh_token: "replacement-refresh-rotated",
+          session_id: `rotated-${refreshes}`,
+          access_token: `access-${refreshes}`,
         },
       });
     }),
-    http.get(`${base}/auth/me`, ({ request }) =>
-      request.headers.get("Authorization") === "Bearer replacement-access"
-        ? HttpResponse.json({
-            user: { ...identity.user, id: 91, username: "replacement" },
-            organizations: [
-              {
-                id: 31,
-                slug: "replacement",
-                name: "Replacement",
-                role: "viewer",
-              },
-            ],
-          })
-        : HttpResponse.json(identity),
-    ),
   );
-  const original = store.bootstrap();
-  await entered.promise;
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({
-      sessionKey: "second",
-      session_id: "replacement-session",
-      refresh_token: "replacement-refresh",
-    }),
-  );
-  store.syncStorage();
-  release.resolve();
-  await original;
-  await vi.waitFor(
-    () => expect(store.getSnapshot().status).toBe("authenticated"),
-    { timeout: 10000, interval: 50 },
-  );
-  expect(store.getSnapshot().user?.id).toBe(91);
-  expect(store.getSnapshot().orgId).toBe(31);
-  expect(store.getSnapshot().sessionKey).toBe("second");
-  expect(sessions).toEqual(["session-first", "replacement-session"]);
-  expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
-    "replacement-rotated",
-  );
-});
-test("a stale bootstrap finalizer preserves the replacement single flight", async () => {
-  const storage = memoryStorage();
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({ sessionKey: "first", ...tokens }),
-  );
-  const store = new SessionStore({
+  const first = new SessionStore({
     baseUrl: "http://api.test",
     storage,
     queryClient: new QueryClient(),
+    lock,
+    channel: bus.channel,
   });
-  const entered = gate<void>();
-  const firstRelease = gate<void>();
-  const secondRelease = gate<void>();
+  const second = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+    lock,
+    channel: bus.channel,
+  });
+  bus.attach(first);
+  bus.attach(second);
+
+  await Promise.all([first.bootstrap(), second.bootstrap()]);
+  expect(refreshes).toBe(2);
+  expect(first.getSnapshot().status).toBe("authenticated");
+  expect(second.getSnapshot().status).toBe("authenticated");
+
+  // Once both are authenticated, simultaneous 401 refresh skips duplicate network rotation via BroadcastChannel!
+  refreshes = 0;
+  await Promise.all([first.refresh(first.capture()), second.refresh(second.capture())]);
+  expect(refreshes).toBe(1);
+});
+
+test("stale BroadcastChannel logout and out-of-order messages cannot clear a newer session", async () => {
+  const bus = createTestBus();
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage: memoryStorage(),
+    queryClient: new QueryClient(),
+    channel: bus.channel,
+  });
+  await store.login("owner", "pass");
+  expect(store.getSnapshot().status).toBe("authenticated");
+
+  // Stale logout for a different session_id / sessionKey must be ignored.
+  store.handleBroadcast({
+    type: "logout",
+    tabId: "other-tab",
+    seq: 2,
+    sessionKey: "old-key",
+    sessionId: "old-session",
+  });
+  expect(store.getSnapshot().status).toBe("authenticated");
+
+  // Valid logout for current session clears it, and out-of-order seq=1 is ignored.
+  store.handleBroadcast({
+    type: "logout",
+    tabId: "other-tab",
+    seq: 1,
+    sessionKey: store.getSnapshot().sessionKey,
+    sessionId: tokens.session_id,
+  });
+  expect(store.getSnapshot().status).toBe("authenticated");
+
+  store.handleBroadcast({
+    type: "logout",
+    tabId: "other-tab",
+    seq: 3,
+    sessionKey: store.getSnapshot().sessionKey,
+    sessionId: tokens.session_id,
+  });
+  expect(store.getSnapshot().status).toBe("anonymous");
+});
+
+test("React StrictMode double-effect initialization bootstraps cleanly once", async () => {
   let refreshes = 0;
   server.use(
-    http.post(`${base}/auth/refresh`, async ({ request }) => {
-      const body = (await request.json()) as { session_id: string };
+    http.post(`${base}/auth/refresh`, () => {
       refreshes++;
-      if (body.session_id === "session-first") {
-        entered.resolve();
-        await firstRelease.promise;
-      } else await secondRelease.promise;
-      return HttpResponse.json({ tokens: rotated });
+      return HttpResponse.json({ ...identity, tokens });
     }),
   );
-  const original = store.bootstrap();
-  await entered.promise;
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({
-      sessionKey: "second",
-      session_id: "replacement-session",
-      refresh_token: "replacement-refresh",
-    }),
-  );
-  store.syncStorage();
-  firstRelease.resolve();
-  await original;
-  await vi.waitFor(() => expect(refreshes).toBe(2), {
-    timeout: 10000,
-    interval: 50,
+  const store = new SessionStore({
+    baseUrl: "http://api.test",
+    storage: memoryStorage(),
+    queryClient: new QueryClient(),
   });
-  const replacement = store.bootstrap();
-  expect(store.bootstrap()).toBe(replacement);
-  expect(refreshes).toBe(2);
-  secondRelease.resolve();
-  await replacement;
-  expect(store.getSnapshot().status).toBe("authenticated");
-  expect(store.getSnapshot().sessionKey).toBe("second");
-  expect(refreshes).toBe(2);
+  render(
+    createElement(
+      StrictMode,
+      null,
+      createElement(AuthProvider, {
+        store,
+        children: createElement("div", null, "ready"),
+      }),
+    ),
+  );
+  await waitFor(() => expect(store.getSnapshot().status).toBe("authenticated"));
+  expect(refreshes).toBe(1);
 });
+
 test("successful Google identity exchanges only into an existing business session", async () => {
   const storage = memoryStorage();
   let exchanges = 0;
   server.use(
     http.post(`${base}/auth/firebase/exchange`, async ({ request }) => {
       exchanges++;
+      expect(request.headers.get("x-requested-with")).toBe("solohq");
       expect(await request.json()).toEqual({ id_token: "firebase-identity" });
       return HttpResponse.json({ ...identity, tokens });
     }),
@@ -458,6 +591,7 @@ test("successful Google identity exchanges only into an existing business sessio
   expect(store.getSnapshot().user?.id).toBe(7);
   expect(exchanges).toBe(1);
 });
+
 test("authoritative role changes invalidate old contexts even within the same organization", async () => {
   const { store, queryClient } = await signedIn();
   const old = store.capture(21);
@@ -479,97 +613,7 @@ test("authoritative role changes invalidate old contexts even within the same or
     store.api.request("/organizations/21/data", { context: old, schema }),
   ).rejects.toMatchObject({ name: "AbortError" });
 });
-test(
-  "two browser stores serialize rotating pairs under the provided cross-tab lock",
-  { timeout: 30000 },
-  async () => {
-    // The rotations must overlap (both stores bootstrapping at once) but apply in lock order;
-    // a starved CI worker can otherwise stretch the polling window past the old waitFor budget.
-    const storage = memoryStorage();
-    storage.setItem(
-      "solohq.auth.v1",
-      JSON.stringify({
-        sessionKey: "session-test-key",
-        session_id: "session-first",
-        refresh_token: "refresh-first",
-      }),
-    );
-    storage.setItem("solohq.org.v1", "21");
-    let tail: Promise<unknown> = Promise.resolve();
-    const lock = <T>(work: () => Promise<T>): Promise<T> => {
-      const result = tail.then(work);
-      tail = result.catch(() => undefined);
-      return result;
-    };
-    let refreshes = 0;
-    const pairs: string[] = [];
-    server.use(
-      http.post(`${base}/auth/refresh`, async ({ request }) => {
-        const payload = (await request.json()) as { session_id: string };
-        pairs.push(payload.session_id);
-        refreshes++;
-        // Hold the first rotation briefly so the second store's rotation is queued on the
-        // lock before the first one persists; the overlap is then scheduling-independent.
-        if (refreshes === 1)
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        return HttpResponse.json({
-          tokens: {
-            ...rotated,
-            session_id: `rotated-${refreshes}`,
-            refresh_token: `refresh-${refreshes}`,
-          },
-        });
-      }),
-    );
-    const first = new SessionStore({
-      baseUrl: "http://api.test",
-      storage,
-      queryClient: new QueryClient(),
-      lock,
-    });
-    const second = new SessionStore({
-      baseUrl: "http://api.test",
-      storage,
-      queryClient: new QueryClient(),
-      lock,
-    });
-    // Bootstrap resolves only after each store's rotate, /auth/me and identity application
-    // finished, so by here both rotations have applied and the latest pair is persisted.
-    await Promise.all([first.bootstrap(), second.bootstrap()]);
-    expect(pairs).toEqual(["session-first", "rotated-1"]);
-    expect(first.getSnapshot().status).toBe("authenticated");
-    expect(second.getSnapshot().status).toBe("authenticated");
-    expect(JSON.parse(storage.getItem("solohq.auth.v1")!).session_id).toBe(
-      "rotated-2",
-    );
-  },
-);
-test("logout revokes the latest persisted rotation from another tab", async () => {
-  const { store, storage } = await signedIn();
-  const persisted = JSON.parse(storage.getItem("solohq.auth.v1")!);
-  storage.setItem(
-    "solohq.auth.v1",
-    JSON.stringify({
-      ...persisted,
-      session_id: "external-session",
-      refresh_token: "external-refresh",
-    }),
-  );
-  let sessionId: unknown;
-  server.use(
-    http.post(`${base}/auth/logout`, async ({ request }) => {
-      sessionId = ((await request.json()) as { session_id: string }).session_id;
-      return new HttpResponse(null, { status: 204 });
-    }),
-  );
-  await store.logout();
-  await vi.waitFor(
-    () => {
-      expect(sessionId).toBe("external-session");
-    },
-    { timeout: 10000, interval: 50 },
-  );
-});
+
 test("a mutation retry retains its original JSON values even when the caller edits their draft", async () => {
   const { store } = await signedIn();
   const entered = gate<void>();
@@ -600,4 +644,40 @@ test("a mutation retry retains its original JSON values even when the caller edi
   release.resolve();
   await request;
   expect(received).toEqual([{ name: "Original" }, { name: "Original" }]);
+});
+
+test("stale cross-tab logout cannot revoke a newer login session in shared storage", async () => {
+  const storage = memoryStorage();
+  let logoutCalls = 0;
+  const lockGate = gate<void>();
+  let holdLock = false;
+  const lock = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (holdLock) await lockGate.promise;
+    return await work();
+  };
+
+  server.use(
+    http.post(`${base}/auth/logout`, () => {
+      logoutCalls++;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  const tabA = new SessionStore({
+    baseUrl: "http://api.test",
+    storage,
+    queryClient: new QueryClient(),
+    lock,
+  });
+  await tabA.login("owner", "pass");
+
+  holdLock = true;
+  const logoutPromise = tabA.logout();
+  // While Tab A's logout waits for the lock, Tab B completes a new login.
+  storage.setItem("solohq.session_id.v1", "newer-session");
+  lockGate.resolve();
+  await logoutPromise;
+
+  expect(logoutCalls).toBe(0);
+  expect(tabA.getSnapshot().status).toBe("anonymous");
 });

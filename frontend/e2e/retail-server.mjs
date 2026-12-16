@@ -64,7 +64,6 @@ const identity = {
 };
 const tokens = {
   access_token: "browser-owner",
-  refresh_token: "browser-refresh-owner",
   session_id: "browser-session",
   token_type: "bearer",
   expires_in: 900,
@@ -1982,7 +1981,7 @@ function templateDefaultRoute(method, sub, data) {
   return json(templateList());
 }
 
-function route(method, path, query, data) {
+function route(method, path, query, data, req) {
   if (path.endsWith("/testing/retail-reset")) {
     resetState();
     templates.splice(0, templates.length);
@@ -1998,10 +1997,31 @@ function route(method, path, query, data) {
   }
   const org = /^\/api\/v1\/organizations\/21(\/.*)?$/.exec(path);
   if (path.endsWith("/health")) return json({ ok: true });
-  if (path.endsWith("/auth/login")) return json({ ...identity, tokens });
+  if (path.endsWith("/auth/login"))
+    return {
+      status: 200,
+      headers: {
+        "Set-Cookie":
+          "solohq_refresh=browser-session.owner; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+      },
+      value: { ...identity, tokens },
+    };
   if (path.endsWith("/auth/me")) return json(identity);
-  if (path.endsWith("/auth/refresh")) return json({ tokens });
-  if (path.endsWith("/auth/logout")) return { status: 204 };
+  if (path.endsWith("/auth/refresh")) {
+    const cookie = req.headers.cookie ?? "";
+    if (!cookie.includes("solohq_refresh=browser-session.owner")) {
+      return json({ detail: "Invalid refresh token" }, 401);
+    }
+    return json({ tokens });
+  }
+  if (path.endsWith("/auth/logout"))
+    return {
+      status: 204,
+      headers: {
+        "Set-Cookie":
+          "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+      },
+    };
   if (path.endsWith("/deleted-organizations")) return json([]);
   if (!org) return json({ detail: "Missing fixture" }, 404);
   const sub = org[1] ?? "";
@@ -2196,8 +2216,9 @@ function route(method, path, query, data) {
 createServer(async (req, res) => {
   const origin = req.headers.origin ?? "*";
   res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Vary", "Origin");
-  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,X-Requested-With");
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -2229,7 +2250,10 @@ createServer(async (req, res) => {
       data = {};
     }
   }
-  const result = route(req.method ?? "GET", url.pathname, url.searchParams, data);
+  const result = route(req.method ?? "GET", url.pathname, url.searchParams, data, req);
+  for (const [k, v] of Object.entries(result.headers ?? {})) {
+    res.setHeader(k, v);
+  }
   res.statusCode = result.status ?? 200;
   if (result.status === 204) {
     res.end();

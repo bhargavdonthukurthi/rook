@@ -80,9 +80,10 @@ const dashboard = {
 };
 createServer(async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "*");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "Authorization,Content-Type,Idempotency-Key",
+    "Authorization,Content-Type,Idempotency-Key,X-Requested-With",
   );
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS");
   if (req.method === "OPTIONS") {
@@ -97,6 +98,10 @@ createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const login = JSON.parse(Buffer.concat(chunks));
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=integration.secret; Path=/api/v1/auth; HttpOnly; SameSite=Lax",
+    );
     value = {
       ...identity,
       organizations: identity.organizations.map((org) => ({
@@ -105,8 +110,19 @@ createServer(async (req, res) => {
       })),
       tokens,
     };
-  } else if (path.endsWith("/auth/refresh")) value = { tokens };
-  else if (path.endsWith("/auth/logout")) {
+  } else if (path.endsWith("/auth/refresh")) {
+    const cookie = req.headers.cookie ?? "";
+    if (!cookie.includes("solohq_refresh=integration.secret")) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Invalid refresh token" }));
+      return;
+    }
+    value = { tokens };
+  } else if (path.endsWith("/auth/logout")) {
+    res.setHeader(
+      "Set-Cookie",
+      "solohq_refresh=; Path=/api/v1/auth; HttpOnly; Max-Age=0; SameSite=Lax",
+    );
     res.writeHead(204);
     res.end();
     return;

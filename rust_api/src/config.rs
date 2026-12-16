@@ -2,6 +2,23 @@ use dotenvy::dotenv;
 use std::env;
 use std::net::{IpAddr, Ipv4Addr};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSameSite {
+    Lax,
+    Strict,
+    None,
+}
+
+impl CookieSameSite {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CookieSameSite::Lax => "Lax",
+            CookieSameSite::Strict => "Strict",
+            CookieSameSite::None => "None",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
@@ -29,6 +46,37 @@ impl Config {
             .ok()
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(30)
+    }
+
+    pub fn auth_cookie_secure(&self) -> bool {
+        match env::var("AUTH_COOKIE_SECURE") {
+            Ok(v) => match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" => true,
+                "0" | "false" | "no" => false,
+                _ => !self.is_dev_or_test_env(),
+            },
+            Err(_) => !self.is_dev_or_test_env(),
+        }
+    }
+
+    pub fn auth_cookie_samesite(&self) -> CookieSameSite {
+        match env::var("AUTH_COOKIE_SAMESITE")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("strict") => CookieSameSite::Strict,
+            Some("none") => CookieSameSite::None,
+            _ => CookieSameSite::Lax,
+        }
+    }
+
+    pub fn auth_cookie_name(&self) -> &'static str {
+        if self.auth_cookie_secure() {
+            "__Secure-solohq_refresh"
+        } else {
+            "solohq_refresh"
+        }
     }
 
     pub fn worker_poll_seconds(&self) -> u64 {
@@ -220,8 +268,17 @@ impl Config {
 
     /// Validates security-critical settings before starting the HTTP server.
     pub fn validate_api_startup(&self) -> Result<(), String> {
+        if self.auth_cookie_samesite() == CookieSameSite::None && !self.auth_cookie_secure() {
+            return Err("AUTH_COOKIE_SAMESITE=none requires AUTH_COOKIE_SECURE=true".to_string());
+        }
         if self.is_dev_or_test_env() {
             return Ok(());
+        }
+        if !self.auth_cookie_secure() {
+            return Err("AUTH_COOKIE_SECURE must be enabled outside development/test".to_string());
+        }
+        if self.cors_origins().iter().any(|o| o == "*") {
+            return Err("CORS_ORIGINS=* is not permitted outside development/test".to_string());
         }
         let secret = self.jwt_secret.trim();
         if secret.is_empty()

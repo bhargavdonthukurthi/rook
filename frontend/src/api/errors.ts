@@ -250,6 +250,7 @@ export class ApiError extends Error {
   readonly fieldErrors: Readonly<Record<string, string>>;
   readonly structuredDetail?: StructuredPolicyDetail;
   readonly requestId?: string;
+  readonly retryAfterSeconds?: number;
   constructor(
     status: number,
     message?: string,
@@ -257,6 +258,7 @@ export class ApiError extends Error {
     options?: ErrorOptions,
     requestId?: string,
     structuredDetail?: StructuredPolicyDetail,
+    retryAfterSeconds?: number,
   ) {
     super(
       message ?? messages[status] ?? "The request failed. Please try again.",
@@ -267,8 +269,14 @@ export class ApiError extends Error {
     this.fieldErrors = Object.freeze(fields);
     this.structuredDetail = structuredDetail;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
-  static from(status: number, data: unknown, requestId?: string): ApiError {
+  static from(
+    status: number,
+    data: unknown,
+    requestId?: string,
+    retryAfterSeconds?: number,
+  ): ApiError {
     const detail =
       data && typeof data === "object" && "detail" in data
         ? data.detail
@@ -328,6 +336,8 @@ export class ApiError extends Error {
       fields,
       undefined,
       requestId,
+      undefined,
+      retryAfterSeconds,
     );
   }
 }
